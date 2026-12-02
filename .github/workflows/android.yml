@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/android/**'
       - 'packages/contracts/openapi/v1.json'
+      - 'packages/contracts/fixtures/**'
       - 'scripts/sync-openapi.sh'
       - 'scripts/android-check-manifest.py'
       - 'scripts/android-size-report.py'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'apps/android/**'
       - 'packages/contracts/openapi/v1.json'
+      - 'packages/contracts/fixtures/**'
       - 'scripts/sync-openapi.sh'
       - 'scripts/android-check-manifest.py'
       - 'scripts/android-size-report.py'
