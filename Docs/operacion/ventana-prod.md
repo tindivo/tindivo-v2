@@ -162,7 +162,10 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
    conteos, y al volver puede marcar lápidas y pedir otra página. Por eso esta guía **no** depende de detener una corrida:
    impide que empiece.
    - El único disparador de la función es el cron `TZ=America/Lima 45 4 * * *` (`functions.ts:352`); ningún otro código
-     llama a `applyRetentionPolicy` (medido con `rg` en `apps` y `packages`, 2026-12-02).
+     llama a `applyRetentionPolicy` fuera de los tests (medido con `git grep` en `apps` y `packages`, 2026-12-02). La
+     otra purga de Inngest, `purge-deleted-account-proofs-cron`, ya corre en producción desde `main`
+     (`origin/main:apps/api/lib/inngest/functions.ts:325`); su definición en Inngest y
+     `purge-deleted-account-proofs.ts` son idénticos en `main` y en este commit (medido con `diff`, 2026-12-02).
    - En el paso 8, **en cuanto la función aparezca en Inngest y antes de cerrar la ventana**, Jesús la **pausa** en el
      panel (gate G-4). Una función pausada no se dispara por su cron (comportamiento documentado de Inngest; **sin
      verificar** en esta cuenta: lo comprueba la lectura del día siguiente, abajo). El primer disparo posible es a las
