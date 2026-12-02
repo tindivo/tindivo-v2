@@ -174,8 +174,9 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
      Inngest, la función sigue en `Paused` y su lista de corridas está **vacía**, con captura. Si hubo una corrida:
      incidente (§3.2, fila de la purga).
    - **Activar la purga es otra operación, con su propio plan firmado** (§5), que exigirá una parada cooperativa en el
-     código y su ensayo con una llamada a Storage retenida más que el intervalo de observación. Hasta entonces nada se
-     purga ni se anonimiza en producción por plazo: es un retraso aceptado del calendario de retención
+     código y su ensayo con una llamada a Storage retenida más que el intervalo de observación. Hasta entonces la política
+     de plazos de las 0284–0286 no purga ni anonimiza nada en producción (la otra purga, la de comprobantes de cuentas
+     borradas de la 0269, sigue como hoy): es un retraso aceptado del calendario de retención
      (`Docs/operacion/retencion-de-datos.md`), no un riesgo de borrado.
    - Ya **no** se exige en esta ventana el ensayo local de la parada ni la aceptación escrita de su remanente: pasan a la
      precondición de la activación (§5).
@@ -237,7 +238,11 @@ Todas son `select`. Se corren en el editor SQL de `tindivo-prod` o con `psql` de
   lista, **no** para activarla): `select count(*) as filas, bool_or(coalesce((value ->> 'active')::boolean, false)) as activa from public.app_settings where key = 'promo_free_delivery';`
   → `activa` en `false` o `null` (con `filas` = 0 no hay promoción configurada: también vale). Un `true` es **para**: la
   0295 no la enciende ni la apaga (solo exige la ventana completa, M0295:51-55), y encenderla o apagarla es una escritura
-  que decide Jesús antes de seguir. Se repite **después** del push y debe dar lo mismo.
+  que decide Jesús antes de seguir. Se repite **después** del push y debe dar lo mismo. **Ojo:** la 0187 sembró esta
+  clave con `active = true` y la ventana del 25 al 28 de agosto de 2026 (M0187:61-72, `on conflict do nothing`); si nadie
+  la cambió, C-03f dará `true` y la ventana para hasta que Jesús decida (por ejemplo, apagarla él con
+  `update public.app_settings set value = jsonb_set(value, '{active}', 'false'::jsonb), updated_at = now() where key = 'promo_free_delivery';`
+  y repetir C-03f).
 - **C-04** (cuántas reseñas pierden el comentario, 0284): `select count(*) from public.order_reviews r join public.orders o on o.id = r.order_id join public.users u on u.id = o.customer_user_id where r.customer_user_id is null and r.comment is not null and u.deleted_at is not null;` → Jesús lo acepta (irreversible sin la copia).
 - **C-05** (el corte del push sigue fijado y el despacho tiene la forma que exige la 0272): booleano.
 
@@ -452,8 +457,9 @@ propia de Jesús; no se crean cuentas de prueba masivas en producción. Después
 
 ### Paso 8 · Desplegar la API (y lo demás del commit)
 
-Después de los pasos 3 a 5-bis (`deploy.md` §0.1: la base **antes** que las apps) y **solo con los conteos del paso 3-ter
-aceptados**. Qué commit se despliega y qué se hace con la web lo decide D-A (alternativa a: solo API y demás; alternativa
+Después de los pasos 3 a 5-bis (`deploy.md` §0.1: la base **antes** que las apps) y **solo con G-1 cumplido**: la línea
+base del paso 3-ter registrada en el expediente y C-30 todo en `true`. Un conteo distinto de 0 **no** impide este paso (la
+purga queda pausada en G-4); aceptar su borrado es cosa de la activación (§5). Qué commit se despliega y qué se hace con la web lo decide D-A (alternativa a: solo API y demás; alternativa
 b: API **y** web del cliente del commit firmado, la web sale del mantenimiento al terminar).
 
 1. **Variables** (Vercel `tindivo-api`, Production; **[tú]**): las de `deploy.md` §1 más, si se mandan SMS reales,
@@ -510,7 +516,7 @@ lo irreversible va en §3.3.
 | El reintento duplica avisos | `push_retry.since` puesto | `update public.app_settings set value = value - 'since', updated_at = now() where key = 'push_retry';` (apaga el cron sin tocar nada más). **No** devuelve `leaseSeconds` a 180 mientras haya eventos de menos de 15 minutos sin `push_done_at` |
 | El alta de cuentas falla o un cliente legítimo no entra | Hook activo | **Apagar el hook en el panel** (Authentication > Hooks), con el riesgo del paso 6 (vuelve el alta por correo). La función puede quedarse. **Antes** de ejecutar `rollbacks/0279_*` hay que apagar el hook: si no, GoTrue falla TODA alta |
 | La web del cliente de `main` falla por la 0276 | Permisos revocados | **No hay un rollback de la 0276 en el repo.** La salida es hacia adelante: desplegar la web/API del commit firmado (alternativa b de D-A), o decidir (Jesús) una migración nueva que devuelva los permisos, con revisión de seguridad. Por eso D-A se decide **antes** |
-| Aparece una corrida de la purga (la pausa de G-4 falló o alguien la reanudó) | Corrida de `apply-data-retention-cron` | **Incidente.** Pausar la función y **cancelar** la corrida y sus reintentos en el panel de Inngest **de inmediato** (los controles exactos: sin verificar). **No se declara detenida por observación**: toda la política corre en un solo `step.run` sin señal de cancelación y una llamada a Storage puede esperar más que cualquier intervalo sin SQL activo ni cambios en los conteos (C7-004). La corrida se da por terminada solo cuando Inngest la muestra en un estado final (`Cancelled`, `Completed` o `Failed`) **y** ha pasado, desde ese momento, el tiempo máximo de ejecución de la función de la API en Vercel (se lee en el panel de Vercel: sin verificar el valor). Mientras tanto se vigila (sin que sirva de criterio de parada) con `pg_stat_activity` y C-31 a C-37. Lo borrado o anonimizado no vuelve sin la copia; el alcance real se mide comparando con la línea base de G-1. **Lápidas pendientes:** quedan con `deleted_at is null` y su borrado de Storage se retoma al reanudar (`drainTombstones` en `apply-retention-policy.ts`; no mira `data_retention`; `retention_pending_tombstones`, M0284:501-520). **No** se pone `data_retention` inválido: no detiene el borrado desde lápidas, y una ventana antifraude inválida hace que `retention_window_start` devuelva `-infinity` y vuelvan a contarse antecedentes sin límite (M0286:36-44). Cualquier cambio de plazos es decisión de Jesús, con su efecto antifraude por escrito. Lo ya borrado solo vuelve de la copia |
+| Aparece una corrida de la purga (la pausa de G-4 falló o alguien la reanudó) | Corrida de `apply-data-retention-cron` | **Incidente.** Pausar la función y **cancelar** la corrida y sus reintentos en el panel de Inngest **de inmediato** (los controles exactos: sin verificar). **No se declara detenida por observación**: toda la política corre en un solo `step.run` sin señal de cancelación y una llamada a Storage puede esperar más que cualquier intervalo sin SQL activo ni cambios en los conteos (C7-004). Se distinguen dos cosas. **(1) El ejecutor:** se da por terminado cuando Inngest muestra la corrida en un estado final (`Cancelled`, `Completed` o `Failed`) **y** ha pasado, desde ese momento, el tiempo máximo de ejecución de la función de la API en Vercel (se lee en el panel de Vercel: sin verificar el valor); eso solo acredita que **no saldrán peticiones nuevas** de esa corrida. **(2) Las operaciones ya enviadas** (una RPC de lote ya recibida por la base, una llamada `storage.remove` ya recibida por Storage) pueden terminar después en el servidor remoto, y la guía **no tiene forma de acreditar** cuándo terminan: su finalización y el **alcance definitivo** de la corrida quedan **NO_DEMOSTRADOS**. Por eso: no se declara la purga «quieta» ni el alcance «final»; se registran lecturas de `pg_stat_activity`, C-31 a C-37 y lápidas pendientes como **alcance provisional**, se comparan con la línea base de G-1, y la función sigue pausada. Cualquier reanudación o reparación es una decisión de Jesús dentro de la operación del §5, no de esta ventana. Lo borrado o anonimizado no vuelve sin la copia. **Lápidas pendientes:** quedan con `deleted_at is null` y su borrado de Storage se retoma al reanudar (`drainTombstones` en `apply-retention-policy.ts`; no mira `data_retention`; `retention_pending_tombstones`, M0284:501-520). **No** se pone `data_retention` inválido: no detiene el borrado desde lápidas, y una ventana antifraude inválida hace que `retention_window_start` devuelva `-infinity` y vuelvan a contarse antecedentes sin límite (M0286:36-44). Cualquier cambio de plazos es decisión de Jesús, con su efecto antifraude por escrito. Lo ya borrado solo vuelve de la copia |
 
 ### 3.2-bis Un push a medias: cómo se inspecciona y cómo se sale
 
