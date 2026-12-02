@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Lo que se guarda cifrado en el aparato (en [SessionFile]). [toString] no incluye ningún token. */
 @Serializable
@@ -75,13 +76,22 @@ internal class GoTrueAuthBackend(
     private val json = Json { ignoreUnknownKeys = true }
     private var stored: StoredSession? = null
 
-    override suspend fun restore(): TokenSnapshot? =
+    // Cambia cada vez que algo reemplaza la sesión (cerrar, entrar): una restauración que terminó tarde, con la E/S
+    // colgada, ve que el contador cambió y ya no publica ni borra nada de la cuenta anterior.
+    private val epoch = AtomicInteger()
+
+    override suspend fun restore(): TokenSnapshot? {
+        val startEpoch = epoch.get()
+        return restoreFrom(startEpoch)
+    }
+
+    private suspend fun restoreFrom(startEpoch: Int): TokenSnapshot? =
         withContext(io) {
             // Un cierre quedó a medias: la sesión guardada no se restaura nunca; se intenta borrarla otra vez.
             if (file.closePending()) {
-                stored = null
+                publish(startEpoch, null)
                 try {
-                    file.delete()
+                    if (epoch.get() == startEpoch) file.delete()
                 } catch (_: IOException) {
                     // Sigue pendiente: la nota se queda y el próximo arranque (o «Reintentar») lo vuelve a intentar.
                 }
@@ -101,11 +111,11 @@ internal class GoTrueAuthBackend(
             // También si la aceptación de los Términos quedó pendiente: esa sesión no se restaura (CAX-001). Una DESCONOCIDA
             // (archivo anterior) sí se restaura, pero la app queda bloqueada hasta que la persona acepte.
             if (session == null || session.refreshSpent || session.termsAccepted == false) {
-                file.delete()
-                stored = null
+                if (epoch.get() == startEpoch) file.delete()
+                publish(startEpoch, null)
                 return@withContext null
             }
-            stored = session
+            publish(startEpoch, session)
             session.toSnapshot()
         }
 
@@ -184,8 +194,23 @@ internal class GoTrueAuthBackend(
         post(url, "{}", bearer = accessToken)
     }
 
+    // Solo publica si nada reemplazó la sesión desde que empezó la restauración.
+    @Synchronized
+    private fun publish(
+        startEpoch: Int,
+        session: StoredSession?,
+    ) {
+        if (epoch.get() == startEpoch) stored = session
+    }
+
+    @Synchronized
+    private fun replaceSession(session: StoredSession?) {
+        epoch.incrementAndGet()
+        stored = session
+    }
+
     override suspend fun clear() {
-        stored = null
+        replaceSession(null)
         withContext(io) { file.delete() }
     }
 
@@ -231,7 +256,7 @@ internal class GoTrueAuthBackend(
             )
         if (!session.isComplete()) throw IOException("Auth devolvió una sesión incompleta")
         withContext(io) { file.write(json.encodeToString(session)) }
-        stored = session
+        replaceSession(session)
         return session.toSnapshot()
     }
 
