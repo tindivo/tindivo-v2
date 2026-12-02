@@ -1,9 +1,11 @@
 # Ventana de producción: de la 0271 a la 0295, paso a paso
 
-> Verificado: 2026-11-27 (corregido tras la Ronda 1 de Codex) · contra `develop` en `5c313d65`: las 21 migraciones,
+> Verificado: 2026-12-02 (ciclo nuevo de Codex autorizado por Jesús tras la Ronda 3 del 27-nov) · contra `develop` en
+> `a4debf94`. De `5c313d65` a `a4debf94` solo entraron cuatro documentos (`cola.md`, `Docs/producto/README.md` y dos de
+> la bolsa): ni migraciones ni código (`git diff --stat 5c313d65 a4debf94`). Las 21 migraciones,
 > `supabase/functions/send-push` (y el de `origin/main`), `apps/api/lib/inngest/functions.ts`,
 > `packages/backend/src/modules/retention/`, `supabase/config.toml` y `Docs/operacion/deploy.md` se leyeron; las rutas y
-> los comandos existen. `origin/main..origin/develop` = **1041** commits (medido tras `git fetch`). **La ventana no se ha
+> los comandos existen. `origin/main..origin/develop` = **1050** commits (medido tras `git fetch`, 2026-12-02). **La ventana no se ha
 > ejecutado nunca y ninguna consulta de esta guía se ha corrido contra `tindivo-prod` (sin verificar).** Los puntos marcados
 > «sin verificar» se confirman con la salida que pegue Jesús durante la ventana o con el ensayo local de las precondiciones.
 
@@ -12,13 +14,16 @@ guía de la ventana; el detalle de cada paso de `send-push` y de Auth vive en `d
 se ordena. Si esta guía y `deploy.md` chocan, para y avisa: no elijas. **Excepción declarada:** en el corte del reintento
 (paso 5) manda esta guía, y `deploy.md` queda pendiente de corregir (§4).
 
-- **Fecha: pendiente de J3** (decisión de Jesús). Fable recomienda el **martes 1-dic por la mañana**, empezando antes de
-  las 12:00 de Lima, y no tocar nada entre 18:00 y 23:00 (horario de pedidos).
+- **Fecha (J3, decidida por Jesús el 2026-12-02): jueves 3 de diciembre de 2026, desde las 09:00 de Lima.** No se toca
+  nada entre 18:00 y 23:00 (horario de pedidos). Decisiones del mismo día que esta guía da por tomadas: **D-A = (b)**
+  (precondición 5), **J1**: el freno del 16-nov se levanta para esta ventana, y **J4**: la API de producción sigue en
+  Vercel durante y después de la ventana (la mudanza al VPS es otra operación, con su propio plan).
 - **Quién hace qué.** Jesús ejecuta **todo** lo que toca producción: `db push`, `supabase secrets`, `functions deploy`,
   el SQL de escritura, el panel de Supabase, Vercel e Inngest. **Ningún agente usa credenciales de producción** ni
   corre nada contra ella: los agentes preparan, leen lo que Jesús pega y dicen «sigue» o «para». Contra producción solo
   se corren consultas de **solo lectura**, y las corre Jesús.
-- **Congelación.** `develop` no recibe merges desde 24 h antes. La guía vale para el commit firmado; si `develop` gana
+- **Congelación.** `develop` no recibe merges desde 24 h antes (decidido por Jesús el 2026-12-02: congelado desde ese
+  día; la única integración prevista antes de la ventana es esta guía firmada). La guía vale para el commit firmado; si `develop` gana
   otra migración antes de la ventana (hoy hay una en camino: la **0296**, rama `feat/pago-unico-captura-v2`, PR #262,
   dinero), la guía se actualiza y **se vuelve a firmar** (ver §2, paso 0).
 
@@ -63,7 +68,9 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
 ### Precondiciones (todas, antes de empezar; sin una, no se arranca)
 
 1. **Copia P0.5 hecha y verificada**, con el runbook `Docs/operacion/copia-de-produccion.md`, **el mismo día de la
-   ventana** o la víspera como máximo (decisión a confirmar con Jesús). La copia sale PARCIAL por diseño (le falta la
+   ventana** o la víspera como máximo (Jesús, 2026-12-02: la víspera vale; la corrió el 2-dic). Si el pooler descarta
+   las opciones de arranque, se usa `--sin-pgoptions` (runbook §8) y queda anotado en `RESUMEN.txt`; Jesús pega ese
+   `RESUMEN.txt` en el expediente antes de empezar. La copia sale PARCIAL por diseño (le falta la
    configuración externa); mientras eso siga abierto, antes de la ventana Jesús **captura a mano** (pantallazos del
    panel) la configuración de Auth (**si el proveedor Google ya estaba activo**, proveedores, URL, hooks), la lista de
    Edge Functions, los **nombres** de secretos (`supabase secrets list`, solo nombres) y el estado de la función
@@ -77,10 +84,13 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
    efecto de la **0286**, que actúa **en cuanto se aplica** (el directorio viejo deja de dar confianza y quien tuvo un
    strike hace más de 24 meses vuelve a poder pagar contra entrega: aceptado el 2026-11-12; se cuenta antes con C-03b).
    También, por escrito, que la **0293** pondrá `phone_transfer_enabled` en `false` aunque hoy esté encendido (se captura
-   antes con C-03d). Los **conteos de purga** no son una precondición: necesitan funciones que nacen con el push y se
-   aceptan en el gate G-1 (después del push, antes de la API; ver «Gates entre fases»).
-5. **Decisión D-A: qué código corre durante y después de la ventana** (la guía no la toma: es de Jesús). Medido:
-   `origin/main..origin/develop` = **1041** commits, y `main` tiene migraciones solo hasta la 0271. Hay **dos
+   antes con C-03d). Sobre la **0295**, Jesús fijó el 2026-12-02 que la promoción de lanzamiento **no** se activa: la
+   migración entra para dejarla lista y se comprueba con C-03f que sigue apagada. Los **conteos de purga** no son una
+   precondición: necesitan funciones que nacen con el push y se anotan como línea base en el gate G-1 (después del push,
+   antes del paso 4; ver «Gates entre fases»). Su aceptación pasa a la activación de la purga (§5).
+5. **Decisión D-A: qué código corre durante y después de la ventana.** **Decidida por Jesús el 2026-12-02: alternativa
+   (b).** Se conservan las dos para que se entienda el orden. Medido:
+   `origin/main..origin/develop` = **1050** commits, y `main` tiene migraciones solo hasta la 0271. Hay **dos
    alternativas, con un orden fijo cada una**; nunca «la API antes que la base» (la API nueva lee columnas que solo
    existen tras el push, p. ej. `is_featured` y `featured_title` de la 0290, M0290:17).
    - **(a) Retirar la web del cliente de `main` antes del push.** Antes del paso 3: la web del cliente deja de servir
@@ -131,8 +141,8 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
      ni lo reintenta el cron.
    - **Nueva ida**: redesplegar la nueva, `since` posterior al drenaje, `leaseSeconds` de vuelta a 180 pasado el plazo;
      un evento normal posterior termina con `push_done_at` puesto.
-7. **Versión exacta del CLI de Supabase y ensayo local del push** (gate). Jesús anota `supabase --version` de **su**
-   máquina (en la máquina de la sesión que preparó la guía se midió `2.109.1`; es otra máquina) y se ensaya con esa misma
+7. **Versión exacta del CLI de Supabase y ensayo local del push** (gate). Jesús anotó `supabase --version` de **su**
+   máquina: **`2.109.1`** (2026-12-02), la misma que se midió en la máquina de la sesión. Se ensaya con esa misma
    versión, en una copia local aparte (no en el repo), contra la base local en 0271:
    - Si **cada archivo va en una transacción** o no: se provoca un fallo en el medio de un archivo (p. ej. una copia de
      la 0277 con un error después del `DO` de duplicados) y se mide qué queda (historial, objetos, perfiles
@@ -143,31 +153,43 @@ dice «booleano», cada columna debe dar `true`; un `false`, un `null` o cero fi
    - Si el CLI respeta un `lock_timeout` de arranque (p. ej. `PGOPTIONS="-c lock_timeout=10s"`): **sin verificar**; solo
      se usa si el ensayo lo mide.
    - Y la recuperación de §3.2-bis, reproducida con esa versión.
-8. **Ensayo local de la parada de la purga** (gate; base local con filas vencidas sembradas en cada categoría y con
-   archivos de prueba en un Storage local, nunca producción). El ejecutor (`apps/api/lib/inngest/functions.ts:350-363`)
-   corre **toda** la política dentro de un solo `step.run`, y `applyRetentionPolicy` no recibe señal de cancelación: encadena
-   hasta 20 lotes de 500 filas por categoría (`BATCH_SIZE`, `MAX_BATCHES`), hasta 10 páginas de 100 filas con archivo (una
-   transacción por fila) y hasta 20 páginas de 100 lápidas por llamada a Storage. **Pausar o cancelar en el panel no
-   demuestra que ese trabajo se detenga**: hay que medirlo. Se ensaya (con la versión de Inngest/hosting que se usará, o
-   su equivalente local: sin verificar cuál) la pausa y cancelación **(i) durante un lote** y **(ii) durante el borrado de
-   Storage**, y se registra qué sigue corriendo y cuánto tarda en quedar quieto.
-   **Remanente máximo declarado** (por el código, hasta que el ensayo lo ajuste): un RPC de lote ya enviado termina en la
-   base (hasta **500 filas** de una categoría, `BATCH_SIZE`; la base admite 1000), una fila con archivo ya abierta
-   termina su transacción (1 fila) y las rutas de Storage ya pedidas (hasta **100**, una página de lápidas) se borran;
-   lo que no alcanzó a marcarse queda como lápida pendiente y se reintenta. **Jesús acepta ese remanente por escrito
-   antes de la ventana. Si el ensayo no acredita la detención, la ventana no se inicia.**
-   **Criterio de quiescencia observable** (se usa en el ensayo y en la ventana, tras pausar y cancelar): (1) consulta de
-   solo lectura sin llamadas activas de las funciones de retención:
-   `select count(*) from pg_stat_activity where datname = current_database() and state <> 'idle' and pid <> pg_backend_pid() and query ~* '(anonymize_old_|purge_old_|retention_|report_retention_apply|fraud_claim_retention_apply|list_report_retention_due|list_fraud_claim_retention_due)';` → **0**; (2) dos lecturas de C-31 a C-37 y de lápidas pendientes (`select count(*) from public.retention_storage_tombstones where deleted_at is null;`) **separadas al menos 2 minutos** y **sin cambios** entre ellas. Las tres condiciones juntas = quieto.
+8. **La purga de retención NO se activa en esta ventana** (contención de C7-004). El ejecutor
+   (`apps/api/lib/inngest/functions.ts:350-363`) corre **toda** la política dentro de un solo `step.run`, y
+   `applyRetentionPolicy` no recibe señal de cancelación: encadena hasta 20 lotes de 500 filas por categoría
+   (`BATCH_SIZE`, `MAX_BATCHES`), hasta 10 páginas de 100 filas con archivo (una transacción por fila) y hasta 20 páginas
+   de 100 lápidas por llamada a Storage. Una corrida en vuelo, por tanto, **no se puede dar por detenida observando** la
+   base: una llamada a Storage puede esperar más que cualquier intervalo de observación sin SQL activo ni cambios en los
+   conteos, y al volver puede marcar lápidas y pedir otra página. Por eso esta guía **no** depende de detener una corrida:
+   impide que empiece.
+   - El único disparador de la función es el cron `TZ=America/Lima 45 4 * * *` (`functions.ts:352`); ningún otro código
+     llama a `applyRetentionPolicy` (medido con `rg` en `apps` y `packages`, 2026-12-02).
+   - En el paso 8, **en cuanto la función aparezca en Inngest y antes de cerrar la ventana**, Jesús la **pausa** en el
+     panel (gate G-4). Una función pausada no se dispara por su cron (comportamiento documentado de Inngest; **sin
+     verificar** en esta cuenta: lo comprueba la lectura del día siguiente, abajo). El primer disparo posible es a las
+     04:45 del día siguiente, así que no hay corrida entre el despliegue y la pausa.
+   - **Comprobación del día siguiente** (solo lectura, Jesús, después de las 05:00 de Lima del 4-dic): en el panel de
+     Inngest, la función sigue en `Paused` y su lista de corridas está **vacía**, con captura. Si hubo una corrida:
+     incidente (§3.2, fila de la purga).
+   - **Activar la purga es otra operación, con su propio plan firmado** (§5), que exigirá una parada cooperativa en el
+     código y su ensayo con una llamada a Storage retenida más que el intervalo de observación. Hasta entonces nada se
+     purga ni se anonimiza en producción por plazo: es un retraso aceptado del calendario de retención
+     (`Docs/operacion/retencion-de-datos.md`), no un riesgo de borrado.
+   - Ya **no** se exige en esta ventana el ensayo local de la parada ni la aceptación escrita de su remanente: pasan a la
+     precondición de la activación (§5).
 9. **Fuera de 18:00-23:00 de Lima** y con `develop` congelado. Jesús y un acompañante (Claude) en la sesión, con
    `Docs/operacion/deploy.md` abierto.
 
 ### Gates entre fases (se cumplen durante la ventana, en este orden; no son precondiciones)
 
-- **G-1 · Aceptación de la purga** (después del push, antes de desplegar la API): Jesús acepta por escrito, categoría por
-  categoría, los conteos C-31 a C-37 del paso 3-ter. Sin G-1 no se despliega la API ni se deja viva la función en Inngest.
-- **G-2 · Protección del reclamo** (antes del push): paso 1-bis hecho y comprobado.
-- **G-3 · Hook antes de Google** (paso 6 antes del 7).
+El orden es **G-2 → push (paso 3) → G-1 → G-3 → G-4**; coincide con el de los pasos de §2.
+
+1. **G-2 · Protección del reclamo** (antes del push): paso 1-bis hecho y comprobado.
+2. *(Paso 3: `supabase db push`.)*
+3. **G-1 · Línea base de la purga** (después del push y del paso 3-bis, antes del paso 4): C-30 a C-37 del paso 3-ter
+   corridos y pegados; C-30 todo en `true`.
+4. **G-3 · Hook antes de Google** (paso 6 antes del 7).
+5. **G-4 · Purga pausada** (paso 8, en cuanto la función aparezca en Inngest y antes de cerrar la ventana):
+   `apply-data-retention-cron` en `Paused` en el panel, con captura. Sin G-4 la ventana no se da por cerrada.
 
 ### Paso 0 · El commit y la lista (sin tocar producción)
 
@@ -208,6 +230,11 @@ Todas son `select`. Se corren en el editor SQL de `tindivo-prod` o con `psql` de
   → con producción operando desde agosto de 2026 se espera **0** en ambas; si no, decide Jesús (cambia a quién se le exige pago adelantado, 0286:177-183).
 - **C-03c** (los plazos que ya existen): `select value from public.app_settings where key = 'data_retention';` → se espera **sin fila** (la crea la 0284). Si existe, se anota **cada valor**: las migraciones 0284, 0285 y 0286 **no pisan** una clave presente (`on conflict do nothing` y `not (value ? '…')`), y la purga usará esos valores, no los de esta guía.
 - **C-03d** (lo que la 0293 sobrescribe o conserva): `select key, value, updated_at from public.app_settings where key in ('phone_transfer_enabled','phone_code_max_per_24h') order by key;` → se anota **cada valor** (o su ausencia). Si `phone_transfer_enabled` es `true` (o la fila existe con otro valor), Jesús lo acepta **por escrito** antes del push: la 0293 lo fuerza a `false` (M0293:23) y reabrirlo es una decisión posterior y explícita. `phone_code_max_per_24h`, en cambio, **no se pisa** si ya existe (M0293:19): el valor anotado es el que regirá.
+- **C-03f** (la promoción de lanzamiento sigue apagada; decisión de Jesús del 2026-12-02: la 0295 entra para dejarla
+  lista, **no** para activarla): `select count(*) as filas, bool_or(coalesce((value ->> 'active')::boolean, false)) as activa from public.app_settings where key = 'promo_free_delivery';`
+  → `activa` en `false` o `null` (con `filas` = 0 no hay promoción configurada: también vale). Un `true` es **para**: la
+  0295 no la enciende ni la apaga (solo exige la ventana completa, M0295:51-55), y encenderla o apagarla es una escritura
+  que decide Jesús antes de seguir. Se repite **después** del push y debe dar lo mismo.
 - **C-04** (cuántas reseñas pierden el comentario, 0284): `select count(*) from public.order_reviews r join public.orders o on o.id = r.order_id join public.users u on u.id = o.customer_user_id where r.customer_user_id is null and r.comment is not null and u.deleted_at is not null;` → Jesús lo acepta (irreversible sin la copia).
 - **C-05** (el corte del push sigue fijado y el despacho tiene la forma que exige la 0272): booleano.
 
@@ -311,14 +338,17 @@ La protección ya está puesta desde el paso 1-bis; aquí solo se **comprueba** 
 - **C-19** (booleano; `push_retry_settings` es de solo lectura y la corre el editor como `postgres`): `select lease = interval '900 seconds' as lease_900, ttl <= lease as ttl_dentro_del_lease from public.push_retry_settings(false);` y `select not (value ? 'since') as sin_since from public.app_settings where key = 'push_retry';` → `true` en las tres.
 - **Residuo declarado:** el plazo del reclamo queda en 900 hasta el paso 5-bis, así que un `send-push` que cae después de reclamar no se reintenta en ese lapso (aceptado). Ya no queda intervalo sin protección entre la 0272 y el paso 4.
 
-### Paso 3-ter · Conteos de purga (lo que la API va a borrar), antes de desplegar la API
+### Paso 3-ter · Conteos de purga (línea base), antes de desplegar la API
 
 Con el push hecho las funciones existen (`retention_cutoff`, `retention_cash_cutoff`, `retention_report_due`,
 `retention_fraud_claim_due`: todas `stable` y de solo lectura, M0284:292, M0285:31, M0284:785, M0285:107) y **nada
-purga todavía**: el cron vive en la API. Cada consulta usa **el mismo predicado** que su función de purga. Jesús las corre
-en el editor (rol `postgres`; los helpers solo dan permiso a `service_role`). Cada categoría: **0** es lo esperado
-(producción opera desde agosto de 2026 y los plazos son de 13, 24 meses y 5 años; sin verificar). **Si no es 0: para y
-decide Jesús, por categoría y por escrito**, qué se acepta que se borre o anonimice (irreversible sin la copia).
+purga todavía**: el cron vive en la API, y en esta ventana la función queda **pausada** (precondición 8, G-4). Cada
+consulta usa **el mismo predicado** que su función de purga. Jesús las corre en el editor (rol `postgres`; los helpers
+solo dan permiso a `service_role`) y **se anotan como línea base** en el expediente. Cada categoría: **0** es lo esperado
+(producción opera desde agosto de 2026 y los plazos son de 13, 24 meses y 5 años; sin verificar). **Un valor distinto de
+0 no para la ventana** (nada se purga en ella), pero se anota y es la primera pregunta de la activación (§5): allí Jesús
+decide, por categoría y por escrito, qué se acepta que se borre o anonimice. **C-30** sí es «para» si da `false` o
+`null`: revelaría un plazo mal configurado por la propia migración.
 
 - **C-30** (los cortes son válidos; si alguno es `null`, esa categoría no se purga y su conteo da 0 sin significar nada): `select k, public.retention_cutoff(k) is not null as ok, public.retention_cutoff(k) as corte from unnest(array['customerIncidentsMonths','reportsMonths','phoneRestrictionsMonths','storeEventsMonths','pushDeliveryLogMonths','adminAlertsMonths','strikesMonths','addressDirectoryMonths','phoneAssignmentsMonths']) as k;` y `select public.retention_cash_cutoff() is not null as caja_ok, public.retention_cash_cutoff() as corte_caja;` → todos los `ok` y `caja_ok` en `true`; la columna `corte` es **la fecha que se aplicará** y Jesús la lee. Un `false` o `null`: **para**.
 - **C-31** incidentes (`anonymize_old_customer_incidents`, M0284:742-770): `select count(*) from public.customer_incidents x where x.reviewed_at is not null and greatest(x.created_at, x.reviewed_at) < public.retention_cutoff('customerIncidentsMonths') and (x.customer_phone <> 'eliminado' or x.delivery_reference is not null or x.description is not null or x.customer_user_id is not null);` → 0. Incluye el caso del teléfono `eliminado` con otros campos aún presentes (M0284:764).
@@ -329,12 +359,11 @@ decide Jesús, por categoría y por escrito**, qué se acepta que se borre o ano
 - **C-36** antifraude (M0286:192-260): `select (select count(*) from public.customer_strikes x where x.created_at < public.retention_cutoff('strikesMonths') and (x.phone <> 'eliminado' or x.customer_user_id is not null or x.delivery_reference is not null or x.order_id is not null or x.delivery_coordinates_lat is not null or x.delivery_coordinates_lng is not null)) as strikes, (select count(*) from public.address_directory x where greatest(x.last_used_at, x.updated_at, x.created_at) < public.retention_cutoff('addressDirectoryMonths')) as directorio, (select count(*) from public.phone_assignments x where x.ended_at is not null and x.ended_at < public.retention_cutoff('phoneAssignmentsMonths')) as asignaciones, (select count(*) from public.phone_transfer_challenges c where c.assignment_id in (select id from public.phone_assignments x where x.ended_at is not null and x.ended_at < public.retention_cutoff('phoneAssignmentsMonths')) or c.result_assignment_id in (select id from public.phone_assignments x where x.ended_at is not null and x.ended_at < public.retention_cutoff('phoneAssignmentsMonths'))) as desafios;` → `0, 0, 0, 0`. Strikes y directorio ya se contaron antes del push con C-03b (cambian a quién se le exige pago); aquí se repite con el predicado exacto de la purga.
 - **C-37** lápidas pendientes de Storage: `select count(*) from public.retention_storage_tombstones where deleted_at is null;` → **0** (la tabla nace con la 0284: no puede haber lápidas antes de la primera corrida).
 
-**Gate G-1.** Los conteos C-31 a C-37 los acepta Jesús por escrito, categoría por categoría, **ahora** (después del push; no antes de empezar). **Barrera.** La API (que trae el cron `apply-data-retention-cron`, `apps/api/lib/inngest/functions.ts:350`, cron
-`TZ=America/Lima 45 4 * * *`) **no se despliega** hasta que Jesús haya aceptado por escrito todos estos conteos. Tras
-desplegar y **sincronizar Inngest** (paso 8), se comprueba en el panel que `apply-data-retention-cron` aparece; **si por
-cualquier motivo los conteos no se aceptaron, se pausa allí antes de las 04:45 de Lima** (y se sigue el §3.2, fila de la
-purga). Si la integración Vercel-Inngest sincroniza sola, la función ya estará viva al terminar el deploy (sin
-verificar): por eso los conteos van antes.
+**Gate G-1 · Línea base anotada.** C-30 a C-37 corridos y su salida cruda pegada en el expediente, **ahora** (después
+del push, antes del paso 4). Sin G-1 no se sigue. La API trae el cron `apply-data-retention-cron`
+(`apps/api/lib/inngest/functions.ts:350`, `TZ=America/Lima 45 4 * * *`); si la integración Vercel-Inngest sincroniza
+sola, la función aparecerá **activa** al terminar el deploy del paso 8 (sin verificar). No hay corrida posible antes de
+las 04:45 del día siguiente, y G-4 la deja pausada antes de cerrar la ventana.
 
 ### Paso 4 · Secretos y despliegue de `send-push`
 
@@ -433,8 +462,9 @@ b: API **y** web del cliente del commit firmado, la web sale del mantenimiento a
    `GET /public/orders/{shortId}` de un pedido ya entregado (`driverPhone` = `null`) y `GET /public/courier/status` (`maxWeightKg`).
 4. **Inngest** (`deploy.md` §5): se vuelve a sincronizar `https://apiv2.tindivo.com/api/inngest` y debe aparecer
    `apply-data-retention-cron` (04:45 de Lima, `retencion-de-datos.md`; `apps/api/lib/inngest/functions.ts:350`). **Esta
-   es la parte que borra y anonimiza datos viejos.** Se comprueba en el **panel** que aparece. Con los conteos del paso
-   3-ter aceptados, se deja viva; si no, **se pausa ahí antes de las 04:45** y no se reanuda hasta aceptarlos.
+   es la parte que borra y anonimiza datos viejos.** **Gate G-4:** Jesús la **pausa** en el panel en cuanto aparece y
+   captura la pantalla con el estado `Paused`. No se reanuda en esta ventana: activarla es la operación del §5 de esta guía. Las demás
+   funciones de Inngest (temporizadores de pedidos, reintentos) quedan activas como siempre.
 5. Secretos de apps: `NEXT_PUBLIC_SUPPORT_WHATSAPP` y `app_settings.support_whatsapp` con el número real (M7 del informe):
    `select value from public.app_settings where key = 'support_whatsapp';` (comprueba que existe y qué número hay; no que sea el correcto: eso lo confirma Jesús mirando el número).
 
@@ -442,8 +472,8 @@ b: API **y** web del cliente del commit firmado, la web sale del mantenimiento a
 
 - Un pedido real del flujo normal (con Jesús), de cliente a entregado, con push en cada paso; **no** se inventan pedidos en producción.
 - Esa misma noche (18:00-23:00): Jesús y un acompañante miran los avisos y el panel de la cajera; después, el cron
-  `retry-push-dispatch` (C-21), `PushDeliveryFailed` en los admins (no debe llegar), y **a las 04:45 del día siguiente**
-  la corrida de `apply-data-retention-cron` en `Completed` con `failed = 0`.
+  `retry-push-dispatch` (C-21), `PushDeliveryFailed` en los admins (no debe llegar), y **después de las 05:00 del día
+  siguiente** la comprobación de la precondición 8: `apply-data-retention-cron` sigue en `Paused` y sin corridas.
 - **Dos días de vigilancia**: pedidos nuevos por `client_platform` (`select client_platform, count(*) from public.orders where created_at >= now() - interval '1 day' group by 1;`; `client_platform` admite `NULL`: no clasifica todas las plataformas), errores 4xx/5xx de la API y avisos que no llegan.
 
 ## 3. Cuándo abortar y cómo se revierte
@@ -456,7 +486,11 @@ lo irreversible va en §3.3.
 ### 3.1 Cuándo se aborta (se para y no se sigue)
 
 - C-01 no da `0271`, o el `--dry-run` lista algo distinto de las 21.
-- C-02 no da 0, o Jesús no acepta el número de C-03 o de C-04, o algún conteo de C-31 a C-37 no es 0 y Jesús no lo acepta por escrito.
+- C-02 no da 0, o Jesús no acepta el número de C-03 o de C-04, o C-03f da `activa = true`, o C-30 da algún `false` o `null`.
+- `apply-data-retention-cron` no puede pausarse en el panel (G-4): no se cierra la ventana y Jesús decide antes de las
+  04:45 entre volver la API al despliegue anterior de Vercel (el de `main` no trae esa función; vuelven los choques de
+  la matriz de la precondición 5 que dependen de la API, como `phone/verify`) o reintentar la pausa con soporte de
+  Inngest.
 - El push termina en error o se corta: §3.2-bis (la migración que falló puede haber dejado efectos).
 - Cualquier comprobación de §2 no da lo esperado (booleano en `false`, `null` o cero filas).
 - La API de producción responde 5xx por una RPC con PGRST203/404 tras desplegar, o un pedido real no se puede crear.
@@ -473,7 +507,7 @@ lo irreversible va en §3.3.
 | El reintento duplica avisos | `push_retry.since` puesto | `update public.app_settings set value = value - 'since', updated_at = now() where key = 'push_retry';` (apaga el cron sin tocar nada más). **No** devuelve `leaseSeconds` a 180 mientras haya eventos de menos de 15 minutos sin `push_done_at` |
 | El alta de cuentas falla o un cliente legítimo no entra | Hook activo | **Apagar el hook en el panel** (Authentication > Hooks), con el riesgo del paso 6 (vuelve el alta por correo). La función puede quedarse. **Antes** de ejecutar `rollbacks/0279_*` hay que apagar el hook: si no, GoTrue falla TODA alta |
 | La web del cliente de `main` falla por la 0276 | Permisos revocados | **No hay un rollback de la 0276 en el repo.** La salida es hacia adelante: desplegar la web/API del commit firmado (alternativa b de D-A), o decidir (Jesús) una migración nueva que devuelva los permisos, con revisión de seguridad. Por eso D-A se decide **antes** |
-| La purga de retención borra algo que no debía | Corrida de las 04:45 | **Pausar** `apply-data-retention-cron` en el panel de Inngest **de inmediato** y **cancelar** sus corridas en curso y reintentos (los controles exactos: sin verificar). **El estado del panel no basta**: toda la política corre en un solo `step.run` sin señal de cancelación, así que se exige la **quiescencia observable** de la precondición 8 (sin llamadas activas de las funciones de retención en `pg_stat_activity` y dos lecturas de C-31 a C-37 y de lápidas pendientes, separadas ≥ 2 min, sin cambios). **Remanente aceptado de antemano:** un lote en vuelo (hasta 500 filas de una categoría), la fila con archivo en curso y hasta 100 rutas de Storage ya pedidas; lo que no se marcó queda como lápida pendiente. Lo que una transacción ya cerró no se deshace. **Lápidas pendientes:** quedan con `deleted_at is null` y su borrado de Storage se retoma al reanudar (`drainTombstones` en `apply-retention-policy.ts`; no mira `data_retention`; `retention_pending_tombstones`, M0284:501-520). **No** se pone `data_retention` inválido: no detiene el borrado desde lápidas, y una ventana antifraude inválida hace que `retention_window_start` devuelva `-infinity` y vuelvan a contarse antecedentes sin límite (M0286:36-44). Cualquier cambio de plazos es decisión de Jesús, con su efecto antifraude por escrito. Lo ya borrado solo vuelve de la copia |
+| Aparece una corrida de la purga (la pausa de G-4 falló o alguien la reanudó) | Corrida de `apply-data-retention-cron` | **Incidente.** Pausar la función y **cancelar** la corrida y sus reintentos en el panel de Inngest **de inmediato** (los controles exactos: sin verificar). **No se declara detenida por observación**: toda la política corre en un solo `step.run` sin señal de cancelación y una llamada a Storage puede esperar más que cualquier intervalo sin SQL activo ni cambios en los conteos (C7-004). La corrida se da por terminada solo cuando Inngest la muestra en un estado final (`Cancelled`, `Completed` o `Failed`) **y** ha pasado, desde ese momento, el tiempo máximo de ejecución de la función de la API en Vercel (se lee en el panel de Vercel: sin verificar el valor). Mientras tanto se vigila (sin que sirva de criterio de parada) con `pg_stat_activity` y C-31 a C-37. Lo borrado o anonimizado no vuelve sin la copia; el alcance real se mide comparando con la línea base de G-1. **Lápidas pendientes:** quedan con `deleted_at is null` y su borrado de Storage se retoma al reanudar (`drainTombstones` en `apply-retention-policy.ts`; no mira `data_retention`; `retention_pending_tombstones`, M0284:501-520). **No** se pone `data_retention` inválido: no detiene el borrado desde lápidas, y una ventana antifraude inválida hace que `retention_window_start` devuelva `-infinity` y vuelvan a contarse antecedentes sin límite (M0286:36-44). Cualquier cambio de plazos es decisión de Jesús, con su efecto antifraude por escrito. Lo ya borrado solo vuelve de la copia |
 
 ### 3.2-bis Un push a medias: cómo se inspecciona y cómo se sale
 
@@ -499,9 +533,9 @@ lectura**, Jesús ve el estado de N:
   depende de cada perfil.
 - **0284**: los comentarios de reseñas de cuentas ya borradas se vacían (C-04).
 - **0293**: `phone_transfer_enabled` pasa a `false` aunque estuviera encendido (C-03d).
-- **La purga y la anonimización de la API** (0284, 0285, 0286): una vez desplegada la API con `apply-data-retention-cron`,
-  lo vencido se anonimiza o se borra por lotes cada día, incluida la lista de Storage por lápida. Sin copia, no vuelve. Por
-  eso los conteos del paso 3-ter son una puerta.
+- **La purga y la anonimización de la API** (0284, 0285, 0286): con `apply-data-retention-cron` activa, lo vencido se
+  anonimiza o se borra por lotes cada día, incluida la lista de Storage por lápida. Sin copia, no vuelve. Por eso en esta
+  ventana queda **pausada** (precondición 8, G-4) y activarla es la operación del §5.
 - **Un cliente que se registró con el hook apagado** o que se desverificó no se repara solo (C-09).
 
 ### 3.4 Rollbacks que existen en el repo (`supabase/rollbacks/`)
@@ -530,15 +564,31 @@ Lo que el código de `main` **nota** con la base en la 0295 (leído en `origin/m
 **Conclusión (la misma que la precondición 5):** la base NO puede pasar con la web del cliente de `main` sirviendo.
 Cualquiera de las dos alternativas lo evita: **(a)** retirar esa web antes del push (y vivir con la API de `main` hasta
 el paso 8), o **(b)** base primero y, en la misma ventana, API **y** web del commit firmado, con la web en mantenimiento
-entre el push y su despliegue. **Nunca la API antes que la base.** La decisión es de Jesús y Fable (J3), antes de fijar la fecha.
+entre el push y su despliegue. **Nunca la API antes que la base.** Jesús eligió **(b)** el 2026-12-02 (precondición 5).
 
 ## 4. Lo que esta guía no resuelve (a la vista de todos)
 
 - **La prueba de convivencia de A3** (el código de `main` contra las 21 migraciones, en local con `pnpm db:cycle` o su equivalente) **no está hecha**. La matriz de la precondición 5 dice dónde se ve el choque; el resto de rutas de `main` no se ha probado.
-- Los **ensayos locales** de las precondiciones 6, 7 y 8 (reclamo del push; atomicidad del CLI, bloqueos y recuperación; cancelación de la purga en vuelo) **no están hechos**.
-- La **fecha** (J3) y **D-A** son de Jesús.
+- Los **ensayos locales** de las precondiciones 6 y 7 (reclamo del push; atomicidad del CLI, bloqueos y recuperación) **no están hechos** al escribir esta versión: son gates de la ventana, no de la firma de esta guía. El de la parada de la purga pasó a la activación (§5).
+- Que una función **pausada** en Inngest no se dispare por su cron está **sin verificar en esta cuenta**: lo comprueba la lectura del día siguiente (precondición 8).
 - **`deploy.md` §2.2.1** (paso 3) sigue diciendo «hora del deploy» para `since`; esta guía manda en la ventana y `deploy.md` está **pendiente de corregir**.
 - La **0296** (pago único, #262) y cualquier migración posterior **no** están en esta guía.
 - Ni la ventana ni la restauración se han ensayado contra una copia de producción (P0.6 está abierto).
 - Las consultas C-xx son de lectura y están leídas contra las migraciones, no corridas contra un prod real. Las de `auth.*` (C-09) y los controles del panel de Inngest, Vercel y Supabase están **sin verificar**.
 - El diseño de push es «al menos una vez»: corregir esta ventana no lo convierte en «exactamente una vez».
+
+## 5. Activación de la purga (fuera de esta ventana)
+
+Reanudar `apply-data-retention-cron` en producción es una operación aparte, con su propio plan firmado por Codex
+(IRREVERSIBILIDAD_DATOS) y la autorización de Jesús. Esta guía solo fija lo mínimo que ese plan debe traer:
+
+1. **Parada cooperativa en el código**: `applyRetentionPolicy` comprueba una señal de parada antes de cada lote, de cada
+   fila con archivo y de cada página de Storage, y termina sin pedir otra página cuando la señal está puesta, con tests
+   que lo demuestren. Con eso, «detenida» se acredita por el propio ejecutor (su corrida termina y lo registra), no por
+   observar la base.
+2. **Ensayo local** con una llamada a Storage retenida **más** que el intervalo de observación: tras poner la señal, el
+   ejecutor no inicia otra página ni marca lápidas nuevas después de declararse detenido; evidencia cruda.
+3. **Remanente máximo** derivado de esa parada medida (no solo del tamaño de lote), aceptado por Jesús por escrito.
+4. **Conteos** C-30 a C-37 corridos de nuevo el día de la activación y aceptados por Jesús por categoría, comparados con
+   la línea base de G-1.
+5. Una copia P0.5 del mismo día o de la víspera.
