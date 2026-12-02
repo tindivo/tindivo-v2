@@ -4,6 +4,7 @@ import com.tindivo.core.network.AccessGrant
 import com.tindivo.core.network.RetryAfterShieldInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +30,7 @@ import java.net.UnknownHostException
 import java.time.Clock
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Si al token le quedan menos segundos que esto, se refresca antes de usarlo. */
@@ -43,11 +46,20 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  *
  * El refresco es solo el que se pide aquí: el de [refresh] (lo llama `TokenRefreshGate` ante un 401) y uno
  * proactivo en [accessToken]. Auth no refresca por su cuenta.
+ *
+ * La restauración del archivo cifrado (Keystore y disco) corre una sola vez FUERA del candado y cada llamada la espera
+ * hasta [RESTORE_TIMEOUT_MILLIS]; si no responde, sale por su camino de fallo de siempre. Entrar espera además a que
+ * la restauración TERMINE de verdad (nunca la salta): escribir una sesión nueva con una lectura vieja a medias
+ * podría borrarla. Si la restauración no termina nunca, [state] se queda en `Unknown`: qué mostrar entonces es una
+ * decisión de producto pendiente con Jesús, no de este código. Acotado también: el borrado y la destrucción de
+ * claves al cerrar ([drop]) y la marca de la aceptación. SIN acotar, a propósito: la escritura del archivo dentro de
+ * entrar y refrescar (va junto a la llamada a Auth, ya acotada por su callTimeout, y abandonarla a medias dejaría
+ * escrita una sesión que la memoria no conoce).
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
     private val clock: Clock,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) : SessionStore {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Unknown)
@@ -66,9 +78,17 @@ internal class SupabaseSessionStore(
     // Solo la entrada nueva sin su 2xx: las peticiones en vuelo esperan a que baje (confirmar o cerrar la sesión).
     private val termsPending = MutableStateFlow(false)
 
-    // Se lee fuera del candado (awaitRestoration).
+    // La restauración ya se aplicó o se descartó. Se lee fuera del candado (awaitRestoration).
     @Volatile
     private var restored = false
+
+    // Salir se impuso a una restauración que no respondía: si termina tarde, su sesión se revoca y se descarta.
+    @Volatile
+    private var discardLateRestoration = false
+
+    // La última operación de E/S que se abandonó por tiempo y puede seguir viva (borrado o destrucción de claves):
+    // entrar la espera, porque terminaría tarde sobre el archivo de la sesión nueva.
+    private val stalledIo = AtomicReference<Deferred<*>?>(null)
 
     private val mutableClosePending = MutableStateFlow(false)
     override val closePending: StateFlow<Boolean> = mutableClosePending.asStateFlow()
@@ -85,7 +105,7 @@ internal class SupabaseSessionStore(
 
     init {
         scope.launch {
-            val outcome = restoration.await()
+            val outcome = restorationOutcome()
             mutex.withLock { applyRestoration(outcome) }
         }
     }
@@ -101,7 +121,9 @@ internal class SupabaseSessionStore(
     // Restaurar, token y estado de aceptación bajo UN candado: una petición lanzada en el arranque en frío espera a
     // restaurar y decide con la aceptación ya conocida (CAX-001).
     override suspend fun accessGrant(): AccessGrant {
-        if (!awaitRestoration()) return AccessGrant(null, onlyForTermsAcceptance = false, termsPending = false)
+        // Sin saber si la aceptación está confirmada, la red falla en local (como con los Términos desconocidos, CA-AUT-13):
+        // nada sale sin token y sin saber su estado.
+        if (!awaitRestoration()) return AccessGrant(null, onlyForTermsAcceptance = true, termsPending = false)
         return mutex.withLock {
             restoreOnce()
             val token = tokenLocked()
@@ -139,14 +161,13 @@ internal class SupabaseSessionStore(
         rawNonce: String,
         termsPending: Boolean,
     ): SignInResult {
-        // Sin restaurar no se puede entrar: una restauración tardía podría pisar la cuenta nueva. «No se pudo entrar».
-        if (!awaitRestoration()) return SignInResult.Failed
+        // Sin que la restauración (y todo borrado abandonado) termine de verdad no se puede entrar: una lectura vieja que
+        // despierta después podría borrar la sesión nueva. «No se pudo entrar».
+        if (!awaitIoSettled()) return SignInResult.Failed
         return mutex.withLock {
             try {
+                restoreOnce()
                 adopt(backend.signInWithGoogle(idToken, rawNonce, termsPending))
-                // Entrar reemplaza lo guardado: una restauración tardía ya no debe leer el archivo (con la marca de
-                // «aceptación pendiente» lo borraría y cerraría esta sesión).
-                restored = true
                 // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
                 mutableClosePending.value = false
                 // Después del estado (ver SessionStore.signInGeneration): quien lea la generación y luego el estado
@@ -169,7 +190,11 @@ internal class SupabaseSessionStore(
             mutex.withLock {
                 restoreOnce()
                 if (current?.userId?.equals(accountId, ignoreCase = true) != true) return@withLock false
-                backend.markTermsAccepted()
+                try {
+                    boundedIo { backend.markTermsAccepted() }
+                } catch (_: IoStalledException) {
+                    return@withLock false
+                }
                 mutableTermsRequired.value = false
                 termsRestricted = false
                 termsPending.value = false
@@ -181,11 +206,11 @@ internal class SupabaseSessionStore(
     // que sigue abierta tras «cerrar sesión» es peor que tardar (la revocación está acotada por el callTimeout).
     override suspend fun signOut() {
         withContext(NonCancellable) {
-            // Salir no se puede negar: si la restauración no responde, se cierra lo que haya (nada en memoria) y el
-            // resultado tardío de la restauración se descarta (`restored = true`; ver GoTrueAuthBackend.restore).
-            val restoredInTime = awaitRestoration()
+            // Salir no se puede negar: si la restauración no responde, se cierra lo que haya (nada en memoria) y, cuando
+            // termine, su sesión se revoca en el servidor y se descarta (ver applyRestoration).
+            if (!awaitRestoration()) discardLateRestoration = true
             mutex.withLock {
-                if (restoredInTime) restoreOnce() else restored = true
+                restoreOnce()
                 try {
                     backend.signOut()
                 } catch (_: Exception) {
@@ -234,13 +259,17 @@ internal class SupabaseSessionStore(
         val closePending: Boolean,
     )
 
+    // La E/S del archivo no se completó: se abandonó por tiempo (y puede seguir viva en su hilo) o falló.
+    private class IoStalledException : IOException("la E/S del archivo de sesión no se completó")
+
     private suspend fun readStored(): RestoreOutcome {
         val snapshot =
             try {
                 backend.restore()
             } catch (e: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw e
+                // Solo si ESTA corrutina se canceló sigue la cancelación; si no, es una restauración fallida.
+                if (!currentCoroutineContext().isActive) throw e
+                null
             } catch (_: Exception) {
                 null
             }
@@ -248,36 +277,89 @@ internal class SupabaseSessionStore(
             try {
                 backend.closePending()
             } catch (e: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw e
+                if (!currentCoroutineContext().isActive) throw e
+                false
             } catch (_: Exception) {
                 false
             }
         return RestoreOutcome(snapshot, closePending)
     }
 
+    // El resultado de la restauración. Si la corrutina de la restauración terminó cancelada (no quien llama), cuenta
+    // como una restauración fallida: sin sesión. La cancelación de quien llama sí sigue (ensureActive).
+    private suspend fun restorationOutcome(): RestoreOutcome =
+        try {
+            restoration.await()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            RestoreOutcome(null, false)
+        }
+
     // Espera a que la restauración termine, como mucho [RESTORE_TIMEOUT_MILLIS] y SIN tener el candado: si el Keystore o
     // el disco no responden, devuelve `false` y cada llamada sale por su camino de fallo de siempre. La restauración
     // sigue en su propia corrutina: si termina después, la próxima llamada ya la encuentra hecha y la sesión no se
-    // pierde. `withTimeoutOrNull` no traga la cancelación de quien llama: se propaga igual.
+    // pierde. Tras un cierre que no la esperó no hay nada que esperar (la sesión ya está cerrada).
     private suspend fun awaitRestoration(): Boolean {
-        if (restored) return true
-        withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) { restoration.await() } ?: return false
-        return true
+        if (restored || discardLateRestoration) return true
+        return withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) { restorationOutcome() } != null
     }
+
+    // Lo que necesita entrar: la restauración TERMINADA (no basta con que un cierre la haya descartado) y sin borrados
+    // abandonados que sigan vivos.
+    private suspend fun awaitIoSettled(): Boolean =
+        withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) {
+            restorationOutcome()
+            stalledIo.get()?.join()
+            true
+        } ?: false
 
     // Bajo el candado y con la restauración ya terminada (ver [awaitRestoration]): aplica su resultado una sola vez.
+    // Si un cierre se impuso y la restauración aún no terminó, no hay nada que aplicar: se aplicará (descartada) al final.
     private suspend fun restoreOnce() {
         if (restored) return
-        applyRestoration(restoration.await())
+        if (discardLateRestoration && !restoration.isCompleted) return
+        applyRestoration(restorationOutcome())
     }
 
-    private fun applyRestoration(outcome: RestoreOutcome) {
+    private suspend fun applyRestoration(outcome: RestoreOutcome) {
         if (restored) return
         restored = true
-        mutableClosePending.value = outcome.closePending
         val snapshot = outcome.snapshot
+        if (discardLateRestoration) {
+            // Una sesión que salir ya cerró no vuelve: se revoca en el servidor (el hilo tardío no pudo publicarla) y se tira.
+            if (snapshot != null) {
+                try {
+                    backend.revoke(snapshot)
+                } catch (_: Exception) {
+                    // Sin red o ya revocada.
+                }
+            }
+            return
+        }
+        mutableClosePending.value = outcome.closePending
         if (snapshot != null) adopt(snapshot, countsAsChange = false) else mutableState.value = SessionState.SignedOut
+    }
+
+    // Corre la E/S bloqueante en su propia corrutina y espera como mucho [RESTORE_TIMEOUT_MILLIS]: esperar dentro de
+    // `withContext` no la cortaría (el hilo bloqueado no coopera). Si se agota, queda anotada (entrar la espera) y
+    // falla con [IoStalledException]. Sin esto, un borrado colgado retendría el candado para siempre.
+    private suspend fun boundedIo(block: suspend () -> Unit) {
+        // UNDISPATCHED: arranca en el hilo de quien llama, sin esperar al despachador del alcance (quien llama puede venir de
+        // un hilo de OkHttp que bloquea mientras tanto); solo lo que suspende sigue en otro hilo.
+        val job =
+            scope.async(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    block()
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        val finished = withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) { job.await() }
+        if (finished == null) stalledIo.set(job)
+        if (finished != true) throw IoStalledException()
     }
 
     // «Reintentar» tras un cierre fallido: vuelve a borrar lo guardado. Bajo el mismo candado y sin cancelarse a medias.
@@ -371,7 +453,7 @@ internal class SupabaseSessionStore(
             while (!cleared && attempts < CLEAR_ATTEMPTS) {
                 attempts++
                 try {
-                    backend.clear()
+                    boundedIo { backend.clear() }
                     cleared = true
                 } catch (_: Exception) {
                     localClearFailures++
@@ -379,7 +461,7 @@ internal class SupabaseSessionStore(
             }
             if (!cleared) {
                 try {
-                    backend.markClosePending()
+                    boundedIo { backend.markClosePending() }
                 } catch (_: Exception) {
                     localClearFailures++
                 }

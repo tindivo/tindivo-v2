@@ -59,7 +59,8 @@ private val JSON_MEDIA = "application/json".toMediaType()
 
 /**
  * [AuthBackend] sobre la API REST de Auth (GoTrue), sin SDK (D-54 opción REST): tres llamadas con el OkHttp que la app
- * ya trae. No es seguro para llamadas concurrentes: [SupabaseSessionStore] lo usa siempre bajo su único `Mutex`.
+ * ya trae. Las escrituras y las llamadas a Auth las serializa [SupabaseSessionStore] con su único `Mutex`; la
+ * restauración ([restore]) corre fuera de él, y por eso [stored] y [epoch] son seguros entre hilos.
  *
  * @param authUrl `https://<proyecto>.supabase.co/auth/v1/` (con la barra final).
  * @param client sin el `BearerAuthInterceptor` de la API, sin reintentos y sin seguir redirecciones: un refresh
@@ -74,6 +75,8 @@ internal class GoTrueAuthBackend(
     private val io: CoroutineDispatcher,
 ) : AuthBackend {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
     private var stored: StoredSession? = null
 
     // Cambia cada vez que algo reemplaza la sesión (cerrar, entrar): una restauración que terminó tarde, con la E/S
@@ -97,7 +100,7 @@ internal class GoTrueAuthBackend(
                 }
                 return@withContext null
             }
-            val plain = file.read() ?: return@withContext null
+            val plain = file.read { epoch.get() == startEpoch } ?: return@withContext null
             val session =
                 try {
                     json.decodeFromString<StoredSession>(plain).takeIf { it.isComplete() }
@@ -163,7 +166,7 @@ internal class GoTrueAuthBackend(
                 termsAccepted = true,
             )
         withContext(io) { file.write(json.encodeToString(accepted)) }
-        stored = accepted
+        replaceSession(accepted)
     }
 
     private suspend fun save(
@@ -185,6 +188,12 @@ internal class GoTrueAuthBackend(
     /** `scope=local`: revoca solo la sesión de este aparato. Sin sesión no hay nada que revocar. */
     override suspend fun signOut() {
         val accessToken = stored?.accessToken ?: return
+        logout(accessToken)
+    }
+
+    override suspend fun revoke(snapshot: TokenSnapshot) = logout(snapshot.accessToken)
+
+    private suspend fun logout(accessToken: String) {
         val url =
             authUrl
                 .newBuilder()

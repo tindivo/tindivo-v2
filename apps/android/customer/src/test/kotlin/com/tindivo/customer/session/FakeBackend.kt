@@ -35,7 +35,11 @@ internal class FakeBackend : AuthBackend {
 
     var markTermsCalls = 0
 
+    /** Corre dentro de [markTermsAccepted]: la prueba deja la marca colgada ahí. */
+    var markTermsGate: (suspend () -> Unit)? = null
+
     override suspend fun markTermsAccepted() {
+        markTermsGate?.invoke()
         markTermsCalls++
     }
 
@@ -59,8 +63,19 @@ internal class FakeBackend : AuthBackend {
         if (signOutFails) error("sin red")
     }
 
+    /** Sesiones revocadas con [revoke] (la que una restauración tardía encontró tras cerrar sesión). */
+    val revoked = mutableListOf<String>()
+
+    override suspend fun revoke(snapshot: TokenSnapshot) {
+        revoked += snapshot.accessToken
+    }
+
+    /** Corre dentro de [clear]: la prueba deja el borrado colgado ahí. */
+    var clearGate: (suspend () -> Unit)? = null
+
     override suspend fun clear() {
         clearCalls++
+        clearGate?.invoke()
         onClear?.invoke()
         if (clearFailuresLeft > 0) {
             clearFailuresLeft--
