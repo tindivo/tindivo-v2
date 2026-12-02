@@ -42,5 +42,10 @@ fun isLocalPePhone(phone: String): Boolean = PE_PHONE.matches(phone)
 /** Lo que queda en el campo «Celular» tras cada tecla o pegado: solo dígitos y nunca más de 9. */
 fun normalizePePhoneInput(value: String): String = localPePhone(value).take(PE_PHONE_DIGITS)
 
-/** `+51987654321` desde cualquier forma admitida, o `null` si no es un celular de Perú. */
+/**
+ * `+51987654321` desde cualquier forma admitida, o `null` si no es un celular de Perú.
+ *
+ * Es NUEVA y no tiene original: `PhoneVerifyViewModel` arma `"+51"` + `phone` sin normalizar (solo valida con la regex
+ * de [isLocalPePhone]). Esta normaliza antes, así que es más laxa que ese flujo.
+ */
 fun peE164OrNull(phone: String): String? = localPePhone(phone).takeIf(::isLocalPePhone)?.let { "$PE_PREFIX$it" }

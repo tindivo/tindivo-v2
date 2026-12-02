@@ -1,6 +1,11 @@
 package com.tindivo.core.common
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -47,6 +52,20 @@ class CancellationTest {
             assertSame(cancelled, e)
         }
     }
+
+    @Test
+    fun `runCatchingCancellable con una lambda que suspende no traga la cancelacion`() =
+        runTest {
+            var captured: Result<Unit>? = null
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    captured = runCatchingCancellable { delay(10_000) }
+                }
+            job.cancel()
+            job.join()
+            assertTrue(job.isCancelled)
+            assertNull("la cancelación no debe quedar capturada como Result", captured)
+        }
 
     @Test
     fun `runCatchingCancellable deja pasar un Error`() {

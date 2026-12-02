@@ -77,8 +77,11 @@ class MoneyTest {
 
     @Test
     fun `apiAmountTextOrNull da el texto en pantalla o null`() {
-        assertEquals(formatSoles(BigDecimal("12.50")), apiAmountTextOrNull("12.50"))
-        assertTrue(apiAmountTextOrNull("12.50").orEmpty().startsWith("S/"))
+        // El texto exacto, con su espacio: el de es-PE es NBSP (U+00A0); los tests de :customer lo normalizan a ' '.
+        assertEquals("S/ 12.50", apiAmountTextOrNull("12.50"))
+        assertEquals("S/ 12.50", apiAmountTextOrNull("12.50")?.replace(' ', ' '))
+        assertEquals("S/ 1,234.00", apiAmountTextOrNull("1234.00"))
+        assertEquals("S/ 123,456,789.00", apiAmountTextOrNull("123456789.00"))
         assertNull(apiAmountTextOrNull("12.5"))
         assertNull(apiAmountTextOrNull("abc"))
     }
@@ -93,10 +96,11 @@ class MoneyTest {
 
     @Test
     fun `formatSoles da dos decimales y el simbolo de soles`() {
-        val text = formatSoles(BigDecimal("12.50"))
-        assertTrue(text, text.startsWith("S/"))
-        assertTrue(text, text.endsWith("12.50"))
-        assertTrue(formatSoles(BigDecimal("1234.00")).endsWith("1,234.00"))
+        // Literales exactos: lo que esperan los tests de :customer (con NBSP normalizado a ' ': ver CartStoreTest).
+        assertEquals("S/ 12.50", formatSoles(BigDecimal("12.50")))
+        assertEquals("S/ 12.50", formatSoles(BigDecimal("12.50")).replace(' ', ' '))
+        assertEquals("S/ 1,234.00", formatSoles(BigDecimal("1234.00")).replace(' ', ' '))
+        assertEquals("S/ 0.00", formatSoles(BigDecimal("0.00")).replace(' ', ' '))
     }
 
     @Test(expected = ArithmeticException::class)

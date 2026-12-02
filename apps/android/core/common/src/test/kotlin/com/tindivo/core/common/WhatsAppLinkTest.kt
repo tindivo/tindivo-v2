@@ -20,6 +20,18 @@ class WhatsAppLinkTest {
     }
 
     @Test
+    fun `con digitos no ASCII los dos originales difieren y se replican tal cual`() {
+        // OrderingMode.whatsappUri filtra con Char.isDigit (Unicode); SupportContact/StoreWhatsapp.whatsappDigits, solo 0-9.
+        assertEquals("https://wa.me/٩٨٧", whatsappUri("٩٨٧"))
+        assertNull(whatsappDigits("٩٨٧"))
+    }
+
+    @Test
+    fun `telUri con digitos no ASCII los conserva como el original`() {
+        assertEquals("tel:٩٨٧", telUri("٩٨٧"))
+    }
+
+    @Test
     fun `telUri conserva el mas y exige algun digito`() {
         assertEquals("tel:+51987654321", telUri("+51 987 654 321"))
         assertNull(telUri("+"))

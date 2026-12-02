@@ -43,6 +43,14 @@ class LimaTimeTest {
     }
 
     @Test
+    fun `pares de borde del cruce de mes y de anio`() {
+        assertEquals(day("2026-08-31"), serviceDate(at("2026-09-01T09:59:00Z")))
+        assertEquals(day("2026-09-01"), serviceDate(at("2026-09-01T10:00:00Z")))
+        assertEquals(day("2026-12-31"), serviceDate(at("2027-01-01T09:59:00Z")))
+        assertEquals(day("2027-01-01"), serviceDate(at("2027-01-01T10:00:00Z")))
+    }
+
+    @Test
     fun `serviceDayStart es las 05 00 de Lima de la jornada en curso`() {
         val iso = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         assertEquals("2026-08-20T05:00:00-05:00", iso.format(serviceDayStart(at("2026-08-20T23:00:00Z"))))
