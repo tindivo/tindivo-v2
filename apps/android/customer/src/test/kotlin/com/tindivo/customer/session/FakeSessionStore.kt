@@ -50,8 +50,12 @@ class FakeSessionStore(
     val confirmTermsCalls = mutableListOf<String>()
     var confirmTermsResult = true
 
+    /** Si no es nulo, `confirmTerms` lo lanza (p. ej. una `CancellationException`). */
+    var confirmTermsError: Throwable? = null
+
     override suspend fun confirmTerms(accountId: String): Boolean {
         confirmTermsCalls += accountId
+        confirmTermsError?.let { throw it }
         return confirmTermsResult
     }
 
