@@ -82,14 +82,14 @@ class TermsGateViewModelTest {
         }
 
     @Test
-    fun `KT-5 si confirmTerms lanza CancellationException la cancelacion se propaga y no se vuelve Failed`() =
+    fun `KT-5 una CancellationException con el llamador activo es un fallo y pasa a Failed`() =
         runTest {
             store.confirmTermsError = kotlinx.coroutines.CancellationException("cancelada")
             val vm = viewModel()
 
             vm.accept()
 
-            assertEquals(TermsGateUiState.Saving, vm.state.value)
+            assertEquals(TermsGateUiState.Failed, vm.state.value)
         }
 
     @Test
