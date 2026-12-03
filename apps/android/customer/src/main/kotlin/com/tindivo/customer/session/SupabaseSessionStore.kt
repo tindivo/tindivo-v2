@@ -401,7 +401,7 @@ internal class SupabaseSessionStore(
         // un `file.delete()` que no suspende, y con `io` igual al despachador del alcance `withContext(io)` no salta de hilo)
         // retendría el hilo y el candado antes de que el plazo existiera (CAX-001 de Codex).
         val job =
-            scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scope.async {
                 try {
                     block()
                     true
