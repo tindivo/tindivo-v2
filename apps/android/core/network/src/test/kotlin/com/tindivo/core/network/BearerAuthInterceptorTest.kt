@@ -27,6 +27,8 @@ class BearerAuthInterceptorTest : HttpClientTestBase() {
 
         override suspend fun accessToken(): String? = token
 
+        override suspend fun refresh(rejected: String): String? = refresh()
+
         override suspend fun refresh(): String? {
             refreshes.incrementAndGet()
             delay(REFRESH_DELAY_MILLIS)

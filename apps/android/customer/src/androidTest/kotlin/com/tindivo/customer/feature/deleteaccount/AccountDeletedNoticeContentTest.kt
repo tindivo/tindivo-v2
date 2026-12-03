@@ -132,6 +132,8 @@ private class NoticeTestSession : SessionStore {
 
     override suspend fun accessToken(): String? = null
 
+    override suspend fun refresh(rejected: String): String? = refresh()
+
     override suspend fun refresh(): String? = null
 
     override suspend fun signInWithGoogle(

@@ -12,6 +12,12 @@ interface SessionFile {
     /** Lo guardado, o `null` si no hay nada o no se pudo leer (en ese caso ya se borró). */
     fun read(): String?
 
+    /**
+     * Como [read], pero lo ilegible solo se borra si [cleanUp] sigue valiendo en ese momento: una lectura que terminó
+     * tarde, cuando otra sesión ya reemplazó lo guardado, no debe borrar ni destruir las claves de la nueva.
+     */
+    fun read(cleanUp: () -> Boolean): String? = read()
+
     fun write(plain: String)
 
     /** Borra lo guardado; si no lo puede borrar, lo vacía (vale como sin sesión); si tampoco, lanza [IOException]. */
@@ -46,19 +52,21 @@ class EncryptedSessionFile(
 ) : SessionFile {
     private val associatedData = ASSOCIATED_DATA.toByteArray(Charsets.UTF_8)
 
-    override fun read(): String? {
+    override fun read(): String? = read { true }
+
+    override fun read(cleanUp: () -> Boolean): String? {
         if (!file.exists()) return null
         if (file.length() == 0L) {
-            delete()
+            if (cleanUp()) delete()
             return null
         }
         return try {
             String(aead.decrypt(file.readBytes(), associatedData), Charsets.UTF_8)
         } catch (_: GeneralSecurityException) {
-            delete()
+            if (cleanUp()) delete()
             null
         } catch (_: IOException) {
-            delete()
+            if (cleanUp()) delete()
             null
         }
     }

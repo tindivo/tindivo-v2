@@ -44,6 +44,8 @@ internal class GatedTokens(
         return token
     }
 
+    override suspend fun refresh(rejected: String): String? = refresh()
+
     override suspend fun refresh(): String? {
         refreshGate.getAndSet(null)?.pass()
         return onRefresh?.also { token = it }

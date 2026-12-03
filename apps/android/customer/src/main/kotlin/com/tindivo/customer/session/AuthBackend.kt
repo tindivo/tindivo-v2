@@ -42,6 +42,14 @@ internal interface AuthBackend {
     /** Revoca la sesión en el servidor. */
     suspend fun signOut()
 
+    /**
+     * Revoca en el servidor una sesión que NO es la guardada en memoria (la que una restauración tardía encontró
+     * después de que la persona cerrara sesión): solo la llamada a Auth, sin tocar nada local. Sin valor por defecto: una
+     * implementación que olvide revocar dejaría viva en el servidor una sesión que la persona cerró. Es de un solo
+     * intento: si falla (sin red), esa sesión queda viva en el servidor hasta que venza; es un riesgo declarado.
+     */
+    suspend fun revoke(snapshot: TokenSnapshot)
+
     /** Borra la sesión del aparato. */
     suspend fun clear()
 

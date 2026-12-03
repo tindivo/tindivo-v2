@@ -84,6 +84,8 @@ class ReviewViewModelTest {
                 return (store.state.value as? SessionState.SignedIn)?.let { sessionJwt(it.userId) }
             }
 
+            override suspend fun refresh(rejected: String): String? = refresh()
+
             override suspend fun refresh(): String? = accessToken()
         }
 

@@ -308,6 +308,8 @@ private class SignalingSource(
 
     override suspend fun refresh() = delegate.refresh()
 
+    override suspend fun refresh(rejected: String) = delegate.refresh(rejected)
+
     override suspend fun accessGrant() = delegate.accessGrant()
 
     override suspend fun awaitTermsResolution(): AccessGrant {

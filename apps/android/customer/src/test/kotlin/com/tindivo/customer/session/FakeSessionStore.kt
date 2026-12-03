@@ -41,6 +41,8 @@ class FakeSessionStore(
 
     override suspend fun accessToken(): String? = null
 
+    override suspend fun refresh(rejected: String): String? = refresh()
+
     override suspend fun refresh(): String? = null
 
     /** Las entradas que pidieron la marca «aceptación pendiente», en orden. */

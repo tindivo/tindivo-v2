@@ -35,8 +35,16 @@ internal class FakeBackend : AuthBackend {
 
     var markTermsCalls = 0
 
+    /** Corre dentro de [markTermsAccepted]: la prueba deja la marca colgada ahí. */
+    var markTermsGate: (suspend () -> Unit)? = null
+
+    /** Lo «guardado en disco» por esta doble: la marca de la aceptación lo ESCRIBE y [clear] lo borra, como el archivo real. */
+    var disk: String? = null
+
     override suspend fun markTermsAccepted() {
+        markTermsGate?.invoke()
         markTermsCalls++
+        disk = "aceptada"
     }
 
     override suspend fun signInWithGoogle(
@@ -59,8 +67,44 @@ internal class FakeBackend : AuthBackend {
         if (signOutFails) error("sin red")
     }
 
+    /** Sesiones revocadas con [revoke] (la que una restauración tardía encontró tras cerrar sesión). */
+    val revoked = mutableListOf<String>()
+
+    /** Con `true`, [revoke] falla (sin red): el almacén no se rompe. */
+    var revokeFails = false
+
+    /** Cuántas veces se intentó revocar (también si falló). */
+    var revokeAttempts = 0
+
+    /** Corre dentro de [revoke], antes de anotar: la prueba deja la revocación en vuelo ahí (y cancela a quien llama). */
+    var revokeGate: (suspend () -> Unit)? = null
+
+    override suspend fun revoke(snapshot: TokenSnapshot) {
+        revokeAttempts++
+        revokeGate?.invoke()
+        if (revokeFails) error("sin red")
+        revoked += snapshot.accessToken
+    }
+
+    /** Lo que responde [closePending] al restaurar: un cierre que quedó a medias en el aparato. */
+    var closePendingFlag = false
+
+    override suspend fun closePending(): Boolean = closePendingFlag
+
+    /** Corre dentro de [markClosePending]: la prueba deja la nota colgada ahí. */
+    var markClosePendingGate: (suspend () -> Unit)? = null
+
+    override suspend fun markClosePending() {
+        markClosePendingGate?.invoke()
+    }
+
+    /** Corre dentro de [clear]: la prueba deja el borrado colgado ahí. */
+    var clearGate: (suspend () -> Unit)? = null
+
     override suspend fun clear() {
         clearCalls++
+        clearGate?.invoke()
+        disk = null
         onClear?.invoke()
         if (clearFailuresLeft > 0) {
             clearFailuresLeft--

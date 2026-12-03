@@ -15,6 +15,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Lo que se guarda cifrado en el aparato (en [SessionFile]). [toString] no incluye ningún token. */
 @Serializable
@@ -58,7 +59,8 @@ private val JSON_MEDIA = "application/json".toMediaType()
 
 /**
  * [AuthBackend] sobre la API REST de Auth (GoTrue), sin SDK (D-54 opción REST): tres llamadas con el OkHttp que la app
- * ya trae. No es seguro para llamadas concurrentes: [SupabaseSessionStore] lo usa siempre bajo su único `Mutex`.
+ * ya trae. Las escrituras y las llamadas a Auth las serializa [SupabaseSessionStore] con su único `Mutex`; la
+ * restauración ([restore]) corre fuera de él, y por eso [stored] y [epoch] son seguros entre hilos.
  *
  * @param authUrl `https://<proyecto>.supabase.co/auth/v1/` (con la barra final).
  * @param client sin el `BearerAuthInterceptor` de la API, sin reintentos y sin seguir redirecciones: un refresh
@@ -73,21 +75,32 @@ internal class GoTrueAuthBackend(
     private val io: CoroutineDispatcher,
 ) : AuthBackend {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
     private var stored: StoredSession? = null
 
-    override suspend fun restore(): TokenSnapshot? =
+    // Cambia cada vez que algo reemplaza la sesión (cerrar, entrar): una restauración que terminó tarde, con la E/S
+    // colgada, ve que el contador cambió y ya no publica ni borra nada de la cuenta anterior.
+    private val epoch = AtomicInteger()
+
+    override suspend fun restore(): TokenSnapshot? {
+        val startEpoch = epoch.get()
+        return restoreFrom(startEpoch)
+    }
+
+    private suspend fun restoreFrom(startEpoch: Int): TokenSnapshot? =
         withContext(io) {
             // Un cierre quedó a medias: la sesión guardada no se restaura nunca; se intenta borrarla otra vez.
             if (file.closePending()) {
-                stored = null
+                publish(startEpoch, null)
                 try {
-                    file.delete()
+                    if (epoch.get() == startEpoch) file.delete()
                 } catch (_: IOException) {
                     // Sigue pendiente: la nota se queda y el próximo arranque (o «Reintentar») lo vuelve a intentar.
                 }
                 return@withContext null
             }
-            val plain = file.read() ?: return@withContext null
+            val plain = file.read { epoch.get() == startEpoch } ?: return@withContext null
             val session =
                 try {
                     json.decodeFromString<StoredSession>(plain).takeIf { it.isComplete() }
@@ -101,11 +114,13 @@ internal class GoTrueAuthBackend(
             // También si la aceptación de los Términos quedó pendiente: esa sesión no se restaura (CAX-001). Una DESCONOCIDA
             // (archivo anterior) sí se restaura, pero la app queda bloqueada hasta que la persona acepte.
             if (session == null || session.refreshSpent || session.termsAccepted == false) {
-                file.delete()
-                stored = null
+                if (epoch.get() == startEpoch) file.delete()
+                publish(startEpoch, null)
                 return@withContext null
             }
-            stored = session
+            // Aunque la época haya cambiado y `publish` descarte la sesión, se devuelve el snapshot a propósito: quien llama
+            // (el almacén) decide qué hacer con una sesión tardía (revocarla en el servidor), no este backend.
+            publish(startEpoch, session)
             session.toSnapshot()
         }
 
@@ -153,7 +168,7 @@ internal class GoTrueAuthBackend(
                 termsAccepted = true,
             )
         withContext(io) { file.write(json.encodeToString(accepted)) }
-        stored = accepted
+        replaceSession(accepted)
     }
 
     private suspend fun save(
@@ -175,6 +190,12 @@ internal class GoTrueAuthBackend(
     /** `scope=local`: revoca solo la sesión de este aparato. Sin sesión no hay nada que revocar. */
     override suspend fun signOut() {
         val accessToken = stored?.accessToken ?: return
+        logout(accessToken)
+    }
+
+    override suspend fun revoke(snapshot: TokenSnapshot) = logout(snapshot.accessToken)
+
+    private suspend fun logout(accessToken: String) {
         val url =
             authUrl
                 .newBuilder()
@@ -184,8 +205,26 @@ internal class GoTrueAuthBackend(
         post(url, "{}", bearer = accessToken)
     }
 
+    // Solo publica si nada reemplazó la sesión desde que empezó la restauración.
+    // El «comprobar la época y luego borrar» de [restoreFrom] no es atómico: lo cubre que entrar espera a que la
+    // restauración termine (SupabaseSessionStore.awaitIoSettled), así que ninguna sesión nueva se escribe mientras
+    // una lectura vieja sigue viva. Esta guarda es la segunda barrera.
+    @Synchronized
+    private fun publish(
+        startEpoch: Int,
+        session: StoredSession?,
+    ) {
+        if (epoch.get() == startEpoch) stored = session
+    }
+
+    @Synchronized
+    private fun replaceSession(session: StoredSession?) {
+        epoch.incrementAndGet()
+        stored = session
+    }
+
     override suspend fun clear() {
-        stored = null
+        replaceSession(null)
         withContext(io) { file.delete() }
     }
 
@@ -231,7 +270,7 @@ internal class GoTrueAuthBackend(
             )
         if (!session.isComplete()) throw IOException("Auth devolvió una sesión incompleta")
         withContext(io) { file.write(json.encodeToString(session)) }
-        stored = session
+        replaceSession(session)
         return session.toSnapshot()
     }
 
