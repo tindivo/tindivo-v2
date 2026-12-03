@@ -41,6 +41,22 @@ class Reporte426ManualTest {
     }
 
     @Test
+    fun `una referencia al metodo tambien es un aviso a mano`() {
+        val files = mapOf("a/C.kt" to "val report = configService::reportUpgradeRequired")
+        assertEquals(listOf("a/C.kt"), filesReportingUpgradeByHand(files))
+    }
+
+    @Test
+    fun `ConfigService y el helper no cuentan`() {
+        val files =
+            mapOf(
+                "config/ConfigService.kt" to "fun reportUpgradeRequired(m: String?) {}",
+                "error/AppErrorChecks.kt" to "reportUpgradeRequired(error.minVersion)",
+            )
+        assertEquals(emptyList<String>(), filesReportingUpgradeByHand(files))
+    }
+
+    @Test
     fun `el arbol real avisa el 426 a mano solo en la lista pendiente`() {
         val root = File(checkNotNull(System.getProperty("customer.sources.dir")) { "Falta customer.sources.dir" })
         val files =
