@@ -103,19 +103,27 @@ class PollStepTest {
     fun `la cancelacion durante la espera se relanza`() =
         runTest {
             var thrown: Throwable? = null
+            var calls = 0
             val job =
                 launch {
                     try {
-                        flow { pollWhile(pause = { delay(INTERVAL) }) { PollStep(1, keepPolling = true) } }.toList()
+                        flow {
+                            pollWhile(pause = { delay(INTERVAL) }) {
+                                calls++
+                                PollStep(1, keepPolling = true)
+                            }
+                        }.toList()
                     } catch (e: CancellationException) {
                         thrown = e
                         throw e
                     }
                 }
             runCurrent()
+            assertEquals(1, calls)
             job.cancel()
             runCurrent()
             assertTrue(thrown is CancellationException)
+            assertEquals(1, calls)
         }
 
     private companion object {
