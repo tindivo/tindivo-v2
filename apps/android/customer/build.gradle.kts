@@ -10,9 +10,10 @@ plugins {
 // Pasa a la JVM de prueba la carpeta de features como entrada con ruta relativa: la ruta absoluta no entra en la clave
 // de la caché de Gradle, pero el contenido sí.
 class FeatureSourcesArgs(
+    @get:Input val property: String,
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: Directory,
 ) : CommandLineArgumentProvider {
-    override fun asArguments(): Iterable<String> = listOf("-Dfeature.sources.dir=${dir.asFile.absolutePath}")
+    override fun asArguments(): Iterable<String> = listOf("-D$property=${dir.asFile.absolutePath}")
 }
 
 // IDs de cliente WEB de Google (no son secretos). Cada entorno tiene el suyo: el de staging (tindivo-dev) y el de
@@ -110,7 +111,17 @@ android {
             // cambio que deja el bytecode igual saldría de la caché de Gradle y se saltaría la prueba.
             // La lista congelada ya es entrada: vive en los recursos de prueba.
             it.jvmArgumentProviders.add(
-                FeatureSourcesArgs(layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature")),
+                FeatureSourcesArgs(
+                    "feature.sources.dir",
+                    layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature"),
+                ),
+            )
+            // El trinquete del 426 mira todo el paquete de la app, no solo feature/.
+            it.jvmArgumentProviders.add(
+                FeatureSourcesArgs(
+                    "customer.sources.dir",
+                    layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer"),
+                ),
             )
         }
     }

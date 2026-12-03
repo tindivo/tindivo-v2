@@ -4,9 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-/** Archivos que aún avisan un 426 a `ConfigService` a mano (`reportUpgradeRequired(`), en vez de `reportIfUpgradeRequired`. */
+private val manualReport = Regex("""\breportUpgradeRequired\b""")
+
+/** Quien define o es el helper del 426: no cuenta como aviso a mano. */
+private val definers = setOf("config/ConfigService.kt", "error/AppErrorChecks.kt")
+
+/**
+ * Archivos (ruta relativa a `com/tindivo/customer`) que avisan un 426 a `ConfigService` a mano: llamada o referencia
+ * (`::reportUpgradeRequired`), en vez de `reportIfUpgradeRequired`.
+ */
 internal fun filesReportingUpgradeByHand(files: Map<String, String>): List<String> =
-    files.filter { (_, content) -> "reportUpgradeRequired(" in content }.keys.sorted()
+    files.filter { (path, content) -> path !in definers && manualReport.containsMatchIn(content) }.keys.sorted()
 
 /**
  * Trinquete del 426: el aviso va por `reportIfUpgradeRequired` (paquete `error`). Los que siguen a mano son los de los
@@ -15,11 +23,11 @@ internal fun filesReportingUpgradeByHand(files: Map<String, String>): List<Strin
 class Reporte426ManualTest {
     private val pending =
         listOf(
-            "account/AccountViewModel.kt",
-            "catalog/business/BusinessViewModel.kt",
-            "catalog/home/CatalogHomeViewModel.kt",
-            "checkout/CheckoutViewModel.kt",
-            "orders/PrepayViewModel.kt",
+            "feature/account/AccountViewModel.kt",
+            "feature/catalog/business/BusinessViewModel.kt",
+            "feature/catalog/home/CatalogHomeViewModel.kt",
+            "feature/checkout/CheckoutViewModel.kt",
+            "feature/orders/PrepayViewModel.kt",
         )
 
     @Test
@@ -34,7 +42,7 @@ class Reporte426ManualTest {
 
     @Test
     fun `el arbol real avisa el 426 a mano solo en la lista pendiente`() {
-        val root = File(checkNotNull(System.getProperty("feature.sources.dir")) { "Falta feature.sources.dir" })
+        val root = File(checkNotNull(System.getProperty("customer.sources.dir")) { "Falta customer.sources.dir" })
         val files =
             root
                 .walkTopDown()

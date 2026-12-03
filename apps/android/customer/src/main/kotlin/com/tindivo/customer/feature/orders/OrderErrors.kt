@@ -4,7 +4,8 @@ import com.tindivo.core.network.AppError
 import com.tindivo.customer.error.isUnauthorized as sharedIsUnauthorized
 
 /**
- * Solo para [PrepayViewModel] (carril aparte: no se toca aquí); el resto usa `com.tindivo.customer.error.isUnauthorized`.
+ * Delegado temporal: existe solo porque [PrepayViewModel] (carril aparte, prohibido en N3) lo resuelve por estar en este
+ * paquete. El resto usa `com.tindivo.customer.error.isUnauthorized`. Se borra cuando Prepay migre.
  */
 internal fun AppError.isUnauthorized(): Boolean = sharedIsUnauthorized()
 
