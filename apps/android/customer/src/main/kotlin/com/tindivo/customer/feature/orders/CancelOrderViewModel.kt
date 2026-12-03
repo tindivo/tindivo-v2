@@ -10,6 +10,7 @@ import com.tindivo.core.network.CustomerRepository
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
+import com.tindivo.customer.session.AccountEpoch
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.SessionWatch
@@ -101,7 +102,7 @@ internal class CancelOrderViewModel
 
         private var accountId: String? = null
         private var ended = false
-        private var generation = 0
+        private val epoch = AccountEpoch(sessionStore)
         private var job: Job? = null
 
         init {
@@ -139,7 +140,7 @@ internal class CancelOrderViewModel
             if (account == null || id == null) return
             // `cancelling` se fija antes de lanzar nada: un doble toque ya ve el estado nuevo.
             mutableState.update { it.copy(cancelling = true, problem = null) }
-            val started = generation
+            val started = epoch.generation
             job =
                 viewModelScope.launch {
                     val result = canceller.cancel(account, id)
@@ -191,13 +192,11 @@ internal class CancelOrderViewModel
         private fun isCurrent(
             started: Int,
             account: String,
-        ) = !ended &&
-            started == generation &&
-            (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        ) = !ended && epoch.isCurrent(started, account)
 
         private fun end() {
             ended = true
-            generation++
+            epoch.advance()
             job?.cancel()
             accountId = null
             mutableState.value = CancelUiState()

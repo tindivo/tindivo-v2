@@ -15,8 +15,10 @@ import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.SheetClose
-import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.endedFor
+import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.ui.fields.normalizePePhoneInput
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -110,7 +112,7 @@ internal class PhoneVerifyViewModel
         val state: StateFlow<PhoneUiState> = _state.asStateFlow()
 
         /** La cuenta con la que se abrió la pantalla; sin cuenta, la pantalla nace cerrada y no llama. */
-        private val accountId: String? = (sessionStore.state.value as? SessionState.SignedIn)?.userId
+        private val accountId: String? = sessionStore.signedInAccount()
 
         private var work: Job? = null
         private var ticker: Job? = null
@@ -128,8 +130,7 @@ internal class PhoneVerifyViewModel
             if (accountId == null) endSession()
             viewModelScope.launch {
                 sessionStore.state.collect { session ->
-                    val foreign = session is SessionState.SignedIn && session.userId != accountId
-                    if (session is SessionState.SignedOut || foreign) endSession()
+                    if (session.endedFor(accountId)) endSession()
                 }
             }
         }
@@ -335,8 +336,7 @@ internal class PhoneVerifyViewModel
         }
 
         /** Sigue siendo la cuenta de la pantalla: no se cerró Y la sesión vigente, leída ahora, es la de [account]. */
-        private fun isCurrent(account: String) =
-            !closed && (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        private fun isCurrent(account: String) = !closed && sessionStore.isSignedInAs(account)
 
         private suspend fun onFailure(
             error: AppError,

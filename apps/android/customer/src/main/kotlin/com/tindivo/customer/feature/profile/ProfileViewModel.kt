@@ -10,8 +10,10 @@ import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.SheetClose
-import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.endedFor
+import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -76,7 +78,7 @@ internal class ProfileViewModel
         private val configService: ConfigService,
         nameHint: GoogleNameHint,
     ) : ViewModel() {
-        private val accountId: String? = (sessionStore.state.value as? SessionState.SignedIn)?.userId
+        private val accountId: String? = sessionStore.signedInAccount()
 
         private val _state =
             MutableStateFlow(
@@ -98,8 +100,7 @@ internal class ProfileViewModel
         init {
             viewModelScope.launch {
                 sessionStore.state.collect { session ->
-                    val foreign = session is SessionState.SignedIn && session.userId != accountId
-                    if (session is SessionState.SignedOut || foreign) endSession()
+                    if (session.endedFor(accountId)) endSession()
                 }
             }
         }
@@ -183,8 +184,7 @@ internal class ProfileViewModel
         }
 
         /** Sigue siendo la cuenta de la pantalla: no terminó Y la sesión vigente, leída ahora, es la de [account]. */
-        private fun isCurrent(account: String) =
-            !ended && (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        private fun isCurrent(account: String) = !ended && sessionStore.isSignedInAs(account)
 
         private suspend fun onFailure(
             error: AppError,

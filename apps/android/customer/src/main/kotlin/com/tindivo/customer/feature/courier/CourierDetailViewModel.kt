@@ -16,6 +16,7 @@ import com.tindivo.customer.polling.PollStep
 import com.tindivo.customer.polling.pollWhile
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.isSignedInAs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -340,8 +341,7 @@ internal class CourierDetailViewModel
         }
 
         /** La sesión sigue siendo la cuenta con la que se abrió la pantalla. */
-        private fun isOwner(account: String): Boolean =
-            (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        private fun isOwner(account: String): Boolean = sessionStore.isSignedInAs(account)
 
         /**
          * Un 401 de [account]: la pantalla se cierra y, solo si la sesión sigue siendo esa cuenta, se cierra la sesión. Un

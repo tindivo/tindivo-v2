@@ -7,6 +7,7 @@ import com.tindivo.core.network.AppError
 import com.tindivo.core.network.ReviewRepository
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.reportIfUpgradeRequired
+import com.tindivo.customer.session.AccountEpoch
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -45,7 +46,7 @@ internal class ReviewViewModel
          * Cambia con cada cierre o cambio de cuenta. La carga y el envío anotan la que vieron al empezar y, antes de
          * publicar cualquier resultado (éxito o fallo), comprueban que sigue siendo la misma: si no, lo descartan.
          */
-        private var generation = 0
+        private val epoch = AccountEpoch(sessionStore)
         private var loadJob: Job? = null
         private var submitJob: Job? = null
 
@@ -109,7 +110,7 @@ internal class ReviewViewModel
             if (pending == null || accountId == null || !current.canSubmit) return
             // `submitting` se fija antes de lanzar nada: un doble toque ve ya el estado nuevo.
             mutableState.update { it.copy(submitting = true, error = null) }
-            val started = generation
+            val started = epoch.generation
             submitJob =
                 viewModelScope.launch {
                     val result =
@@ -159,7 +160,7 @@ internal class ReviewViewModel
                         // De una cuenta a otra sin pasar por la salida: lo de la anterior no se queda ni se publica.
                         clearAccountState()
                         loadedFor = session.userId
-                        val started = generation
+                        val started = epoch.generation
                         loadJob = viewModelScope.launch { load(started, session.userId) }
                     }
                 }
@@ -184,10 +185,10 @@ internal class ReviewViewModel
         private fun isCurrent(
             started: Int,
             accountId: String,
-        ) = started == generation && (sessionStore.state.value as? SessionState.SignedIn)?.userId == accountId
+        ) = epoch.isCurrent(started, accountId)
 
         private fun clearAccountState() {
-            generation++
+            epoch.advance()
             loadJob?.cancel()
             loadJob = null
             submitJob?.cancel()
@@ -200,8 +201,7 @@ internal class ReviewViewModel
             started: Int,
             accountId: String,
         ) {
-            val result = reviews.pending(accountId)
-            if (!isCurrent(started, accountId)) return
+            val result = epoch.guarded(started, accountId) { reviews.pending(accountId) } ?: return
             when (result) {
                 is ApiResult.Success -> {
                     val pending = result.data?.toUi()

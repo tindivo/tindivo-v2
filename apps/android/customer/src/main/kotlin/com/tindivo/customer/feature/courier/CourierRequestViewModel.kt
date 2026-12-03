@@ -11,6 +11,7 @@ import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.addresses.GeoPoint
 import com.tindivo.customer.feature.addresses.isReferenceOk
 import com.tindivo.customer.feature.addresses.toWireCoordinate
+import com.tindivo.customer.session.AccountEpoch
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.ui.fields.normalizePePhoneInput
@@ -48,7 +49,7 @@ internal class CourierRequestViewModel
         private var accountId: String? = null
 
         /** Cambia con cada cierre o cambio de cuenta: lo que se empezó con otra generación no se publica. */
-        @Volatile private var generation = 0
+        private val epoch = AccountEpoch(sessionStore)
         private var loadJob: Job? = null
         private var refreshJob: Job? = null
         private var sheetOwner: String? = null
@@ -81,7 +82,7 @@ internal class CourierRequestViewModel
 
         /** Lo de la cuenta anterior no se queda ni se publica: borrador, perfil, direcciones y contactos son suyos. */
         private fun reset(phase: RequestPhase) {
-            generation++
+            epoch.advance()
             loadJob?.cancel()
             refreshJob?.cancel()
             mutableState.value = CourierRequestUiState(phase = phase)
@@ -90,7 +91,7 @@ internal class CourierRequestViewModel
         private fun isCurrent(
             started: Int,
             account: String,
-        ) = started == generation && (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        ) = epoch.isCurrent(started, account)
 
         /** Vuelve a cargar todo (después de un fallo, o al completar el perfil). */
         fun retry() {
@@ -101,12 +102,11 @@ internal class CourierRequestViewModel
         }
 
         private fun load(account: String) {
-            val started = generation
+            val started = epoch.generation
             loadJob?.cancel()
             loadJob =
                 viewModelScope.launch {
-                    val outcome = gateway.loadForRequest(account)
-                    if (!isCurrent(started, account)) return@launch
+                    val outcome = epoch.guarded(started, account) { gateway.loadForRequest(account) } ?: return@launch
                     when (outcome) {
                         is CourierLoadResult.Ready -> {
                             mutableState.update { it.loaded(outcome) }
@@ -220,7 +220,7 @@ internal class CourierRequestViewModel
             val allowed = if (sheet == CourierSheet.CompleteProfile) RequestPhase.ProfileRequired else RequestPhase.Form
             if (account == null || current.sending || current.phase != allowed) return
             sheetOwner = account
-            sheetGeneration = generation
+            sheetGeneration = epoch.generation
             mutableState.update { it.copy(sheet = sheet) }
         }
 
@@ -315,7 +315,7 @@ internal class CourierRequestViewModel
 
         private fun refresh(block: suspend (account: String, started: Int) -> Unit) {
             val account = accountId ?: return
-            val started = generation
+            val started = epoch.generation
             refreshJob?.cancel()
             refreshJob = viewModelScope.launch { block(account, started) }
         }
@@ -330,7 +330,7 @@ internal class CourierRequestViewModel
             // El cuerpo se arma UNA vez aquí: es el que sale, aunque la persona siga tocando.
             val request = current.requester?.takeIf { open }?.let { current.draft.toRequest(it) }
             if (account == null || request == null) return
-            val started = generation
+            val started = epoch.generation
             mutableState.update { it.copy(sending = true, message = null) }
             viewModelScope.launch {
                 val result = attempts.send(account) { key -> gateway.create(request, key, account) }
@@ -380,7 +380,7 @@ internal class CourierRequestViewModel
             val account = accountId ?: return
             val current = mutableState.value
             if (current.phase != RequestPhase.Review || !current.reviewSeen || current.sending) return
-            val started = generation
+            val started = epoch.generation
             viewModelScope.launch {
                 attempts.acknowledge(account)
                 if (isCurrent(started, account)) mutableState.update { it.copy(phase = RequestPhase.Form) }
