@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.time.Clock
@@ -141,6 +142,31 @@ class SessionLateRestoreRealBackendTest {
             assertEquals(SessionState.SignedOut, store.state.value)
             assertNull(store.accessToken())
             assertNull(file.plain)
+        }
+
+    @Test
+    fun `la guarda de epoca no publica la sesion que una lectura leyo tarde pero se la devuelve al almacen`() =
+        runBlocking {
+            val old =
+                """{"accessToken":"acceso-viejo","refreshToken":"r-viejo","userId":"user-1",""" +
+                    """"expiresAtEpochSeconds":9999999999,"termsAccepted":true}"""
+            val file = BlockingFile(content = old)
+            val backend = backend(file)
+            val restoring = async(Dispatchers.Default) { backend.restore() }
+            assertTrue(file.started.await(5, TimeUnit.SECONDS))
+
+            backend.clear()
+            file.release.countDown()
+
+            // Se devuelve para que el almacén la revoque...
+            assertEquals("acceso-viejo", restoring.await()?.accessToken)
+            // ...pero no quedó publicada: no hay sesión que refrescar.
+            try {
+                backend.refresh()
+                fail("la sesión tardía quedó publicada")
+            } catch (_: IllegalStateException) {
+                // esperado: checkNotNull(stored)
+            }
         }
 
     @Test

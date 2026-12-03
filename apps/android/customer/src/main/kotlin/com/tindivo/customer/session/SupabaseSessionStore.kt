@@ -56,11 +56,18 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * único tiempo compartido.
  *
  * Acotado también: el borrado y la destrucción de claves al cerrar ([drop]). Un borrado que no responde NO se
- * reintenta (se anota el cierre pendiente) y todo lo abandonado se guarda y se espera antes de entrar; salir puede
- * retener el candado hasta dos límites seguidos (el borrado y la nota), unos 30 s, más la revocación de la sesión
- * tardía. SIN acotar, a propósito, porque abandonarlas a medias dejaría escrita o borrada una sesión que la memoria no
- * conoce (o reescribiría una ya cerrada): la marca de la aceptación ([confirmTerms]) y la escritura del archivo dentro
- * de entrar y refrescar (esta va junto a la llamada a Auth, ya acotada por su callTimeout).
+ * reintenta (se anota el cierre pendiente), mientras haya uno abandonado vivo no se lanza otro (cada uno retiene un
+ * hilo de E/S), y entrar falla mientras quede alguno vivo, también si se abandonó cuando ya esperaba el candado.
+ *
+ * Peor caso real de [signOut], con la E/S colgada: unos 45 s (15 s de la restauración, 15 s del borrado y 15 s de la
+ * nota) o unos 50 s si la restauración está bien y la revocación normal agota su callTimeout (20 s) antes de los dos
+ * límites del borrado y la nota; más hasta 20 s si además se aplica en esa llamada la revocación de una sesión tardía.
+ *
+ * RIESGO RESIDUAL declarado: la escritura del archivo NO está acotada. El `callTimeout` de OkHttp solo cubre la llamada
+ * HTTP, no `file.write` (ni la marca de «gastado» que [refresh] escribe antes de la red). Un disco que no responde al
+ * escribir retiene el candado sin límite en [confirmTerms], [signInWithGoogle] y el refresco, y [signOut] queda detrás.
+ * Se prefirió eso a abandonar la escritura: una escritura abandonada terminaría tarde y reescribiría una sesión que ya
+ * se cerró o pisaría la de otra cuenta. La restauración colgada sí está resuelta; la escritura colgada, no.
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
@@ -173,6 +180,11 @@ internal class SupabaseSessionStore(
         return mutex.withLock {
             try {
                 restoreOnce()
+                // Bajo el candado, y por eso atómico: todo borrado de `drop` corre dentro de él, así que aquí está
+                // terminado o ya abandonado. Con uno abandonado vivo, escribir la sesión nueva lo dejaría borrarla o
+                // destruir sus claves al despertar. (Refrescar y confirmar solo escriben con una sesión en memoria, y esa
+                // sesión nace aquí, después de esta comprobación.)
+                if (abandonedAlive()) return@withLock SignInResult.Failed
                 adopt(backend.signInWithGoogle(idToken, rawNonce, termsPending))
                 // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
                 mutableClosePending.value = false
@@ -275,6 +287,12 @@ internal class SupabaseSessionStore(
         }
     }
 
+    // ¿Queda alguna E/S abandonada que siga viva? Saca de la lista las terminadas.
+    private fun abandonedAlive(): Boolean {
+        abandonedIo.removeAll { it.isCompleted }
+        return abandonedIo.isNotEmpty()
+    }
+
     // El borrado se abandonó por tiempo (y puede seguir vivo en su hilo): no se reintenta.
     private class IoTimeoutException : IOException("la E/S del archivo de sesión no responde")
 
@@ -329,11 +347,7 @@ internal class SupabaseSessionStore(
         withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) {
             restorationOutcome()
             // Se espera cada tarea abandonada; las terminadas se sacan de la lista.
-            while (true) {
-                val pending = abandonedIo.firstOrNull { !it.isCompleted } ?: break
-                pending.join()
-            }
-            abandonedIo.removeAll { it.isCompleted }
+            while (abandonedAlive()) abandonedIo.firstOrNull { !it.isCompleted }?.join()
             true
         } ?: false
 
@@ -471,7 +485,10 @@ internal class SupabaseSessionStore(
         termsPending.value = false
         generation.incrementAndGet()
         var cleared = false
+        // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente.
+        val busy = abandonedAlive()
         withContext(NonCancellable) {
+            if (busy) return@withContext
             var attempts = 0
             while (!cleared && attempts < CLEAR_ATTEMPTS) {
                 attempts++

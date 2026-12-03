@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -95,13 +96,110 @@ class SupabaseSessionStoreAbandonedIoTest {
             val store = SupabaseSessionStore(backend, testClock, backgroundScope)
             runCurrent()
 
+            val start = currentTime
             val out = async { store.signOut() }
-            advanceTimeBy(past * 3)
+            advanceTimeBy(RESTORE_TIMEOUT_MILLIS - 1)
+            runCurrent()
+            assertFalse("el candado se soltó antes del limite", out.isCompleted)
+            advanceTimeBy(2)
             runCurrent()
 
             assertTrue("signOut sigue colgado", out.isCompleted)
+            assertTrue("tardo mas de un limite", currentTime - start <= past)
             assertEquals(1, backend.clearCalls)
             assertTrue(store.closePending.value)
+        }
+
+    @Test
+    fun `entrar tras abandonarse el borrado de Reintentar falla y no deja que el borrado tardio destruya la nueva`() =
+        runTest {
+            val clearGate = CompletableDeferred<Unit>()
+            val backend =
+                FakeBackend().apply {
+                    closePendingFlag = true
+                    this.clearGate = { clearGate.await() }
+                    signInResult = { testSnapshot("nuevo") }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            runCurrent()
+            assertTrue(store.closePending.value)
+
+            val retry = async { store.retryClose() }
+            runCurrent()
+            // Antes de los 15 s: el borrado aun no esta abandonado y la cola esta vacia; entrar se queda esperando el candado.
+            advanceTimeBy(5_000)
+            val signIn = async { store.signInWithGoogle("id", "nonce", termsPending = false) }
+            runCurrent()
+            advanceTimeBy(RESTORE_TIMEOUT_MILLIS)
+            runCurrent()
+
+            assertFalse(retry.await())
+            assertEquals("la entrada paso por encima de un borrado vivo", SignInResult.Failed, signIn.await())
+            assertEquals(SessionState.SignedOut, store.state.value)
+
+            clearGate.complete(Unit)
+            runCurrent()
+            assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
+        }
+
+    @Test
+    fun `con un borrado abandonado vivo no se lanza otro y cerrar de nuevo no espera`() =
+        runTest {
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    clearGate = { CompletableDeferred<Unit>().await() }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            runCurrent()
+            val first = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue(first.isCompleted)
+            assertEquals(1, backend.clearCalls)
+
+            val retry = async { store.retryClose() }
+            runCurrent()
+
+            assertTrue("Reintentar espero otro limite", retry.isCompleted)
+            assertFalse(retry.await())
+            assertEquals("se lanzo otro borrado", 1, backend.clearCalls)
+            assertTrue(store.closePending.value)
+        }
+
+    @Test
+    fun `cancelar a quien llama durante la revocacion tardia no corta la revocacion`() =
+        runTest {
+            val restoreGate = CompletableDeferred<Unit>()
+            val revokeGate = CompletableDeferred<Unit>()
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    this.restoreGate = { restoreGate.await() }
+                    clearGate = { CompletableDeferred<Unit>().await() }
+                    this.revokeGate = { revokeGate.await() }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val out = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+
+            // salir retiene el candado (borrado colgado); quien llama se pone en la cola ANTES de que termine la restauracion.
+            val caller = async { store.accessToken() }
+            runCurrent()
+            restoreGate.complete(Unit)
+            runCurrent()
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue(out.isCompleted)
+            assertEquals("la revocacion no arranco en quien llama", 1, backend.revokeAttempts)
+
+            caller.cancel()
+            runCurrent()
+            revokeGate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("t1"), backend.revoked)
         }
 
     @Test
@@ -125,6 +223,7 @@ class SupabaseSessionStoreAbandonedIoTest {
 
             assertEquals(SessionState.SignedOut, store.state.value)
             assertNull(store.accessToken())
+            assertEquals("no se intento revocar", 1, backend.revokeAttempts)
             assertTrue(backend.revoked.isEmpty())
         }
 }
