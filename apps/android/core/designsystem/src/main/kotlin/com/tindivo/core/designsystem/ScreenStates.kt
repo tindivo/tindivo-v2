@@ -44,7 +44,8 @@ private fun StateColumn(
 private fun StateText(
     icon: ImageVector,
     title: String,
-    body: String,
+    body: String?,
+    detail: String? = null,
 ) {
     Icon(
         imageVector = icon,
@@ -53,19 +54,49 @@ private fun StateText(
         modifier = Modifier.size(StateIconSize),
     )
     Spacer(Modifier.height(TindivoSpacing.item))
+    // Con un código técnico el aviso se lee entero como un solo nodo; sin él, el diseño es el de siempre.
+    if (detail != null) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+        ) {
+            StateTexts(title, body, detail)
+        }
+    } else {
+        StateTexts(title, body, null)
+    }
+}
+
+@Composable
+private fun StateTexts(
+    title: String,
+    body: String?,
+    detail: String?,
+) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleLarge,
         textAlign = TextAlign.Center,
         modifier = Modifier.semantics { heading() },
     )
-    Spacer(Modifier.height(TindivoSpacing.tight))
-    Text(
-        text = body,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-    )
+    if (body != null) {
+        Spacer(Modifier.height(TindivoSpacing.tight))
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (detail != null) {
+        Spacer(Modifier.height(TindivoSpacing.tight))
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
 }
 
 /**
@@ -111,18 +142,22 @@ fun EmptyState(
     }
 }
 
-/** Pantalla entera cuando algo falló y se puede volver a intentar. [onRetry] repite lo que falló. */
+/**
+ * Pantalla entera cuando algo falló y se puede volver a intentar. [onRetry] repite lo que falló. El [body] es
+ * opcional (basta un mensaje como [title]); [detail] es una línea pequeña para un código técnico.
+ */
 @Composable
 fun ErrorState(
     title: String,
-    body: String,
+    body: String? = null,
     retryLabel: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector = TindivoIcons.ErrorOutline,
+    detail: String? = null,
 ) {
     StateColumn(modifier = modifier) {
-        StateText(icon = icon, title = title, body = body)
+        StateText(icon = icon, title = title, body = body, detail = detail)
         Spacer(Modifier.height(TindivoSpacing.section))
         TindivoSecondaryButton(text = retryLabel, onClick = onRetry)
     }

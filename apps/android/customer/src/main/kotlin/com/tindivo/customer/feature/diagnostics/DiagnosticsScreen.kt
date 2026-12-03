@@ -2,11 +2,8 @@ package com.tindivo.customer.feature.diagnostics
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -16,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.LoadingState
 import com.tindivo.core.designsystem.StatusRow
 import com.tindivo.core.network.AppError
@@ -40,9 +38,22 @@ fun DiagnosticsScreen(
         ) {
             Text(text = stringResource(R.string.diagnostics_title), style = MaterialTheme.typography.headlineMedium)
             when (state) {
-                DiagnosticsUiState.Loading -> LoadingState(label = stringResource(R.string.diagnostics_loading))
-                is DiagnosticsUiState.Loaded -> LoadedContent(state)
-                is DiagnosticsUiState.Failed -> ErrorContent(error = state.error, onRetry = onRefresh)
+                DiagnosticsUiState.Loading -> {
+                    LoadingState(label = stringResource(R.string.diagnostics_loading))
+                }
+
+                is DiagnosticsUiState.Loaded -> {
+                    LoadedContent(state)
+                }
+
+                is DiagnosticsUiState.Failed -> {
+                    ErrorState(
+                        title = errorMessage(state.error),
+                        retryLabel = stringResource(R.string.diagnostics_retry),
+                        onRetry = onRefresh,
+                        detail = errorCode(state.error)?.let { stringResource(R.string.error_code, it) },
+                    )
+                }
             }
         }
     }
@@ -59,26 +70,6 @@ private fun LoadedContent(state: DiagnosticsUiState.Loaded) {
         StatusRow(label = stringResource(R.string.diagnostics_config_min_os), value = state.minOs.toString())
         StatusRow(label = stringResource(R.string.diagnostics_config_api_version), value = state.apiVersion)
         StatusRow(label = stringResource(R.string.diagnostics_config_server_time), value = state.serverTime)
-    }
-}
-
-@Composable
-private fun ErrorContent(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = errorMessage(error), style = MaterialTheme.typography.bodyLarge)
-        errorCode(error)?.let { code ->
-            Text(text = stringResource(R.string.error_code, code), style = MaterialTheme.typography.bodySmall)
-        }
-        Button(
-            onClick = onRetry,
-            modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-            Text(text = stringResource(R.string.diagnostics_retry))
-        }
     }
 }
 

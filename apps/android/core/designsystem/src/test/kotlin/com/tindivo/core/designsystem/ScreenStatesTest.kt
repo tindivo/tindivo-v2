@@ -86,4 +86,33 @@ class ScreenStatesTest {
         val config = composeRule.onNodeWithText("Fallo").fetchSemanticsNode().config
         assertTrue(config.contains(SemanticsProperties.Heading))
     }
+
+    @Test
+    fun `ErrorState sin cuerpo con codigo es un solo nodo de texto y el boton sigue activo`() {
+        var reintentos = 0
+        composeRule.setContent {
+            TindivoTheme {
+                ErrorState(
+                    title = "Sin conexion",
+                    retryLabel = "Reintentar",
+                    onRetry = { reintentos++ },
+                    detail = "Codigo: x",
+                )
+            }
+        }
+        composeRule.onNodeWithText("Sin conexion", substring = true).assertIsDisplayed()
+        val textos = composeRule.onNodeWithText("Sin conexion", substring = true).fetchSemanticsNode().config
+        val leido = textos[SemanticsProperties.Text].joinToString(" ") { it.text }
+        assertEquals("Sin conexion Codigo: x", leido)
+        assertTrue(textos.contains(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("Reintentar").assertIsEnabled().performClick()
+        assertEquals(1, reintentos)
+    }
+
+    @Test
+    fun `ErrorState sin cuerpo ni codigo solo muestra el titulo`() {
+        composeRule.setContent { TindivoTheme { ErrorState(title = "Fallo", retryLabel = "Reintentar", onRetry = {}) } }
+        composeRule.onNodeWithText("Fallo").assertIsDisplayed()
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(1)
+    }
 }

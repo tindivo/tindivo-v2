@@ -32,6 +32,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.LoadingState
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
@@ -112,33 +113,20 @@ internal fun AddressesScreen(
                 }
 
                 is AddressListUiState.Failed -> {
-                    Failure(error = state.error, onRetry = onRetry)
+                    ErrorState(
+                        title =
+                            stringResource(
+                                if (state.error is AppError.Network) R.string.error_network else R.string.error_generic,
+                            ),
+                        retryLabel = stringResource(R.string.addresses_retry),
+                        onRetry = onRetry,
+                    )
                 }
 
                 is AddressListUiState.Loaded -> {
                     AddressList(state, onOpen = onOpen, onEdit = onEdit, onMakeDefault = onMakeDefault, onAdd = onAdd)
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Failure(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(if (error is AppError.Network) R.string.error_network else R.string.error_generic),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Button(
-            onClick = onRetry,
-            modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-            Text(text = stringResource(R.string.addresses_retry))
         }
     }
 }
