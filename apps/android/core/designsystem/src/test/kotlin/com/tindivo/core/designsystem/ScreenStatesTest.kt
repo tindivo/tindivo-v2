@@ -4,8 +4,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
@@ -51,7 +51,7 @@ class ScreenStatesTest {
             TindivoTheme { EmptyState(title = "Sin pedidos", body = "Nada aun", actionLabel = "Ver negocios") }
         }
         composeRule.onNodeWithText("Sin pedidos").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Ver negocios").assertCountEquals(0)
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(0)
     }
 
     @Test
@@ -60,7 +60,7 @@ class ScreenStatesTest {
             TindivoTheme { EmptyState(title = "Sin pedidos", body = "Nada aun", onAction = {}) }
         }
         composeRule.onNodeWithText("Sin pedidos").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Ver negocios").assertCountEquals(0)
+        composeRule.onAllNodes(hasClickAction()).assertCountEquals(0)
     }
 
     @Test

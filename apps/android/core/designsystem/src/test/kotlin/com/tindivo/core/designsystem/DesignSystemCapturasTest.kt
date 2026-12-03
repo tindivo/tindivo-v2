@@ -32,6 +32,8 @@ class DesignSystemCapturasTest {
         nombre: String,
         content: @Composable () -> Unit,
     ) {
+        // Reloj quieto: el indicador que gira se captura siempre en su primer fotograma.
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent { TindivoTheme { content() } }
         composeRule.onRoot().captureRoboImage("src/test/screenshots/$nombre.png")
     }
@@ -66,7 +68,12 @@ class DesignSystemCapturasTest {
         capturar("botones") {
             Column(modifier = Modifier.padding(TindivoSpacing.screen)) {
                 TindivoPrimaryButton(text = "Confirmar pedido", onClick = {})
-                // Sin el estado `loading`: el indicador gira y su fotograma no es estable entre corridas.
+                TindivoPrimaryButton(
+                    text = "Confirmar pedido",
+                    onClick = {},
+                    loading = true,
+                    modifier = Modifier.padding(top = TindivoSpacing.item),
+                )
                 TindivoPrimaryButton(
                     text = "Confirmar pedido",
                     onClick = {},
