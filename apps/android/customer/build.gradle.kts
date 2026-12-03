@@ -7,6 +7,14 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+// Pasa a la JVM de prueba la carpeta de features como entrada con ruta relativa: la ruta absoluta no entra en la clave
+// de la caché de Gradle, pero el contenido sí.
+class FeatureSourcesArgs(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val dir: Directory,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-Dfeature.sources.dir=${dir.asFile.absolutePath}")
+}
+
 // IDs de cliente WEB de Google (no son secretos). Cada entorno tiene el suyo: el de staging (tindivo-dev) y el de
 // producción (zpnipajgwfthxhdtzhly) son clientes distintos, y cada proyecto de Supabase acepta solo el suyo. Así un
 // ID token emitido para staging no sirve contra producción (CAX-001). La tarea `verificarGoogleIdsDistintos` impide
@@ -97,6 +105,12 @@ android {
             it.jvmArgs(
                 "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
                 "--add-opens=java.base/java.io=ALL-UNNAMED",
+            )
+            // El trinquete de imports entre features lee las fuentes de producción: sin declararlas como entrada, un
+            // cambio que deja el bytecode igual saldría de la caché de Gradle y se saltaría la prueba.
+            // La lista congelada ya es entrada: vive en los recursos de prueba.
+            it.jvmArgumentProviders.add(
+                FeatureSourcesArgs(layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature")),
             )
         }
     }

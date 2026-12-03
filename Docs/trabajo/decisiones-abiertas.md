@@ -125,3 +125,10 @@ Los números DA-01 a DA-14 se conservan aunque falten entradas.
 - **Contexto**: el correo oculto de Apple puede crear una segunda cuenta que choque con «un celular, una cuenta» (`D-63`). Sin verificar contra las tiendas. Es la única decisión del PR de Acceso y Cuenta que no traía una recomendación.
 - **Alternativas**: se miran al empezar iOS.
 - **Recomendación**: ninguna todavía.
+
+### DA-27 · ¿El patrón Gateway entre ViewModel y DTO generados pasa a ser regla de `kotlin.md`?
+
+- 2026-12-02 · No bloquea · Detectó: Claude (trinquete de imports de la app Android)
+- **Contexto**: `kotlin.md` no dice si un `ViewModel` puede importar los DTO que genera OpenAPI (`com.tindivo.core.network.generated.model.*`). Medido el 2026-12-02: 11 de las 34 clases `ViewModel` de `:customer` los importan (`AccountViewModel.kt:10`, `AddressFormViewModel.kt:10-14`, `AddressListViewModel.kt:9`, `CatalogHomeViewModel.kt:8`, `CheckoutViewModel.kt:8-10`, `OrderDetailViewModel.kt:10`, `OrdersViewModel.kt:9`, `ReorderViewModel.kt:8`, `PhoneVerifyViewModel.kt:11-13`, `StoreDetailViewModel.kt:8`, `StoreListViewModel.kt:8`). El patrón en sentido contrario existe en cuatro interfaces, en las que el ViewModel habla con una interfaz propia: `courier/CourierGateway.kt:24`, `orders/PrepayGateway.kt:33`, `profile/ProfileGateway.kt:13` y `store/StoreGateway.kt:50`, enlazadas en `di/CourierModule.kt`, `PrepayModule.kt`, `ProfileModule.kt` y `StoreModule.kt`. Ni siquiera ahí es completo: `StoreDetailViewModel` y `StoreListViewModel` siguen importando `TrackStoreEventRequest.Type`.
+- **Alternativas**: (a) regla OBLIGATORIA nueva en `kotlin.md`: el ViewModel no importa `generated.*`, lo envuelve un Gateway, con comprobación en la CI, y lo existente va a `excepciones.md`; (b) regla de GUÍA, sin bloqueo; (c) no hay regla: cada pantalla decide.
+- **Recomendación**: (b) ahora y (a) cuando se migren las pantallas que se tocan de todos modos; así el Gateway aísla la UI de los cambios del contrato (CLI-1, CLI-2) sin abrir 11 excepciones de golpe. La decide Jesús.
