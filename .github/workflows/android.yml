@@ -5,6 +5,7 @@ on:
     paths:
       - 'apps/android/**'
       - 'packages/contracts/openapi/v1.json'
+      - 'packages/contracts/fixtures/**'
       - 'scripts/sync-openapi.sh'
       - 'scripts/android-check-manifest.py'
       - 'scripts/android-size-report.py'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'apps/android/**'
       - 'packages/contracts/openapi/v1.json'
+      - 'packages/contracts/fixtures/**'
       - 'scripts/sync-openapi.sh'
       - 'scripts/android-check-manifest.py'
       - 'scripts/android-size-report.py'
@@ -148,7 +150,7 @@ jobs:
 
       - name: Pruebas unitarias
         working-directory: apps/android
-        run: ./gradlew :core:network:test :customer:testDevDebugUnitTest
+        run: ./gradlew :core:common:test :core:network:test :customer:testDevDebugUnitTest
 
       # Capa L3 del workflow de pruebas de UI: las capturas de referencia (customer/src/test/screenshots) se comparan con
       # lo que dibuja la pantalla ahora; cualquier diferencia falla. Una referencia nunca se regraba para poner la CI en
