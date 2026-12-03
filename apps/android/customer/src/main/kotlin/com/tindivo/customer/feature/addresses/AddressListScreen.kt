@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.addresses
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.LoadingState
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
@@ -86,11 +88,13 @@ internal fun AddressesScreen(
     onBack: () -> Unit,
 ) {
     Scaffold { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)) {
-            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+        // Los estados de pantalla entera ya traen su margen: el lateral solo va en lo que se pinta a mano.
+        val side = Modifier.padding(horizontal = 16.dp)
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            TextButton(onClick = onBack, modifier = side.heightIn(min = 48.dp)) {
                 Text(text = stringResource(R.string.addresses_back))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = side.padding(bottom = 8.dp)) {
                 Text(
                     text = stringResource(R.string.addresses_title),
                     style = MaterialTheme.typography.headlineMedium,
@@ -108,37 +112,32 @@ internal fun AddressesScreen(
                 }
 
                 AddressListUiState.Empty -> {
-                    EmptyAddresses(onAdd = onAdd)
+                    Box(modifier = side) { EmptyAddresses(onAdd = onAdd) }
                 }
 
                 is AddressListUiState.Failed -> {
-                    Failure(error = state.error, onRetry = onRetry)
+                    ErrorState(
+                        title =
+                            stringResource(
+                                if (state.error is AppError.Network) R.string.error_network else R.string.error_generic,
+                            ),
+                        retryLabel = stringResource(R.string.addresses_retry),
+                        onRetry = onRetry,
+                    )
                 }
 
                 is AddressListUiState.Loaded -> {
-                    AddressList(state, onOpen = onOpen, onEdit = onEdit, onMakeDefault = onMakeDefault, onAdd = onAdd)
+                    Box(modifier = side.fillMaxSize()) {
+                        AddressList(
+                            state,
+                            onOpen = onOpen,
+                            onEdit = onEdit,
+                            onMakeDefault = onMakeDefault,
+                            onAdd = onAdd,
+                        )
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun Failure(
-    error: AppError,
-    onRetry: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = stringResource(if (error is AppError.Network) R.string.error_network else R.string.error_generic),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Button(
-            onClick = onRetry,
-            modifier = Modifier.heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-            Text(text = stringResource(R.string.addresses_retry))
         }
     }
 }

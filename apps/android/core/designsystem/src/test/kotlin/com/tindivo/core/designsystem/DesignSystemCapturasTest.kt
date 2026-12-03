@@ -53,6 +53,17 @@ class DesignSystemCapturasTest {
         }
 
     @Test
+    fun errorSinCuerpoConCodigo() =
+        capturar("estado_error_sin_cuerpo") {
+            ErrorState(
+                title = "Algo salió mal. Inténtalo de nuevo.",
+                retryLabel = "Reintentar",
+                onRetry = {},
+                detail = "Código: internal_error",
+            )
+        }
+
+    @Test
     fun error() =
         capturar("estado_error") {
             ErrorState(
