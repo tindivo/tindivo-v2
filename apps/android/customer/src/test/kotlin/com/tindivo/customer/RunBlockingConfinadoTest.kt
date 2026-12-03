@@ -11,15 +11,16 @@ private const val ALLOWED_SUFFIX = "core/network/src/main/kotlin/com/tindivo/cor
 /** Llamadas a `runBlocking` permitidas en ese archivo, medidas en la cabeza del carril. Solo puede bajar. */
 private const val MAX_CALLS_IN_ALLOWED = 2
 
+private val sourceExtensions = setOf("kt", "java")
 private val anyMention = Regex("""\brunBlocking\b""")
-private val call = Regex("""\brunBlocking\s*[({]""")
+private val call = Regex("""\brunBlocking\s*(<[^>]*>)?\s*[({]""")
 private val blockComment = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
 private val lineComment = Regex("""//[^\n]*""")
 
 private fun withoutComments(source: String): String = source.replace(blockComment, "").replace(lineComment, "")
 
 /**
- * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de todos los `src/main` de `apps/android`.
+ * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de cada carpeta de producción de `src` en `apps/android`, salvo test, androidTest y testFixtures.
  * Fuera del archivo permitido, cualquier mención de la palabra `runBlocking` (también un import o un comentario) cuenta;
  * dentro, cuentan las llamadas en código y no pueden pasar de [MAX_CALLS_IN_ALLOWED].
  */
@@ -37,7 +38,7 @@ internal fun runBlockingViolations(files: Map<String, String>): List<String> =
 
 /**
  * Trinquete de KT-5: `runBlocking` solo vive en `BearerAuthInterceptor.kt` (OkHttp es bloqueante y corre en sus hilos;
- * ahí toda espera tiene tope). Un módulo nuevo queda cubierto solo: la tarea de pruebas recibe el `src/main` de todos.
+ * ahí toda espera tiene tope). Un módulo nuevo queda cubierto solo: la tarea de pruebas recibe las carpetas de producción de `src` de todos.
  */
 class RunBlockingConfinadoTest {
     private val sample = ALLOWED_SUFFIX
@@ -80,6 +81,12 @@ class RunBlockingConfinadoTest {
     }
 
     @Test
+    fun `una llamada con tipo explicito, runBlocking de Unit, tambien cuenta`() {
+        val code = "fun f() { runBlocking { 1 }; runBlocking<Unit> { }; runBlocking <Int> (Dispatchers.IO) { 3 } }"
+        assertEquals(1, runBlockingViolations(mapOf(sample to code)).size)
+    }
+
+    @Test
     fun `el arbol real cumple la regla`() {
         val roots =
             checkNotNull(System.getProperty("android.main.sources.dirs")) { "Falta android.main.sources.dirs" }
@@ -90,8 +97,9 @@ class RunBlockingConfinadoTest {
         assertTrue("solo se recorrieron ${roots.size} carpetas src/main", roots.size >= 4)
         val files =
             roots
-                .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
-                .associate { it.absolutePath.replace('\\', '/') to it.readText() }
+                .flatMap { root ->
+                    root.walkTopDown().filter { it.isFile && it.extension in sourceExtensions }.toList()
+                }.associate { it.absolutePath.replace('\\', '/') to it.readText() }
         assertTrue("no se encontró $ALLOWED_SUFFIX", files.keys.any { it.endsWith(ALLOWED_SUFFIX) })
         assertEquals(emptyList<String>(), runBlockingViolations(files))
     }

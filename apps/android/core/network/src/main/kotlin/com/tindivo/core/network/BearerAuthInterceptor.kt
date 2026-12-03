@@ -121,6 +121,10 @@ class BearerAuthInterceptor(
     // Presupuesto de espera de UNA llamada. Solo las pruebas lo cambian: producción usa el valor por defecto.
     private val waitBudgetMillis: Long = TERMS_WAIT_MILLIS,
 ) : Interceptor {
+    init {
+        require(waitBudgetMillis > 0) { "waitBudgetMillis debe ser positivo" }
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (!request.url.isSameOrigin(apiOrigin)) return chain.proceed(request)

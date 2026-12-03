@@ -3,6 +3,7 @@ package com.tindivo.core.network
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -27,6 +28,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 /**
  * KT-5: las esperas de la sesión (`accessGrant()` y `gate.replacementFor`) tienen tope. Se prueban con una cadena falsa
@@ -169,27 +171,40 @@ class BearerAuthInterceptorSessionWaitTest {
 
     @Test
     fun `el presupuesto es uno solo para el permiso y para el reemplazo`() {
+        // El permiso gasta 900 de 1000 ms; el reemplazo no vuelve. Con UN presupuesto, todo acaba cerca de 1000 ms; si
+        // el plazo se reiniciara tras el permiso, tardaría 900 + 1000 = 1900 ms o más: queda muy por encima de la cota.
         val h = harness(401, 200)
-        val source = Source({ delay(200).let { granted() } }, { never.await() })
+        val source = Source({ delay(900).let { granted() } }, { never.await() })
         var thrown: Throwable? = null
 
-        val took = elapsedMillis { thrown = runCatching { interceptor(source).intercept(h.chain) }.exceptionOrNull() }
+        val took =
+            elapsedMillis {
+                thrown = runCatching { interceptor(source, budget = 1_000).intercept(h.chain) }.exceptionOrNull()
+            }
 
         assertEquals(SessionUnavailableException::class.java, thrown?.javaClass)
-        assertTrue("tardo $took ms", took < BUDGET + 2 * SLICE + MARGIN)
+        assertEquals(1, h.proceeded.get())
+        assertTrue("tardo $took ms", took < 1_000 + 2 * SLICE + 200)
     }
 
     @Test
-    fun `cancelar la llamada suelta el hilo en menos de dos tramos`() {
+    fun `cancelar la llamada a mitad de la espera suelta el hilo en menos de dos tramos`() {
         val h = harness(200)
-        h.cancel()
-        val source = Source({ never.await() })
+        val waiting = CompletableDeferred<Unit>()
+        val source = Source({ waiting.complete(Unit).let { never.await() } })
         var thrown: Throwable? = null
+        // Otro hilo cancela la llamada cuando la espera ya empezó.
+        val canceller =
+            thread {
+                runBlocking { waiting.await() }
+                h.cancel()
+            }
 
         val took =
             elapsedMillis {
                 thrown = runCatching { interceptor(source, budget = 30_000).intercept(h.chain) }.exceptionOrNull()
             }
+        canceller.join(5_000)
 
         assertTrue(thrown is IOException)
         assertNotEquals(SessionUnavailableException::class.java, thrown?.javaClass)

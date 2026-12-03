@@ -16,8 +16,8 @@ class FeatureSourcesArgs(
     override fun asArguments(): Iterable<String> = listOf("-D$property=${dir.asFile.absolutePath}")
 }
 
-// Pasa a la JVM de prueba el `src/main` de TODOS los módulos (los que existan) como entrada con ruta relativa, para el
-// trinquete de `runBlocking` (KT-5). Un módulo nuevo queda cubierto sin tocar nada.
+// Pasa a la JVM de prueba el `src/*` de producción (sin test, androidTest ni testFixtures) de TODOS los módulos como
+// entrada con ruta relativa, para el trinquete de `runBlocking` (KT-5). Un módulo nuevo queda cubierto sin tocar nada.
 class MainSourcesArgs(
     @get:Input val property: String,
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val dirs: List<Directory>,
@@ -126,13 +126,18 @@ android {
                     layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature"),
                 ),
             )
-            // El trinquete de `runBlocking` (KT-5) mira el src/main de todos los módulos de apps/android.
+            // El trinquete de `runBlocking` (KT-5) mira el src/* de producción de todos los módulos de apps/android.
             it.jvmArgumentProviders.add(
                 MainSourcesArgs(
                     "android.main.sources.dirs",
-                    rootProject.subprojects
-                        .map { project -> project.layout.projectDirectory.dir("src/main") }
-                        .filter { dir -> dir.asFile.isDirectory },
+                    rootProject.subprojects.flatMap { project ->
+                        // Todo `src/*` de producción: main, variantes y flavors; no las pruebas.
+                        val src = project.layout.projectDirectory.dir("src")
+                        src.asFile
+                            .listFiles { f -> f.isDirectory && f.name !in setOf("test", "androidTest", "testFixtures") }
+                            .orEmpty()
+                            .map { src.dir(it.name) }
+                    },
                 ),
             )
             // El trinquete del 426 mira todo el paquete de la app, no solo feature/.
