@@ -9,6 +9,8 @@ import com.tindivo.core.network.AppError
 import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseData
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.polling.PollStep
+import com.tindivo.customer.polling.pollWhile
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.SessionWatch
@@ -55,12 +57,6 @@ internal sealed interface OrderDetailUiState {
     /** La sesión se cerró (la persona salió, o el servidor ya no la reconoce): la pantalla vuelve al inicio. */
     data object LoggedOut : OrderDetailUiState
 }
-
-/** Un paso del seguimiento: qué enseñar y si hay que volver a consultar. */
-private data class PollStep(
-    val state: OrderDetailUiState,
-    val keepPolling: Boolean,
-)
 
 /**
  * El seguimiento de un pedido. Mientras la pantalla está visible y el pedido no es terminal, lo vuelve a consultar
@@ -146,25 +142,24 @@ internal class OrderDetailViewModel
                     return@flow
                 }
                 emit(lastOrder?.let(OrderDetailUiState::Loaded) ?: OrderDetailUiState.Loading)
-                do {
+                pollWhile(pause = { pollingDelay.await(ORDER_POLL_MILLIS) }) {
                     // La cuenta de esta consulta se lee antes de lanzarla: la petición va atada a ella y, ante su 401, se
                     // cierra solo esa. Si ya no es la que abrió la pantalla, no se consulta más.
                     val signedIn = (sessionStore.state.value as? SessionState.SignedIn)?.userId
                     val account = signedIn?.takeIf { it == openedBy }
                     if (account == null) {
                         invalidate()
-                        return@flow
+                        null
+                    } else {
+                        reduce(customer.order(id, account), account)
                     }
-                    val step = reduce(customer.order(id, account), account)
-                    emit(step.state)
-                    if (step.keepPolling) pollingDelay.await(ORDER_POLL_MILLIS)
-                } while (step.keepPolling)
+                }
             }
 
         private suspend fun reduce(
             result: ApiResult<GetCustomerOrder200ResponseData>,
             account: String,
-        ): PollStep =
+        ): PollStep<OrderDetailUiState> =
             when (result) {
                 is ApiResult.Success -> {
                     val order = result.data.toDetailUi()
@@ -189,7 +184,7 @@ internal class OrderDetailViewModel
         private suspend fun failure(
             error: AppError,
             account: String,
-        ): PollStep {
+        ): PollStep<OrderDetailUiState> {
             if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
             return when {
                 error is AppError.Network && error.cause is AccountMismatchException -> {
@@ -224,7 +219,7 @@ internal class OrderDetailViewModel
          * intentar; cualquier otro, o sin datos, pantalla de error. Un pedido terminal nunca llega aquí: se queda en
          * [settled] y no se vuelve a consultar.
          */
-        private fun failedStep(error: AppError): PollStep {
+        private fun failedStep(error: AppError): PollStep<OrderDetailUiState> {
             val kept = lastOrder
             return if (kept != null && error.keepsShownOrders()) {
                 PollStep(OrderDetailUiState.Loaded(kept), keepPolling = true)

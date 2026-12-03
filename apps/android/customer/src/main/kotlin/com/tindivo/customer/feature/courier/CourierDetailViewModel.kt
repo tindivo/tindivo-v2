@@ -11,6 +11,8 @@ import com.tindivo.customer.feature.orders.isNotFound
 import com.tindivo.customer.feature.orders.isUnauthorized
 import com.tindivo.customer.feature.orders.keepsShownOrders
 import com.tindivo.customer.feature.orders.parseOrderId
+import com.tindivo.customer.polling.PollStep
+import com.tindivo.customer.polling.pollWhile
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -79,11 +81,6 @@ internal data class CancelUiState(
     val cancelling: Boolean = false,
     val message: CourierMessage? = null,
     val locked: Boolean = false,
-)
-
-private data class PollStep(
-    val state: CourierDetailUiState,
-    val keepPolling: Boolean,
 )
 
 /**
@@ -218,23 +215,22 @@ internal class CourierDetailViewModel
                     return@flow
                 }
                 emit(lastTracking?.let(CourierDetailUiState::Loaded) ?: CourierDetailUiState.Loading)
-                do {
+                pollWhile(pause = { pollingDelay.await(COURIER_POLL_MILLIS) }) {
                     val result = gateway.tracking(code, account)
                     // Llegó después de cerrar o cambiar de cuenta: no se muestra ni se aplica a la otra.
                     if (!isOwner(account)) {
                         invalidate()
-                        return@flow
+                        null
+                    } else {
+                        reduce(result, account)
                     }
-                    val step = reduce(result, account)
-                    emit(step.state)
-                    if (step.keepPolling) pollingDelay.await(COURIER_POLL_MILLIS)
-                } while (step.keepPolling)
+                }
             }
 
         private suspend fun reduce(
             result: ApiResult<CourierTrackingUi>,
             account: String,
-        ): PollStep =
+        ): PollStep<CourierDetailUiState> =
             when (result) {
                 is ApiResult.Success -> {
                     val tracking = result.data
@@ -258,7 +254,7 @@ internal class CourierDetailViewModel
         private suspend fun failure(
             error: AppError,
             account: String,
-        ): PollStep {
+        ): PollStep<CourierDetailUiState> {
             if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
             return when {
                 error.isUnauthorized() -> {
