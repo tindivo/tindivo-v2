@@ -8,8 +8,10 @@ import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.orders.keepsShownOrders
+import com.tindivo.customer.session.AccountEpoch
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -87,7 +89,7 @@ internal class CourierHomeViewModel
         private var accountId: String? = null
         private var nextCursor: String? = null
 
-        @Volatile private var generation = 0
+        private val epoch = AccountEpoch(sessionStore)
         private var statusJob: Job? = null
         private var listJob: Job? = null
 
@@ -97,10 +99,10 @@ internal class CourierHomeViewModel
         }
 
         private fun onSession(session: SessionState) {
-            val userId = (session as? SessionState.SignedIn)?.userId
+            val userId = session.signedInAccount()
             if (session == SessionState.Unknown || userId == accountId) return
             accountId = userId
-            generation++
+            epoch.advance()
             listJob?.cancel()
             nextCursor = null
             mutableState.update {
@@ -116,7 +118,7 @@ internal class CourierHomeViewModel
         private fun isCurrent(
             started: Int,
             account: String,
-        ) = started == generation && (sessionStore.state.value as? SessionState.SignedIn)?.userId == account
+        ) = epoch.isCurrent(started, account)
 
         /** Vuelve a leer el estado del servicio y la primera página (al volver a la pantalla o tras un fallo). */
         fun refresh() {
@@ -154,11 +156,10 @@ internal class CourierHomeViewModel
         }
 
         private fun loadFirstPage(account: String) {
-            val started = generation
+            val started = epoch.generation
             listJob =
                 viewModelScope.launch {
-                    val result = gateway.page(null, account)
-                    if (!isCurrent(started, account)) return@launch
+                    val result = epoch.guarded(started, account) { gateway.page(null, account) } ?: return@launch
                     when (result) {
                         is ApiResult.Success -> {
                             nextCursor = result.data.nextCursor
@@ -196,11 +197,10 @@ internal class CourierHomeViewModel
             if (!current.canLoadMore || current.loadingMore) return
             mutableState.update { it.copy(list = current.copy(loadingMore = true, loadMoreFailed = false)) }
             val cursor = nextCursor
-            val started = generation
+            val started = epoch.generation
             listJob =
                 viewModelScope.launch {
-                    val result = gateway.page(cursor, account)
-                    if (!isCurrent(started, account)) return@launch
+                    val result = epoch.guarded(started, account) { gateway.page(cursor, account) } ?: return@launch
                     when (result) {
                         is ApiResult.Success -> {
                             nextCursor = result.data.nextCursor

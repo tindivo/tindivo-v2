@@ -16,8 +16,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -294,4 +297,48 @@ class CancelOrderViewModelTest {
 
             assertTrue(canceller.calls.isEmpty())
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val store = FakeSessionStore(SessionState.SignedIn("user-a"))
+            val viewModel = viewModel(store)
+            runCurrent()
+            viewModel.askToConfirm()
+            viewModel.confirm()
+            runCurrent()
+            val seen = mutableListOf<CancelUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+
+            // La respuesta de A llega y la sesion se cierra en el mismo paso: la continuacion corre antes que el colector.
+            canceller.answer(ApiResult.Success(Unit))
+            store.switchToSignedOut()
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.settled || it.refreshRequests > 0 })
+            assertEquals(CancelUiState(), viewModel.state.value)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val store = FakeSessionStore(SessionState.SignedIn("user-a"))
+            val viewModel = viewModel(store)
+            runCurrent()
+            viewModel.askToConfirm()
+            viewModel.confirm()
+            runCurrent()
+
+            canceller.answer(known(401, ApiErrorCode.Unauthorized))
+            store.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), store.signOutIfCalls)
+        }
+    }
 }

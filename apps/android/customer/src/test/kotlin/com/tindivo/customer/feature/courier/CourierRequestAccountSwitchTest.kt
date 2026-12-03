@@ -4,8 +4,14 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.customer.feature.checkout.Ledger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -131,4 +137,53 @@ class CourierRequestAccountSwitchTest : CourierHarness() {
 
             assertEquals(CourierDraft(), viewModel.state.value.draft)
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio del envio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.createGate = gate
+            gateway.creates += ApiResult.Success(CREATED)
+            val viewModel = viewModel()
+            val seen = mutableListOf<CourierRequestUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+            runCurrent()
+            viewModel.fill()
+            viewModel.submit()
+            runCurrent()
+
+            // El POST de A ya salio (no se cancela); su respuesta llega y la sesion se cierra en el mismo paso.
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(listOf("create:$ACCOUNT_A"), gateway.calls.filter { it.startsWith("create:") })
+            assertTrue(seen.toString(), seen.none { it.created != null })
+            assertEquals(RequestPhase.SignInRequired, viewModel.state.value.phase)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio del envio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.createGate = gate
+            gateway.creates += ApiResult.Failure(known(ApiErrorCode.Unauthorized, 401))
+            val viewModel = viewModel()
+            runCurrent()
+            viewModel.fill()
+            viewModel.submit()
+            runCurrent()
+
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
+        }
+    }
 }

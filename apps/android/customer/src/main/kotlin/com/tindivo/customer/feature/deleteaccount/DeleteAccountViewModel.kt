@@ -10,6 +10,7 @@ import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.isSignedInAs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -264,7 +265,7 @@ internal class DeleteAccountViewModel
             val session = sessionStore.state.value
             return !otherAccountSeen &&
                 generation == confirmation.generation &&
-                (session as? SessionState.SignedIn)?.userId == confirmation.account
+                session.isSignedInAs(confirmation.account)
         }
 
         // Lo del aparato sigue siendo de quien confirmó: nadie entró desde entonces (ni otra cuenta ni la misma otra
@@ -274,7 +275,7 @@ internal class DeleteAccountViewModel
             val generation = sessionStore.signInGeneration.value
             val session = sessionStore.state.value
             val current =
-                session is SessionState.SignedOut || (session as? SessionState.SignedIn)?.userId == confirmation.account
+                session is SessionState.SignedOut || session.isSignedInAs(confirmation.account)
             return !otherAccountSeen && generation == confirmation.generation && current
         }
     }

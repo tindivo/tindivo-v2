@@ -17,8 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -470,6 +472,39 @@ class ProfileViewModelTest {
             assertEquals(listOf("terms:$TERMS_VERSION:$ACCOUNT", "name:Rosa Quispe:$ACCOUNT"), gateway.calls)
             assertFalse(viewModel.state.value.saving)
             assertNull(viewModel.takeResult())
+        }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest(dispatcher) {
+            gateway.nameGate = CompletableDeferred()
+            val viewModel = saving()
+            val seen = mutableListOf<ProfileUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+
+            // El nombre se guarda y la sesion pasa a otra cuenta en el mismo paso: el guardado reanuda antes que el colector.
+            gateway.nameGate?.complete(Unit)
+            store.switchTo(OTHER_ACCOUNT)
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.outcome == ProfileOutcome.Saved })
+            assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
+        }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() =
+        runTest(dispatcher) {
+            gateway.nameGate = CompletableDeferred()
+            gateway.nameResult = ApiResult.Failure(AppError.Known(ApiErrorCode.Unauthorized, 401, null))
+            val viewModel = saving()
+
+            gateway.nameGate?.complete(Unit)
+            store.switchTo(OTHER_ACCOUNT)
+            runCurrent()
+
+            assertEquals(0, store.signOutCalls)
+            assertEquals(SessionState.SignedIn(OTHER_ACCOUNT), store.state.value)
+            assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
         }
 
     private companion object {

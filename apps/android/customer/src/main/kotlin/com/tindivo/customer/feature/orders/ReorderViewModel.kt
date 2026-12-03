@@ -13,8 +13,9 @@ import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.MAX_LINES
 import com.tindivo.customer.feature.cart.MAX_QUANTITY
 import com.tindivo.customer.feature.cart.normalizeNote
-import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,7 +88,7 @@ internal class ReorderViewModel
         private val _outcome = MutableStateFlow<ReorderOutcome?>(null)
         val outcome: StateFlow<ReorderOutcome?> = _outcome.asStateFlow()
 
-        private val accountId: String? = (sessionStore.state.value as? SessionState.SignedIn)?.userId
+        private val accountId: String? = sessionStore.signedInAccount()
         private var pending: Plan? = null
         private var job: Job? = null
 
@@ -139,11 +140,11 @@ internal class ReorderViewModel
             replace: Boolean,
         ): ReorderOutcome {
             val account = accountId
-            if (account == null || (sessionStore.state.value as? SessionState.SignedIn)?.userId != account) {
+            if (account == null || !sessionStore.isSignedInAs(account)) {
                 return ReorderOutcome.Failed(AppError.Unknown(code = null, detail = "session changed"))
             }
             return try {
-                val valid = { (sessionStore.state.value as? SessionState.SignedIn)?.userId == account }
+                val valid = { sessionStore.isSignedInAs(account) }
                 when (
                     val result =
                         cartStore.addAll(

@@ -767,6 +767,24 @@ class ReviewViewModelTest {
         store.signInWithGoogle("token", "nonce", termsPending = false)
     }
 
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        controlledMain { io ->
+            server.enqueue(ok(PENDING))
+            server.enqueue(ok(PENDING_B))
+            val viewModel = viewModel(io)
+            runCurrent()
+            io.awaitDone()
+
+            // La consulta de A ya termino y su reanudacion espera en Main: la sesion pasa a B antes que el colector.
+            switchToAccountB()
+            val seen = publicationsFromNow(viewModel)
+            advanceUntilIdle()
+
+            assertNull(seen.toString(), seen.first().pending)
+            assertTrue(seen.toString(), seen.drop(1).none { it.pending?.orderId == ORDER_ID })
+        }
+
     private companion object {
         val ORDER_ID: UUID = UUID.fromString("5b2a737a-018f-4c2d-9a11-6f0d3c1e8a01")
         val ORDER_B_ID: UUID = UUID.fromString("5b2a737a-018f-4c2d-9a11-6f0d3c1e8a99")

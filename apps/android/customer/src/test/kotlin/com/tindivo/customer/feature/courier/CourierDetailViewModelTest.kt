@@ -6,11 +6,16 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.feature.orders.PollingDelay
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -417,6 +422,56 @@ class CourierDetailViewModelTest : CourierHarness() {
             testScheduler.advanceTimeBy(10_000)
             assertEquals(reads, clock.reads)
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            gateway.trackings += ApiResult.Success(tracking("requested"))
+            val gate = CompletableDeferred<Unit>()
+            gateway.cancelGate = gate
+            gateway.cancelResult = ApiResult.Success(Unit)
+            val viewModel = watched()
+            runCurrent()
+            viewModel.askCancel()
+            viewModel.confirmCancel()
+            runCurrent()
+            val seen = mutableListOf<CancelUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.cancel.collect { seen += it } }
+
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(1, cancelCalls().size)
+            assertTrue(seen.toString(), seen.none { it.locked })
+            assertEquals(1, trackingCalls().size)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            gateway.trackings += ApiResult.Success(tracking("requested"))
+            val gate = CompletableDeferred<Unit>()
+            gateway.cancelGate = gate
+            gateway.cancelResult = ApiResult.Failure(known(ApiErrorCode.Unauthorized, 401))
+            val viewModel = watched()
+            runCurrent()
+            viewModel.askCancel()
+            viewModel.confirmCancel()
+            runCurrent()
+
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
+        }
+    }
 
     private companion object {
         val START: Instant = Instant.parse("2026-11-10T23:00:00Z")
