@@ -82,6 +82,17 @@ class TermsGateViewModelTest {
         }
 
     @Test
+    fun `KT-5 una CancellationException con el llamador activo es un fallo y pasa a Failed`() =
+        runTest {
+            store.confirmTermsError = kotlinx.coroutines.CancellationException("cancelada")
+            val vm = viewModel()
+
+            vm.accept()
+
+            assertEquals(TermsGateUiState.Failed, vm.state.value)
+        }
+
+    @Test
     fun `CA-AUT-13 sin red no se confirma y se puede reintentar`() =
         runTest {
             profiles.termsResult = ApiResult.Failure(AppError.Network(java.io.IOException("sin red")))

@@ -179,6 +179,17 @@ class SignInViewModelTest {
         }
 
     @Test
+    fun `KT-5 una CancellationException con el llamador activo es un fallo y se cierra la sesion`() =
+        runTest {
+            store.confirmTermsError = kotlinx.coroutines.CancellationException("cancelada")
+
+            viewModel.signIn { GoogleIdResult.Token("id-token-de-prueba") }
+
+            assertEquals(SignInUiState.TermsNotSaved, viewModel.state.value)
+            assertEquals(listOf("user-1"), store.signOutIfCalls)
+        }
+
+    @Test
     fun `CA-AUT-13 si no se puede confirmar la marca no se sigue y la sesion se cierra`() =
         runTest {
             store.confirmTermsResult = false

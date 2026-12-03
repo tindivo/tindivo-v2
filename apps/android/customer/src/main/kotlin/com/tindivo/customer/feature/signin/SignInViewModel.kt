@@ -12,6 +12,7 @@ import com.tindivo.customer.feature.profile.TERMS_VERSION
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.SignInResult
+import com.tindivo.customer.session.confirmTermsOrFalse
 import com.tindivo.customer.session.newGoogleNonce
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.NonCancellable
@@ -120,7 +121,7 @@ class SignInViewModel
             val outcome =
                 withContext(NonCancellable) {
                     val failure = (profiles.acceptTerms(TERMS_VERSION, account) as? ApiResult.Failure)?.error
-                    val confirmed = failure == null && confirm(account)
+                    val confirmed = failure == null && sessionStore.confirmTermsOrFalse(account)
                     if (!confirmed) sessionStore.signOutIf(account)
                     failure to confirmed
                 }
@@ -129,13 +130,6 @@ class SignInViewModel
             (outcome.first as? AppError.UpgradeRequired)?.let { configService.reportUpgradeRequired(it.minVersion) }
             return SignInUiState.TermsNotSaved
         }
-
-        private suspend fun confirm(account: String): Boolean =
-            try {
-                sessionStore.confirmTerms(account)
-            } catch (_: Exception) {
-                false
-            }
 
         /**
          * Solo el 404 `customer_profile_not_found` de la cuenta que acaba de entrar lleva a «Completa tu perfil», y solo

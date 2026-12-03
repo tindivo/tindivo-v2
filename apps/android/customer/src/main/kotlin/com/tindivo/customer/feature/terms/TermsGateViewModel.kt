@@ -9,6 +9,7 @@ import com.tindivo.customer.feature.profile.ProfileGateway
 import com.tindivo.customer.feature.profile.TERMS_VERSION
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.confirmTermsOrFalse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +66,7 @@ class TermsGateViewModel
                         val failure = (profiles.acceptTerms(TERMS_VERSION, account) as? ApiResult.Failure)?.error
                         // Un 426 lleva al flujo de «Actualiza la app», como en el resto de la app.
                         if (failure is AppError.UpgradeRequired) configService.reportUpgradeRequired(failure.minVersion)
-                        failure == null && confirm(account)
+                        failure == null && sessionStore.confirmTermsOrFalse(account)
                     }
                 _state.value = if (confirmed) TermsGateUiState.Idle else TermsGateUiState.Failed
             }
@@ -75,13 +76,6 @@ class TermsGateViewModel
             val account = currentAccount() ?: return
             viewModelScope.launch { sessionStore.signOutIf(account) }
         }
-
-        private suspend fun confirm(account: String): Boolean =
-            try {
-                sessionStore.confirmTerms(account)
-            } catch (_: Exception) {
-                false
-            }
 
         private fun currentAccount(): String? = (sessionStore.state.value as? SessionState.SignedIn)?.userId
     }
