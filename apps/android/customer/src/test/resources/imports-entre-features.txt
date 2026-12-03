@@ -80,14 +80,11 @@ courier/CourierAttempts.kt -> checkout.DEFAULT_RETENTION_LIMIT_MS
 courier/CourierAttempts.kt -> checkout.Ledger
 courier/CourierAttempts.kt -> checkout.LedgerStore
 courier/CourierDetailViewModel.kt -> orders.PollingDelay
-courier/CourierDetailViewModel.kt -> orders.isNotFound
-courier/CourierDetailViewModel.kt -> orders.isUnauthorized
 courier/CourierDetailViewModel.kt -> orders.keepsShownOrders
 courier/CourierDetailViewModel.kt -> orders.parseOrderId
 courier/CourierGateway.kt -> addresses.CoverageArea
 courier/CourierGateway.kt -> checkout.AddressUi
 courier/CourierGateway.kt -> checkout.toAddressUi
-courier/CourierHomeViewModel.kt -> orders.isUnauthorized
 courier/CourierHomeViewModel.kt -> orders.keepsShownOrders
 courier/CourierLoadResult.kt -> addresses.CoverageArea
 courier/CourierLoadResult.kt -> checkout.AddressUi
@@ -112,7 +109,6 @@ courier/CourierRequestUiState.kt -> checkout.AddressUi
 courier/CourierRequestViewModel.kt -> addresses.GeoPoint
 courier/CourierRequestViewModel.kt -> addresses.isReferenceOk
 courier/CourierRequestViewModel.kt -> addresses.toWireCoordinate
-courier/CourierRequestViewModel.kt -> orders.isUnauthorized
 deleteaccount/DeletedAccountCleanup.kt -> cart.CartStore
 deleteaccount/DeletedAccountCleanup.kt -> cart.fingerprint
 deleteaccount/DeletedAccountCleanup.kt -> checkout.OrderAttemptLedger

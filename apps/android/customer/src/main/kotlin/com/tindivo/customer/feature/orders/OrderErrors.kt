@@ -1,18 +1,13 @@
 package com.tindivo.customer.feature.orders
 
-import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.error.isUnauthorized as sharedIsUnauthorized
 
-private const val HTTP_UNAUTHORIZED = 401
-private const val HTTP_NOT_FOUND = 404
-
-/** Pasó por el refresco y el servidor sigue sin reconocer la sesión. */
-internal fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
-
-/** El pedido no existe o no es de esta persona (la API responde 404 en ambos casos). */
-internal fun AppError.isNotFound(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.NotFound || status == HTTP_NOT_FOUND)
+/**
+ * Delegado temporal: existe solo porque [PrepayViewModel] (carril aparte, prohibido en N3) lo resuelve por estar en este
+ * paquete. El resto usa `com.tindivo.customer.error.isUnauthorized`. Se borra cuando Prepay migre.
+ */
+internal fun AppError.isUnauthorized(): Boolean = sharedIsUnauthorized()
 
 /**
  * Un fallo que no dice nada de los pedidos ya mostrados (sin conexión, o un error del contrato que el servidor

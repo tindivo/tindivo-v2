@@ -9,6 +9,9 @@ import com.tindivo.core.network.AppError
 import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseData
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isNotFound
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.polling.PollStep
 import com.tindivo.customer.polling.pollWhile
 import com.tindivo.customer.session.SessionState
@@ -185,7 +188,7 @@ internal class OrderDetailViewModel
             error: AppError,
             account: String,
         ): PollStep<OrderDetailUiState> {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             return when {
                 error is AppError.Network && error.cause is AccountMismatchException -> {
                     // La sesión ya es de otra cuenta: no salió nada. Se deja de consultar sin cerrar la sesión nueva.

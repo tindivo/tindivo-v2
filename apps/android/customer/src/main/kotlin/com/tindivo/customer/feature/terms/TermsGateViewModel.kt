@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.profile.ProfileGateway
 import com.tindivo.customer.feature.profile.TERMS_VERSION
 import com.tindivo.customer.session.SessionState
@@ -65,7 +66,7 @@ class TermsGateViewModel
                     withContext(NonCancellable) {
                         val failure = (profiles.acceptTerms(TERMS_VERSION, account) as? ApiResult.Failure)?.error
                         // Un 426 lleva al flujo de «Actualiza la app», como en el resto de la app.
-                        if (failure is AppError.UpgradeRequired) configService.reportUpgradeRequired(failure.minVersion)
+                        configService.reportIfUpgradeRequired(failure)
                         failure == null && sessionStore.confirmTermsOrFalse(account)
                     }
                 _state.value = if (confirmed) TermsGateUiState.Idle else TermsGateUiState.Failed

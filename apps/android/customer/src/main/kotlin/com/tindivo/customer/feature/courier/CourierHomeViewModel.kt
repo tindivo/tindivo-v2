@@ -5,7 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
-import com.tindivo.customer.feature.orders.isUnauthorized
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.orders.keepsShownOrders
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -136,7 +137,7 @@ internal class CourierHomeViewModel
 
                         is ApiResult.Failure -> {
                             val error = result.error
-                            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+                            configService.reportIfUpgradeRequired(error)
                             // Lo último que se supo vale más que un error: un corte no borra «Abierto».
                             mutableState.update {
                                 if (it.service is ServiceState.Ready) {
@@ -228,7 +229,7 @@ internal class CourierHomeViewModel
             account: String,
             shown: (AppError) -> CourierListState,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error.isUnauthorized()) {
                 // Solo si la sesión sigue siendo de [account], comprobado y cerrado de una vez (un 401 de A no cierra a B).
                 // El cierre lo publica el colector de la sesión: la lista se esconde.

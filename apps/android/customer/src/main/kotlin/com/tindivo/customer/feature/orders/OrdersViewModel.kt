@@ -8,6 +8,8 @@ import com.tindivo.core.network.AppError
 import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.generated.model.ListCustomerOrders200ResponseData
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.isStale
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -221,7 +223,7 @@ internal class OrdersViewModel
             error: AppError,
             account: String,
         ): AppError? {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error is AppError.Network && error.cause is AccountMismatchException) {
                 // La sesión ya es de otra cuenta: no salió nada. Se cierra sin cerrar la sesión nueva ni dejar lo cargado.
                 _state.value = OrdersUiState.LoggedOut

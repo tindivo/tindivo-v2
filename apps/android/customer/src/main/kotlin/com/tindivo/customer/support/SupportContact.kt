@@ -3,9 +3,9 @@ package com.tindivo.customer.support
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiResult
-import com.tindivo.core.network.AppError
 import com.tindivo.core.network.CatalogRepository
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +53,7 @@ internal class SupportWhatsapp
 
                 is ApiResult.Failure -> {
                     val error = result.error
-                    if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+                    configService.reportIfUpgradeRequired(error)
                     SUPPORT_FALLBACK_WHATSAPP
                 }
             }

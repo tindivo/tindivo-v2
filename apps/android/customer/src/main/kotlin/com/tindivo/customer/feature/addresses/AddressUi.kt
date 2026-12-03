@@ -1,6 +1,5 @@
 package com.tindivo.customer.feature.addresses
 
-import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.ListCustomerAddresses200ResponseDataItemsInner
 import java.util.UUID
@@ -38,17 +37,6 @@ internal fun ListCustomerAddresses200ResponseDataItemsInner.toUi() =
  * checkout y el chip «Entregar en» del Inicio, que usan cada uno su propio modelo de dirección.
  */
 fun <T> List<T>.preferredAddress(isDefault: (T) -> Boolean): T? = firstOrNull(isDefault) ?: firstOrNull()
-
-private const val HTTP_UNAUTHORIZED = 401
-private const val HTTP_NOT_FOUND = 404
-
-/** Pasó por el refresco y el servidor sigue sin reconocer la sesión. */
-internal fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
-
-/** La dirección ya no existe (la borraron en otro teléfono). */
-internal fun AppError.isNotFound(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.NotFound || status == HTTP_NOT_FOUND)
 
 /** El `detail` que el servidor explicó (por ejemplo, el motivo de un 422), si lo hay. */
 internal fun AppError.serverDetail(): String? = (this as? AppError.Known)?.detail?.takeIf { it.isNotBlank() }

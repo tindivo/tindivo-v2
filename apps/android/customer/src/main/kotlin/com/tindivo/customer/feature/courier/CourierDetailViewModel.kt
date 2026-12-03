@@ -6,9 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isNotFound
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.orders.PollingDelay
-import com.tindivo.customer.feature.orders.isNotFound
-import com.tindivo.customer.feature.orders.isUnauthorized
 import com.tindivo.customer.feature.orders.keepsShownOrders
 import com.tindivo.customer.feature.orders.parseOrderId
 import com.tindivo.customer.polling.PollStep
@@ -255,7 +256,7 @@ internal class CourierDetailViewModel
             error: AppError,
             account: String,
         ): PollStep<CourierDetailUiState> {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             return when {
                 error.isUnauthorized() -> {
                     signOutIfOwner(account)
@@ -326,7 +327,7 @@ internal class CourierDetailViewModel
             error: AppError,
             account: String,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error.isUnauthorized()) {
                 signOutIfOwner(account)
                 return
