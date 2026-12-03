@@ -150,14 +150,14 @@ jobs:
 
       - name: Pruebas unitarias
         working-directory: apps/android
-        run: ./gradlew :core:common:test :core:network:test :customer:testDevDebugUnitTest
+        run: ./gradlew :core:common:test :core:network:test :core:designsystem:testDebugUnitTest :customer:testDevDebugUnitTest
 
       # Capa L3 del workflow de pruebas de UI: las capturas de referencia (customer/src/test/screenshots) se comparan con
       # lo que dibuja la pantalla ahora; cualquier diferencia falla. Una referencia nunca se regraba para poner la CI en
       # verde sin declararlo en el PR. Las diferencias salen como artefacto (paso de informes, más abajo).
       - name: Verificar las capturas de pantalla (Roborazzi)
         working-directory: apps/android
-        run: ./gradlew :customer:verifyRoborazziDevDebug
+        run: ./gradlew :core:designsystem:verifyRoborazziDebug :customer:verifyRoborazziDevDebug
 
       - name: Android Lint
         working-directory: apps/android
