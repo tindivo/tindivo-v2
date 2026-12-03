@@ -56,10 +56,10 @@ class DesignSystemCapturasTest {
     fun errorSinCuerpoConCodigo() =
         capturar("estado_error_sin_cuerpo") {
             ErrorState(
-                title = "Revisa tu conexión e inténtalo de nuevo.",
+                title = "Algo salió mal. Inténtalo de nuevo.",
                 retryLabel = "Reintentar",
                 onRetry = {},
-                detail = "Código: network_error",
+                detail = "Código: internal_error",
             )
         }
 

@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.diagnostics
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -33,17 +34,22 @@ fun DiagnosticsScreen(
 ) {
     Scaffold { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(text = stringResource(R.string.diagnostics_title), style = MaterialTheme.typography.headlineMedium)
+            // Los estados de pantalla entera ya traen su margen: el lateral solo va en lo que se pinta a mano.
+            Text(
+                text = stringResource(R.string.diagnostics_title),
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp),
+            )
             when (state) {
                 DiagnosticsUiState.Loading -> {
                     LoadingState(label = stringResource(R.string.diagnostics_loading))
                 }
 
                 is DiagnosticsUiState.Loaded -> {
-                    LoadedContent(state)
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) { LoadedContent(state) }
                 }
 
                 is DiagnosticsUiState.Failed -> {

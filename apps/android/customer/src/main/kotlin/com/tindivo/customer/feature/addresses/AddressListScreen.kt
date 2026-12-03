@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.addresses
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -87,11 +88,13 @@ internal fun AddressesScreen(
     onBack: () -> Unit,
 ) {
     Scaffold { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)) {
-            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+        // Los estados de pantalla entera ya traen su margen: el lateral solo va en lo que se pinta a mano.
+        val side = Modifier.padding(horizontal = 16.dp)
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            TextButton(onClick = onBack, modifier = side.heightIn(min = 48.dp)) {
                 Text(text = stringResource(R.string.addresses_back))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = side.padding(bottom = 8.dp)) {
                 Text(
                     text = stringResource(R.string.addresses_title),
                     style = MaterialTheme.typography.headlineMedium,
@@ -109,7 +112,7 @@ internal fun AddressesScreen(
                 }
 
                 AddressListUiState.Empty -> {
-                    EmptyAddresses(onAdd = onAdd)
+                    Box(modifier = side) { EmptyAddresses(onAdd = onAdd) }
                 }
 
                 is AddressListUiState.Failed -> {
@@ -124,7 +127,15 @@ internal fun AddressesScreen(
                 }
 
                 is AddressListUiState.Loaded -> {
-                    AddressList(state, onOpen = onOpen, onEdit = onEdit, onMakeDefault = onMakeDefault, onAdd = onAdd)
+                    Box(modifier = side.fillMaxSize()) {
+                        AddressList(
+                            state,
+                            onOpen = onOpen,
+                            onEdit = onEdit,
+                            onMakeDefault = onMakeDefault,
+                            onAdd = onAdd,
+                        )
+                    }
                 }
             }
         }
