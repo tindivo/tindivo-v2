@@ -26,9 +26,10 @@ interface AccessTokenSource {
      * Igual que [refresh], pero atado al token que el servidor acaba de rechazar con 401: quien lo implementa decide
      * refrescar (o, si falla, cerrar la sesión) bajo el MISMO candado con el que mira si la sesión vigente sigue siendo
      * la de [rejected]. Si ya es otra (la persona salió y entró otra cuenta), no refresca ni cierra nada y devuelve el
-     * token vigente (o `null` sin sesión). Por defecto, sin esa garantía: delega en [refresh].
+     * token vigente (o `null` sin sesión). Es la que llama [TokenRefreshGate]. No tiene valor por defecto a propósito:
+     * un envoltorio que solo reenviara [refresh] perdería la garantía sin avisar.
      */
-    suspend fun refresh(rejected: String): String? = refresh()
+    suspend fun refresh(rejected: String): String?
 
     /**
      * El token y, leído bajo el MISMO candado y DESPUÉS de restaurar la sesión, si está bloqueada hasta aceptar los

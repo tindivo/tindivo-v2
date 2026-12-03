@@ -25,6 +25,8 @@ class CustomerRepositoryTest {
     ) : AccessTokenSource {
         override suspend fun accessToken(): String? = token
 
+        override suspend fun refresh(rejected: String): String? = refresh()
+
         override suspend fun refresh(): String? = null
     }
 

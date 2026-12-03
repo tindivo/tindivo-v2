@@ -64,7 +64,8 @@ class SessionRejectedTokenRefreshTest {
             source.proceed.complete(Unit)
             runCurrent()
 
-            // La sesión de B sobrevive: ni refresco, ni borrado, y el 401 de A no se reintenta con ningún token.
+            // La sesión de B sobrevive: ni refresco ni borrado. El gate devuelve el token vigente (el de B); el reintento
+            // de la petición de A saldría con él y `ExpectedAccountInterceptor` lo frena si la petición era de A.
             assertEquals("tokenB", replacement.await())
             assertEquals(0, backend.refreshCalls)
             assertEquals(clearsBefore, backend.clearCalls)

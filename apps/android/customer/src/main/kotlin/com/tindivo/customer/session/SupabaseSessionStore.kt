@@ -74,6 +74,11 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * escribir retiene el candado sin límite en [confirmTerms], [signInWithGoogle] y el refresco, y [signOut] queda detrás.
  * Se prefirió eso a abandonar la escritura: una escritura abandonada terminaría tarde y reescribiría una sesión que ya
  * se cerró o pisaría la de otra cuenta. La restauración colgada sí está resuelta; la escritura colgada, no.
+ *
+ * [scope] DEBE despachar de verdad (como `Dispatchers.Default`): nunca `Dispatchers.Unconfined` ni `Main.immediate`. La
+ * E/S acotada de [boundedIo] arranca en ese alcance y quien llama sigue hasta instalar el plazo; con un despachador que
+ * ejecuta en línea, una E/S bloqueante volvería a correr en el hilo de quien llama antes del plazo y a retener el
+ * candado (CAX-001). En las pruebas, un despachador en línea solo sirve con un `AuthBackend` que no bloquea.
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
