@@ -1,8 +1,15 @@
 package com.tindivo.customer.feature.deleteaccount
 
 import com.tindivo.core.network.ApiErrorCode
+import com.tindivo.core.network.ApiResult
+import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.session.SessionStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -268,9 +275,9 @@ internal class DeleteAccountSessionTest : DeleteAccountHarness() {
             assertEquals(B_KEY, ledgerStore.ledger.attempts[B]?.key)
         }
 
-    // Aqui la guarda de userId (`isSignedInAs`) es redundante: `FakeSessionStore.switchTo` (como el almacen real) sube
-    // `signInGeneration` en cada entrada, y `isOwnerSignedIn` ya falla por la generacion y por `otherAccountSeen`. Por eso
-    // esta prueba no se pone roja al quitar solo esa linea (ver el control de mutacion de N4); protege el resultado.
+    // Con el fake, `switchTo` sube `signInGeneration` junto con el estado: aqui la comprobacion de generacion y
+    // `otherAccountSeen` ya frenan la respuesta y esta prueba no pone en rojo la guarda de userId (`isSignedInAs`). Esa guarda
+    // NO es redundante con el almacen real: ver la prueba de la ventana entre el estado y la generacion, mas abajo.
     @Test
     fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
         runTest {
@@ -288,5 +295,53 @@ internal class DeleteAccountSessionTest : DeleteAccountHarness() {
             assertEquals(SessionState.SignedIn(B), session.state.value)
             assertEquals(emptyList<String>(), session.signOutIfCalls)
             assertNotNull(cart())
+        }
+
+    /**
+     * El almacen real publica `SignedIn(B)` (adopt) y solo despues sube `signInGeneration`. En esa ventana la generacion
+     * leida es la confirmada y el colector aun no marco `otherAccountSeen` (corre en Main, la entrada viene de otro hilo):
+     * la unica barrera es la guarda de cuenta (`isSignedInAs`). Este almacen de prueba la reproduce: estado propio en B,
+     * generacion del fake sin subir.
+     */
+    private class WindowStore(
+        fake: FakeSessionStore,
+        initial: SessionState,
+    ) : SessionStore by fake {
+        val own = MutableStateFlow(initial)
+        override val state: StateFlow<SessionState> = own.asStateFlow()
+    }
+
+    @Test
+    fun `con el estado ya en B y la generacion sin subir, la respuesta tardia de A se descarta`() =
+        runTest {
+            val window = WindowStore(session, SessionState.SignedIn(A))
+            val gate = CompletableDeferred<ApiResult<Unit>>()
+            val vm = viewModel(deleter = { gate.await() }, store = window)
+            val seen = mutableListOf<DeleteAccountUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
+            confirmAndDelete(vm)
+
+            gate.complete(known(ApiErrorCode.Conflict, 409, MOTIVO))
+            window.own.value = SessionState.SignedIn(B)
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.notice != null })
+            assertEquals(DeletePhase.Left, vm.state.value.phase)
+        }
+
+    @Test
+    fun `con el estado ya en B y la generacion sin subir, un 401 tardio de A no cierra la sesion de B`() =
+        runTest {
+            val window = WindowStore(session, SessionState.SignedIn(A))
+            val gate = CompletableDeferred<ApiResult<Unit>>()
+            val vm = viewModel(deleter = { gate.await() }, store = window)
+            confirmAndDelete(vm)
+
+            gate.complete(unauthorized)
+            window.own.value = SessionState.SignedIn(B)
+            runCurrent()
+
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
+            assertEquals(DeletePhase.Left, vm.state.value.phase)
         }
 }

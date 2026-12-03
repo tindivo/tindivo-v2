@@ -781,6 +781,7 @@ class ReviewViewModelTest {
             val seen = publicationsFromNow(viewModel)
             advanceUntilIdle()
 
+            assertNull(seen.toString(), seen.first().pending)
             assertTrue(seen.toString(), seen.drop(1).none { it.pending?.orderId == ORDER_ID })
         }
 

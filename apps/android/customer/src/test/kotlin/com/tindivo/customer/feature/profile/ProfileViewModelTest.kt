@@ -491,6 +491,22 @@ class ProfileViewModelTest {
             assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
         }
 
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() =
+        runTest(dispatcher) {
+            gateway.nameGate = CompletableDeferred()
+            gateway.nameResult = ApiResult.Failure(AppError.Known(ApiErrorCode.Unauthorized, 401, null))
+            val viewModel = saving()
+
+            gateway.nameGate?.complete(Unit)
+            store.switchTo(OTHER_ACCOUNT)
+            runCurrent()
+
+            assertEquals(0, store.signOutCalls)
+            assertEquals(SessionState.SignedIn(OTHER_ACCOUNT), store.state.value)
+            assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
+        }
+
     private companion object {
         const val ACCOUNT = "user-1"
         const val OTHER_ACCOUNT = "user-2"

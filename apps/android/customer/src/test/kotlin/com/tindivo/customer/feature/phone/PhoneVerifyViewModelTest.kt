@@ -12,6 +12,7 @@ import com.tindivo.customer.feature.checkout.HeldIo
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.GatedTokens
+import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -739,6 +740,29 @@ class PhoneVerifyViewModelTest {
             assertTrue(seen.toString(), seen.none { it.step == PhoneStep.Code })
             assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            server.enqueue(response(401, UNAUTHORIZED))
+            val io = AwaitableIo()
+            val viewModel = viewModel(io)
+            runCurrent()
+            viewModel.onPhoneChanged("987654321")
+            viewModel.sendCode()
+            runCurrent()
+            io.awaitDone()
+
+            store.switchTo("user-2")
+            runCurrent()
+
+            assertEquals(0, store.signOutCalls)
+            assertEquals(SessionState.SignedIn("user-2"), store.state.value)
+            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
         }
     }
 
