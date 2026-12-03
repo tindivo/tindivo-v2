@@ -421,4 +421,23 @@ class CourierDetailViewModelTest : CourierHarness() {
     private companion object {
         val START: Instant = Instant.parse("2026-11-10T23:00:00Z")
     }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            gateway.trackings += ApiResult.Success(tracking("requested"))
+            val gate = CompletableDeferred<Unit>()
+            gateway.cancelGate = gate
+            gateway.cancelResult = ApiResult.Success(Unit)
+            val viewModel = watched()
+
+            viewModel.askCancel()
+            viewModel.confirmCancel()
+            session.switchTo(ACCOUNT_B)
+            gate.complete(Unit)
+
+            assertEquals(CourierDetailUiState.LoggedOut, viewModel.state.value)
+            assertEquals(CancelUiState(), viewModel.cancel.value)
+            assertEquals(1, trackingCalls().size)
+        }
 }

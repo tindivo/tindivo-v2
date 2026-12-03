@@ -740,4 +740,20 @@ class PhoneVerifyViewModelTest {
              "errors":[{"field":"phone","message":"Número de celular inválido"}]}
         """
     }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            server.enqueue(response(200, SENT, delayMillis = 300))
+            val viewModel = viewModel(Dispatchers.IO)
+
+            viewModel.onPhoneChanged("987654321")
+            viewModel.sendCode()
+            store.switchTo("user-2")
+
+            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
+            Thread.sleep(500)
+            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
+            assertEquals(0, store.signOutCalls)
+        }
 }

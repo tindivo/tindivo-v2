@@ -5,8 +5,14 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -191,4 +197,28 @@ class CourierHomeViewModelTest : CourierHarness() {
             assertEquals(false, loaded.canLoadMore)
             assertEquals(listOf("page:null:$ACCOUNT_A", "page:c1:$ACCOUNT_A", "page:c1:$ACCOUNT_A"), pageCalls())
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.pageGate = gate
+            gateway.page = page(card("DEA23456", "requested"))
+            val viewModel = viewModel()
+            val seen = mutableListOf<CourierHomeUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+            runCurrent()
+
+            // La respuesta de A llega y la sesión se cierra en el mismo paso: la continuación corre antes que el colector.
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.list is CourierListState.Loaded })
+            assertEquals(CourierListState.Hidden, viewModel.state.value.list)
+            assertEquals(0, session.signOutCalls)
+        }
+    }
 }

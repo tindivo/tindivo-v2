@@ -265,4 +265,21 @@ internal class DeleteAccountSessionTest : DeleteAccountHarness() {
             assertEquals(setOf(A, B), ledgerStore.ledger.attempts.keys)
             assertEquals(B_KEY, ledgerStore.ledger.attempts[B]?.key)
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            fillCart()
+            duringRequest = { session.switchTo(B) }
+            val vm = viewModel()
+
+            confirmAndDelete(vm)
+            answer(known(ApiErrorCode.Conflict, 409, MOTIVO))
+
+            assertEquals(DeletePhase.Left, vm.state.value.phase)
+            assertNull(vm.state.value.notice)
+            assertEquals(SessionState.SignedIn(B), session.state.value)
+            assertEquals(0, session.signOutCalls)
+            assertNotNull(cart())
+        }
 }

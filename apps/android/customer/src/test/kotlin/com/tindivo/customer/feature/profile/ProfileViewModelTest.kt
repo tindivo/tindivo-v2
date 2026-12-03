@@ -476,4 +476,21 @@ class ProfileViewModelTest {
         const val ACCOUNT = "user-1"
         const val OTHER_ACCOUNT = "user-2"
     }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest(dispatcher) {
+            gateway.nameGate = CompletableDeferred()
+            gateway.nameResult = ApiResult.Failure(AppError.Network(IOException("sin red")))
+            val viewModel = saving()
+
+            store.switchTo(OTHER_ACCOUNT)
+            runCurrent()
+            gateway.nameGate?.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
+            assertNull(viewModel.state.value.saveError)
+            assertEquals(0, store.signOutCalls)
+        }
 }

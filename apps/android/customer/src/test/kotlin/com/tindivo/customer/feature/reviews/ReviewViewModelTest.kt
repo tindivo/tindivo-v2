@@ -789,4 +789,26 @@ class ReviewViewModelTest {
             {"data":{"id":"7b2a737a-018f-4c2d-9a11-6f0d3c1e8a03","orderId":"5b2a737a-018f-4c2d-9a11-6f0d3c1e8a01","rating":4}}
         """
     }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            server.enqueue(ok(PENDING, delayMillis = 400))
+            val viewModel = viewModel(Dispatchers.IO)
+            viewModel.enableAutoPrompt()
+            val seen = backgroundScope.collectStates(viewModel)
+            server.takeRequest()
+            server.enqueue(ok(PENDING_B))
+
+            switchToAccountB()
+            viewModel.state.first { it.pending != null }
+            letLateResponsesArrive()
+
+            assertTrue(seen.toString(), seen.none { it.pending?.orderId == ORDER_ID })
+            assertEquals(
+                ORDER_B_ID,
+                viewModel.state.value.pending
+                    ?.orderId,
+            )
+        }
 }

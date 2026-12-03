@@ -9,6 +9,7 @@ import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -268,4 +269,20 @@ class ReorderViewModelTest : OrdersHarness() {
         const val NOT_FOUND_BODY =
             """{"type":"about:blank","title":"Not Found","status":404,"detail":"order_not_found","code":"not_found"}"""
     }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            server.enqueue(response(200, body(pollo), delayMillis = 400))
+            val cart = cartStore()
+            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cart)
+
+            viewModel.reorder(orderId)
+            server.takeRequest()
+            store.switchTo("user-2")
+            viewModel.outcome.first { it != null }
+
+            assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
+            assertNull(cart.cart.first())
+        }
 }

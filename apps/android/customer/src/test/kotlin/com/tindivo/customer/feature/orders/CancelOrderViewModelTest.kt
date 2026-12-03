@@ -294,4 +294,19 @@ class CancelOrderViewModelTest {
 
             assertTrue(canceller.calls.isEmpty())
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
+        runTest {
+            val store = FakeSessionStore(SessionState.SignedIn("user-a"))
+            val viewModel = viewModel(store)
+
+            viewModel.askToConfirm()
+            viewModel.confirm()
+            store.switchTo("user-b")
+            canceller.answer(known(409, ApiErrorCode.OrderNotCancellable, "Ya no se puede"))
+
+            assertEquals(CancelUiState(), viewModel.state.value)
+            assertEquals(0, store.signOutCalls)
+        }
 }

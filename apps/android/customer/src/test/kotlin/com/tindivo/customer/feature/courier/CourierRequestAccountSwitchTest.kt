@@ -4,8 +4,14 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.customer.feature.checkout.Ledger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -131,4 +137,27 @@ class CourierRequestAccountSwitchTest : CourierHarness() {
 
             assertEquals(CourierDraft(), viewModel.state.value.draft)
         }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.requesterGate = gate
+            gateway.requester = ApiResult.Success(ME.copy(fullName = "De A"))
+            val viewModel = viewModel()
+            val seen = mutableListOf<CourierRequestUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+            runCurrent()
+
+            // La carga de A llega y la sesión se cierra en el mismo paso: la continuación corre antes que el colector.
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.requester != null })
+            assertEquals(RequestPhase.SignInRequired, viewModel.state.value.phase)
+        }
+    }
 }
