@@ -4,7 +4,6 @@ import com.tindivo.core.network.AccessGrant
 import com.tindivo.core.network.RetryAfterShieldInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -173,6 +172,18 @@ internal class SupabaseSessionStore(
         return mutex.withLock {
             restoreOnce()
             if (generation.get() != seen) current?.accessToken else refreshOrDrop()
+        }
+    }
+
+    // Atado al token que recibió el 401 (CAX-002): la comprobación de «sigue siendo la sesión de ese token» y la decisión
+    // de refrescar o cerrar ocurren bajo el MISMO candado. Si la persona salió y entró otra cuenta mientras tanto, ni se
+    // refresca ni se cierra nada: se devuelve el token vigente (o `null` sin sesión) y quien llama decide con él.
+    override suspend fun refresh(rejected: String): String? {
+        if (!awaitRestoration()) return null
+        return mutex.withLock {
+            restoreOnce()
+            val snapshot = current
+            if (snapshot == null || snapshot.accessToken != rejected) snapshot?.accessToken else refreshOrDrop()
         }
     }
 
@@ -385,10 +396,12 @@ internal class SupabaseSessionStore(
     // Los tres `throw` son tres salidas distintas (cancelación propia, tiempo agotado, fallo): no se pueden fundir.
     @Suppress("ThrowsCount")
     private suspend fun boundedIo(block: suspend () -> Unit) {
-        // UNDISPATCHED: arranca en el hilo de quien llama, sin esperar al despachador del alcance (quien llama puede venir de
-        // un hilo de OkHttp que bloquea mientras tanto); solo lo que suspende sigue en otro hilo.
+        // Arranque por defecto (despachado), NUNCA UNDISPATCHED: la E/S bloqueante corre en un hilo del despachador del
+        // alcance y quien llama sigue hasta instalar el plazo y suspenderse. Con UNDISPATCHED el primer tramo (que puede ser
+        // un `file.delete()` que no suspende, y con `io` igual al despachador del alcance `withContext(io)` no salta de hilo)
+        // retendría el hilo y el candado antes de que el plazo existiera (CAX-001 de Codex).
         val job =
-            scope.async(start = CoroutineStart.UNDISPATCHED) {
+            scope.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 try {
                     block()
                     true
