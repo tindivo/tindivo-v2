@@ -98,6 +98,18 @@ android {
                 "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
                 "--add-opens=java.base/java.io=ALL-UNNAMED",
             )
+            // El trinquete de imports entre features lee las fuentes de producción: sin declararlas como entrada, un
+            // cambio que deja el bytecode igual saldría de la caché de Gradle y se saltaría la prueba.
+            val featureSources = layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature")
+            it.inputs
+                .dir(featureSources)
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+                .withPropertyName("featureSources")
+            it.inputs
+                .file(layout.projectDirectory.file("src/test/resources/imports-entre-features.txt"))
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+                .withPropertyName("importsEntreFeaturesLista")
+            it.systemProperty("feature.sources.dir", featureSources.asFile.absolutePath)
         }
     }
 

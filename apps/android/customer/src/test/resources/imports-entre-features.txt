@@ -1,3 +1,7 @@
+# Imports entre features congelados. La regla (AGENTS.md, Convenciones de código): vertical slicing por feature,
+# una feature no importa de otra; lo común sube a un módulo compartido. Esta lista solo puede encoger:
+# ImportsEntreFeaturesTest falla si aparece un cruce nuevo o si una entrada ya no existe (bórrala).
+# Formato: <archivo origen> -> <import, sin el prefijo com.tindivo.customer.feature.>
 account/AccountAddressesCard.kt -> addresses.AddressListUiState
 account/AccountAddressesCard.kt -> addresses.AddressUi
 account/AccountScreen.kt -> addresses.AddressListUiState
@@ -31,7 +35,6 @@ catalog/business/DishSheetState.kt -> cart.normalizeNote
 catalog/business/DishSheetState.kt -> cart.requireAmountText
 catalog/business/MenuMapping.kt -> cart.formatSoles
 catalog/business/MenuMapping.kt -> cart.menuPriceOrNull
-catalog/home/CatalogHomeViewModel.kt -> isStale
 catalog/home/HomeAddressViewModel.kt -> addresses.AddressUi
 catalog/home/HomeAddressViewModel.kt -> addresses.preferredAddress
 catalog/home/HomeAddressViewModel.kt -> addresses.toUi
@@ -113,7 +116,6 @@ courier/CourierRequestViewModel.kt -> orders.isUnauthorized
 deleteaccount/DeletedAccountCleanup.kt -> cart.CartStore
 deleteaccount/DeletedAccountCleanup.kt -> cart.fingerprint
 deleteaccount/DeletedAccountCleanup.kt -> checkout.OrderAttemptLedger
-orders/OrdersViewModel.kt -> isStale
 orders/ReorderHost.kt -> cart.MAX_LINES
 orders/ReorderHost.kt -> catalog.business.NewBagDialog
 orders/ReorderViewModel.kt -> cart.AddAllResult
