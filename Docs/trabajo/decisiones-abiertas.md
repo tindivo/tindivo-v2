@@ -126,7 +126,7 @@ Los números DA-01 a DA-14 se conservan aunque falten entradas.
 - **Alternativas**: se miran al empezar iOS.
 - **Recomendación**: ninguna todavía.
 
-### DA-26 · ¿El patrón Gateway entre ViewModel y DTO generados pasa a ser regla de `kotlin.md`?
+### DA-27 · ¿El patrón Gateway entre ViewModel y DTO generados pasa a ser regla de `kotlin.md`?
 
 - 2026-12-02 · No bloquea · Detectó: Claude (trinquete de imports de la app Android)
 - **Contexto**: `kotlin.md` no dice si un `ViewModel` puede importar los DTO que genera OpenAPI (`com.tindivo.core.network.generated.model.*`). Medido el 2026-12-02: 11 de las 34 clases `ViewModel` de `:customer` los importan (`AccountViewModel.kt:10`, `AddressFormViewModel.kt:10-14`, `AddressListViewModel.kt:9`, `CatalogHomeViewModel.kt:8`, `CheckoutViewModel.kt:8-10`, `OrderDetailViewModel.kt:10`, `OrdersViewModel.kt:9`, `ReorderViewModel.kt:8`, `PhoneVerifyViewModel.kt:11-13`, `StoreDetailViewModel.kt:8`, `StoreListViewModel.kt:8`). El único patrón en sentido contrario es `CourierGateway` (el ViewModel habla con una interfaz propia) y los módulos `*Gateway` de `di/` (`CourierModule`, `PrepayModule`, `ProfileModule`, `StoreModule`).
