@@ -8,6 +8,7 @@ import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.feature.SheetClose
+import com.tindivo.customer.feature.checkout.ControlledIo
 import com.tindivo.customer.feature.checkout.HeldIo
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.session.FakeSessionStore
@@ -76,8 +77,20 @@ class PhoneVerifyViewModelTest {
     @After
     fun tearDown() {
         server.close()
+        // Un bloque de `io` que termine despues de resetMain reanudaria sobre un Main que ya no existe, y esa excepcion
+        // (CoroutinesInternalError) se le cuelga a la siguiente prueba.
+        ios.forEach { it.awaitIdle() }
         Dispatchers.resetMain()
     }
+
+    // Un `io` en hilos reales cuyo trabajo en vuelo la prueba puede esperar (como el de las pruebas de Checkout y Review).
+    private val ios = mutableListOf<ControlledIo>()
+
+    private fun realIo() =
+        ControlledIo(dispatcher).also {
+            it.controlled = true
+            ios += it
+        }
 
     // El cliente real con el autenticador real: cada llamada del celular va atada a la cuenta (`boundTo`).
     private fun client() =
@@ -379,7 +392,7 @@ class PhoneVerifyViewModelTest {
     fun `dos toques en enviar hacen una sola llamada`() =
         runTest {
             server.enqueue(response(200, SENT, delayMillis = 300))
-            val viewModel = viewModel(Dispatchers.IO)
+            val viewModel = viewModel(realIo())
 
             viewModel.onPhoneChanged("987654321")
             viewModel.sendCode()
@@ -393,7 +406,7 @@ class PhoneVerifyViewModelTest {
     @Test
     fun `al cerrar la sesion a mitad se borra el estado y no hay mas llamadas`() =
         runTest {
-            val viewModel = viewModel(Dispatchers.IO)
+            val viewModel = viewModel(realIo())
             server.enqueue(response(200, SENT))
             viewModel.onPhoneChanged("987654321")
             viewModel.sendCode()
@@ -461,14 +474,14 @@ class PhoneVerifyViewModelTest {
     fun `una respuesta que llega tras cerrar la sesion no se publica`() =
         runTest {
             server.enqueue(response(200, SENT, delayMillis = 300))
-            val viewModel = viewModel(Dispatchers.IO)
+            val viewModel = viewModel(realIo())
 
             viewModel.onPhoneChanged("987654321")
             viewModel.sendCode()
             store.signOut()
 
             assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
-            Thread.sleep(500)
+            ios.forEach { it.awaitIdle() }
             assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
             // La llamada pudo no haber salido aún cuando se cerró la sesión; nunca sale más de una.
             assertTrue(server.requestCount <= 1)
@@ -514,7 +527,7 @@ class PhoneVerifyViewModelTest {
     @Test
     fun `un verify en vuelo cancelado al cerrar la hoja no publica nada despues`() =
         runTest {
-            val viewModel = viewModel(Dispatchers.IO)
+            val viewModel = viewModel(realIo())
             server.enqueue(response(200, SENT))
             viewModel.onPhoneChanged("987654321")
             viewModel.sendCode()
@@ -527,7 +540,7 @@ class PhoneVerifyViewModelTest {
             viewModel.discardInput()
 
             assertEquals(PhoneUiState(), viewModel.state.value)
-            Thread.sleep(500)
+            ios.forEach { it.awaitIdle() }
             assertEquals(PhoneUiState(), viewModel.state.value)
             assertEquals(0, store.signOutCalls)
             // No es un cierre de sesión: la instancia sigue aceptando lo que se escriba.
@@ -723,7 +736,7 @@ class PhoneVerifyViewModelTest {
         Dispatchers.setMain(main)
         runTest(main) {
             server.enqueue(response(200, SENT))
-            val io = AwaitableIo()
+            val io = AwaitableIo(realIo())
             val viewModel = viewModel(io)
             runCurrent()
             viewModel.onPhoneChanged("987654321")
@@ -749,7 +762,7 @@ class PhoneVerifyViewModelTest {
         Dispatchers.setMain(main)
         runTest(main) {
             server.enqueue(response(401, UNAUTHORIZED))
-            val io = AwaitableIo()
+            val io = AwaitableIo(realIo())
             val viewModel = viewModel(io)
             runCurrent()
             viewModel.onPhoneChanged("987654321")
@@ -767,7 +780,9 @@ class PhoneVerifyViewModelTest {
     }
 
     /** Un `io` en hilos reales que avisa cuando termina su bloque: ahi la reanudacion ya esta encolada en Main. */
-    private class AwaitableIo : CoroutineDispatcher() {
+    private class AwaitableIo(
+        private val inner: ControlledIo,
+    ) : CoroutineDispatcher() {
         private val done = CountDownLatch(1)
 
         fun awaitDone() = assertTrue("la llamada no termino", done.await(5, TimeUnit.SECONDS))
@@ -776,7 +791,7 @@ class PhoneVerifyViewModelTest {
             context: CoroutineContext,
             block: Runnable,
         ) {
-            Dispatchers.IO.dispatch(context) {
+            inner.dispatch(context) {
                 block.run()
                 done.countDown()
             }
