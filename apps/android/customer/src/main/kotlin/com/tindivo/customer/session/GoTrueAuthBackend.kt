@@ -118,6 +118,8 @@ internal class GoTrueAuthBackend(
                 publish(startEpoch, null)
                 return@withContext null
             }
+            // Aunque la época haya cambiado y `publish` descarte la sesión, se devuelve el snapshot a propósito: quien llama
+            // (el almacén) decide qué hacer con una sesión tardía (revocarla en el servidor), no este backend.
             publish(startEpoch, session)
             session.toSnapshot()
         }
@@ -204,6 +206,9 @@ internal class GoTrueAuthBackend(
     }
 
     // Solo publica si nada reemplazó la sesión desde que empezó la restauración.
+    // El «comprobar la época y luego borrar» de [restoreFrom] no es atómico: lo cubre que entrar espera a que la
+    // restauración termine (SupabaseSessionStore.awaitIoSettled), así que ninguna sesión nueva se escribe mientras
+    // una lectura vieja sigue viva. Esta guarda es la segunda barrera.
     @Synchronized
     private fun publish(
         startEpoch: Int,

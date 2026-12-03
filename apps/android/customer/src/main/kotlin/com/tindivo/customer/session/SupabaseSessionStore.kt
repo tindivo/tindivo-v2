@@ -28,9 +28,9 @@ import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Clock
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Si al token le quedan menos segundos que esto, se refresca antes de usarlo. */
@@ -51,10 +51,16 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * hasta [RESTORE_TIMEOUT_MILLIS]; si no responde, sale por su camino de fallo de siempre. Entrar espera además a que
  * la restauración TERMINE de verdad (nunca la salta): escribir una sesión nueva con una lectura vieja a medias
  * podría borrarla. Si la restauración no termina nunca, [state] se queda en `Unknown`: qué mostrar entonces es una
- * decisión de producto pendiente con Jesús, no de este código. Acotado también: el borrado y la destrucción de
- * claves al cerrar ([drop]) y la marca de la aceptación. SIN acotar, a propósito: la escritura del archivo dentro de
- * entrar y refrescar (va junto a la llamada a Auth, ya acotada por su callTimeout, y abandonarla a medias dejaría
- * escrita una sesión que la memoria no conoce).
+ * decisión de producto pendiente con Jesús, no de este código. Mientras siga colgada, CADA llamada que la necesita
+ * (token, permiso de red, refresco, entrar...) espera por su cuenta hasta [RESTORE_TIMEOUT_MILLIS] y falla; no hay un
+ * único tiempo compartido.
+ *
+ * Acotado también: el borrado y la destrucción de claves al cerrar ([drop]). Un borrado que no responde NO se
+ * reintenta (se anota el cierre pendiente) y todo lo abandonado se guarda y se espera antes de entrar; salir puede
+ * retener el candado hasta dos límites seguidos (el borrado y la nota), unos 30 s, más la revocación de la sesión
+ * tardía. SIN acotar, a propósito, porque abandonarlas a medias dejaría escrita o borrada una sesión que la memoria no
+ * conoce (o reescribiría una ya cerrada): la marca de la aceptación ([confirmTerms]) y la escritura del archivo dentro
+ * de entrar y refrescar (esta va junto a la llamada a Auth, ya acotada por su callTimeout).
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
@@ -86,9 +92,9 @@ internal class SupabaseSessionStore(
     @Volatile
     private var discardLateRestoration = false
 
-    // La última operación de E/S que se abandonó por tiempo y puede seguir viva (borrado o destrucción de claves):
-    // entrar la espera, porque terminaría tarde sobre el archivo de la sesión nueva.
-    private val stalledIo = AtomicReference<Deferred<*>?>(null)
+    // TODAS las operaciones de E/S que se abandonaron por tiempo y pueden seguir vivas (borrado, destrucción de claves,
+    // nota de cierre): entrar las espera todas, porque cualquiera terminaría tarde sobre el archivo de la sesión nueva.
+    private val abandonedIo = ConcurrentLinkedQueue<Deferred<*>>()
 
     private val mutableClosePending = MutableStateFlow(false)
     override val closePending: StateFlow<Boolean> = mutableClosePending.asStateFlow()
@@ -190,11 +196,8 @@ internal class SupabaseSessionStore(
             mutex.withLock {
                 restoreOnce()
                 if (current?.userId?.equals(accountId, ignoreCase = true) != true) return@withLock false
-                try {
-                    boundedIo { backend.markTermsAccepted() }
-                } catch (_: IoStalledException) {
-                    return@withLock false
-                }
+                // Sin acotar a propósito (ver el KDoc de la clase): una marca abandonada reescribiría después el archivo.
+                backend.markTermsAccepted()
                 mutableTermsRequired.value = false
                 termsRestricted = false
                 termsPending.value = false
@@ -259,8 +262,24 @@ internal class SupabaseSessionStore(
         val closePending: Boolean,
     )
 
-    // La E/S del archivo no se completó: se abandonó por tiempo (y puede seguir viva en su hilo) o falló.
-    private class IoStalledException : IOException("la E/S del archivo de sesión no se completó")
+    // Revoca la sesión tardía sin que la cancelación de quien llama (ya con `restored = true`) la corte a medias: no se
+    // reintentaría. Dentro de NonCancellable la cancelación de quien llama no llega al `catch`; lo que se traga es solo
+    // un fallo de la propia revocación (sin red o ya revocada).
+    private suspend fun revokeLate(snapshot: TokenSnapshot) {
+        withContext(NonCancellable) {
+            try {
+                backend.revoke(snapshot)
+            } catch (_: Exception) {
+                // Un solo intento: sin red o ya revocada.
+            }
+        }
+    }
+
+    // El borrado se abandonó por tiempo (y puede seguir vivo en su hilo): no se reintenta.
+    private class IoTimeoutException : IOException("la E/S del archivo de sesión no responde")
+
+    // La E/S del archivo falló sin abandonarse.
+    private class IoStalledException : IOException("la E/S del archivo de sesión falló")
 
     private suspend fun readStored(): RestoreOutcome {
         val snapshot =
@@ -309,7 +328,12 @@ internal class SupabaseSessionStore(
     private suspend fun awaitIoSettled(): Boolean =
         withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) {
             restorationOutcome()
-            stalledIo.get()?.join()
+            // Se espera cada tarea abandonada; las terminadas se sacan de la lista.
+            while (true) {
+                val pending = abandonedIo.firstOrNull { !it.isCompleted } ?: break
+                pending.join()
+            }
+            abandonedIo.removeAll { it.isCompleted }
             true
         } ?: false
 
@@ -327,13 +351,7 @@ internal class SupabaseSessionStore(
         val snapshot = outcome.snapshot
         if (discardLateRestoration) {
             // Una sesión que salir ya cerró no vuelve: se revoca en el servidor (el hilo tardío no pudo publicarla) y se tira.
-            if (snapshot != null) {
-                try {
-                    backend.revoke(snapshot)
-                } catch (_: Exception) {
-                    // Sin red o ya revocada.
-                }
-            }
+            if (snapshot != null) revokeLate(snapshot)
             return
         }
         mutableClosePending.value = outcome.closePending
@@ -343,6 +361,8 @@ internal class SupabaseSessionStore(
     // Corre la E/S bloqueante en su propia corrutina y espera como mucho [RESTORE_TIMEOUT_MILLIS]: esperar dentro de
     // `withContext` no la cortaría (el hilo bloqueado no coopera). Si se agota, queda anotada (entrar la espera) y
     // falla con [IoStalledException]. Sin esto, un borrado colgado retendría el candado para siempre.
+    // Los tres `throw` son tres salidas distintas (cancelación propia, tiempo agotado, fallo): no se pueden fundir.
+    @Suppress("ThrowsCount")
     private suspend fun boundedIo(block: suspend () -> Unit) {
         // UNDISPATCHED: arranca en el hilo de quien llama, sin esperar al despachador del alcance (quien llama puede venir de
         // un hilo de OkHttp que bloquea mientras tanto); solo lo que suspende sigue en otro hilo.
@@ -358,8 +378,11 @@ internal class SupabaseSessionStore(
                 }
             }
         val finished = withTimeoutOrNull(RESTORE_TIMEOUT_MILLIS) { job.await() }
-        if (finished == null) stalledIo.set(job)
-        if (finished != true) throw IoStalledException()
+        if (finished == null) {
+            abandonedIo.add(job)
+            throw IoTimeoutException()
+        }
+        if (!finished) throw IoStalledException()
     }
 
     // «Reintentar» tras un cierre fallido: vuelve a borrar lo guardado. Bajo el mismo candado y sin cancelarse a medias.
@@ -455,6 +478,10 @@ internal class SupabaseSessionStore(
                 try {
                     boundedIo { backend.clear() }
                     cleared = true
+                } catch (_: IoTimeoutException) {
+                    // Un borrado que no responde no se repite (podría duplicar el que sigue vivo): se anota el cierre.
+                    localClearFailures++
+                    attempts = CLEAR_ATTEMPTS
                 } catch (_: Exception) {
                     localClearFailures++
                 }

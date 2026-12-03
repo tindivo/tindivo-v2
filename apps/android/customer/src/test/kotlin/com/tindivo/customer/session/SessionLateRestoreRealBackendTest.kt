@@ -41,7 +41,9 @@ class SessionLateRestoreRealBackendTest {
             .build()
 
     /** Su lectura se bloquea hasta [release]; al despertar, lo ilegible se borra solo si [cleanUp] lo permite. */
-    private class BlockingFile : SessionFile {
+    private class BlockingFile(
+        private val content: String? = null,
+    ) : SessionFile {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val readFinished = CountDownLatch(1)
@@ -66,7 +68,7 @@ class SessionLateRestoreRealBackendTest {
                 plain = null
             }
             readFinished.countDown()
-            return null
+            return content
         }
 
         override fun write(plain: String) {
@@ -113,6 +115,33 @@ class SessionLateRestoreRealBackendTest {
         runCurrent()
         assertTrue("la condición no se cumplió a tiempo", cond())
     }
+
+    @Test
+    fun `una lectura tardia que SI encuentra sesion tras salir se revoca en el servidor y no vuelve`() =
+        runTest {
+            val old =
+                """{"accessToken":"acceso-viejo","refreshToken":"r-viejo","userId":"user-1",""" +
+                    """"expiresAtEpochSeconds":9999999999,"termsAccepted":true}"""
+            val file = BlockingFile(content = old)
+            server.enqueue(MockResponse.Builder().code(204).build())
+            val store = SupabaseSessionStore(backend(file), clock, backgroundScope)
+            runCurrent()
+            settle { file.started.count == 0L }
+
+            val out = async { store.signOut() }
+            advanceTimeBy(RESTORE_TIMEOUT_MILLIS + 1)
+            settle { out.isCompleted }
+
+            file.release.countDown()
+            settle { server.requestCount == 1 }
+
+            val logout = server.takeRequest()
+            assertEquals("Bearer acceso-viejo", logout.headers["Authorization"])
+            assertEquals("/auth/v1/logout", logout.url.encodedPath)
+            assertEquals(SessionState.SignedOut, store.state.value)
+            assertNull(store.accessToken())
+            assertNull(file.plain)
+        }
 
     @Test
     fun `la lectura que despierta tarde no borra la sesion que se escribio despues (el backend solo)`() =

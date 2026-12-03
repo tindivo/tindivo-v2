@@ -178,24 +178,4 @@ class SupabaseSessionStoreRestoreTimeoutLateTest {
             runCurrent()
             assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
         }
-
-    @Test
-    fun `confirmar los terminos con la marca colgada devuelve false en tiempo acotado`() =
-        runTest {
-            val gate = CompletableDeferred<Unit>()
-            val backend =
-                FakeBackend().apply {
-                    stored = testSnapshot("t1")
-                    markTermsGate = { gate.await() }
-                }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
-            runCurrent()
-
-            val result = async { store.confirmTerms("user-1") }
-            advanceTimeBy(past)
-            runCurrent()
-
-            assertTrue("confirmTerms sigue colgado", result.isCompleted)
-            assertFalse(result.await())
-        }
 }
