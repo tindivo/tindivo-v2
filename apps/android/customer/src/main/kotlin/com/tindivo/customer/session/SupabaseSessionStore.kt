@@ -59,6 +59,13 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * reintenta (se anota el cierre pendiente), mientras haya uno abandonado vivo no se lanza otro (cada uno retiene un
  * hilo de E/S), y entrar falla mientras quede alguno vivo, también si se abandonó cuando ya esperaba el candado.
  *
+ * COMPORTAMIENTO con la E/S colgada (no es un defecto, pero hay que saberlo): mientras quede una E/S abandonada viva, o
+ * la restauración no termine, la persona NO puede volver a entrar: cada toque de Google espera hasta
+ * [RESTORE_TIMEOUT_MILLIS] y termina en «No se pudo entrar», y «Reintentar» devuelve `false` al instante. Nada mata el
+ * hilo bloqueado: solo sale de ahí cuando vuelve la E/S o se reinicia la app (y si tras reiniciar el Keystore o el
+ * disco siguen colgados, la restauración se cuelga otra vez). El mensaje que se le muestra a la persona es una
+ * decisión de producto pendiente con Jesús (por ejemplo, «reinicia la app»); este código no lo decide.
+ *
  * Peor caso real de [signOut], con la E/S colgada: unos 45 s (15 s de la restauración, 15 s del borrado y 15 s de la
  * nota) o unos 50 s si la restauración está bien y la revocación normal agota su callTimeout (20 s) antes de los dos
  * límites del borrado y la nota; más hasta 20 s si además se aplica en esa llamada la revocación de una sesión tardía.

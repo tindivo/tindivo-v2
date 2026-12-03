@@ -194,6 +194,8 @@ class SupabaseSessionStoreAbandonedIoTest {
             assertTrue(out.isCompleted)
             assertEquals("la revocacion no arranco en quien llama", 1, backend.revokeAttempts)
 
+            // Quien llama es quien está dentro de la revocación (no la corrutina de init): sigue sin terminar.
+            assertFalse("quien llama ya habia terminado", caller.isCompleted)
             caller.cancel()
             runCurrent()
             revokeGate.complete(Unit)

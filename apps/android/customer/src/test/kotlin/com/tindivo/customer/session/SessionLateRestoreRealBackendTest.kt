@@ -28,6 +28,10 @@ import java.util.concurrent.TimeUnit
 /**
  * Una lectura del archivo que se cuelga y despierta tarde, con el [GoTrueAuthBackend] de verdad y un archivo que se
  * bloquea de verdad (hilos reales, latch): no puede borrar ni destruir las claves de una sesión escrita después.
+ *
+ * Hilos reales, `Thread.sleep` y sondeo (margen de 10 s) a propósito: `SessionFile.read` es E/S bloqueante que no
+ * suspende, así que con un despachador de pruebas como `io` correría en el hilo de la prueba y congelaría el reloj
+ * virtual. Un hilo real con un latch es la única forma honesta de simular un disco o un Keystore que no responde.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionLateRestoreRealBackendTest {
