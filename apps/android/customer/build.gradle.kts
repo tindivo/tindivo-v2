@@ -16,6 +16,16 @@ class FeatureSourcesArgs(
     override fun asArguments(): Iterable<String> = listOf("-D$property=${dir.asFile.absolutePath}")
 }
 
+// Pasa a la JVM de prueba el `src/main` de TODOS los módulos (los que existan) como entrada con ruta relativa, para el
+// trinquete de `runBlocking` (KT-5). Un módulo nuevo queda cubierto sin tocar nada.
+class MainSourcesArgs(
+    @get:Input val property: String,
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val dirs: List<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> =
+        listOf("-D$property=${dirs.joinToString(File.pathSeparator) { it.asFile.absolutePath }}")
+}
+
 // IDs de cliente WEB de Google (no son secretos). Cada entorno tiene el suyo: el de staging (tindivo-dev) y el de
 // producción (zpnipajgwfthxhdtzhly) son clientes distintos, y cada proyecto de Supabase acepta solo el suyo. Así un
 // ID token emitido para staging no sirve contra producción (CAX-001). La tarea `verificarGoogleIdsDistintos` impide
@@ -114,6 +124,15 @@ android {
                 FeatureSourcesArgs(
                     "feature.sources.dir",
                     layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature"),
+                ),
+            )
+            // El trinquete de `runBlocking` (KT-5) mira el src/main de todos los módulos de apps/android.
+            it.jvmArgumentProviders.add(
+                MainSourcesArgs(
+                    "android.main.sources.dirs",
+                    rootProject.subprojects
+                        .map { project -> project.layout.projectDirectory.dir("src/main") }
+                        .filter { dir -> dir.asFile.isDirectory },
                 ),
             )
             // El trinquete del 426 mira todo el paquete de la app, no solo feature/.
