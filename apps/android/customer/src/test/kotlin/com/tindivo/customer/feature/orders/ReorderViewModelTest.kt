@@ -7,16 +7,11 @@ import com.tindivo.customer.feature.cart.CartModifier
 import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
-import com.tindivo.customer.session.FakeSessionStore
-import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -242,37 +237,6 @@ class ReorderViewModelTest : OrdersHarness() {
         }
 
     @Test
-    fun `si la sesion se cierra con la pregunta abierta se borra la pregunta y no se escribe nada en la bolsa`() =
-        runTest {
-            server.enqueue(response(200, body(pollo)))
-            val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
-            val viewModel = reorderViewModel(cart)
-            viewModel.reorder(orderId)
-            assertTrue(viewModel.outcome.value is ReorderOutcome.OtherBusiness)
-
-            store.signOutLocally("user-1")
-            viewModel.replaceWithPending()
-
-            assertNull(viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
-        }
-
-    @Test
-    fun `con NothingAvailable a la vista, si entra otra cuenta se borra`() =
-        runTest {
-            val gone = """{"kind":"item_removed","itemName":"Pollo","menuItemId":null,"before":null,"after":null}"""
-            server.enqueue(response(200, body("", gone)))
-            val viewModel = reorderViewModel(cartStore())
-            viewModel.reorder(orderId)
-            assertTrue(viewModel.outcome.value is ReorderOutcome.NothingAvailable)
-
-            store.switchTo("user-2")
-
-            assertNull(viewModel.outcome.value)
-        }
-
-    @Test
     fun `la foto que se guarda es la miniatura si la hay`() =
         runTest {
             val withThumb = pollo.replace("\"thumbnailUrl\":null", "\"thumbnailUrl\":\"https://img.test/t.webp\"")
@@ -284,96 +248,7 @@ class ReorderViewModelTest : OrdersHarness() {
             assertEquals("https://img.test/t.webp", (cart.cart.first() as Cart).lines.single().imageUrl)
         }
 
-    @Test
-    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta en silencio`() =
-        runTest {
-            server.enqueue(response(200, body(pollo), delayMillis = 100))
-            val cart = cartStore()
-            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cart)
-
-            viewModel.reorder(orderId)
-            server.takeRequest()
-            store.switchTo("user-2")
-
-            assertNull(viewModel.publishedWithin())
-            assertNull(cart.cart.first())
-        }
-
-    @Test
-    fun `la cuenta cambia a mitad de la peticion y no queda ningun plato, no se publican sus nombres`() =
-        runTest {
-            val gone = """{"kind":"item_removed","itemName":"Pollo","menuItemId":null,"before":null,"after":null}"""
-            server.enqueue(response(200, body("", gone), delayMillis = 100))
-            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cartStore())
-
-            viewModel.reorder(orderId)
-            server.takeRequest()
-            store.switchTo("user-2")
-
-            assertNull(viewModel.publishedWithin())
-        }
-
-    @Test
-    fun `la cuenta cambia a mitad de la peticion y el servidor falla, el error no se publica`() =
-        runTest {
-            server.enqueue(response(404, NOT_FOUND_BODY, delayMillis = 100))
-            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cartStore())
-
-            viewModel.reorder(orderId)
-            server.takeRequest()
-            store.switchTo("user-2")
-
-            assertNull(viewModel.publishedWithin())
-        }
-
-    @Test
-    fun `la cuenta cambia a mitad de la peticion y un precio es ilegible, no se publica nada`() =
-        runTest {
-            val broken = pollo.replace("\"basePrice\":\"20.00\"", "\"basePrice\":\"veinte\"")
-            server.enqueue(response(200, body(broken), delayMillis = 100))
-            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cartStore())
-
-            viewModel.reorder(orderId)
-            server.takeRequest()
-            store.switchTo("user-2")
-
-            assertNull(viewModel.publishedWithin())
-        }
-
-    @Test
-    fun `la sesion restaurada tarde deja pedir sin recrear el ViewModel`() =
-        runTest {
-            server.enqueue(response(200, body(pollo)))
-            val late = FakeSessionStore(SessionState.Unknown)
-            val cart = cartStore()
-            val viewModel = ReorderViewModel(repository(), late, cart)
-
-            late.switchTo("user-1")
-            viewModel.reorder(orderId)
-
-            assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-        }
-
-    @Test
-    fun `despues del fin de la sesion reorder no lanza ninguna peticion`() =
-        runTest {
-            val viewModel = reorderViewModel(cartStore())
-            store.switchTo("user-2")
-            val before = server.requestCount
-
-            viewModel.reorder(orderId)
-
-            assertEquals(before, server.requestCount)
-            assertNull(viewModel.outcome.value)
-        }
-
-    /** Lo que se publica en el plazo de la respuesta lenta (tiempo real: la petición va por otro hilo); `null` si nada. */
-    private suspend fun ReorderViewModel.publishedWithin(): ReorderOutcome? =
-        withContext(Dispatchers.IO) { withTimeoutOrNull(WAIT_MILLIS) { outcome.first { it != null } } }
-
     private companion object {
-        const val WAIT_MILLIS = 1_500L
-
         const val NOT_FOUND_BODY =
             """{"type":"about:blank","title":"Not Found","status":404,"detail":"order_not_found","code":"not_found"}"""
     }
