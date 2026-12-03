@@ -52,6 +52,7 @@ import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.R
+import com.tindivo.customer.error.isNotFound
 import com.tindivo.customer.ui.fields.AddressLineField
 import com.tindivo.customer.ui.fields.NoteField
 

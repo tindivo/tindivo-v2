@@ -6,6 +6,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.isProfileMissing
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.profile.GoogleNameHint
 import com.tindivo.customer.feature.profile.ProfileGateway
 import com.tindivo.customer.feature.profile.TERMS_VERSION
@@ -127,7 +128,7 @@ class SignInViewModel
                 }
             if (outcome.second) return afterEntry(displayName)
             // Un 426 lleva al flujo de «Actualiza la app», como en el resto de la app.
-            (outcome.first as? AppError.UpgradeRequired)?.let { configService.reportUpgradeRequired(it.minVersion) }
+            configService.reportIfUpgradeRequired(outcome.first)
             return SignInUiState.TermsNotSaved
         }
 

@@ -13,6 +13,9 @@ import com.tindivo.core.network.generated.model.ListCustomerAddresses200Response
 import com.tindivo.core.network.generated.model.UpdateCustomerAddressRequest
 import com.tindivo.core.network.generated.model.UpdateCustomerAddressRequestCoordinates
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isNotFound
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.SheetClose
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -543,7 +546,7 @@ internal class AddressFormViewModel
             error: AppError,
             account: String,
         ): Boolean {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error is AppError.Network && error.cause is AccountMismatchException) {
                 // La sesión ya es de otra cuenta: no salió nada. Se cierra sin cerrar la sesión nueva.
                 endSession()

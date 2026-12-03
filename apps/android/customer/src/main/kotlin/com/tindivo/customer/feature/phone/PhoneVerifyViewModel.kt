@@ -12,6 +12,8 @@ import com.tindivo.core.network.generated.model.SendPhoneCodeRequest
 import com.tindivo.core.network.generated.model.TransferCustomerPhoneRequest
 import com.tindivo.core.network.generated.model.VerifyPhoneCodeRequest
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.SheetClose
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -37,7 +39,6 @@ internal const val CODE_LENGTH = 6
 internal const val RESEND_SECONDS = 60L
 private const val TICK_MILLIS = 1_000L
 private const val MILLIS_PER_SECOND = 1_000L
-private const val HTTP_UNAUTHORIZED = 401
 
 internal enum class PhoneStep { Number, Code, Done }
 
@@ -342,7 +343,7 @@ internal class PhoneVerifyViewModel
             account: String,
             offersTransfer: Boolean,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error is AppError.Network && error.cause is AccountMismatchException) {
                 // La sesión ya es de otra cuenta: no salió nada. Se cierra la pantalla sin tocar la sesión nueva.
                 endSession()
@@ -398,9 +399,6 @@ private const val PREFIX = "+51"
 internal const val OTHER_ACCOUNT_DETAIL = "Este número ya está asociado a otra cuenta."
 
 private fun String.digitsOnly(max: Int): String = filter { it in '0'..'9' }.take(max)
-
-private fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
 
 private fun AppError.Known.isConflict(): Boolean = code == ApiErrorCode.Conflict
 

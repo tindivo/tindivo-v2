@@ -7,6 +7,8 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.SheetClose
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -188,7 +190,7 @@ internal class ProfileViewModel
             error: AppError,
             account: String,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             when {
                 // La sesión ya es de otra cuenta: no salió nada. Se cierra la pantalla sin tocar la sesión nueva.
                 error is AppError.Network && error.cause is AccountMismatchException -> {
@@ -236,11 +238,7 @@ internal class ProfileViewModel
         }
     }
 
-private fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
-
 private fun AppError.isValidation(): Boolean =
     this is AppError.Known && (code == ApiErrorCode.ValidationError || status == HTTP_UNPROCESSABLE)
 
-private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_UNPROCESSABLE = 422

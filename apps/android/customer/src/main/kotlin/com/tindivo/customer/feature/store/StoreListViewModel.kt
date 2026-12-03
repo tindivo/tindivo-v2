@@ -7,6 +7,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.TrackStoreEventRequest.Type
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -176,7 +177,7 @@ internal class StoreListViewModel
 
         private fun failed(error: AppError) {
             // La navegación raíz lleva a la pantalla de actualización; aquí solo se avisa.
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             _state.update {
                 if (it.content is StoreListContent.Loaded) {
                     it.copy(busy = false, refreshFailed = error)

@@ -6,6 +6,8 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -22,7 +24,6 @@ import javax.inject.Inject
 /** La palabra que hay que escribir, la misma que en la web: un toque sin querer no borra una cuenta. */
 internal const val CONFIRM_WORD = "BORRAR"
 
-private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
 private const val HTTP_CONFLICT = 409
 
@@ -223,7 +224,7 @@ internal class DeleteAccountViewModel
                 unconfirmed(confirmation)
                 return
             }
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             _state.update {
                 if (isOwnerSignedIn(confirmation)) {
                     it.copy(phase = DeletePhase.Ready, notice = error.toNotice())
@@ -277,9 +278,6 @@ internal class DeleteAccountViewModel
             return !otherAccountSeen && generation == confirmation.generation && current
         }
     }
-
-private fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
 
 private fun AppError.toNotice(): DeleteNotice =
     when {

@@ -6,6 +6,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.ReviewRepository
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -126,7 +127,7 @@ internal class ReviewViewModel
                         }
 
                         is ApiResult.Failure -> {
-                            configService.reportUpgrade(result.error)
+                            configService.reportIfUpgradeRequired(result.error)
                             val error = ReviewSubmitError(result.error.detail())
                             mutableState.update { it.copy(submitting = false, error = error) }
                         }
@@ -209,7 +210,7 @@ internal class ReviewViewModel
                 }
 
                 is ApiResult.Failure -> {
-                    configService.reportUpgrade(result.error)
+                    configService.reportIfUpgradeRequired(result.error)
                 }
             }
         }
@@ -226,10 +227,6 @@ internal class ReviewViewModel
             mutableState.value = current.copy(step = ReviewStep.Prompt)
         }
     }
-
-private fun ConfigService.reportUpgrade(error: AppError) {
-    if (error is AppError.UpgradeRequired) reportUpgradeRequired(error.minVersion)
-}
 
 private fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id
 

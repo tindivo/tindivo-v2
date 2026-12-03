@@ -6,10 +6,11 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.feature.addresses.GeoPoint
 import com.tindivo.customer.feature.addresses.isReferenceOk
 import com.tindivo.customer.feature.addresses.toWireCoordinate
-import com.tindivo.customer.feature.orders.isUnauthorized
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.ui.fields.normalizePePhoneInput
@@ -131,7 +132,7 @@ internal class CourierRequestViewModel
             started: Int,
             account: String,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error.isUnauthorized()) {
                 signOut(started, account)
             } else {
@@ -355,7 +356,7 @@ internal class CourierRequestViewModel
             started: Int,
             account: String,
         ) {
-            if (error is AppError.UpgradeRequired) configService.reportUpgradeRequired(error.minVersion)
+            configService.reportIfUpgradeRequired(error)
             if (error.isUnauthorized()) {
                 signOut(started, account)
                 return

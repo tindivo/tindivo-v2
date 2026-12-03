@@ -6,6 +6,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.reportIfUpgradeRequired
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,7 +87,7 @@ class DiagnosticsViewModel
             when (this) {
                 is AppError.UpgradeRequired -> {
                     // La navegación raíz lleva a la pantalla de actualización; aquí solo se avisa.
-                    configService.reportUpgradeRequired(minVersion)
+                    configService.reportIfUpgradeRequired(this)
                     DiagnosticsUiState.Failed(this)
                 }
 
