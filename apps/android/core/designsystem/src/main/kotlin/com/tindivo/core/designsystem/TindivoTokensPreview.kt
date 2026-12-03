@@ -69,7 +69,7 @@ private fun TindivoIconsPreview() {
     }
 }
 
-/** Los colores con nombre de [TindivoColors], cada uno con su etiqueta. */
+/** Los colores sueltos de [TindivoColors], cada uno con su etiqueta (los degradados no entran). */
 @Preview(showBackground = true, backgroundColor = 0xFFF7F8FA)
 @Composable
 private fun TindivoColorsPreview() {
@@ -80,9 +80,11 @@ private fun TindivoColorsPreview() {
             "success" to TindivoColors.success,
             "warning" to TindivoColors.warning,
             "warningContainer" to TindivoColors.warningContainer,
+            "onWarningContainer" to TindivoColors.onWarningContainer,
             "textMuted" to TindivoColors.textMuted,
             "primaryPressed" to TindivoColors.primaryPressed,
             "border" to TindivoColors.border,
+            "shadow" to TindivoColors.shadow,
         )
     TindivoTheme {
         Column(
