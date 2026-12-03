@@ -4,8 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
-/** La lectura a mano de «la cuenta con sesión ahora»: `(...state.value as? SessionState.SignedIn)?.userId`. */
-private val manualGuard = Regex("""SessionState\.SignedIn\)\?\.userId""")
+/**
+ * Las dos formas textuales que vigila: la lectura con cast `(... as? SessionState.SignedIn)?.userId` y la comparación
+ * con smart cast `is SessionState.SignedIn && x.userId == ...` (el prefijo `SessionState.` es opcional y puede haber
+ * espacios o saltos de línea entre medias). No ve
+ * otras formas (`when (s) { is SignedIn -> ... }`, alias de importación): es un trinquete de forma, no una garantía.
+ */
+private val manualGuard =
+    Regex(
+        """as\?\s*(?:SessionState\.)?SignedIn\)\s*\?\.userId""" +
+            """|is\s+(?:SessionState\.)?SignedIn\s*&&\s*\w+\.userId\s*[!=]=""",
+    )
 
 /** Lo que vive en `session/` define el helper (`signedInAccount`) o es el almacén mismo: no cuenta como guarda a mano. */
 private const val SESSION_PACKAGE = "session/"
@@ -42,6 +51,8 @@ class GuardaMismaCuentaManualTest {
             "feature/addresses/AddressFormViewModel.kt" to 1,
             "feature/addresses/AddressListViewModel.kt" to 1,
             "feature/catalog/home/HomeAddressViewModel.kt" to 1,
+            // El colector que confirma que la sesión es la cuenta de la ruta: no es una guarda de petición.
+            "feature/courier/CourierDetailViewModel.kt" to 1,
             "feature/deleteaccount/DeletedAccountCleanup.kt" to 1,
             "feature/orders/OrderDetailViewModel.kt" to 2,
             "feature/orders/OrdersViewModel.kt" to 1,
@@ -62,8 +73,10 @@ class GuardaMismaCuentaManualTest {
                 "a/B.kt" to "sessionStore.isSignedInAs(account)",
                 "session/SessionWatch.kt" to "(state.value as? SessionState.SignedIn)?.userId",
                 "a/C.kt" to "(a as? SessionState.SignedIn)?.userId; (b as? SessionState.SignedIn)?.userId",
+                "a/D.kt" to "session is SessionState.SignedIn && session.userId == account",
+                "a/E.kt" to "(s as? SignedIn)\n    ?.userId; s is SignedIn &&\n s.userId != x",
             )
-        assertEquals(mapOf("a/A.kt" to 1, "a/C.kt" to 2), manualGuardsByFile(files))
+        assertEquals(mapOf("a/A.kt" to 1, "a/C.kt" to 2, "a/D.kt" to 1, "a/E.kt" to 2), manualGuardsByFile(files))
     }
 
     @Test
@@ -75,12 +88,5 @@ class GuardaMismaCuentaManualTest {
                 .filter { it.isFile && it.extension == "kt" }
                 .associate { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
         assertEquals((prohibidos + pendientes).toSortedMap(), manualGuardsByFile(files))
-    }
-
-    @Test
-    fun `las guardas de los archivos prohibidos siguen siendo exactamente las de antes`() {
-        val root = sources()
-        val files = prohibidos.keys.associateWith { File(root, it).readText() }
-        assertEquals(prohibidos.toSortedMap(), manualGuardsByFile(files))
     }
 }

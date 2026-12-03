@@ -265,11 +265,6 @@ class ReorderViewModelTest : OrdersHarness() {
             assertEquals("https://img.test/t.webp", (cart.cart.first() as Cart).lines.single().imageUrl)
         }
 
-    private companion object {
-        const val NOT_FOUND_BODY =
-            """{"type":"about:blank","title":"Not Found","status":404,"detail":"order_not_found","code":"not_found"}"""
-    }
-
     @Test
     fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
         runTest {
@@ -285,4 +280,9 @@ class ReorderViewModelTest : OrdersHarness() {
             assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
             assertNull(cart.cart.first())
         }
+
+    private companion object {
+        const val NOT_FOUND_BODY =
+            """{"type":"about:blank","title":"Not Found","status":404,"detail":"order_not_found","code":"not_found"}"""
+    }
 }

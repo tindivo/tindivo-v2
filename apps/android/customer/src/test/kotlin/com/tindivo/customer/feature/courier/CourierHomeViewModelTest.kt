@@ -211,14 +211,33 @@ class CourierHomeViewModelTest : CourierHarness() {
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
             runCurrent()
 
-            // La respuesta de A llega y la sesión se cierra en el mismo paso: la continuación corre antes que el colector.
+            // La respuesta de A llega y la sesion se cierra en el mismo paso: la continuacion corre antes que el colector.
             gate.complete(Unit)
             session.switchToSignedOut()
             runCurrent()
 
             assertTrue(seen.toString(), seen.none { it.list is CourierListState.Loaded })
             assertEquals(CourierListState.Hidden, viewModel.state.value.list)
-            assertEquals(0, session.signOutCalls)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.pageGate = gate
+            gateway.page = ApiResult.Failure(known(ApiErrorCode.Unauthorized, 401))
+            val viewModel = viewModel()
+            runCurrent()
+
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
+            assertEquals(CourierListState.Hidden, viewModel.state.value.list)
         }
     }
 }

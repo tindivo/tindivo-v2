@@ -17,8 +17,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import mockwebserver3.MockResponse
@@ -35,7 +38,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 /** Un reloj que la prueba mueve a mano. */
 private class MutableClock(
@@ -711,6 +716,49 @@ class PhoneVerifyViewModelTest {
             assertNull(viewModel.takeResult())
         }
 
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            server.enqueue(response(200, SENT))
+            val io = AwaitableIo()
+            val viewModel = viewModel(io)
+            runCurrent()
+            viewModel.onPhoneChanged("987654321")
+            viewModel.sendCode()
+            runCurrent()
+            io.awaitDone()
+            val seen = mutableListOf<PhoneUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
+
+            // La respuesta ya llego y su reanudacion espera en Main: la sesion pasa a otra cuenta antes que el colector.
+            store.switchTo("user-2")
+            runCurrent()
+
+            assertTrue(seen.toString(), seen.none { it.step == PhoneStep.Code })
+            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    /** Un `io` en hilos reales que avisa cuando termina su bloque: ahi la reanudacion ya esta encolada en Main. */
+    private class AwaitableIo : CoroutineDispatcher() {
+        private val done = CountDownLatch(1)
+
+        fun awaitDone() = assertTrue("la llamada no termino", done.await(5, TimeUnit.SECONDS))
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            Dispatchers.IO.dispatch(context) {
+                block.run()
+                done.countDown()
+            }
+        }
+    }
+
     private companion object {
         const val CHALLENGE = "7c2a737a-018f-4c2d-9a11-6f0d3c1e8a09"
         const val SENT = """{"data":{"sent":true,"channel":"sms"}}"""
@@ -740,20 +788,4 @@ class PhoneVerifyViewModelTest {
              "errors":[{"field":"phone","message":"Número de celular inválido"}]}
         """
     }
-
-    @Test
-    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
-        runTest {
-            server.enqueue(response(200, SENT, delayMillis = 300))
-            val viewModel = viewModel(Dispatchers.IO)
-
-            viewModel.onPhoneChanged("987654321")
-            viewModel.sendCode()
-            store.switchTo("user-2")
-
-            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
-            Thread.sleep(500)
-            assertEquals(PhoneUiState(loggedOut = true), viewModel.state.value)
-            assertEquals(0, store.signOutCalls)
-        }
 }

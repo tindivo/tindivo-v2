@@ -17,8 +17,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -472,25 +474,25 @@ class ProfileViewModelTest {
             assertNull(viewModel.takeResult())
         }
 
-    private companion object {
-        const val ACCOUNT = "user-1"
-        const val OTHER_ACCOUNT = "user-2"
-    }
-
     @Test
     fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
         runTest(dispatcher) {
             gateway.nameGate = CompletableDeferred()
-            gateway.nameResult = ApiResult.Failure(AppError.Network(IOException("sin red")))
             val viewModel = saving()
+            val seen = mutableListOf<ProfileUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
 
+            // El nombre se guarda y la sesion pasa a otra cuenta en el mismo paso: el guardado reanuda antes que el colector.
+            gateway.nameGate?.complete(Unit)
             store.switchTo(OTHER_ACCOUNT)
             runCurrent()
-            gateway.nameGate?.complete(Unit)
-            advanceUntilIdle()
 
+            assertTrue(seen.toString(), seen.none { it.outcome == ProfileOutcome.Saved })
             assertEquals(ProfileOutcome.Left, viewModel.state.value.outcome)
-            assertNull(viewModel.state.value.saveError)
-            assertEquals(0, store.signOutCalls)
         }
+
+    private companion object {
+        const val ACCOUNT = "user-1"
+        const val OTHER_ACCOUNT = "user-2"
+    }
 }

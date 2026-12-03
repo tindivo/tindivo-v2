@@ -3,6 +3,8 @@ package com.tindivo.customer.feature.deleteaccount
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -266,20 +268,25 @@ internal class DeleteAccountSessionTest : DeleteAccountHarness() {
             assertEquals(B_KEY, ledgerStore.ledger.attempts[B]?.key)
         }
 
+    // Aqui la guarda de userId (`isSignedInAs`) es redundante: `FakeSessionStore.switchTo` (como el almacen real) sube
+    // `signInGeneration` en cada entrada, y `isOwnerSignedIn` ya falla por la generacion y por `otherAccountSeen`. Por eso
+    // esta prueba no se pone roja al quitar solo esa linea (ver el control de mutacion de N4); protege el resultado.
     @Test
     fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
         runTest {
             fillCart()
             duringRequest = { session.switchTo(B) }
             val vm = viewModel()
+            val seen = mutableListOf<DeleteAccountUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { seen += it } }
 
             confirmAndDelete(vm)
             answer(known(ApiErrorCode.Conflict, 409, MOTIVO))
 
+            assertTrue(seen.toString(), seen.none { it.notice != null })
             assertEquals(DeletePhase.Left, vm.state.value.phase)
-            assertNull(vm.state.value.notice)
             assertEquals(SessionState.SignedIn(B), session.state.value)
-            assertEquals(0, session.signOutCalls)
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
             assertNotNull(cart())
         }
 }

@@ -139,25 +139,51 @@ class CourierRequestAccountSwitchTest : CourierHarness() {
         }
 
     @Test
-    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() {
+    fun `la cuenta cambia a mitad de la peticion, el resultado tardio del envio se descarta`() {
         val main = StandardTestDispatcher()
         Dispatchers.setMain(main)
         runTest(main) {
             val gate = CompletableDeferred<Unit>()
-            gateway.requesterGate = gate
-            gateway.requester = ApiResult.Success(ME.copy(fullName = "De A"))
+            gateway.createGate = gate
+            gateway.creates += ApiResult.Success(CREATED)
             val viewModel = viewModel()
             val seen = mutableListOf<CourierRequestUiState>()
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.state.collect { seen += it } }
             runCurrent()
+            viewModel.fill()
+            viewModel.submit()
+            runCurrent()
 
-            // La carga de A llega y la sesión se cierra en el mismo paso: la continuación corre antes que el colector.
+            // El POST de A ya salio (no se cancela); su respuesta llega y la sesion se cierra en el mismo paso.
             gate.complete(Unit)
             session.switchToSignedOut()
             runCurrent()
 
-            assertTrue(seen.toString(), seen.none { it.requester != null })
+            assertEquals(listOf("create:$ACCOUNT_A"), gateway.calls.filter { it.startsWith("create:") })
+            assertTrue(seen.toString(), seen.none { it.created != null })
             assertEquals(RequestPhase.SignInRequired, viewModel.state.value.phase)
+        }
+    }
+
+    @Test
+    fun `la cuenta cambia a mitad de la peticion, un 401 tardio del envio no cierra la sesion de la cuenta nueva`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            val gate = CompletableDeferred<Unit>()
+            gateway.createGate = gate
+            gateway.creates += ApiResult.Failure(known(ApiErrorCode.Unauthorized, 401))
+            val viewModel = viewModel()
+            runCurrent()
+            viewModel.fill()
+            viewModel.submit()
+            runCurrent()
+
+            gate.complete(Unit)
+            session.switchToSignedOut()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), session.signOutIfCalls)
         }
     }
 }
