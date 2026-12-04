@@ -59,7 +59,6 @@ import com.tindivo.customer.feature.checkout.OrderAttemptLedger
 import com.tindivo.customer.feature.checkout.QuoteDebounce
 import com.tindivo.customer.feature.checkout.SessionTokens
 import com.tindivo.customer.feature.checkout.addressesJson
-import com.tindivo.customer.feature.checkout.pickupQuoteJson
 import com.tindivo.customer.feature.checkout.profileJson
 import com.tindivo.customer.feature.checkout.quoteJson
 import com.tindivo.customer.feature.checkout.sessionJwt
@@ -134,6 +133,9 @@ class PurchaseFlowTest {
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val handlers = mutableMapOf<String, (RecordedRequest) -> MockResponse>()
 
+    /** Las peticiones que llegaron sin manejador (responden 404): la prueba afirma cuáles son, ninguna en silencio. */
+    private val unhandled = CopyOnWriteArrayList<String>()
+
     private val session = FakeSessionStore()
     private val tokens = SessionTokens(token = sessionJwt("user-1"))
     private val io = Dispatchers.IO
@@ -157,7 +159,10 @@ class PurchaseFlowTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     requests += request
                     val key = "${request.method} ${request.url.encodedPath.removePrefix("/api/v1")}"
-                    return handlers[key]?.invoke(request) ?: json(404, PROBLEM_404)
+                    return handlers[key]?.invoke(request) ?: run {
+                        unhandled += key
+                        json(404, PROBLEM_404)
+                    }
                 }
             }
         server.start()
@@ -189,14 +194,8 @@ class PurchaseFlowTest {
         handlers["GET /public/businesses/$BUSINESS_ID"] = { json(200, MENU_JSON) }
         handlers["GET /customer/profile"] = { json(200, profileJson()) }
         handlers["GET /customer/addresses"] = { json(200, addressesJson()) }
-        handlers["POST /customer/checkout/quote"] = { request ->
-            val pickup =
-                request.body
-                    ?.utf8()
-                    .orEmpty()
-                    .contains("\"deliveryMethod\":\"pickup\"")
-            json(200, if (pickup) pickupQuoteJson() else quoteJson(total = "17.50", subtotal = "12.50"))
-        }
+        // Siempre la cotización de delivery: el método que viajó se comprueba en la prueba, no se adivina aquí.
+        handlers["POST /customer/checkout/quote"] = { json(200, quoteJson(total = "17.50", subtotal = "12.50")) }
         handlers["POST /customer/orders"] = { json(201, CREATED_JSON) }
         handlers["GET /customer/orders/$ORDER_ID"] = { json(200, ORDER_DETAIL_JSON) }
     }
@@ -303,8 +302,13 @@ class PurchaseFlowTest {
         assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
         assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
 
-        // La bolsa se vació al crear el pedido.
+        assertBagEmptyAndNothingUnhandled()
+    }
+
+    /** La bolsa se vació al crear el pedido y no hubo peticiones sin manejador fuera de las declaradas. */
+    private fun assertBagEmptyAndNothingUnhandled() {
         compose.waitUntil(WAIT_MS) { runBlocking { cartStore.cart.first() } == null }
+        assertEquals("peticiones sin manejador", EXPECTED_UNHANDLED, unhandled.distinct().sorted())
     }
 
     private fun jsonBody(request: RecordedRequest) =
@@ -457,6 +461,9 @@ class PurchaseFlowTest {
             .build()
 
     private companion object {
+        /** Rutas que el flujo pide y no se simulan (pedidos de Inicio, medios de pago): caen al 404 y la app las tolera. */
+        val EXPECTED_UNHANDLED = listOf("GET /customer/orders", "GET /customer/payment-options")
+
         const val WAIT_MS = 10_000L
         const val DISH_ADD = "dish_add"
         const val BUSINESS_ID = "8f1f2b5e-6d3c-4a7b-9e10-1a2b3c4d5e6f"
