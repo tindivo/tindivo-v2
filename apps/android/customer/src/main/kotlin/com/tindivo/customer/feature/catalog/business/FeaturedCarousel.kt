@@ -44,6 +44,7 @@ private const val DIMMED_ALPHA = 0.5f
 internal fun FeaturedCarousel(
     items: List<MenuItemUi>,
     onDishClick: ((MenuItemUi) -> Unit)?,
+    closed: Boolean = false,
 ) {
     LazyRow(
         // Aire abajo para que la sombra de las tarjetas no se corte.
@@ -52,12 +53,12 @@ internal fun FeaturedCarousel(
     ) {
         items(items, key = { it.id }) { item ->
             val modifier = Modifier.width(CARD_WIDTH)
-            if (item.orderable && onDishClick != null) {
+            if (onDishClick != null && rowTappable(item, closed, hasClick = true)) {
                 TindivoCard(onClick = { onDishClick(item) }, modifier = modifier) {
-                    FeaturedContent(item, onAdd = { onDishClick(item) })
+                    FeaturedContent(item, dimmed = false, onAdd = { onDishClick(item) })
                 }
             } else {
-                TindivoCard(modifier = modifier) { FeaturedContent(item) }
+                TindivoCard(modifier = modifier) { FeaturedContent(item, dimmed = rowDimmed(item, closed)) }
             }
         }
     }
@@ -66,9 +67,10 @@ internal fun FeaturedCarousel(
 @Composable
 private fun FeaturedContent(
     item: MenuItemUi,
+    dimmed: Boolean,
     onAdd: (() -> Unit)? = null,
 ) {
-    Column(modifier = if (item.orderable) Modifier else Modifier.alpha(DIMMED_ALPHA)) {
+    Column(modifier = if (dimmed) Modifier.alpha(DIMMED_ALPHA) else Modifier) {
         Box {
             DishPhoto(
                 imageUrl = item.imageUrl,
