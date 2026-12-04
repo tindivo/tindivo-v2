@@ -23,6 +23,7 @@ internal enum class OrderArt(
 ) {
     Waiting(R.drawable.img_seg_aceptacion),
     Preparing(R.drawable.img_seg_preparando),
+
     /** Recojo listo: la bolsa junto al local. `img_seg_recogiendo` trae un motorizado y es de delivery. */
     PickupReady(R.drawable.img_store_bolsa),
     OnTheWay(R.drawable.img_seg_camino),
