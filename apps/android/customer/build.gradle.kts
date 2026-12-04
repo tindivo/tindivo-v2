@@ -21,9 +21,14 @@ class FeatureSourcesArgs(
 class MainSourcesArgs(
     @get:Input val property: String,
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val dirs: List<Directory>,
+    // Solo da rutas relativas a la raíz de apps/android: no entra en la clave de la caché.
+    @get:Internal val rootDir: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): Iterable<String> =
-        listOf("-D$property=${dirs.joinToString(File.pathSeparator) { it.asFile.absolutePath }}")
+        listOf(
+            "-D$property=${dirs.joinToString(File.pathSeparator) { it.asFile.absolutePath }}",
+            "-Dandroid.root.dir=${rootDir.absolutePath}",
+        )
 }
 
 // IDs de cliente WEB de Google (no son secretos). Cada entorno tiene el suyo: el de staging (tindivo-dev) y el de
@@ -133,11 +138,18 @@ android {
                     rootProject.subprojects.flatMap { project ->
                         // Todo `src/*` de producción: main, variantes y flavors; no las pruebas.
                         val src = project.layout.projectDirectory.dir("src")
-                        src.asFile
-                            .listFiles { f -> f.isDirectory && f.name !in setOf("test", "androidTest", "testFixtures") }
-                            .orEmpty()
-                            .map { src.dir(it.name) }
+                        val production =
+                            src.asFile
+                                .listFiles { f ->
+                                    f.isDirectory &&
+                                        f.name !in setOf("test", "androidTest", "testFixtures")
+                                }.orEmpty()
+                                .map { src.dir(it.name) }
+                        // Las plantillas del generador de la API también acaban en el código: se leen enteras.
+                        val templates = project.layout.projectDirectory.dir("openapi-templates")
+                        production + listOfNotNull(templates.takeIf { it.asFile.isDirectory })
                     },
+                    rootProject.projectDir,
                 ),
             )
             // El trinquete del 426 mira todo el paquete de la app, no solo feature/.

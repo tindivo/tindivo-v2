@@ -5,8 +5,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** El único archivo de producción que puede nombrar `runBlocking` (KT-5 de `excepciones.md`). */
-private const val ALLOWED_SUFFIX = "core/network/src/main/kotlin/com/tindivo/core/network/BearerAuthInterceptor.kt"
+/**
+ * El único archivo de producción que puede nombrar `runBlocking` (KT-5 de `excepciones.md`), por su ruta EXACTA
+ * relativa a la raíz de `apps/android`: otro archivo con el mismo nombre, o con esa ruta bajo otro prefijo, no lo es.
+ */
+private const val ALLOWED_PATH = "core/network/src/main/kotlin/com/tindivo/core/network/BearerAuthInterceptor.kt"
 
 /**
  * Las ÚNICAS líneas del archivo permitido (sin espacios en los extremos) que pueden contener la palabra `runBlocking`,
@@ -29,6 +32,10 @@ private val PINNED_LINES: Map<String, Int> =
 private val sourceExtensions = setOf("kt", "java")
 private val anyMention = Regex("""\brunBlocking\b""")
 
+// `BuildersKt` es la clase donde Kotlin compila `runBlocking`: llamarla por ahí (desde Java, o con el nombre completo)
+// esquiva la palabra. Se prohíbe en cualquier archivo.
+private val buildersMention = Regex("""\bBuildersKt\b""")
+
 // `import ...runBlocking as otro`: con un alias las llamadas ya no se llaman runBlocking y no se podrían contar.
 private val aliasedImport = Regex("""(?m)^\s*import\s+[\w.`]*\brunBlocking`?\s+as\b""")
 
@@ -49,18 +56,24 @@ private val starImport = Regex("""(?m)^\s*import\s+kotlinx\s*\.\s*coroutines\s*\
  * comodín o reescribiendo un comentario) lo burla. Un comentario nuevo que nombre la palabra da un falso positivo y se
  * resuelve a la vista.
  *
- * RESIDUO que no detecta: un envoltorio que reemplace uno de los usos existentes (otra función que llame a `runBlocking`
- * en su lugar, sin cambiar las líneas fijadas) mantiene el conteo. Eso exige cambiar el archivo permitido, y ese cambio
- * se ve en la revisión.
+ * También se recorren las plantillas de `openapi-templates/` de cada módulo (texto que acaba en el código generado).
+ *
+ * RESIDUOS que no detecta: (1) la reflexión con el nombre partido (`"run" + "Blocking"`); (2) un envoltorio que
+ * reemplace uno de los usos existentes (otra función que llame a `runBlocking` en su lugar, sin cambiar las líneas
+ * fijadas) mantiene el conteo. El segundo exige cambiar el archivo permitido, y ese cambio se ve en la revisión.
  */
 internal fun runBlockingViolations(files: Map<String, String>): List<String> =
     buildList {
         for ((path, content) in files.toSortedMap()) {
             if (aliasedImport.containsMatchIn(content)) add("$path: import de runBlocking con alias")
-            if (path.endsWith(ALLOWED_SUFFIX)) {
+            if (buildersMention.containsMatchIn(content)) add("$path: BuildersKt prohibido")
+            if (path == ALLOWED_PATH) {
                 addAll(violationsInAllowed(path, content))
-            } else if (anyMention.containsMatchIn(content)) {
-                add("$path: runBlocking fuera del archivo permitido")
+            } else {
+                if (path.substringAfterLast('/') == ALLOWED_PATH.substringAfterLast('/')) {
+                    add("$path: otro archivo con el nombre del permitido")
+                }
+                if (anyMention.containsMatchIn(content)) add("$path: runBlocking fuera del archivo permitido")
             }
         }
     }
@@ -90,7 +103,7 @@ private fun violationsInAllowed(
  * producción de `src` de todos.
  */
 class RunBlockingConfinadoTest {
-    private val sample = ALLOWED_SUFFIX
+    private val sample = ALLOWED_PATH
 
     // La línea base real: las líneas fijadas, tal cual están hoy en el archivo permitido.
     private val baseline = PINNED_LINES.keys.joinToString("\n") + "\n"
@@ -212,20 +225,50 @@ class RunBlockingConfinadoTest {
     }
 
     @Test
+    fun `otro archivo con el nombre del permitido es una violacion, tenga la ruta que tenga`() {
+        val twins = listOf("x/$ALLOWED_PATH", "foo$ALLOWED_PATH", "customer/src/main/kotlin/BearerAuthInterceptor.kt")
+        for (twin in twins) {
+            val violations = runBlockingViolations(mapOf(ALLOWED_PATH to baseline, twin to baseline))
+            assertTrue("$twin: $violations", violations.any { it.startsWith("$twin: otro archivo") })
+        }
+    }
+
+    @Test
+    fun `BuildersKt es una violacion en cualquier archivo`() {
+        val java = mapOf("a/src/main/A.java" to "Object o = BuildersKt.runBlocking(null, null);")
+        assertTrue(runBlockingViolations(java).any { it.endsWith("BuildersKt prohibido") })
+        val kotlin = mapOf("a/src/main/B.kt" to "val c = kotlinx.coroutines.BuildersKt::class")
+        assertTrue(runBlockingViolations(kotlin).any { it.endsWith("BuildersKt prohibido") })
+    }
+
+    @Test
+    fun `una plantilla del generador que nombre runBlocking es una violacion`() {
+        val files = mapOf("core/network/openapi-templates/data_class.mustache" to "{{! runBlocking }}")
+        assertEquals(1, runBlockingViolations(files).size)
+    }
+
+    @Test
     fun `el arbol real cumple la regla`() {
+        val androidRoot = File(checkNotNull(System.getProperty("android.root.dir")) { "Falta android.root.dir" })
         val roots =
             checkNotNull(System.getProperty("android.main.sources.dirs")) { "Falta android.main.sources.dirs" }
                 .split(File.pathSeparator)
                 .filter { it.isNotBlank() }
                 .map(::File)
         // Contra el verde vacío: hay al menos los cuatro módulos de hoy (customer, common, network, designsystem).
-        assertTrue("solo se recorrieron ${roots.size} carpetas src/main", roots.size >= 4)
+        assertTrue("solo se recorrieron ${roots.size} carpetas", roots.size >= 4)
         val files =
             roots
                 .flatMap { root ->
-                    root.walkTopDown().filter { it.isFile && it.extension in sourceExtensions }.toList()
-                }.associate { it.absolutePath.replace('\\', '/') to it.readText() }
-        assertTrue("no se encontró $ALLOWED_SUFFIX", files.keys.any { it.endsWith(ALLOWED_SUFFIX) })
+                    // Las plantillas del generador se leen enteras, sea cual sea su extensión (`.mustache`).
+                    val isTemplates = root.name == "openapi-templates"
+                    root
+                        .walkTopDown()
+                        .filter { it.isFile && (isTemplates || it.extension in sourceExtensions) }
+                        .toList()
+                }.associate { it.relativeTo(androidRoot).invariantSeparatorsPath to it.readText() }
+        assertTrue("no se encontró $ALLOWED_PATH", ALLOWED_PATH in files.keys)
+        assertTrue("no se recorrió ninguna plantilla openapi-templates", files.keys.any { "/openapi-templates/" in it })
         assertEquals(emptyList<String>(), runBlockingViolations(files))
     }
 }
