@@ -166,17 +166,15 @@ class DeletedAccountCleanup
             // La bolsa repuesta por esta cuenta es suya: se borra siempre, sin mirar la sesión ni si hay bolsa apuntada.
             val purged = attempt { cartStore.purgeOwnedBy(accountId) }.isSuccess
             val target = pending[accountId]
-            val cartDone =
-                purged &&
-                    (
-                        target == null ||
-                            attempt {
-                                cartStore.clearIf(target.fingerprint) { isDeviceOf(accountId, target.generation) }
-                            }.isSuccess
-                    )
-            // Vaciada o no (porque ya no era de esa cuenta): la bolsa no se vuelve a intentar.
-            if (cartDone) pending[accountId] = null
-            val done = ledgerDone && sessionDone && cartDone
+            // Los dos pasos por separado: que uno falle no impide intentar el otro en esta misma pasada.
+            val cleared =
+                target == null ||
+                    attempt {
+                        cartStore.clearIf(target.fingerprint) { isDeviceOf(accountId, target.generation) }
+                    }.isSuccess
+            // Vaciada o no (porque ya no era de esa cuenta): la bolsa sin dueño no se vuelve a intentar.
+            if (cleared) pending[accountId] = null
+            val done = ledgerDone && sessionDone && purged && cleared
             if (done) {
                 pending.remove(accountId)
                 attempt { journal.update { entries -> entries.filter { it.accountId != accountId } } }

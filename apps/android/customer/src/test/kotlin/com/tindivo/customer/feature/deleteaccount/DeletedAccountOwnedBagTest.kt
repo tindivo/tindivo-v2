@@ -88,6 +88,24 @@ internal class DeletedAccountOwnedBagTest : DeleteAccountHarness() {
         }
 
     @Test
+    fun `si purgar falla la bolsa sin dueno se vacia igual en esa pasada y la cuenta sigue en el diario`() =
+        runTest {
+            fillCart()
+            cartData.failNextWrites = 1
+            val vm = viewModel()
+
+            confirmAndDelete(vm)
+            answer(deleted)
+
+            assertNull("el clearIf se intentó aunque purgar falló", raw())
+            assertTrue("la cuenta sigue apuntada", journal.entries.any { it.accountId == A })
+
+            reopen()
+
+            assertEquals(emptyList<PendingCleanup>(), journal.entries)
+        }
+
+    @Test
     fun `entra B antes de la etapa de la bolsa y la bolsa de A se borra igual`() =
         runTest {
             reorderAsA()
