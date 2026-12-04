@@ -104,12 +104,14 @@ import java.util.concurrent.CopyOnWriteArrayList
  * TST-6: el flujo crítico de compra del cliente, con la interfaz real, contra una API simulada. Recorre Inicio →
  * negocio → plato → bolsa → checkout → confirmar → pedido creado → seguimiento, con las rutas y callbacks de
  * [AppNavHost] copiados en un grafo propio, y las pantallas, ViewModels y repositorios reales. Son dobles de prueba:
- * el servidor (MockWebServer, con las formas del contrato REST v1), la sesión (`FakeSessionStore`), la lectura de
- * ubicación (`CheckoutGps { null }`), el almacén del libro de intentos (`MemoryLedgerStore`) y su consulta de intentos
- * (`FakeAttemptLookup`, definidos en `CheckoutFixtures.kt`), el debounce de la cotización (`QuoteDebounce { }`), la
- * espera del seguimiento (`PollingDelay`) y un DataStore temporal para la bolsa. El libro `OrderAttemptLedger`, el
- * generador de claves y la transmisión de la clave en `CheckoutViewModel` son los reales. Hilt queda fuera: cada
- * ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no añade dependencias).
+ * el servidor (MockWebServer, con las formas del contrato REST v1), la sesión (`FakeSessionStore`), la fuente del
+ * Bearer (`SessionTokens`, el `AccessTokenSource` falso que alimenta a `BearerAuthInterceptor`, distinto de
+ * `FakeSessionStore`), la lectura de ubicación (`CheckoutGps { null }`), el almacén del libro de intentos
+ * (`MemoryLedgerStore`) y su consulta de intentos (`FakeAttemptLookup`, definidos en `CheckoutFixtures.kt`), el
+ * debounce de la cotización (`QuoteDebounce { }`), la espera del seguimiento (`PollingDelay`) y un DataStore temporal
+ * para la bolsa. El libro `OrderAttemptLedger`, el generador de claves y la transmisión de la clave en
+ * `CheckoutViewModel` son los reales. Hilt queda fuera: cada ViewModel se arma a mano con los mismos colaboradores que
+ * le da la app (la prueba no añade dependencias).
  *
  * El recorrido es: delivery, dirección guardada, pago adelantado (sin ubicación ni efectivo que elegir).
  *
