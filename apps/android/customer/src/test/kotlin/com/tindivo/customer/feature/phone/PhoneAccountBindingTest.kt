@@ -7,6 +7,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.feature.checkout.ControlledIo
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.GatedTokens
@@ -47,6 +48,9 @@ class PhoneAccountBindingTest {
     private lateinit var baseUrl: String
     private lateinit var configService: ConfigService
 
+    // Los `io` en hilos reales de esta prueba: el `@After` espera su trabajo en vuelo antes de retirar el Main.
+    private val ios = mutableListOf<ControlledIo>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -58,8 +62,13 @@ class PhoneAccountBindingTest {
 
     @After
     fun tearDown() {
-        server.close()
-        Dispatchers.resetMain()
+        try {
+            server.close()
+            // Un bloque de `io` que termine después de resetMain reanudaría sobre un Main que ya no existe.
+            ios.forEach { it.awaitIdle() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     private fun client() =
@@ -69,9 +78,15 @@ class PhoneAccountBindingTest {
             auth = BearerAuthInterceptor(server.url("/"), tokens),
         )
 
+    private fun realIo() =
+        ControlledIo(dispatcher).also {
+            it.controlled = true
+            ios += it
+        }
+
     // Las llamadas corren en hilos de verdad: la compuerta bloquea el hilo de OkHttp, nunca el de la prueba.
     private fun viewModel() =
-        PhoneVerifyViewModel(PhoneRepository(baseUrl, client(), Dispatchers.IO), store, configService, clock)
+        PhoneVerifyViewModel(PhoneRepository(baseUrl, client(), realIo()), store, configService, clock)
 
     private fun json(
         code: Int,

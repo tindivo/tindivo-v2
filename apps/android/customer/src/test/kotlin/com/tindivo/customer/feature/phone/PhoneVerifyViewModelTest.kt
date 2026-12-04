@@ -65,6 +65,9 @@ class PhoneVerifyViewModelTest {
     private lateinit var baseUrl: String
     private lateinit var configService: ConfigService
 
+    // Los `io` en hilos reales de esta prueba: el `@After` espera su trabajo en vuelo antes de retirar el Main.
+    private val ios = mutableListOf<ControlledIo>()
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -76,16 +79,17 @@ class PhoneVerifyViewModelTest {
 
     @After
     fun tearDown() {
-        server.close()
-        // Un bloque de `io` que termine despues de resetMain reanudaria sobre un Main que ya no existe, y esa excepcion
-        // (CoroutinesInternalError) se le cuelga a la siguiente prueba.
-        ios.forEach { it.awaitIdle() }
-        Dispatchers.resetMain()
+        try {
+            server.close()
+            // Un bloque de `io` que termine después de resetMain reanudaría sobre un Main que ya no existe, y esa
+            // excepción (CoroutinesInternalError) se le cuelga a la siguiente prueba.
+            ios.forEach { it.awaitIdle() }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
-    // Un `io` en hilos reales cuyo trabajo en vuelo la prueba puede esperar (como el de las pruebas de Checkout y Review).
-    private val ios = mutableListOf<ControlledIo>()
-
+    // Un `io` en hilos reales cuyo trabajo en vuelo la prueba puede esperar (como el de las pruebas de Checkout).
     private fun realIo() =
         ControlledIo(dispatcher).also {
             it.controlled = true
