@@ -237,6 +237,7 @@ class PurchaseFlowTest {
                 .map { UUID.fromString(it.headers["Idempotency-Key"]) }
         assertEquals("pedidos enviados: $keys", 2, keys.size)
         assertNotEquals("la segunda compra reutilizó la clave de la primera", keys[0], keys[1])
+        assertBagEmptyAndNothingUnhandled()
     }
 
     private fun comprar(promo: Boolean) {
