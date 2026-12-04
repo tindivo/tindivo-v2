@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoColors
+import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 
@@ -140,7 +141,7 @@ private fun InfoButton(
 ) {
     IconButton(onClick = onClick, modifier = Modifier.size(TindivoSpacing.touchTarget)) {
         Icon(
-            imageVector = InfoOutline,
+            imageVector = TindivoIcons.Info,
             contentDescription = stringResource(R.string.business_info_open, businessName),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(22.dp),

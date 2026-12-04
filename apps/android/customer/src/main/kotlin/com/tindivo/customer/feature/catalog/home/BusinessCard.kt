@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -49,8 +50,8 @@ private const val MARK_RATIO = 158f / 93f
 /** Gris para el logo de un negocio cerrado: es la señal grande de «hoy no»; el chip la confirma. */
 private val Grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
-/** Un negocio cerrado se ve, pero no se abre: la tarjeta no responde al toque (CUS-CAT-012). */
-internal fun cardTappable(business: BusinessCardUi): Boolean = !business.closed
+/** Un negocio cerrado se ve atenuado, pero se abre: su carta dice cuándo abre (CUS-CAT-012). */
+internal fun cardDimmed(business: BusinessCardUi): Boolean = business.closed
 
 @Composable
 internal fun BusinessCard(
@@ -58,16 +59,14 @@ internal fun BusinessCard(
     whatsapp: Boolean,
     onClick: () -> Unit,
 ) {
-    // Cerrado: fondo gris `surfaceVariant` (#EFF1F4), el logo en grises, toda la tarjeta atenuada y sin toque; el
-    // estado lo dice además la píldora «Cerrado ahora».
-    if (cardTappable(business)) {
-        TindivoCard(onClick = onClick, modifier = Modifier.fillMaxWidth()) { BusinessCardRow(business, whatsapp) }
-    } else {
-        TindivoCard(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
-                BusinessCardRow(business, whatsapp)
-            }
-        }
+    // Cerrado: fondo gris `surfaceVariant` (#EFF1F4), el logo en grises y la tarjeta atenuada (menos la píldora
+    // «Cerrado ahora»); sigue siendo tocable: abre la carta, que dice cuándo abre.
+    TindivoCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = if (cardDimmed(business)) MaterialTheme.colorScheme.surfaceVariant else Color.Unspecified,
+    ) {
+        BusinessCardRow(business, whatsapp)
     }
 }
 
@@ -77,7 +76,7 @@ private fun BusinessCardRow(
     whatsapp: Boolean,
 ) {
     // Cerrado se atenúa todo menos la píldora «Cerrado ahora»: es la señal que tiene que leerse.
-    val dim = if (business.closed) Modifier.alpha(CLOSED_CARD_ALPHA) else Modifier
+    val dim = if (cardDimmed(business)) Modifier.alpha(CLOSED_CARD_ALPHA) else Modifier
     Row(
         modifier = Modifier.heightIn(min = CARD_MIN_HEIGHT).padding(10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -128,15 +127,13 @@ private fun BusinessCardRow(
                 }
             }
         }
-        // Decorativo: la tarjeta entera ya es el botón que abre el negocio. Cerrado no se abre, así que no hay flecha.
-        if (cardTappable(business)) {
-            Icon(
-                imageVector = TindivoIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        // Decorativo: la tarjeta entera ya es el botón que abre el negocio.
+        Icon(
+            imageVector = TindivoIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
