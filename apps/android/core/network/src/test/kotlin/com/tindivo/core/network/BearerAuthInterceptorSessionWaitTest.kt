@@ -66,7 +66,8 @@ class BearerAuthInterceptorSessionWaitTest {
 
     /** Cadena falsa: cada `proceed` cuenta y devuelve [codes] en orden; `call().isCanceled()` lo manda `cancel`. */
     private fun harness(vararg codes: Int): Harness {
-        val request = Request.Builder().url(origin.resolve("/api/v1/customer/profile")!!).build()
+        val url = checkNotNull(origin.resolve("/api/v1/customer/profile")) { "ruta de prueba invalida" }
+        val request = Request.Builder().url(url).build()
         val proceeded = AtomicInteger()
         val bodies = mutableListOf<TrackedBody>()
         val flag = AtomicBoolean(false)
@@ -86,7 +87,7 @@ class BearerAuthInterceptorSessionWaitTest {
                     }
 
                     "proceed" -> {
-                        val sent = args!![0] as Request
+                        val sent = checkNotNull(args) { "proceed sin argumentos" }[0] as Request
                         val body = TrackedBody().also { bodies += it }
                         Response
                             .Builder()
