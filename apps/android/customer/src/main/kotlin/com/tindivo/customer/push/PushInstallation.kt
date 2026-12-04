@@ -61,6 +61,9 @@ data class PushInstallationSnapshot(
 
 const val PUSH_INSTALLATION_VERSION = 1
 
+/** Cuántas limpiezas pendientes se guardan como máximo; al pasarse se descartan las más viejas. */
+const val MAX_PENDING_CLEANUPS = 8
+
 /** El `installId` con el que registrar [PushInstallation.accountId]; [replacedOther] = era de otra cuenta y se cambió. */
 data class PushBinding(
     val installId: UUID,
@@ -76,6 +79,12 @@ interface PushInstallationStore {
      * El `installId` para registrar [accountId] en la entrada de sesión [entry]: el guardado si es de ninguna cuenta, o de
      * esa cuenta Y esa misma entrada (con `null == null`); uno nuevo si no había o si era de otra cuenta u otra entrada.
      * Si lo viejo estaba atado a una cuenta, su baja queda anotada como limpieza pendiente.
+     *
+     * Solo elige qué `installId` conservar dentro de la misma cuenta; NO decide quién ve el aviso: eso es [belongsTo]
+     * (lo usa `PushPresenter`), que sin entrada nunca acredita la instalación. Por eso aquí `null == null` conserva el
+     * `installId`: la rotación de una sesión sin `session_id` la hace `PushRegistrar.adoptGeneration` (suelta la
+     * identidad ajena antes de registrar). Rotarla también aquí, con `refresh()` registrando sin claim, daría un
+     * `installId` nuevo en cada registro, sin fin.
      */
     suspend fun bindTo(
         accountId: String,
@@ -147,7 +156,7 @@ class DataStorePushInstallationStore(
                 ) {
                     snapshot.pending
                 } else {
-                    snapshot.pending.filter { it.installId != cleanup.installId } + cleanup
+                    snapshot.pending.withCleanup(cleanup)
                 }
             snapshot.copy(installation = PushInstallation(id.toString(), accountId, entry), pending = pending)
         }
@@ -184,7 +193,7 @@ class DataStorePushInstallationStore(
                 result = pending
                 snapshot.copy(
                     installation = PushInstallation(newId().toString(), accountId = null),
-                    pending = snapshot.pending.filter { it.installId != pending.installId } + pending,
+                    pending = snapshot.pending.withCleanup(pending),
                 )
             }
         }
@@ -276,3 +285,11 @@ object PushInstallationSerializer : Serializer<PushInstallationSnapshot> {
         output.write(json.encodeToString(PushInstallationSnapshot.serializer(), t).encodeToByteArray())
     }
 }
+
+/**
+ * Añade [cleanup] sin repetir su `installId` y sin pasar de [MAX_PENDING_CLEANUPS]: si la baja del servidor falla en cada
+ * arranque (p. ej. una sesión sin `session_id` que se suelta en cada inicio), la lista no crece sin tope; se descartan
+ * las más viejas, cuya fila en el servidor queda huérfana.
+ */
+private fun List<PendingCleanup>.withCleanup(cleanup: PendingCleanup): List<PendingCleanup> =
+    (filter { it.installId != cleanup.installId } + cleanup).takeLast(MAX_PENDING_CLEANUPS)

@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.UUID
 
 /** Una identidad cuyo cierre puede fallar (el disco no deja escribir) y cuya lectura puede quedar colgada. */
 class FailingCloseInstallations(
@@ -113,7 +114,8 @@ class PushEntryBindingTest {
             val registrar1 = registrar(session1, rig1).also { it.start() }
             val i0 = puts().single().installId.toString()
             assertEquals(PushInstallation(i0, "A", null), disk.current())
-            assertFalse("sin entry la instalación no es de la sesión", rig1.presenter.onPush(payload(i0)))
+            // bindTo solo elige qué installId conservar dentro de la cuenta: con null == null lo conserva; quién ve el aviso lo decide belongsTo.
+            assertEquals(i0, disk.bindTo("A", null).installId.toString())
 
             // La liberación de A falla y A reentra, otra vez sin entry.
             failing.failClose = true
@@ -132,6 +134,56 @@ class PushEntryBindingTest {
             runCurrent()
             assertFalse("después de arrancarlo", rig2.presenter.onPush(payload(i0)))
             assertFalse("sin entry no hay continuidad", rig2.presenter.onPush(payload(disk.current()?.installId)))
+        }
+
+    @Test
+    fun `una instalacion sin cuenta se conserva, con claim o sin el`() =
+        runTest {
+            val id = UUID.randomUUID()
+            val snapshot = PushInstallationSnapshot(installation = PushInstallation(id.toString(), null))
+            val withoutClaim = DataStorePushInstallationStore(MemoryDataStore(snapshot))
+            assertEquals(PushBinding(id, replacedOther = false), withoutClaim.bindTo("A", null))
+            assertTrue(withoutClaim.pending().isEmpty())
+
+            val withClaim = DataStorePushInstallationStore(MemoryDataStore(snapshot))
+            assertEquals(PushBinding(id, replacedOther = false), withClaim.bindTo("A", "e1"))
+            assertTrue(withClaim.pending().isEmpty())
+        }
+
+    @Test
+    fun `con el mismo claim la instalacion no rota ni deja pendientes`() =
+        runTest {
+            val store = newDisk()
+            val first = store.bindTo("A", "e1")
+            val again = store.bindTo("A", "e1")
+            assertEquals(PushBinding(first.installId, replacedOther = false), again)
+            assertTrue(store.pending().isEmpty())
+        }
+
+    @Test
+    fun `las limpiezas pendientes tienen tope y se descartan las mas viejas`() =
+        runTest {
+            val store = newDisk()
+            val ids = (0..MAX_PENDING_CLEANUPS + 4).map { store.bindTo("A", "e$it").installId.toString() }
+            val pending = store.pending().map { it.installId }
+            assertEquals(MAX_PENDING_CLEANUPS, pending.size)
+            // Se reemplazaron todos menos el último: quedan los MAX más recientes de esos.
+            assertEquals(ids.dropLast(1).takeLast(MAX_PENDING_CLEANUPS), pending)
+        }
+
+    @Test
+    fun `reiniciar muchas veces sin claim con la baja fallando no acumula limpiezas sin tope`() =
+        runTest {
+            val disk = newDisk()
+            // La baja falla siempre: nunca se agota la cola de fallos.
+            repeat(1_000) { devices.unregisterResults += FakePushDevices.NO_NETWORK }
+            repeat(MAX_PENDING_CLEANUPS + 5) {
+                val session = FakeSessionStore(SessionState.SignedIn("A", null))
+                val rig = PresenterRig(session, installations = disk, prefs = prefs)
+                registrar(session, rig).start()
+                runCurrent()
+            }
+            assertTrue(disk.pending().size <= MAX_PENDING_CLEANUPS)
         }
 
     @Test
@@ -184,7 +236,7 @@ class PushEntryBindingTest {
             // La baja del installId anterior queda anotada.
             assertTrue(store.pending().any { it.installId == first.installId.toString() && it.accountId == "A" })
 
-            // null == null cuenta como igual; null contra no-null, no.
+            // null == null cuenta como igual (bindTo solo elige qué installId conservar); null contra no-null, no.
             val nullEntry = store.bindTo("A", null)
             assertNotEquals(rotated.installId, nullEntry.installId)
             assertEquals(nullEntry.installId, store.bindTo("A", null).installId)
