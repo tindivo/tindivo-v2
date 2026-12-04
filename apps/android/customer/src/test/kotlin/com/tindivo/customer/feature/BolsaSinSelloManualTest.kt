@@ -20,11 +20,19 @@ internal fun sealLeaks(files: Map<String, String>): List<String> =
 
 /** Cada declaración: desde `val `/`fun ` hasta la siguiente en la misma sangría; basta para ver su cadena de llamadas. */
 private fun declarations(content: String): List<String> =
-    Regex(
-        """(?m)^\s*(?:(?:private|internal|public|protected)\s+)?(?:val|var|fun)\s[\s\S]*?(?=^\s*(?:(?:private|internal|public|protected)\s+)?(?:val|var|fun|@|/\*\*)\s|\z)""",
-    ).findAll(content)
+    declarationStart
+        .findAll(content)
         .map { it.value }
         .toList()
+
+private const val MODIFIER = """(?:(?:private|internal|public|protected)\s+)?"""
+
+/** Mismo patrón de siempre, en tres trozos: el inicio, lo que sigue hasta el borde y el borde (otra declaración o `\z`). */
+private val declarationStart =
+    Regex(
+        """(?m)^\s*""" + MODIFIER + """(?:val|var|fun)\s[\s\S]*?""" +
+            """(?=^\s*""" + MODIFIER + """(?:val|var|fun|@|/\*\*)\s|\z)""",
+    )
 
 private val openThenCache = Regex("""openFor\s*\([\s\S]*?\.\s*(?:stateIn|shareIn)\s*\(""")
 private val publicSealed = Regex("""^\s*(?:public\s+)?(?:val|var)\s+\w+\s*:\s*(?:State)?Flow<ForAccount""")
