@@ -78,6 +78,9 @@ internal val DISH_PHOTO_HEIGHT = 220.dp
 /** Etiqueta de pruebas de la página del plato. */
 internal const val DISH_PAGE_TAG = "dish_page"
 
+/** Etiqueta de pruebas de la portada del plato (la foto o, sin ella, el isotipo). */
+internal const val DISH_COVER_TAG = "dish_cover"
+
 private const val ENTER_MILLIS = 220
 private const val EXIT_MILLIS = 180
 
@@ -154,7 +157,7 @@ internal fun DishPage(
     val scroll = rememberScrollState()
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val hasPhoto = item.imageUrl != null
-    val barProgress = rememberBarProgress(scroll, hasPhoto)
+    val barProgress = rememberBarProgress(scroll)
     NotifyOverPhoto(hasPhoto, barProgress, onOverPhoto)
     ClearFocusOnEnter(item.id)
     Column(
@@ -169,11 +172,8 @@ internal fun DishPage(
     ) {
         Box(modifier = Modifier.weight(1f)) {
             Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll)) {
-                if (hasPhoto) {
-                    DishPhotoBlock(item.imageUrl, statusBar)
-                } else {
-                    Spacer(modifier = Modifier.height(statusBar + TOP_BAR_HEIGHT))
-                }
+                // Siempre hay portada: la foto del plato o, si no la tiene, el isotipo sobre crema (nunca un hueco).
+                DishPhotoBlock(item.imageUrl, statusBar)
                 Column(
                     modifier = Modifier.padding(horizontal = TindivoSpacing.screen),
                     verticalArrangement = Arrangement.spacedBy(TindivoSpacing.screen),
@@ -283,7 +283,7 @@ private fun DishPhotoBlock(
     statusBar: Dp,
 ) {
     // Decorativa a propósito: el nombre del plato está justo debajo.
-    Box(modifier = Modifier.fillMaxWidth().height(DISH_PHOTO_HEIGHT + statusBar)) {
+    Box(modifier = Modifier.fillMaxWidth().height(DISH_PHOTO_HEIGHT + statusBar).testTag(DISH_COVER_TAG)) {
         DishPhoto(imageUrl = imageUrl, shape = RectangleShape, markWidth = 72.dp, modifier = Modifier.fillMaxSize())
         Box(
             modifier =
@@ -297,22 +297,15 @@ private fun DishPhotoBlock(
     }
 }
 
-/** 0 con la foto a la vista, 1 con la barra ya sólida; sin foto la barra es sólida desde el inicio. */
+/** 0 con la portada a la vista, 1 con la barra ya sólida. */
 @Composable
-private fun rememberBarProgress(
-    scroll: ScrollState,
-    hasPhoto: Boolean,
-): () -> Float {
+private fun rememberBarProgress(scroll: ScrollState): () -> Float {
     val density = LocalDensity.current
-    return remember(scroll, density, hasPhoto) {
+    return remember(scroll, density) {
         {
-            if (hasPhoto) {
-                val end = with(density) { (DISH_PHOTO_HEIGHT - TOP_BAR_HEIGHT).toPx() }
-                val range = with(density) { TOP_BAR_HEIGHT.toPx() }
-                ((scroll.value - (end - range)) / range).coerceIn(0f, 1f)
-            } else {
-                1f
-            }
+            val end = with(density) { (DISH_PHOTO_HEIGHT - TOP_BAR_HEIGHT).toPx() }
+            val range = with(density) { TOP_BAR_HEIGHT.toPx() }
+            ((scroll.value - (end - range)) / range).coerceIn(0f, 1f)
         }
     }
 }
