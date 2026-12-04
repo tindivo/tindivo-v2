@@ -92,7 +92,7 @@ class CheckoutViewModel
                     // es la de esta, y se trata como «sin bolsa» hasta que llegue la que sí lo es.
                     val account = sessionStore.state.value.signedInAccount()
                     cartOpenedFor = account
-                    onCart(sealed.openFor(account)?.cart)
+                    onCart(sealed.openFor(account))
                 }
             }
         }
@@ -172,7 +172,9 @@ class CheckoutViewModel
         private fun onCart(current: Cart?) {
             cart = current
             if (current == null || current.isEmpty()) {
-                if (mutableState.value.phase != CheckoutPhase.Opening) {
+                val phase = mutableState.value.phase
+                // Sin sesión se sigue pidiendo que entre: que la bolsa quede vacía no lo cambia.
+                if (phase != CheckoutPhase.Opening && phase != CheckoutPhase.SignInRequired) {
                     // Sin bolsa no hay nada que cargar ni cotizar: lo que esté en vuelo sería de una bolsa que ya no existe.
                     loadJob?.cancel()
                     loadJob = null

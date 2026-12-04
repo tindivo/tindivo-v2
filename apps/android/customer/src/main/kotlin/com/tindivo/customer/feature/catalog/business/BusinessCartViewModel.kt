@@ -6,7 +6,6 @@ import com.tindivo.customer.feature.cart.AddResult
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartStore
-import com.tindivo.customer.feature.cart.CartView
 import com.tindivo.customer.feature.cart.requireAmountText
 import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionStore
@@ -69,14 +68,14 @@ class BusinessCartViewModel
         sessionStore: SessionStore,
     ) : ViewModel() {
         // La caché lleva el sello de la cuenta; lo público lo abre con la cuenta vigente en cada entrega.
-        private val cached: StateFlow<ForAccount<CartView>?> =
+        private val cached: StateFlow<ForAccount<Cart?>?> =
             store.cart.stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
                 null,
             )
 
-        val cart: StateFlow<Cart?> = cached.openedFor({ sessionStore.state.value.signedInAccount() }, null) { it.cart }
+        val cart: StateFlow<Cart?> = cached.openedFor({ sessionStore.state.value.signedInAccount() }, null) { it }
 
         private val _outcome = MutableStateFlow<AddOutcome?>(null)
         val outcome: StateFlow<AddOutcome?> = _outcome.asStateFlow()

@@ -85,7 +85,7 @@ class CartViewModel
         // repetición al volver a suscribirse dentro de los 5 s.
         private val cached: StateFlow<ForAccount<CartUiState>?> =
             store.cart
-                .map { sealed -> sealed.map { it.cart.toUi() } }
+                .map { sealed -> sealed.map { it.toUi() } }
                 .stateIn(
                     viewModelScope,
                     SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),

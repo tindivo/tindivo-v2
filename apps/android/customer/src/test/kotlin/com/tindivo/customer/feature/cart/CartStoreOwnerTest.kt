@@ -92,7 +92,7 @@ class CartStoreOwnerTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             cart.cart.collect {
                 seen +=
-                    it.openFor(session.state.value.signedInAccount())?.cart
+                    it.openFor(session.state.value.signedInAccount())
             }
         }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { addAllAsA(replace) }

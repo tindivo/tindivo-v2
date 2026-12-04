@@ -194,12 +194,12 @@ class SealedReadersTest {
                     override val value: SessionState get() = SessionState.SignedIn("user-2")
                 }
             val sealedByA = CartStore(storeData(), laggingSession)
-            val delivered = mutableListOf<ForAccount<CartView>>()
+            val delivered = mutableListOf<ForAccount<Cart?>>()
             backgroundScope.launch(dispatcher) { sealedByA.cart.collect { delivered += it } }
             runCurrent()
 
             assertTrue(delivered.isNotEmpty())
-            assertTrue("Sellada para A: se abre con A", delivered.all { it.openFor("user-1")?.cart != null })
+            assertTrue("Sellada para A: se abre con A", delivered.all { it.openFor("user-1") != null })
             assertTrue("Y no se abre con B", delivered.all { it.openFor("user-2") == null })
         }
 

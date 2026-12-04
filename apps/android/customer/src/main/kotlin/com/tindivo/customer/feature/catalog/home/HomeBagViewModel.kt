@@ -25,7 +25,7 @@ class HomeBagViewModel
         // La caché lleva el sello de la cuenta; lo público lo abre con la cuenta vigente en cada entrega.
         private val cached: StateFlow<ForAccount<Int>?> =
             cartStore.cart
-                .map { sealed -> sealed.map { it.cart?.count ?: 0 } }
+                .map { sealed -> sealed.map { it?.count ?: 0 } }
                 .stateIn(
                     viewModelScope,
                     SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0),

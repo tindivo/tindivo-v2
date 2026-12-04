@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
  * No hay otra forma de leerlo (ni `value` público, ni `toString` con el contenido): quien necesite el dato tiene que
  * decir para quién.
  */
-class ForAccount<out T : Any> private constructor(
+class ForAccount<out T> private constructor(
     private val viewer: String?,
     private val value: T,
 ) {
@@ -21,13 +21,13 @@ class ForAccount<out T : Any> private constructor(
     fun openFor(account: String?): T? = if (viewer == account) value else null
 
     /** Transforma el dato conservando el sello. */
-    fun <R : Any> map(transform: (T) -> R): ForAccount<R> = ForAccount(viewer, transform(value))
+    fun <R> map(transform: (T) -> R): ForAccount<R> = ForAccount(viewer, transform(value))
 
     override fun toString(): String = "ForAccount(viewer=$viewer)"
 
     companion object {
         /** Sella [value] como calculado para [viewer] (`null`, un invitado). */
-        fun <T : Any> seal(
+        fun <T> seal(
             viewer: String?,
             value: T,
         ): ForAccount<T> = ForAccount(viewer, value)
@@ -39,14 +39,14 @@ class ForAccount<out T : Any> private constructor(
  * momento con [account]. Sin sello, o con el de otra cuenta, sale [ifNot]. Lo que se guarda en caché (la fuente) lleva
  * sello; lo que se publica nunca es el valor guardado.
  */
-internal fun <T : Any, R> StateFlow<ForAccount<T>?>.openedFor(
+internal fun <T, R> StateFlow<ForAccount<T>?>.openedFor(
     account: () -> String?,
     ifNot: R,
     transform: (T) -> R,
 ): StateFlow<R> = OpenedStateFlow(this, account, ifNot, transform)
 
 @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-private class OpenedStateFlow<T : Any, R>(
+private class OpenedStateFlow<T, R>(
     private val source: StateFlow<ForAccount<T>?>,
     private val account: () -> String?,
     private val ifNot: R,

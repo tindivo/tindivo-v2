@@ -9,11 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
-/** La bolsa que ve una cuenta; `cart` es `null` si no hay (o es de otra cuenta). Va siempre dentro de un [ForAccount]. */
-class CartView(
-    val cart: Cart?,
-)
-
 /** Qué pasó al reservar la bolsa para el envío de una cuenta. */
 enum class ReserveResult {
     /** La bolsa es la de la huella pedida y queda reservada para la cuenta (o ya lo estaba). */
@@ -69,14 +64,14 @@ class CartStore(
      * Nadie la lee sin decir para quién: [ForAccount.openFor] al entregarla. Una caché que la guarde no puede
      * entregársela a otra cuenta.
      */
-    val cart: Flow<ForAccount<CartView>> =
+    val cart: Flow<ForAccount<Cart?>> =
         combine(store.data, session) { snapshot, state ->
             val viewer = state.signedInAccount()
-            ForAccount.seal(viewer, CartView(snapshot.visibleTo(viewer)?.toCartOrNull()))
+            ForAccount.seal(viewer, snapshot.visibleTo(viewer)?.toCartOrNull())
         }
 
     /** La bolsa vigente para la cuenta vigente EN ESTE MOMENTO (una sola lectura, sin caché), o `null`. */
-    suspend fun current(): Cart? = cart.first().openFor(currentAccount())?.cart
+    suspend fun current(): Cart? = cart.first().openFor(currentAccount())
 
     private fun currentAccount(): String? = session.value.signedInAccount()
 
