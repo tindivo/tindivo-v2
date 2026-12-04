@@ -9,10 +9,22 @@ import java.io.File
 private const val ALLOWED_SUFFIX = "core/network/src/main/kotlin/com/tindivo/core/network/BearerAuthInterceptor.kt"
 
 /**
- * Apariciones CRUDAS de la palabra `runBlocking` en ese archivo, medidas en la cabeza del carril: el import, dos
- * llamadas y dos comentarios. Solo puede bajar; se cuenta todo, también comentarios, KDoc y cadenas.
+ * Las ÚNICAS líneas del archivo permitido (sin espacios en los extremos) que pueden contener la palabra `runBlocking`,
+ * con cuántas apariciones lleva cada una: el import, dos llamadas y dos comentarios, medidos en la cabeza del carril.
+ * Solo puede bajar: una línea de esta lista que ya no exista en el archivo también es una violación, para forzar a
+ * quitarla de aquí.
  */
-private const val MAX_RAW_MENTIONS_IN_ALLOWED = 5
+private val PINNED_LINES: Map<String, Int> =
+    mapOf(
+        "import kotlinx.coroutines.runBlocking" to 1,
+        "// petición espera aquí (fuera del candado de la sesión) en vez de fal" +
+            "lar. runBlocking es válido porque OkHttp corre" to 1,
+        "// canceló la llamada (runBlocking no se entera) y soltar el hilo. Si " +
+            "la aceptación no se confirma, la sesión se" to 1,
+        "resolved = runBlocking { withTimeoutOrNull(WAIT_SLICE_MILLIS) { source" +
+            ".awaitTermsResolution() } }" to 1,
+        "runBlocking {" to 1,
+    )
 
 private val sourceExtensions = setOf("kt", "java")
 private val anyMention = Regex("""\brunBlocking\b""")
@@ -20,33 +32,55 @@ private val anyMention = Regex("""\brunBlocking\b""")
 // `import ...runBlocking as otro`: con un alias las llamadas ya no se llaman runBlocking y no se podrían contar.
 private val aliasedImport = Regex("""(?m)^\s*import\s+[\w.`]*\brunBlocking`?\s+as\b""")
 
+// `import kotlinx.coroutines.*`: trae runBlocking sin nombrarlo en el import y esconde el uso detrás de otras líneas.
+private val starImport = Regex("""(?m)^\s*import\s+kotlinx\s*\.\s*coroutines\s*\.\s*\*""")
+
 /**
  * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de cada carpeta de producción de `src` en
  * `apps/android`, salvo test, androidTest y testFixtures.
  * - Un import de `runBlocking` con alias (`as`) es una violación en cualquier archivo.
- * - Fuera del archivo permitido, cualquier mención de la palabra `runBlocking` es una violación.
- * - Dentro, se cuentan TODAS las apariciones crudas de la palabra en el texto completo (imports, comentarios, KDoc y
- *   cadenas incluidos; no se quita nada) y no pueden pasar de [MAX_RAW_MENTIONS_IN_ALLOWED].
+ * - Fuera del archivo permitido, cualquier aparición de la palabra `runBlocking` es una violación.
+ * - Dentro, se fija el texto EXACTO de las líneas que la contienen ([PINNED_LINES]): una línea con la palabra que no
+ *   esté en la lista, o que la lleve más veces (también si el mismo texto se repite en otro lugar del archivo), es una
+ *   violación; una línea de la lista que ya no exista, también; y el import `kotlinx.coroutines.*` está prohibido.
  *
  * Es conservador a propósito: no analiza el código, así que ninguna forma de escribir la llamada (con tipo, referencia
- * `::runBlocking`, nombre completo, dentro de una plantilla de cadena, tras un literal de carácter) lo burla. Un comentario
- * nuevo que nombre la palabra da un falso positivo y se resuelve a la vista.
+ * `::runBlocking`, nombre completo, dentro de una plantilla de cadena, tras un literal de carácter, con un import
+ * comodín o reescribiendo un comentario) lo burla. Un comentario nuevo que nombre la palabra da un falso positivo y se
+ * resuelve a la vista.
  *
- * RESIDUO que no detecta: un envoltorio que reemplace uno de los usos existentes (por ejemplo, otra función que llame a
- * `runBlocking` en su lugar) mantiene el conteo. Eso exige cambiar el archivo permitido, y ese cambio se ve en la revisión.
+ * RESIDUO que no detecta: un envoltorio que reemplace uno de los usos existentes (otra función que llame a `runBlocking`
+ * en su lugar, sin cambiar las líneas fijadas) mantiene el conteo. Eso exige cambiar el archivo permitido, y ese cambio
+ * se ve en la revisión.
  */
 internal fun runBlockingViolations(files: Map<String, String>): List<String> =
     buildList {
         for ((path, content) in files.toSortedMap()) {
             if (aliasedImport.containsMatchIn(content)) add("$path: import de runBlocking con alias")
-            val mentions = anyMention.findAll(content).count()
             if (path.endsWith(ALLOWED_SUFFIX)) {
-                if (mentions > MAX_RAW_MENTIONS_IN_ALLOWED) {
-                    add("$path: $mentions apariciones de runBlocking, el tope es $MAX_RAW_MENTIONS_IN_ALLOWED")
-                }
-            } else if (mentions > 0) {
+                addAll(violationsInAllowed(path, content))
+            } else if (anyMention.containsMatchIn(content)) {
                 add("$path: runBlocking fuera del archivo permitido")
             }
+        }
+    }
+
+private fun violationsInAllowed(
+    path: String,
+    content: String,
+): List<String> =
+    buildList {
+        if (starImport.containsMatchIn(content)) add("$path: import kotlinx.coroutines.* prohibido")
+        val found = mutableMapOf<String, Int>()
+        for (line in content.lines().map { it.trim() }) {
+            val mentions = anyMention.findAll(line).count()
+            if (mentions > 0) found[line] = (found[line] ?: 0) + mentions
+        }
+        for ((line, mentions) in found) {
+            if (mentions > (PINNED_LINES[line] ?: 0)) add("$path: línea con runBlocking no fijada o repetida: $line")
+        }
+        for (line in PINNED_LINES.keys) {
+            if (line !in found) add("$path: la línea fijada ya no existe, quítala de PINNED_LINES: $line")
         }
     }
 
@@ -58,23 +92,22 @@ internal fun runBlockingViolations(files: Map<String, String>): List<String> =
 class RunBlockingConfinadoTest {
     private val sample = ALLOWED_SUFFIX
 
-    // El archivo permitido de hoy tiene 5 apariciones crudas: el import, dos comentarios y dos llamadas.
-    private val baseline =
-        "import kotlinx.coroutines.runBlocking\n" +
-            "// runBlocking uno\n" +
-            "// runBlocking dos\n" +
-            "fun a() = runBlocking { 1 }\n" +
-            "fun b() = runBlocking { 2 }\n"
+    // La línea base real: las líneas fijadas, tal cual están hoy en el archivo permitido.
+    private val baseline = PINNED_LINES.keys.joinToString("\n") + "\n"
 
     private fun assertEvasionDetected(evasion: String) {
         assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to baseline)))
-        val violations = runBlockingViolations(mapOf(sample to baseline + evasion))
-        assertTrue("no se detecto: $evasion", violations.isNotEmpty())
+        assertEvasionDetectedIn(baseline + evasion)
+    }
+
+    private fun assertEvasionDetectedIn(text: String) {
+        val violations = runBlockingViolations(mapOf(sample to text))
+        assertTrue("no se detecto", violations.isNotEmpty())
     }
 
     @Test
     fun `un runBlocking en otro archivo de produccion es una violacion`() {
-        val files = mapOf("customer/src/main/kotlin/Otro.kt" to "fun f() = runBlocking { 1 }", sample to "")
+        val files = mapOf("customer/src/main/kotlin/Otro.kt" to "fun f() = runBlocking { 1 }", sample to baseline)
         assertEquals(
             listOf("customer/src/main/kotlin/Otro.kt: runBlocking fuera del archivo permitido"),
             runBlockingViolations(files),
@@ -93,7 +126,7 @@ class RunBlockingConfinadoTest {
     }
 
     @Test
-    fun `el archivo permitido con su conteo actual no es una violacion`() {
+    fun `el archivo permitido con sus lineas fijadas no es una violacion`() {
         assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to baseline)))
     }
 
@@ -101,6 +134,20 @@ class RunBlockingConfinadoTest {
     fun `un comentario nuevo que nombre la palabra en el archivo permitido es un falso positivo aceptado`() {
         val violations = runBlockingViolations(mapOf(sample to baseline + "// otro runBlocking\n"))
         assertEquals(1, violations.size)
+    }
+
+    @Test
+    fun `una linea fijada que ya no existe es una violacion, para forzar a bajar la lista`() {
+        val without = baseline.lines().drop(1).joinToString("\n")
+        val violations = runBlockingViolations(mapOf(sample to without))
+        assertEquals(1, violations.size)
+        assertTrue(violations.toString(), violations.single().contains("ya no existe"))
+    }
+
+    @Test
+    fun `repetir el texto exacto de una linea fijada en otro lugar del archivo es una violacion`() {
+        val callLine = PINNED_LINES.keys.first { it.startsWith("resolved = runBlocking") }
+        assertEvasionDetected(callLine + "\n")
     }
 
     @Test
@@ -141,6 +188,27 @@ class RunBlockingConfinadoTest {
     @Test
     fun `evasion 6, el nombre totalmente calificado`() {
         assertEvasionDetected("val v = kotlinx.coroutines.runBlocking { 3 }\n")
+    }
+
+    @Test
+    fun `evasion a, un import con comodin en lugar del explicito y una tercera llamada`() {
+        val text = baseline.replace("import kotlinx.coroutines.runBlocking", "import kotlinx.coroutines.*")
+        assertEvasionDetectedIn(text + "fun c() = runBlocking { 3 }\n")
+    }
+
+    @Test
+    fun `evasion b, sin el import y con las llamadas calificadas`() {
+        val text =
+            baseline
+                .replace("import kotlinx.coroutines.runBlocking\n", "")
+                .replace("= runBlocking {", "= kotlinx.coroutines.runBlocking {")
+        assertEvasionDetectedIn(text + "fun c() = kotlinx.coroutines.runBlocking { 3 }\n")
+    }
+
+    @Test
+    fun `evasion c, un comentario reescrito sin la palabra y una tercera llamada`() {
+        val text = baseline.replace("(runBlocking no se entera)", "(esto no se entera)")
+        assertEvasionDetectedIn(text + "fun c() = runBlocking { 3 }\n")
     }
 
     @Test
