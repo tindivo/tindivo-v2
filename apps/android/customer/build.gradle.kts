@@ -16,6 +16,21 @@ class FeatureSourcesArgs(
     override fun asArguments(): Iterable<String> = listOf("-D$property=${dir.asFile.absolutePath}")
 }
 
+// Pasa a la JVM de prueba el `src/*` de producción (sin test, androidTest ni testFixtures) de TODOS los módulos como
+// entrada con ruta relativa, para el trinquete de `runBlocking` (KT-5). Un módulo nuevo queda cubierto sin tocar nada.
+class MainSourcesArgs(
+    @get:Input val property: String,
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) val dirs: List<Directory>,
+    // Solo da rutas relativas a la raíz de apps/android: no entra en la clave de la caché.
+    @get:Internal val rootDir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> =
+        listOf(
+            "-D$property=${dirs.joinToString(File.pathSeparator) { it.asFile.absolutePath }}",
+            "-Dandroid.root.dir=${rootDir.absolutePath}",
+        )
+}
+
 // IDs de cliente WEB de Google (no son secretos). Cada entorno tiene el suyo: el de staging (tindivo-dev) y el de
 // producción (zpnipajgwfthxhdtzhly) son clientes distintos, y cada proyecto de Supabase acepta solo el suyo. Así un
 // ID token emitido para staging no sirve contra producción (CAX-001). La tarea `verificarGoogleIdsDistintos` impide
@@ -114,6 +129,27 @@ android {
                 FeatureSourcesArgs(
                     "feature.sources.dir",
                     layout.projectDirectory.dir("src/main/kotlin/com/tindivo/customer/feature"),
+                ),
+            )
+            // El trinquete de `runBlocking` (KT-5) mira el src/* de producción de todos los módulos de apps/android.
+            it.jvmArgumentProviders.add(
+                MainSourcesArgs(
+                    "android.main.sources.dirs",
+                    rootProject.subprojects.flatMap { project ->
+                        // Todo `src/*` de producción: main, variantes y flavors; no las pruebas.
+                        val src = project.layout.projectDirectory.dir("src")
+                        val production =
+                            src.asFile
+                                .listFiles { f ->
+                                    f.isDirectory &&
+                                        f.name !in setOf("test", "androidTest", "testFixtures")
+                                }.orEmpty()
+                                .map { src.dir(it.name) }
+                        // Las plantillas del generador de la API también acaban en el código: se leen enteras.
+                        val templates = project.layout.projectDirectory.dir("openapi-templates")
+                        production + listOfNotNull(templates.takeIf { it.asFile.isDirectory })
+                    },
+                    rootProject.projectDir,
                 ),
             )
             // El trinquete del 426 mira todo el paquete de la app, no solo feature/.
