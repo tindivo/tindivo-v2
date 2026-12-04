@@ -11,7 +11,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -71,7 +71,10 @@ import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -95,16 +98,25 @@ import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.Clock
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * TST-6: el flujo crítico de compra del cliente, con la interfaz real, contra una API simulada. Recorre Inicio →
- * negocio → plato → bolsa → checkout → confirmar → pedido creado → seguimiento, con las rutas y la navegación de
- * [AppNavHost] y las pantallas, ViewModels y repositorios reales; solo el servidor (MockWebServer, con las formas del
- * contrato REST v1), la sesión (de prueba, sin Google) y la lectura de ubicación son falsos. Hilt queda fuera: cada
- * ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no añade dependencias).
+ * negocio → plato → bolsa → checkout → confirmar → pedido creado → seguimiento, con las rutas y callbacks de
+ * [AppNavHost] copiados en un grafo propio, y las pantallas, ViewModels y repositorios reales; solo el servidor
+ * (MockWebServer, con las formas del contrato REST v1), la sesión (de prueba, sin Google) y la lectura de ubicación son
+ * falsos. Hilt queda fuera: cada ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no
+ * añade dependencias).
  *
  * El recorrido es: delivery, dirección guardada, pago adelantado (sin ubicación ni efectivo que elegir).
+ *
+ * Lo que esta prueba NO cubre (huecos conocidos):
+ * - El grafo está copiado: si alguien cambia las rutas o los callbacks de [AppNavHost], esta prueba no se entera.
+ * - El seguimiento se monta con `OrderDetailScreen` y el ViewModel real, sin el bloque de pago adelantado ni los demás
+ *   ViewModels de `OrderDetailDestination` (cancelar, ayuda, tiempos, nombre).
+ * - Solo el pago adelantado: ni contraentrega (efectivo, Yape al motorizado, lectura de ubicación) ni recojo.
+ * - D-49 (que el pedido se confirme en dos toques) no se mide: la prueba espera cada paso con `waitUntil`.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -125,6 +137,9 @@ class PurchaseFlowTest {
     private val session = FakeSessionStore()
     private val tokens = SessionTokens(token = sessionJwt("user-1"))
     private val io = Dispatchers.IO
+
+    /** Los alcances de fondo de la prueba (ConfigService y DataStore de la bolsa): se cancelan al terminar. */
+    private val scopesJob = Job()
 
     private lateinit var catalog: CatalogRepository
     private lateinit var addresses: AddressRepository
@@ -158,7 +173,7 @@ class PurchaseFlowTest {
         customer = CustomerRepository(baseUrl, client, io)
         checkout = CheckoutRepository(baseUrl, client, io)
         loader = CheckoutLoader(customer, addresses, catalog, checkout)
-        configService = ConfigService(SystemRepository(baseUrl, client, io), "0.1.0", CoroutineScope(io))
+        configService = ConfigService(SystemRepository(baseUrl, client, io), "0.1.0", CoroutineScope(io + scopesJob))
         cartStore =
             CartStore(
                 testDataStore(
@@ -166,7 +181,7 @@ class PurchaseFlowTest {
                     corruptionHandler =
                         androidx.datastore.core.handlers
                             .ReplaceFileCorruptionHandler<CartSnapshot?> { null },
-                    scope = CoroutineScope(io),
+                    scope = CoroutineScope(io + scopesJob),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
             )
@@ -182,13 +197,14 @@ class PurchaseFlowTest {
                     .contains("\"deliveryMethod\":\"pickup\"")
             json(200, if (pickup) pickupQuoteJson() else quoteJson(total = "17.50", subtotal = "12.50"))
         }
-        handlers["POST /customer/orders"] = { json(201, CREATED_JSON, created = true) }
+        handlers["POST /customer/orders"] = { json(201, CREATED_JSON) }
         handlers["GET /customer/orders/$ORDER_ID"] = { json(200, ORDER_DETAIL_JSON) }
     }
 
     @After
     fun tearDown() {
         server.close()
+        scopesJob.cancel()
     }
 
     @Test
@@ -224,8 +240,13 @@ class PurchaseFlowTest {
                 .config
                 .getOrNull(SemanticsProperties.Selected) == true
         }
-        waitForDescription("Confirmar pedido · ")
-        compose.onNode(hasContentDescription("Confirmar pedido · ", substring = true)).performClick()
+        // El botón dice el total que cotizó el servidor (el espacio de «S/ 17.50» puede ser no separable: se busca 17.50).
+        waitForDescription("17.50")
+        compose
+            .onNode(
+                hasContentDescription("Confirmar pedido", substring = true) and
+                    hasContentDescription("17.50", substring = true),
+            ).performClick()
 
         // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
         waitForText("#TDV-ABCD2345")
@@ -241,11 +262,35 @@ class PurchaseFlowTest {
                 },
         )
 
-        // Lo que viajó al servidor: el pedido exacto, con dinero como cadena decimal y clave de idempotencia.
+        // La cotización se pidió al servidor para un delivery, y su total es el que ve la persona.
+        val quote = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/checkout/quote" }
+        val quoted = quote.map { jsonBody(it).getValue("deliveryMethod").jsonPrimitive.content }
+        assertTrue("cotizaciones: $quoted", quoted.isNotEmpty() && quoted.all { it == "delivery" })
+
+        // Lo que viajó al servidor: el pedido exacto (la dirección guardada por defecto) y una clave de idempotencia.
         val order = requests.single { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
-        val body = Json.parseToJsonElement(checkNotNull(order.body).utf8()).jsonObject
+        val body = jsonBody(order)
         assertEquals("delivery", body.getValue("deliveryMethod").jsonPrimitive.content)
         assertEquals("prepaid", body.getValue("paymentIntent").jsonPrimitive.content)
+        assertEquals("Jr. Lima 123", body.getValue("deliveryAddress").jsonPrimitive.content)
+        assertEquals("Frente al parque", body.getValue("deliveryReference").jsonPrimitive.content)
+        val coordinates = body.getValue("coordinates").jsonObject
+        assertEquals(
+            -9.3333333,
+            coordinates
+                .getValue("lat")
+                .jsonPrimitive.content
+                .toDouble(),
+            0.0,
+        )
+        assertEquals(
+            -77.5,
+            coordinates
+                .getValue("lng")
+                .jsonPrimitive.content
+                .toDouble(),
+            0.0,
+        )
         val item =
             body
                 .getValue("items")
@@ -254,11 +299,16 @@ class PurchaseFlowTest {
                 .jsonObject
         assertEquals(ITEM_ID, item.getValue("menuItemId").jsonPrimitive.content)
         assertEquals("1", item.getValue("quantity").jsonPrimitive.content)
-        assertNotNull(order.headers["Idempotency-Key"])
+        assertNotNull(UUID.fromString(order.headers["Idempotency-Key"]))
         assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
-        // La bolsa se vació al crear el pedido.
         assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
+
+        // La bolsa se vació al crear el pedido.
+        compose.waitUntil(WAIT_MS) { runBlocking { cartStore.cart.first() } == null }
     }
+
+    private fun jsonBody(request: RecordedRequest) =
+        Json.parseToJsonElement(checkNotNull(request.body).utf8()).jsonObject
 
     @androidx.compose.runtime.Composable
     private fun PurchaseGraph() {
@@ -398,11 +448,10 @@ class PurchaseFlowTest {
     private fun json(
         code: Int,
         body: String,
-        created: Boolean = false,
     ): MockResponse =
         MockResponse
             .Builder()
-            .code(if (created) 201 else code)
+            .code(code)
             .addHeader("Content-Type", if (code < HTTP_300) "application/json" else "application/problem+json")
             .body(body)
             .build()
