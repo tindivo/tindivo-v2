@@ -17,8 +17,8 @@ import java.util.UUID
  * o al cambiar de cuenta se genera uno nuevo (el servidor respondería 409 a un `installId` ajeno).
  *
  * [entry] es la entrada de sesión ([SessionState.SignedIn.entry]) con la que se ató: el mismo [accountId] con otra entrada
- * ya no es esta instalación (PS202-001). Solo se compara por igualdad (con `null == null`); es opcional en disco, así que lo
- * guardado antes de este campo se lee igual.
+ * ya no es esta instalación (PS202-001). Solo se compara por igualdad y `null` nunca coincide; es opcional en disco,
+ * así que lo guardado antes de este campo se lee igual.
  */
 @Serializable
 data class PushInstallation(
@@ -28,11 +28,12 @@ data class PushInstallation(
 )
 
 /**
- * Falla cerrada (PS202-001): la instalación es «de esta sesión» solo si la cuenta Y la entrada de sesión coinciden, con
- * igualdad de nulos. Instalación con entrada y sesión sin ella (o al revés) es ajena.
+ * Falla cerrada (PS202-001): la instalación es «de esta sesión» solo si tiene entrada de sesión Y la cuenta y la
+ * entrada coinciden. Sin entrada (falta el claim `session_id`) no hay continuidad que acreditar: la instalación es
+ * ajena, también con la sesión sin ella.
  */
 fun PushInstallation.belongsTo(session: SessionState.SignedIn): Boolean =
-    accountId == session.userId && entry == session.entry
+    entry != null && accountId == session.userId && entry == session.entry
 
 /**
  * La limpieza que quedó pendiente al cerrar sesión de [accountId]: la baja de [installId] en el servidor (necesita la

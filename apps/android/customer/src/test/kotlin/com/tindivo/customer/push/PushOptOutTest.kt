@@ -15,7 +15,7 @@ import org.junit.Test
 /** El interruptor de Cuenta (CA-NOT-06): apagado, el aparato se da de baja, no se registra y no se pinta nada. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushOptOutTest {
-    private val session = FakeSessionStore(SessionState.SignedIn("A"))
+    private val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
     private val prefs = MemoryPrefsStore()
     private val devices = FakePushDevices()
     private val rig = PresenterRig(session, prefs = prefs)

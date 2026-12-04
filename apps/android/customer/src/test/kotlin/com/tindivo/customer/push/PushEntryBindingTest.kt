@@ -104,6 +104,37 @@ class PushEntryBindingTest {
         }
 
     @Test
+    fun `PS202-001 ter con la entry nula en la instalacion, la sesion y la restaurada, el aviso viejo no se pinta`() =
+        runTest {
+            val disk = newDisk()
+            val failing = FailingCloseInstallations(disk)
+            val session1 = FakeSessionStore(SessionState.SignedIn("A", null))
+            val rig1 = PresenterRig(session1, installations = failing, prefs = prefs)
+            val registrar1 = registrar(session1, rig1).also { it.start() }
+            val i0 = puts().single().installId.toString()
+            assertEquals(PushInstallation(i0, "A", null), disk.current())
+            assertFalse("sin entry la instalación no es de la sesión", rig1.presenter.onPush(payload(i0)))
+
+            // La liberación de A falla y A reentra, otra vez sin entry.
+            failing.failClose = true
+            registrar1.beforeSignOut("A")
+            session1.switchToSignedOut()
+            session1.switchTo("A", null)
+            runCurrent()
+            assertEquals("la instalación sigue atada a A", "A", disk.current()?.accountId)
+            assertEquals(i0, disk.current()?.installId)
+
+            // El proceso muere; la sesión se restaura, de nuevo sin entry.
+            val session2 = FakeSessionStore(SessionState.SignedIn("A", null))
+            val rig2 = PresenterRig(session2, installations = disk, prefs = prefs)
+            assertFalse("antes de arrancar el registrador", rig2.presenter.onPush(payload(i0)))
+            registrar(session2, rig2).start()
+            runCurrent()
+            assertFalse("después de arrancarlo", rig2.presenter.onPush(payload(i0)))
+            assertFalse("sin entry no hay continuidad", rig2.presenter.onPush(payload(disk.current()?.installId)))
+        }
+
+    @Test
     fun `un refresco con la misma entry no rota la instalacion`() =
         runTest {
             val session = FakeSessionStore(SessionState.SignedIn("A", "e1"))
@@ -169,11 +200,11 @@ class PushEntryBindingTest {
         }
 
     @Test
-    fun `belongsTo exige la misma cuenta y la misma entry con igualdad de nulos`() {
+    fun `belongsTo exige la misma cuenta y una entry no nula e igual`() {
         val e1 = SessionState.SignedIn("A", "e1")
         val sinEntry = SessionState.SignedIn("A")
         assertTrue(PushInstallation("i", "A", "e1").belongsTo(e1))
-        assertTrue(PushInstallation("i", "A", null).belongsTo(sinEntry))
+        assertFalse("sin entry nunca es de esta sesión", PushInstallation("i", "A", null).belongsTo(sinEntry))
         assertFalse(PushInstallation("i", "A", "e1").belongsTo(sinEntry))
         assertFalse(PushInstallation("i", "A", null).belongsTo(e1))
         assertFalse(PushInstallation("i", "A", "e2").belongsTo(e1))
@@ -202,7 +233,7 @@ class PushEntryBindingTest {
             assertEquals("A", current?.accountId)
             assertEquals(null, current?.entry)
             assertFalse(rig.presenter.onPush(payload(old)))
-            assertTrue(rig.presenter.onPush(payload(current?.installId)))
+            assertFalse("sin entry en la sesión no hay continuidad", rig.presenter.onPush(payload(current?.installId)))
         }
 
     @Test
@@ -228,7 +259,7 @@ class PushEntryBindingTest {
         }
 
     @Test
-    fun `sin entry en ninguno de los dos se conserva la proteccion actual y pinta`() =
+    fun `sin entry en ninguno de los dos no pinta (falla cerrada)`() =
         runTest {
             val session = FakeSessionStore(SessionState.SignedIn("A"))
             val rig = PresenterRig(session, prefs = prefs)
@@ -237,8 +268,8 @@ class PushEntryBindingTest {
                     .bindTo("A", null)
                     .installId
                     .toString()
-            assertTrue(rig.presenter.onPush(payload(id)))
-            assertEquals(listOf(id), rig.notifications.shows.map { it.install })
+            assertFalse(rig.presenter.onPush(payload(id)))
+            assertTrue(rig.notifications.shows.isEmpty())
         }
 
     // PS202-002 bis: una lectura de la instalación que no responde tras fallar el cierre no deja la sesión abierta.

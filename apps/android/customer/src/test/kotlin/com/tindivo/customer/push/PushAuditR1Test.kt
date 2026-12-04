@@ -43,7 +43,7 @@ class HangingSignOutInstallations(
 /** Los hallazgos de la Ronda 1 de Codex (push-spec202): PS202-001, PS202-002 y PS202-003. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushAuditR1Test {
-    private val session = FakeSessionStore(SessionState.SignedIn("A"))
+    private val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
     private val devices = FakePushDevices()
     private val prefs = MemoryPrefsStore()
 
@@ -76,8 +76,8 @@ class PushAuditR1Test {
             val oldInstall = puts().single().installId.toString()
 
             session.switchToSignedOut()
-            session.switchTo("B")
-            session.switchTo("A")
+            session.switchTo("B", "e0")
+            session.switchTo("A", "e0")
             // Mientras el registro sigue colgado, el aviso viejo ya no es de esta sesión.
             assertFalse(rig.presenter.onPush(payload(oldInstall)))
 
@@ -106,7 +106,7 @@ class PushAuditR1Test {
             advanceTimeBy(30_000)
             runCurrent()
             // A vuelve a entrar y el cierre vuelve a vencer.
-            session.switchTo("A")
+            session.switchTo("A", "e0")
             advanceTimeBy(30_000)
             runCurrent()
             assertFalse(rig.presenter.onPush(payload(oldInstall)))
@@ -126,7 +126,7 @@ class PushAuditR1Test {
     fun `RV-1b revoke en mitad de onPush impide que el aviso se pinte`() =
         runTest {
             val inner = PresenterRig(session).installations
-            val install = inner.bindTo("A").installId.toString()
+            val install = inner.bindTo("A", "e0").installId.toString()
             val gated = GatedInstallations(inner).also { it.gate = CompletableDeferred() }
             val rig = PresenterRig(session, installations = gated)
             val result = async { rig.presenter.onPush(payload(install)) }
@@ -175,14 +175,14 @@ class PushAuditR1Test {
             }
             assertTrue("el cierre de los avisos tiene tope", boundedClose)
             assertTrue(rig.notifications.clears > 0)
-            // RV-3: con la identidad sin soltar y la sesión aún abierta (SignedIn("A")), el aviso viejo tampoco se pinta.
-            assertEquals(SessionState.SignedIn("A"), session.state.value)
+            // RV-3: con la identidad sin soltar y la sesión aún abierta (SignedIn("A", "e0")), el aviso viejo tampoco se pinta.
+            assertEquals(SessionState.SignedIn("A", "e0"), session.state.value)
             assertFalse(rig.presenter.onPush(payload(oldInstall)))
             session.signOutIf("A")
             assertFalse(rig.presenter.onPush(payload(oldInstall)))
 
             // Entra B con la identidad de A aún sin soltar (el disco sigue colgado): falla cerrado, B no se ata ni admite avisos.
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             advanceTimeBy(30_000)
             registrar.refresh()
             runCurrent()

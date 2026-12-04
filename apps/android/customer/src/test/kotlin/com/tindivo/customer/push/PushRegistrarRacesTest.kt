@@ -19,7 +19,7 @@ import org.junit.Test
 /** Los cruces del registro con un cierre de sesión (CAX-009, CAX-011) que las pruebas secuenciales no ven. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushRegistrarRacesTest {
-    private val session = FakeSessionStore(SessionState.SignedIn("A"))
+    private val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
     private val tokens = FakePushTokens()
     private val devices = FakePushDevices()
     private val memory = MemoryDataStore(PushInstallationSnapshot())
@@ -84,7 +84,7 @@ class PushRegistrarRacesTest {
 
             // El disco vuelve y B entra mientras ese borrado sigue a medias: su registro no puede cruzarse con él.
             flaky.failWrites = false
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             assertEquals("B no registra hasta que el borrado termine", 1, puts().count { it.accountId == "A" })
             assertEquals(0, puts().count { it.accountId == "B" })
 
@@ -101,12 +101,12 @@ class PushRegistrarRacesTest {
     fun `si otra cuenta ya tiene la sesion, el borrado de emergencia no borra su token (CAX-009)`() =
         runTest {
             access.granted = false
-            rig.installations.bindTo("A")
+            rig.installations.bindTo("A", "e0")
             registrar()
             flaky.failWrites = true
 
             // B entra con el disco sin escribir: el cierre de A no se puede guardar y el token ya es de B.
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             advanceUntilIdle()
 
             assertEquals(0, tokens.deletes)

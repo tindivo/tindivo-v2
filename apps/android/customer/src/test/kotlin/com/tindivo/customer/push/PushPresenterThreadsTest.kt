@@ -8,7 +8,7 @@ import com.tindivo.customer.session.SupabaseSessionStore
 import com.tindivo.customer.session.TEST_NOW
 import com.tindivo.customer.session.TokenSnapshot
 import com.tindivo.customer.session.testClock
-import com.tindivo.customer.session.testSnapshot
+import com.tindivo.customer.session.testJwtWithEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,7 +44,7 @@ class PushPresenterThreadsTest {
     ) {
         val backend =
             FakeBackend().apply {
-                stored = testSnapshot("t1")
+                stored = TokenSnapshot(testJwtWithEntry("e0"), "user-1", TEST_NOW + 3600)
                 signInResult = { TokenSnapshot("t-b", "user-b", TEST_NOW + 3600) }
             }
         val publishLock = SessionPublishLock()
@@ -87,7 +87,7 @@ class PushPresenterThreadsTest {
         val install =
             runBlocking {
                 rig.installations
-                    .bindTo("user-1")
+                    .bindTo("user-1", "e0")
                     .installId
                     .toString()
             }
@@ -99,7 +99,7 @@ class PushPresenterThreadsTest {
 
         // Mientras el aviso está a medias, el otro hilo NO puede haber cambiado la cuenta visible.
         Thread.sleep(HOLD_MS)
-        assertEquals(SessionState.SignedIn("user-1"), rig.store.state.value)
+        assertEquals(SessionState.SignedIn("user-1", "e0"), rig.store.state.value)
         assertTrue(changing.isAlive)
 
         rig.release.countDown()
@@ -108,8 +108,8 @@ class PushPresenterThreadsTest {
 
         // Se pintó antes del cambio (con la cuenta de A todavía abierta), nunca después de él.
         assertEquals(true, pushed.get())
-        assertEquals(listOf<SessionState>(SessionState.SignedIn("user-1")), rig.sessionAtShow)
-        assertFalse(rig.store.state.value == SessionState.SignedIn("user-1"))
+        assertEquals(listOf<SessionState>(SessionState.SignedIn("user-1", "e0")), rig.sessionAtShow)
+        assertFalse(rig.store.state.value == SessionState.SignedIn("user-1", "e0"))
 
         // Y lo pintado de A no sobrevive al cierre: la limpieza que acompaña al cambio de cuenta lo retira.
         runBlocking { rig.presenter.closeAccount { } }
@@ -141,7 +141,7 @@ class PushPresenterThreadsTest {
         val install =
             runBlocking {
                 rig.installations
-                    .bindTo("user-1")
+                    .bindTo("user-1", "e0")
                     .installId
                     .toString()
             }
@@ -161,7 +161,7 @@ class PushPresenterThreadsTest {
 
         // Se pintó con A todavía visible (nunca con la sesión ya cerrada) y el cierre publicó `SignedOut` después.
         assertEquals(listOf<Boolean?>(true), duringClear)
-        assertEquals(listOf<SessionState>(SessionState.SignedIn("user-1")), rig.sessionAtShow)
+        assertEquals(listOf<SessionState>(SessionState.SignedIn("user-1", "e0")), rig.sessionAtShow)
         assertEquals(SessionState.SignedOut, rig.store.state.value)
 
         // La limpieza que acompaña al cierre lo retira, y un aviso tardío de A ya no se pinta.

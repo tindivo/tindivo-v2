@@ -22,7 +22,7 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushRegistrarTest {
-    private val session = FakeSessionStore(SessionState.SignedIn("A"))
+    private val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
     private val tokens = FakePushTokens()
     private val access = FakeNotificationAccess(granted = true)
     private val devices = FakePushDevices()
@@ -56,7 +56,7 @@ class PushRegistrarTest {
             assertEquals("A", put.accountId)
             assertEquals(FakePushTokens.token(1), put.token)
             assertEquals(put.installId.toString(), savedId())
-            assertEquals(PushInstallation(put.installId.toString(), "A"), installations.current())
+            assertEquals(PushInstallation(put.installId.toString(), "A", "e0"), installations.current())
         }
 
     // CA-NOT-08: un registro que falla por la red no muestra nada y se reintenta solo, al volver la app a primer plano.
@@ -160,7 +160,7 @@ class PushRegistrarTest {
 
             registrar.beforeSignOut("A")
             session.signOutIf("A")
-            session.switchTo("B")
+            session.switchTo("B", "e0")
 
             val fromB = puts().last()
             assertEquals(2, puts().size)
@@ -175,7 +175,7 @@ class PushRegistrarTest {
             registrar()
             val fromA = puts().single()
 
-            session.switchTo("B")
+            session.switchTo("B", "e0")
 
             val fromB = puts().last()
             assertEquals("B", fromB.accountId)
@@ -272,7 +272,7 @@ class PushRegistrarTest {
             session.switchToSignedOut()
             val registrar = registrar()
             devices.holdRegister = CompletableDeferred()
-            session.switchTo("A")
+            session.switchTo("A", "e0")
             assertEquals(listOf("PUT"), devices.calls.map { it.method })
 
             val closing = launch(start = CoroutineStart.UNDISPATCHED) { registrar.beforeSignOut("A") }
@@ -318,7 +318,7 @@ class PushRegistrarTest {
             assertEquals(false, installations.pending().single().serverDone)
 
             // La cuenta A vuelve a entrar: la baja pendiente sale con ella y cierra la limpieza.
-            session.switchTo("A")
+            session.switchTo("A", "e0")
             assertEquals(emptyList<PendingCleanup>(), installations.pending())
             assertEquals(pending.installId, deletes().last().installId.toString())
         }
@@ -342,7 +342,7 @@ class PushRegistrarTest {
             registrar()
             val fromA = puts().single()
 
-            session.switchTo("B")
+            session.switchTo("B", "e0")
 
             val pending = installations.pending().single()
             assertEquals(fromA.installId.toString(), pending.installId)
@@ -368,7 +368,7 @@ class PushRegistrarTest {
             val registrar = registrar()
             devices.holdRegister = CompletableDeferred()
             devices.registerResults += FakePushDevices.CONFLICT
-            session.switchTo("A")
+            session.switchTo("A", "e0")
             assertEquals(1, puts().size)
             val inFlight = puts().single()
 
@@ -391,7 +391,7 @@ class PushRegistrarTest {
             registrar.beforeSignOut("A")
             session.signOutIf("A")
 
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             val fromB = puts().last()
             repeat(3) { devices.unregisterResults += FakePushDevices.NO_NETWORK }
             registrar.beforeSignOut("B")
@@ -415,7 +415,7 @@ class PushRegistrarTest {
             assertEquals(false, installations.pending().single().tokenDone)
 
             tokens.deleteWorks = true
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             val deletesAfterRegister = tokens.deletes
             registrar.refresh()
 
@@ -434,7 +434,7 @@ class PushRegistrarTest {
             registrar.beforeSignOut("A")
             session.signOutIf("A")
 
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             val deletesAfterRegister = tokens.deletes
             registrar.refresh()
 
@@ -485,7 +485,7 @@ class PushRegistrarTest {
 
             // Vuelve el disco: el siguiente cambio de cuenta suelta la identidad de A y anota su limpieza.
             flaky.failWrites = false
-            session.switchTo("B")
+            session.switchTo("B", "e0")
             assertEquals(listOf("A"), failingRig.installations.pending().map { it.accountId })
         }
 }

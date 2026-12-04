@@ -19,7 +19,7 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PushPresenterTest {
-    private val session = FakeSessionStore(SessionState.SignedIn("A"))
+    private val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
     private val rig = PresenterRig(session)
     private val tokens = FakePushTokens()
     private val devices = FakePushDevices()
@@ -89,7 +89,7 @@ class PushPresenterTest {
             // A cierra sesión: la identidad cambia y la bandeja se vacía, todo antes de que llegue el mensaje.
             registrar.beforeSignOut("A")
             session.signOutIf("A")
-            session.switchTo("B")
+            session.switchTo("B", "e0")
 
             // El mensaje que ya iba en camino llega ahora, con B abierta y registrada.
             assertEquals("B", rig.installations.current()?.accountId)
