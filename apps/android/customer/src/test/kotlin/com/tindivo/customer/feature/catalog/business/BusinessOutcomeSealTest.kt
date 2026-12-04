@@ -103,4 +103,18 @@ class BusinessOutcomeSealTest {
             viewModel.replaceWithPending()
             assertEquals("n", store.current()?.businessId)
         }
+
+    @Test
+    fun `si B consume el resultado, el plato pendiente de A no sobrevive y A no lo reemplaza al volver`() =
+        runTest(dispatcher) {
+            val (viewModel, _) = askedByA()
+
+            session.switchTo("user-2")
+            viewModel.consumeOutcome()
+            session.switchTo("user-1")
+            viewModel.replaceWithPending()
+
+            assertEquals("n", store.current()?.businessId)
+            assertNull(viewModel.outcome.value)
+        }
 }

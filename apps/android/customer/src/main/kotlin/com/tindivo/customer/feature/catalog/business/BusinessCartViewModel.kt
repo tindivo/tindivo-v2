@@ -125,10 +125,8 @@ class BusinessCartViewModel
 
         /** La pantalla ya mostró el resultado (o la persona eligió «Mantener»). */
         fun consumeOutcome() {
-            if (_outcome.value?.openFor(sessionStore.state.value.signedInAccount()) is AddOutcome.OtherBusiness) {
-                pending =
-                    null
-            }
+            // El plato pendiente sellado puede ser de otra cuenta: quien consume no lo deja vivo.
+            pending = null
             _outcome.value = null
         }
 

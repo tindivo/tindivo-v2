@@ -113,7 +113,8 @@ internal class ReorderViewModel
 
         /** Un segundo toque mientras se pide o se guarda no lanza otra petición. */
         fun reorder(orderId: UUID) {
-            if (ended || job?.isActive == true || _outcome.value != null) return
+            // Bloquea solo lo que la persona con sesión ve: un resultado sellado para otra cuenta no le quita el botón.
+            if (ended || job?.isActive == true || outcome.value != null) return
             val account = accountId
             if (account == null) {
                 _outcome.value = ForAccount.seal(null, ReorderOutcome.Failed(unreadableOrderError()))

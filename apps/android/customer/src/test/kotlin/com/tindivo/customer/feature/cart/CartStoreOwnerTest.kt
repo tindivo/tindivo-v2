@@ -197,8 +197,7 @@ class CartStoreOwnerTest {
             open()
             addAllAsA(replace = false)
             val signature =
-                cart
-                    .current()!!
+                checkNotNull(cart.current()) { "La bolsa de A debía seguir ahí" }
                     .lines
                     .single()
                     .signature
