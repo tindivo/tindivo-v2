@@ -5,43 +5,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** El único archivo de producción que puede usar `runBlocking` (KT-5 de `excepciones.md`). */
+/** El único archivo de producción que puede nombrar `runBlocking` (KT-5 de `excepciones.md`). */
 private const val ALLOWED_SUFFIX = "core/network/src/main/kotlin/com/tindivo/core/network/BearerAuthInterceptor.kt"
 
-/** Usos de `runBlocking` permitidos en ese archivo, medidos en la cabeza del carril. Solo puede bajar. */
-private const val MAX_CALLS_IN_ALLOWED = 2
+/**
+ * Apariciones CRUDAS de la palabra `runBlocking` en ese archivo, medidas en la cabeza del carril: el import, dos
+ * llamadas y dos comentarios. Solo puede bajar; se cuenta todo, también comentarios, KDoc y cadenas.
+ */
+private const val MAX_RAW_MENTIONS_IN_ALLOWED = 5
 
 private val sourceExtensions = setOf("kt", "java")
 private val anyMention = Regex("""\brunBlocking\b""")
 
 // `import ...runBlocking as otro`: con un alias las llamadas ya no se llaman runBlocking y no se podrían contar.
 private val aliasedImport = Regex("""(?m)^\s*import\s+[\w.`]*\brunBlocking`?\s+as\b""")
-private val importLine = Regex("""(?m)^[ \t]*import\b[^\n]*$""")
-
-// Cadenas (triples y simples) y comentarios, de una sola pasada: manda lo que aparece primero, así un `//` dentro de una
-// cadena o una comilla dentro de un comentario no se confunden.
-private val stringsAndComments =
-    Regex("""(?:"{3}[\s\S]*?"{3})|"(?:\\.|[^"\\\n])*"|/\*[\s\S]*?\*/|//[^\n]*""")
-
-/** El código sin imports, comentarios ni cadenas: lo que de verdad se ejecuta. */
-private fun codeOnly(source: String): String = source.replace(stringsAndComments, " ").replace(importLine, " ")
 
 /**
  * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de cada carpeta de producción de `src` en
  * `apps/android`, salvo test, androidTest y testFixtures.
  * - Un import de `runBlocking` con alias (`as`) es una violación en cualquier archivo.
- * - Fuera del archivo permitido, cualquier mención de la palabra `runBlocking` (también un import o un comentario) cuenta.
- * - Dentro, cuenta toda aparición del identificador en el código (no en imports, comentarios ni cadenas), escrita como
- *   se escriba (con tipo, anidado o no, con paréntesis o con llave), y no puede pasar de [MAX_CALLS_IN_ALLOWED].
+ * - Fuera del archivo permitido, cualquier mención de la palabra `runBlocking` es una violación.
+ * - Dentro, se cuentan TODAS las apariciones crudas de la palabra en el texto completo (imports, comentarios, KDoc y
+ *   cadenas incluidos; no se quita nada) y no pueden pasar de [MAX_RAW_MENTIONS_IN_ALLOWED].
+ *
+ * Es conservador a propósito: no analiza el código, así que ninguna forma de escribir la llamada (con tipo, referencia
+ * `::runBlocking`, nombre completo, dentro de una plantilla de cadena, tras un literal de carácter) lo burla. Un comentario
+ * nuevo que nombre la palabra da un falso positivo y se resuelve a la vista.
+ *
+ * RESIDUO que no detecta: un envoltorio que reemplace uno de los usos existentes (por ejemplo, otra función que llame a
+ * `runBlocking` en su lugar) mantiene el conteo. Eso exige cambiar el archivo permitido, y ese cambio se ve en la revisión.
  */
 internal fun runBlockingViolations(files: Map<String, String>): List<String> =
     buildList {
         for ((path, content) in files.toSortedMap()) {
             if (aliasedImport.containsMatchIn(content)) add("$path: import de runBlocking con alias")
+            val mentions = anyMention.findAll(content).count()
             if (path.endsWith(ALLOWED_SUFFIX)) {
-                val uses = anyMention.findAll(codeOnly(content)).count()
-                if (uses > MAX_CALLS_IN_ALLOWED) add("$path: $uses usos, el tope es $MAX_CALLS_IN_ALLOWED")
-            } else if (anyMention.containsMatchIn(content)) {
+                if (mentions > MAX_RAW_MENTIONS_IN_ALLOWED) {
+                    add("$path: $mentions apariciones de runBlocking, el tope es $MAX_RAW_MENTIONS_IN_ALLOWED")
+                }
+            } else if (mentions > 0) {
                 add("$path: runBlocking fuera del archivo permitido")
             }
         }
@@ -55,6 +58,20 @@ internal fun runBlockingViolations(files: Map<String, String>): List<String> =
 class RunBlockingConfinadoTest {
     private val sample = ALLOWED_SUFFIX
 
+    // El archivo permitido de hoy tiene 5 apariciones crudas: el import, dos comentarios y dos llamadas.
+    private val baseline =
+        "import kotlinx.coroutines.runBlocking\n" +
+            "// runBlocking uno\n" +
+            "// runBlocking dos\n" +
+            "fun a() = runBlocking { 1 }\n" +
+            "fun b() = runBlocking { 2 }\n"
+
+    private fun assertEvasionDetected(evasion: String) {
+        assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to baseline)))
+        val violations = runBlockingViolations(mapOf(sample to baseline + evasion))
+        assertTrue("no se detecto: $evasion", violations.isNotEmpty())
+    }
+
     @Test
     fun `un runBlocking en otro archivo de produccion es una violacion`() {
         val files = mapOf("customer/src/main/kotlin/Otro.kt" to "fun f() = runBlocking { 1 }", sample to "")
@@ -65,64 +82,65 @@ class RunBlockingConfinadoTest {
     }
 
     @Test
-    fun `un import o el nombre completo tambien cuentan fuera del archivo permitido`() {
+    fun `un import, un comentario o el nombre completo tambien cuentan fuera del archivo permitido`() {
         val files =
             mapOf(
                 "a/src/main/A.kt" to "import kotlinx.coroutines.runBlocking",
                 "a/src/main/B.kt" to "val x = kotlinx.coroutines.runBlocking { 1 }",
+                "a/src/main/C.kt" to "// no usar runBlocking aqui",
             )
-        assertEquals(2, runBlockingViolations(files).size)
+        assertEquals(3, runBlockingViolations(files).size)
     }
 
     @Test
-    fun `una tercera llamada en el archivo permitido es una violacion`() {
-        val code = "fun f() { runBlocking { 1 }; runBlocking { 2 }; runBlocking(Dispatchers.IO) { 3 } }"
-        assertEquals(1, runBlockingViolations(mapOf(sample to code)).size)
+    fun `el archivo permitido con su conteo actual no es una violacion`() {
+        assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to baseline)))
     }
 
     @Test
-    fun `dos llamadas en el archivo permitido no lo son, y los comentarios no cuentan`() {
-        val code =
-            """
-            import kotlinx.coroutines.runBlocking
-            // runBlocking { esto es un comentario }
-            /* runBlocking { y esto tambien } */
-            fun f() { runBlocking { 1 }; runBlocking { 2 } }
-            """.trimIndent()
-        assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to code)))
+    fun `un comentario nuevo que nombre la palabra en el archivo permitido es un falso positivo aceptado`() {
+        val violations = runBlockingViolations(mapOf(sample to baseline + "// otro runBlocking\n"))
+        assertEquals(1, violations.size)
     }
 
     @Test
-    fun `una llamada con tipo explicito, runBlocking de Unit, tambien cuenta`() {
-        val code = "fun f() { runBlocking { 1 }; runBlocking<Unit> { }; runBlocking <Int> (Dispatchers.IO) { 3 } }"
-        assertEquals(1, runBlockingViolations(mapOf(sample to code)).size)
-    }
-
-    @Test
-    fun `un import con alias es una violacion en cualquier archivo y sus llamadas en el permitido se cuentan`() {
-        val code =
-            "import kotlinx.coroutines.runBlocking as rb\n\nfun a() = rb { 1 }\nfun b() = rb { 2 }\nfun c() = rb { 3 }"
-        val allowed = runBlockingViolations(mapOf(sample to code))
-        assertTrue(allowed.toString(), allowed.any { it.endsWith("import de runBlocking con alias") })
+    fun `un import con alias es una violacion en cualquier archivo`() {
         val other = runBlockingViolations(mapOf("a/src/main/A.kt" to "import kotlinx.coroutines.runBlocking as rb"))
         assertTrue(other.toString(), other.any { it.endsWith("import de runBlocking con alias") })
+        val allowed = runBlockingViolations(mapOf(sample to "import kotlinx.coroutines.runBlocking as rb"))
+        assertTrue(allowed.toString(), allowed.any { it.endsWith("import de runBlocking con alias") })
     }
 
     @Test
-    fun `un generico anidado en el archivo permitido cuenta como uso`() {
-        val code =
-            "fun a() = runBlocking { 1 }\nfun b() = runBlocking { 2 }\nprivate fun tercera() = runBlocking<List<Int>> { emptyList() }"
-        assertEquals(1, runBlockingViolations(mapOf(sample to code)).size)
+    fun `evasion 1, un alias de import con tres llamadas`() {
+        assertEvasionDetected(
+            "import kotlinx.coroutines.runBlocking as rb\nfun c() = rb { 3 }\nfun d() = rb { 4 }\nfun e() = rb { 5 }\n",
+        )
     }
 
     @Test
-    fun `imports, comentarios y cadenas no cuentan en el archivo permitido`() {
-        val code =
-            "import kotlinx.coroutines.runBlocking\n" +
-                "val a = \"runBlocking { en una cadena // y sigue\"\n" +
-                "val b = \"\"\"runBlocking { cadena triple\"\"\"\n" +
-                "/* runBlocking { */ fun f() { runBlocking { 1 }; runBlocking { 2 } } // runBlocking { 3 }"
-        assertEquals(emptyList<String>(), runBlockingViolations(mapOf(sample to code)))
+    fun `evasion 2, una tercera llamada con generico anidado`() {
+        assertEvasionDetected("private fun tercera() = runBlocking<List<Int>> { emptyList() }\n")
+    }
+
+    @Test
+    fun `evasion 3, una llamada dentro de una plantilla de cadena`() {
+        assertEvasionDetected("val x = \"\${runBlocking { 3 }}\"\n")
+    }
+
+    @Test
+    fun `evasion 4, un literal de caracter con comilla seguido de una llamada`() {
+        assertEvasionDetected("val q = '\"'; val y = runBlocking { 3 }; val z = \"cierra\"\n")
+    }
+
+    @Test
+    fun `evasion 5, una referencia a la funcion`() {
+        assertEvasionDetected("val f = ::runBlocking\n")
+    }
+
+    @Test
+    fun `evasion 6, el nombre totalmente calificado`() {
+        assertEvasionDetected("val v = kotlinx.coroutines.runBlocking { 3 }\n")
     }
 
     @Test
