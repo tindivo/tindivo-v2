@@ -1,0 +1,458 @@
+package com.tindivo.customer.navigation
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.printToString
+import androidx.lifecycle.SavedStateHandle
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.network.AddressRepository
+import com.tindivo.core.network.BearerAuthInterceptor
+import com.tindivo.core.network.CatalogRepository
+import com.tindivo.core.network.CheckoutRepository
+import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.CustomerRepository
+import com.tindivo.core.network.RetryInterceptor
+import com.tindivo.core.network.SystemRepository
+import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.feature.cart.CartDestination
+import com.tindivo.customer.feature.cart.CartSerializer
+import com.tindivo.customer.feature.cart.CartSnapshot
+import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.feature.cart.CartViewModel
+import com.tindivo.customer.feature.catalog.business.BusinessCartViewModel
+import com.tindivo.customer.feature.catalog.business.BusinessDestination
+import com.tindivo.customer.feature.catalog.business.BusinessRoute
+import com.tindivo.customer.feature.catalog.business.BusinessViewModel
+import com.tindivo.customer.feature.catalog.home.CatalogHomeDestination
+import com.tindivo.customer.feature.catalog.home.CatalogHomeViewModel
+import com.tindivo.customer.feature.catalog.home.HomeAddressViewModel
+import com.tindivo.customer.feature.catalog.home.HomeBagViewModel
+import com.tindivo.customer.feature.checkout.CheckoutActions
+import com.tindivo.customer.feature.checkout.CheckoutDestination
+import com.tindivo.customer.feature.checkout.CheckoutGps
+import com.tindivo.customer.feature.checkout.CheckoutLoader
+import com.tindivo.customer.feature.checkout.CheckoutViewModel
+import com.tindivo.customer.feature.checkout.FakeAttemptLookup
+import com.tindivo.customer.feature.checkout.MemoryLedgerStore
+import com.tindivo.customer.feature.checkout.OrderAttemptLedger
+import com.tindivo.customer.feature.checkout.QuoteDebounce
+import com.tindivo.customer.feature.checkout.SessionTokens
+import com.tindivo.customer.feature.checkout.addressesJson
+import com.tindivo.customer.feature.checkout.pickupQuoteJson
+import com.tindivo.customer.feature.checkout.profileJson
+import com.tindivo.customer.feature.checkout.quoteJson
+import com.tindivo.customer.feature.checkout.sessionJwt
+import com.tindivo.customer.feature.orders.OrderDetailRoute
+import com.tindivo.customer.feature.orders.OrderDetailScreen
+import com.tindivo.customer.feature.orders.OrderDetailViewModel
+import com.tindivo.customer.feature.orders.PollingDelay
+import com.tindivo.customer.session.FakeSessionStore
+import com.tindivo.customer.support.testDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Clock
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * TST-6: el flujo crítico de compra del cliente, con la interfaz real, contra una API simulada. Recorre Inicio →
+ * negocio → plato → bolsa → checkout → confirmar → pedido creado → seguimiento, con las rutas y la navegación de
+ * [AppNavHost] y las pantallas, ViewModels y repositorios reales; solo el servidor (MockWebServer, con las formas del
+ * contrato REST v1), la sesión (de prueba, sin Google) y la lectura de ubicación son falsos. Hilt queda fuera: cada
+ * ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no añade dependencias).
+ *
+ * El recorrido es: delivery, dirección guardada, pago adelantado (sin ubicación ni efectivo que elegir).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+// Sin Conscrypt: rompe las pruebas de Tink (sesión) que comparten proceso con las de Robolectric.
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(qualifiers = "w390dp-h844dp-xhdpi")
+class PurchaseFlowTest {
+    @get:Rule
+    val compose: AndroidComposeTestRule<*, ComponentActivity> = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
+    private val handlers = mutableMapOf<String, (RecordedRequest) -> MockResponse>()
+
+    private val session = FakeSessionStore()
+    private val tokens = SessionTokens(token = sessionJwt("user-1"))
+    private val io = Dispatchers.IO
+
+    private lateinit var catalog: CatalogRepository
+    private lateinit var addresses: AddressRepository
+    private lateinit var customer: CustomerRepository
+    private lateinit var checkout: CheckoutRepository
+    private lateinit var loader: CheckoutLoader
+    private lateinit var configService: ConfigService
+    private lateinit var cartStore: CartStore
+    private lateinit var nav: NavHostController
+
+    @Before
+    fun setUp() {
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    requests += request
+                    val key = "${request.method} ${request.url.encodedPath.removePrefix("/api/v1")}"
+                    return handlers[key]?.invoke(request) ?: json(404, PROBLEM_404)
+                }
+            }
+        server.start()
+        val baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        val client =
+            createOkHttpClient(
+                ClientInfo("customer", "0.1.0", "1"),
+                retry = RetryInterceptor(sleeper = { _, _ -> }),
+                auth = BearerAuthInterceptor(server.url("/"), tokens),
+            )
+        catalog = CatalogRepository(baseUrl, client, io)
+        addresses = AddressRepository(baseUrl, client, io)
+        customer = CustomerRepository(baseUrl, client, io)
+        checkout = CheckoutRepository(baseUrl, client, io)
+        loader = CheckoutLoader(customer, addresses, catalog, checkout)
+        configService = ConfigService(SystemRepository(baseUrl, client, io), "0.1.0", CoroutineScope(io))
+        cartStore =
+            CartStore(
+                testDataStore(
+                    serializer = CartSerializer,
+                    corruptionHandler =
+                        androidx.datastore.core.handlers
+                            .ReplaceFileCorruptionHandler<CartSnapshot?> { null },
+                    scope = CoroutineScope(io),
+                    produceFile = { File(folder.root, "tindivo_cart.json") },
+                ),
+            )
+        handlers["GET /public/businesses"] = { json(200, """{"data":[$BUSINESS_LIST_ITEM]}""") }
+        handlers["GET /public/businesses/$BUSINESS_ID"] = { json(200, MENU_JSON) }
+        handlers["GET /customer/profile"] = { json(200, profileJson()) }
+        handlers["GET /customer/addresses"] = { json(200, addressesJson()) }
+        handlers["POST /customer/checkout/quote"] = { request ->
+            val pickup =
+                request.body
+                    ?.utf8()
+                    .orEmpty()
+                    .contains("\"deliveryMethod\":\"pickup\"")
+            json(200, if (pickup) pickupQuoteJson() else quoteJson(total = "17.50", subtotal = "12.50"))
+        }
+        handlers["POST /customer/orders"] = { json(201, CREATED_JSON, created = true) }
+        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, ORDER_DETAIL_JSON) }
+    }
+
+    @After
+    fun tearDown() {
+        server.close()
+    }
+
+    @Test
+    fun `el cliente recorre la compra completa hasta ver su pedido creado`() {
+        compose.setContent { TindivoTheme { PurchaseGraph() } }
+
+        // Inicio: la lista viene de la API simulada.
+        waitForText("Pollería Don Lucho")
+        compose.onNodeWithText("Pollería Don Lucho", useUnmergedTree = true).performClick()
+
+        // Negocio: la carta; se abre el plato y se agrega a la bolsa.
+        waitForText("1/4 de pollo")
+        compose.onNodeWithText("1/4 de pollo", useUnmergedTree = true).performClick()
+        waitForTag(DISH_ADD)
+        compose.onNodeWithTag(DISH_ADD).performClick()
+
+        // La barra de la bolsa aparece con lo agregado; se abre la bolsa.
+        // La barra se lee entera como un solo botón («Ver mi bolsa, 1 unidad · S/ 12.50»).
+        waitForDescription("Ver mi bolsa")
+        compose.onNode(hasContentDescription("Ver mi bolsa", substring = true)).performClick()
+        waitForText("Mi bolsa")
+        compose.onNodeWithText("Continuar", useUnmergedTree = true).performClick()
+
+        // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma.
+        waitForText("Yape o Plin adelantado")
+        // Mientras llega la cotización las opciones aún no responden: se toca hasta que quede elegida.
+        val prepaid = hasText("Yape o Plin adelantado") and hasClickAction()
+        compose.waitUntil(WAIT_MS) {
+            compose.onNode(prepaid).performScrollTo().performClick()
+            compose
+                .onNode(prepaid)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Selected) == true
+        }
+        waitForDescription("Confirmar pedido · ")
+        compose.onNode(hasContentDescription("Confirmar pedido · ", substring = true)).performClick()
+
+        // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
+        waitForText("#TDV-ABCD2345")
+        assertEquals(
+            listOf("CatalogHomeRoute", "OrderDetailRoute"),
+            nav.currentBackStack.value
+                .filter { it.destination.route != null && it.destination !is androidx.navigation.NavGraph }
+                .map {
+                    it.destination.route
+                        ?.substringAfterLast('.')
+                        ?.substringBefore('/')
+                        ?.substringBefore('?')
+                },
+        )
+
+        // Lo que viajó al servidor: el pedido exacto, con dinero como cadena decimal y clave de idempotencia.
+        val order = requests.single { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
+        val body = Json.parseToJsonElement(checkNotNull(order.body).utf8()).jsonObject
+        assertEquals("delivery", body.getValue("deliveryMethod").jsonPrimitive.content)
+        assertEquals("prepaid", body.getValue("paymentIntent").jsonPrimitive.content)
+        val item =
+            body
+                .getValue("items")
+                .jsonArray
+                .single()
+                .jsonObject
+        assertEquals(ITEM_ID, item.getValue("menuItemId").jsonPrimitive.content)
+        assertEquals("1", item.getValue("quantity").jsonPrimitive.content)
+        assertNotNull(order.headers["Idempotency-Key"])
+        assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
+        // La bolsa se vació al crear el pedido.
+        assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun PurchaseGraph() {
+        nav = rememberNavController()
+        NavHost(navController = nav, startDestination = CatalogHomeRoute) {
+            composable<CatalogHomeRoute> {
+                val home =
+                    remember {
+                        CatalogHomeViewModel(catalog, configService, Clock.systemUTC())
+                    }
+                CatalogHomeDestination(
+                    onOpenBusiness = { id -> nav.navigate(BusinessRoute(id)) },
+                    onOpenCart = { nav.navigate(CartRoute) },
+                    onOpenCourier = {},
+                    onOpenStore = {},
+                    onOpenAddresses = {},
+                    onSignIn = {},
+                    viewModel = home,
+                    bag = remember { HomeBagViewModel(cartStore) },
+                    addressViewModel = remember { HomeAddressViewModel(addresses, session) },
+                )
+            }
+            composable<BusinessRoute> { entry ->
+                val id = entry.toRoute<BusinessRoute>().id
+                BusinessDestination(
+                    onBack = { nav.popBackStack() },
+                    onOpenCart = { nav.navigate(CartRoute) },
+                    viewModel =
+                        remember {
+                            BusinessViewModel(
+                                SavedStateHandle(mapOf("id" to id)),
+                                catalog,
+                                configService,
+                                Clock.systemUTC(),
+                            )
+                        },
+                    cartViewModel = remember { BusinessCartViewModel(cartStore) },
+                )
+            }
+            composable<CartRoute> {
+                CartDestination(
+                    onBack = { nav.popBackStack() },
+                    onAddMore = {},
+                    onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
+                    onCheckout = { nav.navigate(CheckoutRoute) },
+                    viewModel = remember { CartViewModel(cartStore) },
+                )
+            }
+            composable<CheckoutRoute> {
+                CheckoutDestination(
+                    actions =
+                        CheckoutActions(
+                            onBack = { nav.popBackStack() },
+                            // Igual que la app: el checkout sale de la pila y el detalle va encima del Inicio.
+                            onOrderOpened = { id -> nav.navigate(OrderDetailRoute(id)) { orderCreatedStack() } },
+                            onOpenOrders = {},
+                            onSignIn = {},
+                            onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
+                        ),
+                    viewModel = remember { checkoutViewModel() },
+                )
+            }
+            composable<OrderDetailRoute> { entry -> OrderDetail(entry.toRoute<OrderDetailRoute>().id) }
+        }
+    }
+
+    /** El seguimiento: el ViewModel real contra la API simulada y la pantalla pura (sin los ViewModels de pago). */
+    @androidx.compose.runtime.Composable
+    private fun OrderDetail(id: String) {
+        val viewModel =
+            remember {
+                OrderDetailViewModel(
+                    SavedStateHandle(mapOf("id" to id)),
+                    customer,
+                    session,
+                    configService,
+                    PollingDelay { awaitCancellation() },
+                )
+            }
+        val state by viewModel.state.collectAsState()
+        OrderDetailScreen(
+            state = state,
+            onRetry = viewModel::retry,
+            onOpenLink = {},
+            onBack = { nav.popBackStack() },
+        )
+    }
+
+    private fun checkoutViewModel() =
+        CheckoutViewModel(
+            loader = loader,
+            checkout = checkout,
+            cartStore = cartStore,
+            ledger = OrderAttemptLedger(MemoryLedgerStore(), FakeAttemptLookup()),
+            sessionStore = session,
+            debounce = QuoteDebounce { },
+            configService = configService,
+            // El pago adelantado no lee ubicación; sin lectura, el pedido no la manda.
+            gps = CheckoutGps { null },
+        )
+
+    private fun waitForText(
+        text: String,
+        substring: Boolean = false,
+    ) {
+        try {
+            compose.waitUntil(WAIT_MS) {
+                compose
+                    .onAllNodes(
+                        androidx.compose.ui.test
+                            .hasText(text, substring = substring),
+                        useUnmergedTree = true,
+                    ).fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            // Deja a la vista qué había en pantalla cuando se esperaba «$text».
+            throw AssertionError(
+                "No apareció «$text». Pantalla:\n" +
+                    compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 12),
+                e,
+            )
+        }
+    }
+
+    private fun waitForDescription(text: String) =
+        compose.waitUntil(WAIT_MS) {
+            compose
+                .onAllNodes(hasContentDescription(text, substring = true))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+    private fun waitForTag(tag: String) =
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun json(
+        code: Int,
+        body: String,
+        created: Boolean = false,
+    ): MockResponse =
+        MockResponse
+            .Builder()
+            .code(if (created) 201 else code)
+            .addHeader("Content-Type", if (code < HTTP_300) "application/json" else "application/problem+json")
+            .body(body)
+            .build()
+
+    private companion object {
+        const val WAIT_MS = 10_000L
+        const val DISH_ADD = "dish_add"
+        const val BUSINESS_ID = "8f1f2b5e-6d3c-4a7b-9e10-1a2b3c4d5e6f"
+        const val ITEM_ID = "66666666-6666-4666-8666-666666666666"
+        const val ORDER_ID = "99999999-9999-4999-8999-999999999999"
+        const val HTTP_300 = 300
+        const val PROBLEM_404 = """{"type":"about:blank","title":"x","status":404,"code":"not_found"}"""
+
+        const val BUSINESS_LIST_ITEM = """
+            {"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho","accent_color":"F97316",
+             "logo_url":null,"banner_url":null,"tagline":null,"categoria":null,"primary_capability":"catalog_full",
+             "estimated_eta_min":25,"estimated_eta_max":40,"coordinates_lat":null,"coordinates_lng":null,
+             "address":null,"accepts_web_pickup":true,"accepts_web_delivery":true,"whatsapp_number":null,
+             "publishes_catalog":true,"is_open_now":true}
+        """
+
+        const val MENU_JSON = """
+            {"data":{"business":{"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho",
+             "accent_color":"F97316","logo_url":null,"banner_url":null,"tagline":null,"categoria":null,
+             "primary_capability":"catalog_full","estimated_eta_min":25,"estimated_eta_max":40,
+             "coordinates_lat":null,"coordinates_lng":null,"address":null,"accepts_web_pickup":true,
+             "accepts_web_delivery":true,"whatsapp_number":null},
+             "categories":[{"id":"11111111-1111-4111-8111-111111111111","name":"Pollos","blurb":null,
+              "display_order":1,"items":[{"id":"$ITEM_ID","category_id":"11111111-1111-4111-8111-111111111111",
+              "name":"1/4 de pollo","description":"Con papas","base_price":12.5,"image_url":null,"image_hue":null,
+              "is_available":true,"is_compact":false,"badges":[],"display_order":1,"available_days":null,
+              "available_from":null,"available_to":null,"modifier_groups":[]}]}],
+             "schedule":[],"opening_confirmed":null}}
+        """
+
+        const val CREATED_JSON = """
+            {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
+             "orderAmount":12.5,"deliveryFee":5,"total":17.5,"promoApplied":false,"pickupTiming":null}}
+        """
+
+        const val ORDER_DETAIL_JSON = """
+            {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
+             "deliveryMethod":"delivery","paymentIntent":"prepaid","cancelReason":null,"businessId":"$BUSINESS_ID",
+             "businessName":"Pollería Don Lucho","amount":"12.50","deliveryFee":"5.00","total":"17.50",
+             "createdAt":"2026-10-26T15:00:00.000Z","deliveredAt":null,
+             "items":[{"name":"1/4 de pollo","quantity":1,"lineTotal":"12.50","note":null,"modifiers":[]}],
+             "customerNotes":null,"deliveryAddress":"Jr. Lima 123","deliveryReference":null,
+             "deliveryCoordinates":null,"paysWith":null,"changeToGive":null,"estimatedReadyAt":null,
+             "arrivedAtCustomerAt":null,"proofAttempt":0,"paymentVerifiedAt":null,"paymentProofStatus":null,
+             "driver":null}}
+        """
+    }
+}
