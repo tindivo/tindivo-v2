@@ -2,6 +2,10 @@ package com.tindivo.customer.feature.cart
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tindivo.customer.session.ForAccount
+import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.openedFor
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -74,11 +78,22 @@ class CartViewModel
     @Inject
     constructor(
         private val store: CartStore,
+        private val sessionStore: SessionStore,
     ) : ViewModel() {
-        val state: StateFlow<CartUiState> =
+        // Lo que se guarda en caché lleva el sello de la cuenta, y `replayExpirationMillis = 0` suelta la copia al quedarse
+        // sin suscriptores. Lo que se publica ([state]) abre el sello con la cuenta vigente en cada entrega, también la
+        // repetición al volver a suscribirse dentro de los 5 s.
+        private val cached: StateFlow<ForAccount<CartUiState>?> =
             store.cart
-                .map { it.toUi() }
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CartUiState.Loading)
+                .map { sealed -> sealed.map { it.cart.toUi() } }
+                .stateIn(
+                    viewModelScope,
+                    SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
+                    null,
+                )
+
+        val state: StateFlow<CartUiState> =
+            cached.openedFor({ sessionStore.state.value.signedInAccount() }, CartUiState.Loading) { it }
 
         /** Suma o resta una unidad a la línea; se queda dentro de 1..[MAX_QUANTITY]. */
         fun changeQuantity(

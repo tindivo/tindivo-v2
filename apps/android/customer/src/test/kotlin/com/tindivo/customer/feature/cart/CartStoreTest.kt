@@ -53,7 +53,7 @@ class CartStoreTest {
     @Test
     fun `sin nada guardado no hay bolsa`() =
         runTest {
-            assertNull(store().cart.first())
+            assertNull(store().current())
         }
 
     @Test
@@ -75,7 +75,7 @@ class CartStoreTest {
             val other = store.add("m", "Chifa", line(itemId = "arroz"))
 
             assertEquals(AddResult.OtherBusiness("Pollería"), other)
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals(5, cart.count)
             assertEquals("n", cart.businessId)
         }
@@ -87,7 +87,7 @@ class CartStoreTest {
             store.add("n", "Pollería", line())
             store.replace("m", "Chifa", line(itemId = "arroz"))
 
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals("Chifa", cart.businessName)
             assertEquals(listOf("arroz"), cart.lines.map { it.itemId })
         }
@@ -98,20 +98,20 @@ class CartStoreTest {
             val store = store()
             store.add("n", "Pollería", line("a"))
             store.add("n", "Pollería", line("b"))
-            val signature = checkNotNull(store.cart.first()).lines[0].signature
+            val signature = checkNotNull(store.current()).lines[0].signature
 
             store.setQuantity(signature, 4)
-            assertEquals(5, checkNotNull(store.cart.first()).count)
+            assertEquals(5, checkNotNull(store.current()).count)
 
             store.remove(signature)
-            assertEquals(listOf("b"), checkNotNull(store.cart.first()).lines.map { it.itemId })
+            assertEquals(listOf("b"), checkNotNull(store.current()).lines.map { it.itemId })
 
-            store.remove(checkNotNull(store.cart.first()).lines.single().signature)
-            assertNull(store.cart.first())
+            store.remove(checkNotNull(store.current()).lines.single().signature)
+            assertNull(store.current())
 
             store.add("n", "Pollería", line())
             store.clear()
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
@@ -120,7 +120,7 @@ class CartStoreTest {
             val store = store()
             List(10) { async { store.add("n", "Pollería", line()) } }.awaitAll()
 
-            assertEquals(10, checkNotNull(store.cart.first()).count)
+            assertEquals(10, checkNotNull(store.current()).count)
         }
 
     @Test
@@ -129,9 +129,9 @@ class CartStoreTest {
             file().writeText("{ esto no es json")
             val store = store()
 
-            assertNull(store.cart.first())
+            assertNull(store.current())
             store.add("n", "Pollería", line())
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
         }
 
     @Test
@@ -144,9 +144,9 @@ class CartStoreTest {
             )
             val store = store()
 
-            assertNull(store.cart.first())
+            assertNull(store.current())
             store.add("m", "Chifa", line())
-            assertEquals("m", checkNotNull(store.cart.first()).businessId)
+            assertEquals("m", checkNotNull(store.current()).businessId)
         }
 
     @Test
@@ -158,7 +158,7 @@ class CartStoreTest {
             repeat(MAX_LINES) { store.add("n", "Pollería", line("p$it", top, MAX_QUANTITY, options)) }
 
             assertEquals(AddResult.Full, store.add("n", "Pollería", line("otro")))
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals(MAX_LINES, cart.lines.size)
             assertEquals(BigDecimal("5249999999475.00"), cart.subtotal)
             val ui = cart.toUi() as CartUiState.Filled
@@ -174,7 +174,7 @@ class CartStoreTest {
             val bad = good.copy(itemId = "b", modifiers = listOf(queso, queso.copy(optionId = "QUESO")))
             writeSnapshot(CartSnapshot(businessId = "n", businessName = "Pollería", lines = listOf(good, bad)))
 
-            assertNull(store().cart.first())
+            assertNull(store().current())
         }
 
     @Test
@@ -184,10 +184,10 @@ class CartStoreTest {
             store.add("n", "Pollería", line())
 
             assertEquals(false, store.clearIf { false })
-            assertEquals(1, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(1, checkNotNull(store.current()).lines.size)
 
             assertTrue(store.clearIf { true })
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
@@ -195,14 +195,14 @@ class CartStoreTest {
         runTest {
             val store = store()
             store.add("n", "Pollería", line())
-            val before = checkNotNull(store.cart.first()).fingerprint()
+            val before = checkNotNull(store.current()).fingerprint()
             store.add("n", "Pollería", line(itemId = "otro"))
 
             assertEquals(false, store.clearIf(before) { true })
-            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(2, checkNotNull(store.current()).lines.size)
 
-            val now = checkNotNull(store.cart.first()).fingerprint()
+            val now = checkNotNull(store.current()).fingerprint()
             assertTrue(store.clearIf(now) { true })
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 }

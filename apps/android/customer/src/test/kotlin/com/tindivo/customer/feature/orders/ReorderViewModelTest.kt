@@ -73,7 +73,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
             assertEquals("Pollería Rosa", saved.businessName)
             assertEquals(2, saved.lines.size)
@@ -119,7 +119,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.NothingAvailable)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -133,12 +133,12 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.OtherBusiness("Cevichería", "Pollería Rosa"), viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
 
             viewModel.replaceWithPending()
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
             assertEquals(listOf(dish), saved.lines.map { it.itemId })
         }
@@ -156,7 +156,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.replaceWithPending()
 
             assertNull(viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -170,7 +170,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            assertEquals(2, (cart.cart.first() as Cart).lines.size)
+            assertEquals(2, (cart.current() as Cart).lines.size)
         }
 
     @Test
@@ -183,12 +183,12 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
 
             server.enqueue(response(200, body(pollo)))
             viewModel.consumeOutcome()
             viewModel.reorder(orderId)
-            assertNotNull(cart.cart.first())
+            assertNotNull(cart.current())
         }
 
     @Test
@@ -201,7 +201,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -217,7 +217,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.BagFull, viewModel.outcome.value)
-            assertEquals(49, (cart.cart.first() as Cart).lines.size)
+            assertEquals(49, (cart.current() as Cart).lines.size)
         }
 
     @Test
@@ -232,7 +232,7 @@ class ReorderViewModelTest : OrdersHarness() {
 
             viewModel.replaceWithPending()
 
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(setOf(dish, dish2), saved.lines.map { it.itemId }.toSet())
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
         }
@@ -246,7 +246,7 @@ class ReorderViewModelTest : OrdersHarness() {
 
             reorderViewModel(cart).reorder(orderId)
 
-            assertEquals("https://img.test/t.webp", (cart.cart.first() as Cart).lines.single().imageUrl)
+            assertEquals("https://img.test/t.webp", (cart.current() as Cart).lines.single().imageUrl)
         }
 
     private companion object {

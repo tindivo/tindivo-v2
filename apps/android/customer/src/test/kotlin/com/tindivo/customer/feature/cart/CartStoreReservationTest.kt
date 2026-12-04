@@ -89,7 +89,7 @@ class CartStoreReservationTest {
 
             assertEquals(ReserveResult.Foreign, store.reserve("b", fingerprint) { true })
 
-            assertNull(store.cart.first())
+            assertNull(store.current())
             assertNull(storedSnapshot())
         }
 
@@ -104,7 +104,7 @@ class CartStoreReservationTest {
             store.reserve("a", fingerprint) { true }
             assertEquals(ReserveResult.Changed, store.reserve("b", fingerprint) { false })
 
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
         }
 
@@ -117,7 +117,7 @@ class CartStoreReservationTest {
 
             assertFalse(store.discardForeign("b") { false })
 
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
         }
 
@@ -137,7 +137,7 @@ class CartStoreReservationTest {
 
             assertEquals(ReserveResult.Reserved, reopened.reserve("a", fingerprint) { true })
             assertEquals(ReserveResult.Foreign, reopened.reserve("b", fingerprint) { true })
-            assertNull(reopened.cart.first())
+            assertNull(reopened.current())
         }
 
     @Test
@@ -150,7 +150,7 @@ class CartStoreReservationTest {
             )
             val store = storeOn()
 
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(ReserveResult.Reserved, store.reserve("a", fingerprint) { true })
             assertEquals(CartReservation("a", fingerprint), storedReservation())
         }
@@ -161,7 +161,7 @@ class CartStoreReservationTest {
             val store = storeOn()
             store.filled()
             store.reserve("a", fingerprint) { true }
-            val signature = checkNotNull(store.cart.first()).lines.single().signature
+            val signature = checkNotNull(store.current()).lines.single().signature
 
             store.setQuantity(signature, 2)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
@@ -177,13 +177,13 @@ class CartStoreReservationTest {
             val store = storeOn()
             store.filled()
             store.reserve("a", fingerprint) { true }
-            val signature = checkNotNull(store.cart.first()).lines.single().signature
+            val signature = checkNotNull(store.current()).lines.single().signature
 
             store.setQuantity(signature, 2)
             store.setQuantity(signature, 1)
 
             assertTrue(store.discardForeign("b") { true })
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
@@ -195,7 +195,7 @@ class CartStoreReservationTest {
 
             store.add("n", "Pollería", line(itemId = "otro"))
             assertEquals(CartReservation("a", fingerprint), storedReservation())
-            val other = checkNotNull(store.cart.first()).lines.first { it.itemId == "otro" }
+            val other = checkNotNull(store.current()).lines.first { it.itemId == "otro" }
             store.remove(other.signature)
 
             assertEquals(ReserveResult.Foreign, store.reserve("b", fingerprint) { true })
@@ -235,11 +235,11 @@ class CartStoreReservationTest {
             store.reserve("a", fingerprint) { true }
 
             store.consume("a", cartOf(quantity = 2).fingerprint())
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
 
             store.consume("a", fingerprint)
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
@@ -249,11 +249,11 @@ class CartStoreReservationTest {
             store.filled()
 
             store.consume("a", fingerprint) // sin reserva
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
 
             store.reserve("a", fingerprint) { true }
             store.consume("b", fingerprint) // reservada por otra cuenta
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
         }
 
@@ -264,7 +264,7 @@ class CartStoreReservationTest {
 
             store.consume("a", fingerprint)
 
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
@@ -277,7 +277,7 @@ class CartStoreReservationTest {
             store.reserve("a", fingerprint) { true }
             assertFalse(store.discardForeign("a") { true })
 
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
         }
 
@@ -290,6 +290,6 @@ class CartStoreReservationTest {
 
             assertTrue(store.discardForeign("b") { true })
 
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 }

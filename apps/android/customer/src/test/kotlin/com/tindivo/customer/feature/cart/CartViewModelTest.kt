@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +117,7 @@ class CartViewModelTest {
     fun `sumar y restar unidades cambia la linea y se detiene en 1`() =
         runTest {
             store.add("n", "Pollería", line(quantity = 2))
-            val viewModel = CartViewModel(store)
+            val viewModel = CartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val signature =
                 viewModel
@@ -134,7 +135,7 @@ class CartViewModelTest {
 
             // Con 1 unidad el «−» no hace nada: para sacar el plato está quitar.
             viewModel.changeQuantity(signature, -1)
-            assertEquals(1, store.cart.first()?.count)
+            assertEquals(1, store.current()?.count)
         }
 
     @Test
@@ -142,7 +143,7 @@ class CartViewModelTest {
         runTest {
             store.add("n", "Pollería", line("a"))
             store.add("n", "Pollería", line("b"))
-            val viewModel = CartViewModel(store)
+            val viewModel = CartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val first =
                 viewModel

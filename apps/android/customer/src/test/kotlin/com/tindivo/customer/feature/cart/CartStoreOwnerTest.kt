@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -88,7 +89,12 @@ class CartStoreOwnerTest {
     ): List<Cart?> {
         gated.gateOn = true
         val seen = mutableListOf<Cart?>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { cart.cart.collect { seen += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            cart.cart.collect {
+                seen +=
+                    it.openFor(session.state.value.signedInAccount())?.cart
+            }
+        }
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { addAllAsA(replace) }
         runCurrent()
         change()
@@ -104,7 +110,7 @@ class CartStoreOwnerTest {
             val seen = raceThen(replace = false) { session.switchTo(USER_B) }
 
             assertTrue(seen.toString(), seen.all { it == null })
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
             assertEquals(USER_A, raw()?.owner)
         }
 
@@ -118,7 +124,7 @@ class CartStoreOwnerTest {
 
             assertTrue(seen.toString(), seen.none { it?.lines?.any { l -> l.itemId == "pollo" } == true })
             assertEquals(USER_A, raw()?.owner)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -128,7 +134,7 @@ class CartStoreOwnerTest {
             val seen = raceThen(replace = false) { session.switchToSignedOut() }
 
             assertTrue(seen.toString(), seen.all { it == null })
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -141,8 +147,8 @@ class CartStoreOwnerTest {
 
             assertEquals(
                 listOf("pollo"),
-                cart.cart
-                    .first()
+                cart
+                    .current()
                     ?.lines
                     ?.map { it.itemId },
             )
@@ -155,15 +161,15 @@ class CartStoreOwnerTest {
             addAllAsA(replace = false)
             assertEquals(
                 1,
-                cart.cart
-                    .first()
+                cart
+                    .current()
                     ?.lines
                     ?.size,
             )
 
             session.switchTo(USER_B)
 
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -178,8 +184,8 @@ class CartStoreOwnerTest {
 
             assertEquals(
                 listOf("pollo"),
-                cart.cart
-                    .first()
+                cart
+                    .current()
                     ?.lines
                     ?.map { it.itemId },
             )
@@ -191,8 +197,8 @@ class CartStoreOwnerTest {
             open()
             addAllAsA(replace = false)
             val signature =
-                cart.cart
-                    .first()!!
+                cart
+                    .current()!!
                     .lines
                     .single()
                     .signature

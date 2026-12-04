@@ -6,6 +6,7 @@ import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,12 +72,12 @@ class BusinessCartViewModelTest {
     @Test
     fun `agregar guarda el plato, avisa y la barra suma unidades y subtotal`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store)
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
 
             val outcome = viewModel.addAwait("n", "Pollería", line(quantity = 2))
 
             assertEquals(AddOutcome.Added(capped = false), outcome)
-            val bar = cartBarFor(store.cart.first(), "N")
+            val bar = cartBarFor(store.current(), "N")
             assertEquals(2, bar?.count)
             assertEquals("S/ 25.00", bar?.subtotal?.replace('\u00A0', ' '))
             viewModel.consumeOutcome()
@@ -86,20 +87,20 @@ class BusinessCartViewModelTest {
     @Test
     fun `pasarse de 50 avisa que se topo`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store)
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line(quantity = 40))
             viewModel.consumeOutcome()
 
             val outcome = viewModel.addAwait("n", "Pollería", line(quantity = 20))
 
             assertEquals(AddOutcome.Added(capped = true), outcome)
-            assertEquals(50, store.cart.first()?.count)
+            assertEquals(50, store.current()?.count)
         }
 
     @Test
     fun `un plato de otro restaurante pide decidir y mantener no toca la bolsa`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store)
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line())
             viewModel.consumeOutcome()
 
@@ -107,17 +108,17 @@ class BusinessCartViewModelTest {
 
             assertEquals(AddOutcome.OtherBusiness("Pollería", "Chifa"), outcome)
             viewModel.consumeOutcome()
-            assertEquals("n", store.cart.first()?.businessId)
+            assertEquals("n", store.current()?.businessId)
             // Sin plato pendiente, confirmar no hace nada.
             viewModel.replaceWithPending()
             assertNull(viewModel.outcome.value)
-            assertEquals("n", store.cart.first()?.businessId)
+            assertEquals("n", store.current()?.businessId)
         }
 
     @Test
     fun `vaciar y empezar reemplaza la bolsa por el plato pendiente`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store)
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line())
             viewModel.consumeOutcome()
             viewModel.addAwait("m", "Chifa", line("arroz", quantity = 3))
@@ -128,7 +129,7 @@ class BusinessCartViewModelTest {
                 AddOutcome.Added(capped = false),
                 checkNotNull(viewModel.outcome.first { it is AddOutcome.Added }),
             )
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals("Chifa", cart.businessName)
             assertEquals(3, cart.count)
         }
@@ -136,11 +137,11 @@ class BusinessCartViewModelTest {
     @Test
     fun `la barra solo sale si la bolsa es de este negocio`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store)
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             assertNull(cartBarFor(null, "n"))
             viewModel.addAwait("n", "Pollería", line())
 
-            assertNull(cartBarFor(store.cart.first(), "otro"))
-            assertEquals(1, cartBarFor(store.cart.first(), "n")?.count)
+            assertNull(cartBarFor(store.current(), "otro"))
+            assertEquals(1, cartBarFor(store.current(), "n")?.count)
         }
 }

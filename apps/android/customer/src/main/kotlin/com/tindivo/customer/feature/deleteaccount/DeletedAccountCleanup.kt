@@ -92,7 +92,7 @@ class DeletedAccountCleanup
             withContext(NonCancellable) {
                 mutex.withLock {
                     // Si no se pudo leer la bolsa, se vacía la que haya (con la misma condición de que nadie entró).
-                    val read = attempt { cartStore.cart.first()?.fingerprint() }
+                    val read = attempt { cartStore.current()?.fingerprint() }
                     val target =
                         when {
                             read.isFailure -> CartTarget(null, generation)

@@ -1,11 +1,18 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.DataStore
+import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.signedInAccount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+
+/** La bolsa que ve una cuenta; `cart` es `null` si no hay (o es de otra cuenta). Va siempre dentro de un [ForAccount]. */
+class CartView(
+    val cart: Cart?,
+)
 
 /** Qué pasó al reservar la bolsa para el envío de una cuenta. */
 enum class ReserveResult {
@@ -57,9 +64,19 @@ class CartStore(
     private val store: DataStore<CartSnapshot?>,
     private val session: StateFlow<SessionState>,
 ) {
-    /** La bolsa vigente para la cuenta vigente, o `null` si no hay ninguna (o es de otra cuenta). */
-    val cart: Flow<Cart?> =
-        combine(store.data, session) { snapshot, _ -> snapshot.visibleTo(currentAccount())?.toCartOrNull() }
+    /**
+     * La bolsa, SELLADA con la cuenta con la que se calculó (la sesión que llega al `combine`, no una lectura posterior).
+     * Nadie la lee sin decir para quién: [ForAccount.openFor] al entregarla. Una caché que la guarde no puede
+     * entregársela a otra cuenta.
+     */
+    val cart: Flow<ForAccount<CartView>> =
+        combine(store.data, session) { snapshot, state ->
+            val viewer = state.signedInAccount()
+            ForAccount.seal(viewer, CartView(snapshot.visibleTo(viewer)?.toCartOrNull()))
+        }
+
+    /** La bolsa vigente para la cuenta vigente EN ESTE MOMENTO (una sola lectura, sin caché), o `null`. */
+    suspend fun current(): Cart? = cart.first().openFor(currentAccount())?.cart
 
     private fun currentAccount(): String? = session.value.signedInAccount()
 

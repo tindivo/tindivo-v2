@@ -140,7 +140,7 @@ class ReorderSessionTest : OrdersHarness() {
 
             assertEquals(emptyList<ReorderOutcome>(), seen.filterNotNull())
             assertNull(viewModel.outcome.value)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -160,7 +160,7 @@ class ReorderSessionTest : OrdersHarness() {
 
             assertEquals(emptyList<ReorderOutcome>(), seen.filterNotNull())
             assertNull(viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -207,7 +207,7 @@ class ReorderSessionTest : OrdersHarness() {
 
             assertEquals(emptyList<ReorderOutcome>(), seen.filterNotNull())
             assertNull(viewModel.outcome.value)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -227,7 +227,7 @@ class ReorderSessionTest : OrdersHarness() {
             runCurrent()
 
             assertNull(viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -275,7 +275,7 @@ class ReorderSessionTest : OrdersHarness() {
             askAndSettle(viewModel)
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            assertEquals(BUSINESS_ID.toString(), (cart.cart.first() as Cart).businessId)
+            assertEquals(BUSINESS_ID.toString(), (cart.current() as Cart).businessId)
         }
 
     private companion object {

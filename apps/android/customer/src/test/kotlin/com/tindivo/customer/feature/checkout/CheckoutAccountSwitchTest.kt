@@ -229,7 +229,7 @@ class CheckoutAccountSwitchTest : CheckoutHarness() {
             assertNull("createdOrderId: $state", state.createdOrderId)
             assertNull("message: $state", state.message)
             assertEquals("fase: $state", CheckoutPhase.EmptyBag, state.phase)
-            assertTrue("bolsa: ${cartStore.cart.first()}", cartStore.cart.first()?.isEmpty() != false)
+            assertTrue("bolsa: ${cartStore.current()}", cartStore.current()?.isEmpty() != false)
         }
 
     @Test
@@ -253,7 +253,7 @@ class CheckoutAccountSwitchTest : CheckoutHarness() {
             assertNull(state.message)
             assertFalse(state.sending)
             assertEquals(CheckoutPhase.EmptyBag, state.phase)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
 
             // B llena su propia bolsa y su formulario sale limpio, sin el rechazo de A.
             fillCart()
@@ -382,7 +382,7 @@ class CheckoutAccountSwitchTest : CheckoutHarness() {
         assertTrue(leaked.toString(), leaked.isEmpty())
         assertFalse(viewModel.state.value.sending)
         assertNull(viewModel.state.value.createdOrderId)
-        assertTrue(cartStore.cart.first()?.isEmpty() != false)
+        assertTrue(cartStore.current()?.isEmpty() != false)
     }
 
     private companion object {

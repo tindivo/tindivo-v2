@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,7 +58,7 @@ class CartStoreOwnerGuardTest {
     private suspend fun hiddenBagOfA(): CartSnapshot {
         val replaced = cart.addAll("biz-a", "Pollería", listOf(line("pollo")), false, USER_A) { true }
         assertEquals(AddAllResult.Added, replaced)
-        val bag = checkNotNull(cart.cart.first())
+        val bag = checkNotNull(cart.current())
         signature = bag.lines.single().signature
         fingerprint = bag.fingerprint()
         assertEquals(ReserveResult.Reserved, cart.reserve(USER_A, fingerprint) { true })
@@ -158,8 +159,8 @@ class CartStoreOwnerGuardTest {
             session.switchTo(USER_A)
             assertEquals(
                 listOf("ceviche"),
-                cart.cart
-                    .first()
+                cart
+                    .current()
                     ?.lines
                     ?.map { it.itemId },
             )
@@ -199,7 +200,12 @@ class CartStoreOwnerGuardTest {
             hiddenBagOfA()
             assertTrue(session.isSignedInAs(USER_B))
             val seen = mutableListOf<Cart?>()
-            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { cart.cart.collect { seen += it } }
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                cart.cart.collect {
+                    seen +=
+                        it.openFor(session.state.value.signedInAccount())?.cart
+                }
+            }
             runCurrent()
 
             cart.purgeOwnedBy(USER_A)

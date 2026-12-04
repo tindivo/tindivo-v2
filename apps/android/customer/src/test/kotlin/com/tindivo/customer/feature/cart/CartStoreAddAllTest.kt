@@ -51,12 +51,12 @@ class CartStoreAddAllTest {
         runTest {
             val store = store()
             store.add("n", "Pollería", line("a"))
-            val before = store.cart.first()
+            val before = store.current()
 
             val result = store.addAllAs("A", listOf(line("b")), stillValid = { false })
 
             assertEquals(AddAllResult.Stale, result)
-            assertEquals(before, store.cart.first())
+            assertEquals(before, store.current())
         }
 
     @Test
@@ -65,12 +65,12 @@ class CartStoreAddAllTest {
             val store = store()
             val first = store.add("n", "Pollería", line("a")) as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
-            val before = store.cart.first()
+            val before = store.current()
 
             val result = store.addAllAs("B", listOf(line("b")))
 
             assertEquals(AddAllResult.Foreign("Pollería"), result)
-            assertEquals(before, store.cart.first())
+            assertEquals(before, store.current())
         }
 
     @Test
@@ -83,8 +83,8 @@ class CartStoreAddAllTest {
             assertEquals(AddAllResult.Added, store.addAllAs("A", listOf(line("b"))))
             assertEquals(
                 2,
-                store.cart
-                    .first()
+                store
+                    .current()
                     ?.lines
                     ?.size,
             )
@@ -96,11 +96,11 @@ class CartStoreAddAllTest {
             val store = store()
             store.add("n", "Pollería", line("a", quantity = 49))
             store.add("n", "Pollería", line("c"))
-            val before = store.cart.first()
+            val before = store.current()
 
             val result = store.addAllAs("A", listOf(line("b"), line("a", quantity = 2)))
 
             assertEquals(AddAllResult.Capped, result)
-            assertEquals(before, store.cart.first())
+            assertEquals(before, store.current())
         }
 }
