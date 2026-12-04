@@ -14,7 +14,7 @@ internal fun headlineOf(
         }
 
         OrderPhase.Delivered -> {
-            OrderHeadline.Progress(OrderHero.Delivered)
+            OrderHeadline.Progress(if (isPickup) OrderHero.PickedUp else OrderHero.Delivered)
         }
 
         OrderPhase.Unknown -> {

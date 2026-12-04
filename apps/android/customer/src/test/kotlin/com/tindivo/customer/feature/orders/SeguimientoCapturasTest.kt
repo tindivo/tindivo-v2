@@ -93,6 +93,19 @@ internal abstract class SeguimientoCapturasBase(
                     driver = DriverUi(name = "Luis Quispe", atDoor = false),
                     etaStage = EtaStage.Finished,
                 ),
+            "recojo_entregado" to
+                base.copy(
+                    phase = OrderPhase.Delivered,
+                    headline = OrderHeadline.Progress(OrderHero.PickedUp),
+                    isPickup = true,
+                    deliveryFee = "S/ 0.00",
+                    total = "S/ 53.50",
+                    totalPaid = true,
+                    cash = null,
+                    address = null,
+                    reference = null,
+                    etaStage = EtaStage.Finished,
+                ),
             "cancelado" to
                 base.copy(
                     phase = OrderPhase.Cancelled("business_cancelled"),
@@ -121,6 +134,9 @@ internal abstract class SeguimientoCapturasBase(
 
     @Test
     fun `SEG-03 recojo listo para recoger`() = seguimiento("recojo_listo")
+
+    @Test
+    fun `SEG-03 recojo entregado`() = seguimiento("recojo_entregado")
 
     @Test
     fun `SEG-01 en camino`() = seguimiento("en_camino")

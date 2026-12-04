@@ -17,6 +17,7 @@ internal enum class OrderHero {
     OnTheWay,
     ReadyForPickup,
     Delivered,
+    PickedUp,
     Unknown,
 }
 

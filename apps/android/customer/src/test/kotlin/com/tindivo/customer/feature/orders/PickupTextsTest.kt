@@ -71,8 +71,6 @@ internal class PickupTextsTest(
         private const val RECIBIDO = "Pedido recibido"
         private const val CONFIRMANDO = "Estamos confirmándolo con el restaurante"
 
-        // Pendiente: `Delivered` no distingue recojo (hace falta un valor nuevo en OrderModels.kt); hoy comparte
-        // texto e imagen con delivery, y la fila de «entregado» lo deja anotado.
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
         fun tabla(): List<PickupRow> =
@@ -141,11 +139,11 @@ internal class PickupTextsTest(
                     art = OrderArt.PickupReady,
                 ),
                 PickupRow(
-                    "entregado",
+                    "recogido",
                     "delivered",
-                    title = "Entregado",
+                    title = "¡Recogiste tu pedido!",
                     subtitle = "¡Buen provecho!",
-                    art = OrderArt.Delivered,
+                    art = OrderArt.PickupReady,
                 ),
             )
     }
