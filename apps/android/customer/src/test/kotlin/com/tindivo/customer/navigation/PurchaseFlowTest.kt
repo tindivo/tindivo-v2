@@ -193,10 +193,6 @@ class PurchaseFlowTest {
         handlers["GET /public/businesses/$BUSINESS_ID"] = { json(200, MENU_JSON) }
         handlers["GET /customer/profile"] = { json(200, profileJson()) }
         handlers["GET /customer/addresses"] = { json(200, addressesJson()) }
-        // Siempre la cotización de delivery: el método que viajó se comprueba en la prueba, no se adivina aquí.
-        handlers["POST /customer/checkout/quote"] = { json(200, QUOTE_JSON) }
-        handlers["POST /customer/orders"] = { json(201, CREATED_JSON) }
-        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, ORDER_DETAIL_JSON) }
     }
 
     @After
@@ -206,28 +202,37 @@ class PurchaseFlowTest {
     }
 
     @Test
-    fun `el cliente recorre la compra completa hasta ver su pedido creado`() {
+    fun `el cliente recorre la compra completa con envio completo hasta ver su pedido creado`() = comprar(promo = false)
+
+    @Test
+    fun `el cliente recorre la compra completa con envio gratis por la promo hasta ver su pedido creado`() =
+        comprar(promo = true)
+
+    private fun comprar(promo: Boolean) {
+        handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo)) }
+        handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo)) }
+        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, fill(ORDER_DETAIL_TEMPLATE, promo)) }
         compose.setContent { TindivoTheme { PurchaseGraph() } }
 
         // Inicio: la lista viene de la API simulada.
-        waitForText("Pollería Don Lucho")
+        compose.waitForText("Pollería Don Lucho")
         compose.onNodeWithText("Pollería Don Lucho", useUnmergedTree = true).performClick()
 
         // Negocio: la carta; se abre el plato y se agrega a la bolsa.
-        waitForText("1/4 de pollo")
+        compose.waitForText("1/4 de pollo")
         compose.onNodeWithText("1/4 de pollo", useUnmergedTree = true).performClick()
-        waitForTag(DISH_ADD)
+        compose.waitForTag(DISH_ADD)
         compose.onNodeWithTag(DISH_ADD).performClick()
 
         // La barra de la bolsa aparece con lo agregado; se abre la bolsa.
         // La barra se lee entera como un solo botón («Ver mi bolsa, 1 unidad · S/ 12.50»).
-        waitForDescription("Ver mi bolsa")
+        compose.waitForDescription("Ver mi bolsa")
         compose.onNode(hasContentDescription("Ver mi bolsa", substring = true)).performClick()
-        waitForText("Mi bolsa")
+        compose.waitForText("Mi bolsa")
         compose.onNodeWithText("Continuar", useUnmergedTree = true).performClick()
 
         // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma.
-        waitForText("Yape o Plin adelantado")
+        compose.waitForText("Yape o Plin adelantado")
         // Mientras llega la cotización las opciones aún no responden: se toca hasta que quede elegida.
         val prepaid = hasText("Yape o Plin adelantado") and hasClickAction()
         compose.waitUntil(WAIT_MS) {
@@ -238,15 +243,10 @@ class PurchaseFlowTest {
                 .config
                 .getOrNull(SemanticsProperties.Selected) == true
         }
-        // El botón dice el total que cotizó el servidor (12.50 con envío gratis), no subtotal + envío nominal (17.50).
-        waitForDescription("Confirmar pedido")
-        val confirm = compose.onNode(hasContentDescription("Confirmar pedido", substring = true))
-        val label = confirm.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
-        assertTrue("el botón dice «$label»", label.contains("12.50") && !label.contains("17.50"))
-        confirm.performClick()
+        confirmWithServerTotal(promo)
 
         // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
-        waitForText("#TDV-ABCD2345")
+        compose.waitForText("#TDV-ABCD2345")
         assertEquals(
             listOf("CatalogHomeRoute", "OrderDetailRoute"),
             nav.currentBackStack.value
@@ -266,41 +266,34 @@ class PurchaseFlowTest {
 
         // Lo que viajó al servidor: el pedido exacto (la dirección guardada por defecto) y una clave de idempotencia.
         val order = requests.single { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
-        val body = jsonBody(order)
-        assertEquals("delivery", body.getValue("deliveryMethod").jsonPrimitive.content)
-        assertEquals("prepaid", body.getValue("paymentIntent").jsonPrimitive.content)
-        assertEquals("Jr. Lima 123", body.getValue("deliveryAddress").jsonPrimitive.content)
-        assertEquals("Frente al parque", body.getValue("deliveryReference").jsonPrimitive.content)
-        val coordinates = body.getValue("coordinates").jsonObject
-        assertEquals(
-            -9.3333333,
-            coordinates
-                .getValue("lat")
-                .jsonPrimitive.content
-                .toDouble(),
-            0.0,
-        )
-        assertEquals(
-            -77.5,
-            coordinates
-                .getValue("lng")
-                .jsonPrimitive.content
-                .toDouble(),
-            0.0,
-        )
-        val item =
-            body
-                .getValue("items")
-                .jsonArray
-                .single()
-                .jsonObject
-        assertEquals(ITEM_ID, item.getValue("menuItemId").jsonPrimitive.content)
-        assertEquals("1", item.getValue("quantity").jsonPrimitive.content)
-        assertNotNull(UUID.fromString(order.headers["Idempotency-Key"]))
-        assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
+        assertOrderRequest(order)
         assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
 
         assertBagEmptyAndNothingUnhandled()
+    }
+
+    /**
+     * Espera a que el botón muestre un total, exige que sea exactamente el del servidor («Confirmar pedido · S/ 17.50»
+     * con envío completo, 12.50 con la promo) y lo toca. El espacio de «S/ » puede ser no separable: se normaliza.
+     */
+    private fun confirmWithServerTotal(promo: Boolean) {
+        val button = compose.onNode(hasContentDescription("Confirmar pedido", substring = true))
+        val readLabel = {
+            button
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .joinToString()
+                .replace('\u00a0', ' ')
+        }
+        compose.waitUntil(WAIT_MS) {
+            compose
+                .onAllNodes(
+                    hasContentDescription("Confirmar pedido · ", substring = true),
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals("Confirmar pedido · S/ ${total(promo)}", readLabel())
+        button.performClick()
     }
 
     /** La bolsa se vació al crear el pedido y no hubo peticiones sin manejador fuera de las declaradas. */
@@ -308,9 +301,6 @@ class PurchaseFlowTest {
         compose.waitUntil(WAIT_MS) { runBlocking { cartStore.cart.first() } == null }
         assertEquals("peticiones sin manejador", EXPECTED_UNHANDLED, unhandled.distinct().sorted())
     }
-
-    private fun jsonBody(request: RecordedRequest) =
-        Json.parseToJsonElement(checkNotNull(request.body).utf8()).jsonObject
 
     @androidx.compose.runtime.Composable
     private fun PurchaseGraph() {
@@ -412,117 +402,174 @@ class PurchaseFlowTest {
             gps = CheckoutGps { null },
         )
 
-    private fun waitForText(
-        text: String,
-        substring: Boolean = false,
-    ) {
-        try {
-            compose.waitUntil(WAIT_MS) {
-                compose
-                    .onAllNodes(
-                        androidx.compose.ui.test
-                            .hasText(text, substring = substring),
-                        useUnmergedTree = true,
-                    ).fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
-        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
-            // Deja a la vista qué había en pantalla cuando se esperaba «$text».
-            throw AssertionError(
-                "No apareció «$text». Pantalla:\n" +
-                    compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 12),
-                e,
-            )
-        }
-    }
-
-    private fun waitForDescription(text: String) =
-        compose.waitUntil(WAIT_MS) {
-            compose
-                .onAllNodes(hasContentDescription(text, substring = true))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-
-    private fun waitForTag(tag: String) =
-        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
-
-    private fun json(
-        code: Int,
-        body: String,
-    ): MockResponse =
-        MockResponse
-            .Builder()
-            .code(code)
-            .addHeader("Content-Type", if (code < HTTP_300) "application/json" else "application/problem+json")
-            .body(body)
-            .build()
-
     private companion object {
         /** Rutas que el flujo pide y no se simulan (pedidos de Inicio, medios de pago): caen al 404 y la app las tolera. */
         val EXPECTED_UNHANDLED = listOf("GET /customer/orders", "GET /customer/payment-options")
 
-        const val WAIT_MS = 10_000L
         const val DISH_ADD = "dish_add"
-        const val BUSINESS_ID = "8f1f2b5e-6d3c-4a7b-9e10-1a2b3c4d5e6f"
-        const val ITEM_ID = "66666666-6666-4666-8666-666666666666"
-        const val ORDER_ID = "99999999-9999-4999-8999-999999999999"
-        const val HTTP_300 = 300
         const val PROBLEM_404 = """{"type":"about:blank","title":"x","status":404,"code":"not_found"}"""
-
-        const val BUSINESS_LIST_ITEM = """
-            {"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho","accent_color":"F97316",
-             "logo_url":null,"banner_url":null,"tagline":null,"categoria":null,"primary_capability":"catalog_full",
-             "estimated_eta_min":25,"estimated_eta_max":40,"coordinates_lat":null,"coordinates_lng":null,
-             "address":null,"accepts_web_pickup":true,"accepts_web_delivery":true,"whatsapp_number":null,
-             "publishes_catalog":true,"is_open_now":true}
-        """
-
-        const val MENU_JSON = """
-            {"data":{"business":{"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho",
-             "accent_color":"F97316","logo_url":null,"banner_url":null,"tagline":null,"categoria":null,
-             "primary_capability":"catalog_full","estimated_eta_min":25,"estimated_eta_max":40,
-             "coordinates_lat":null,"coordinates_lng":null,"address":null,"accepts_web_pickup":true,
-             "accepts_web_delivery":true,"whatsapp_number":null},
-             "categories":[{"id":"11111111-1111-4111-8111-111111111111","name":"Pollos","blurb":null,
-              "display_order":1,"items":[{"id":"$ITEM_ID","category_id":"11111111-1111-4111-8111-111111111111",
-              "name":"1/4 de pollo","description":"Con papas","base_price":12.5,"image_url":null,"image_hue":null,
-              "is_available":true,"is_compact":false,"badges":[],"display_order":1,"available_days":null,
-              "available_from":null,"available_to":null,"modifier_groups":[]}]}],
-             "schedule":[],"opening_confirmed":null}}
-        """
-
-        /**
-         * La cotización del servidor: envío nominal 5.00 pero gratis por la promo de lanzamiento, así que el total es 12.50.
-         * Una app que sumara en el teléfono subtotal + envío nominal mostraría 17.50 y la prueba lo vería.
-         */
-        const val QUOTE_JSON = """
-            {"data":{"businessId":"$BUSINESS_ID","deliveryMethod":"delivery","items":[{"menuItemId":"$ITEM_ID",
-             "name":"1/4 de pollo","quantity":1,"unitPrice":"12.50","lineTotal":"12.50"}],"subtotal":"12.50",
-             "deliveryBand":"near","nominalDeliveryFee":"5.00","deliveryFee":"0.00",
-             "freeDelivery":{"applies":true,"reason":"launch_promo"},"total":"12.50","maxChange":"50.00",
-             "prepayThreshold":"80.00","exceedsPrepayThreshold":false,
-             "payment":{"options":[{"intent":"pending_cash","available":true,"unavailableReason":null},
-             {"intent":"pending_yape","available":true,"unavailableReason":null},
-             {"intent":"prepaid","available":true,"unavailableReason":null}],
-             "cash":{"maxBill":"100.00","maxChange":"50.00","step":"0.50"}}}}
-        """
-
-        const val CREATED_JSON = """
-            {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
-             "orderAmount":12.5,"deliveryFee":0,"total":12.5,"promoApplied":true,"pickupTiming":null}}
-        """
-
-        const val ORDER_DETAIL_JSON = """
-            {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
-             "deliveryMethod":"delivery","paymentIntent":"prepaid","cancelReason":null,"businessId":"$BUSINESS_ID",
-             "businessName":"Pollería Don Lucho","amount":"12.50","deliveryFee":"0.00","total":"12.50",
-             "createdAt":"2026-10-26T15:00:00.000Z","deliveredAt":null,
-             "items":[{"name":"1/4 de pollo","quantity":1,"lineTotal":"12.50","note":null,"modifiers":[]}],
-             "customerNotes":null,"deliveryAddress":"Jr. Lima 123","deliveryReference":null,
-             "deliveryCoordinates":null,"paysWith":null,"changeToGive":null,"estimatedReadyAt":null,
-             "arrivedAtCustomerAt":null,"proofAttempt":0,"paymentVerifiedAt":null,"paymentProofStatus":null,
-             "driver":null}}
-        """
     }
 }
+
+private const val BUSINESS_ID = "8f1f2b5e-6d3c-4a7b-9e10-1a2b3c4d5e6f"
+private const val ITEM_ID = "66666666-6666-4666-8666-666666666666"
+private const val ORDER_ID = "99999999-9999-4999-8999-999999999999"
+
+private const val BUSINESS_LIST_ITEM = """
+    {"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho","accent_color":"F97316",
+     "logo_url":null,"banner_url":null,"tagline":null,"categoria":null,"primary_capability":"catalog_full",
+     "estimated_eta_min":25,"estimated_eta_max":40,"coordinates_lat":null,"coordinates_lng":null,
+     "address":null,"accepts_web_pickup":true,"accepts_web_delivery":true,"whatsapp_number":null,
+     "publishes_catalog":true,"is_open_now":true}
+"""
+
+private const val MENU_JSON = """
+    {"data":{"business":{"id":"$BUSINESS_ID","slug":"don-lucho","name":"Pollería Don Lucho",
+     "accent_color":"F97316","logo_url":null,"banner_url":null,"tagline":null,"categoria":null,
+     "primary_capability":"catalog_full","estimated_eta_min":25,"estimated_eta_max":40,
+     "coordinates_lat":null,"coordinates_lng":null,"address":null,"accepts_web_pickup":true,
+     "accepts_web_delivery":true,"whatsapp_number":null},
+     "categories":[{"id":"11111111-1111-4111-8111-111111111111","name":"Pollos","blurb":null,
+      "display_order":1,"items":[{"id":"$ITEM_ID","category_id":"11111111-1111-4111-8111-111111111111",
+      "name":"1/4 de pollo","description":"Con papas","base_price":12.5,"image_url":null,"image_hue":null,
+      "is_available":true,"is_compact":false,"badges":[],"display_order":1,"available_days":null,
+      "available_from":null,"available_to":null,"modifier_groups":[]}]}],
+     "schedule":[],"opening_confirmed":null}}
+"""
+
+/**
+ * Las dos cotizaciones que el servidor puede dar de verdad. No existe un envío cobrado intermedio: `quote/route.ts`
+ * calcula total = subtotal + deliveryCents, y `delivery-quote.ts` fija deliveryCents = 0 si hay envío gratis (promo de
+ * lanzamiento o plato) y el nominal en cualquier otro caso, sin descuentos parciales. Por eso no hay una sola
+ * cotización con subtotal, total y subtotal + nominal distintos; se usan dos: envío completo (total 17.50) y promo de
+ * lanzamiento (total 12.50), con subtotal 12.50 y nominal 5.00 en ambas. Un botón que muestre el subtotal cae en la
+ * primera, y uno que muestre subtotal + nominal, en la segunda.
+ */
+private const val QUOTE_TEMPLATE = """
+    {"data":{"businessId":"$BUSINESS_ID","deliveryMethod":"delivery","items":[{"menuItemId":"$ITEM_ID",
+     "name":"1/4 de pollo","quantity":1,"unitPrice":"12.50","lineTotal":"12.50"}],"subtotal":"12.50",
+     "deliveryBand":"near","nominalDeliveryFee":"5.00","deliveryFee":"@FEE@",
+     "freeDelivery":{"applies":@FREE@,"reason":@REASON@},"total":"@TOTAL@","maxChange":"50.00",
+     "prepayThreshold":"80.00","exceedsPrepayThreshold":false,
+     "payment":{"options":[{"intent":"pending_cash","available":true,"unavailableReason":null},
+     {"intent":"pending_yape","available":true,"unavailableReason":null},
+     {"intent":"prepaid","available":true,"unavailableReason":null}],
+     "cash":{"maxBill":"100.00","maxChange":"50.00","step":"0.50"}}}}
+"""
+
+private const val CREATED_TEMPLATE = """
+    {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
+     "orderAmount":12.5,"deliveryFee":@FEEN@,"total":@TOTALN@,"promoApplied":@FREE@,"pickupTiming":null}}
+"""
+
+private const val ORDER_DETAIL_TEMPLATE = """
+    {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
+     "deliveryMethod":"delivery","paymentIntent":"prepaid","cancelReason":null,"businessId":"$BUSINESS_ID",
+     "businessName":"Pollería Don Lucho","amount":"12.50","deliveryFee":"@FEE@","total":"@TOTAL@",
+     "createdAt":"2026-10-26T15:00:00.000Z","deliveredAt":null,
+     "items":[{"name":"1/4 de pollo","quantity":1,"lineTotal":"12.50","note":null,"modifiers":[]}],
+     "customerNotes":null,"deliveryAddress":"Jr. Lima 123","deliveryReference":null,
+     "deliveryCoordinates":null,"paysWith":null,"changeToGive":null,"estimatedReadyAt":null,
+     "arrivedAtCustomerAt":null,"proofAttempt":0,"paymentVerifiedAt":null,"paymentProofStatus":null,
+     "driver":null}}
+"""
+
+private fun total(promo: Boolean) = if (promo) "12.50" else "17.50"
+
+private fun fill(
+    template: String,
+    promo: Boolean,
+) = template
+    .replace("@FEE@", if (promo) "0.00" else "5.00")
+    .replace("@FEEN@", if (promo) "0" else "5")
+    .replace("@TOTAL@", total(promo))
+    .replace("@TOTALN@", if (promo) "12.5" else "17.5")
+    .replace("@FREE@", promo.toString())
+    .replace("@REASON@", if (promo) "\"launch_promo\"" else "null")
+
+private const val WAIT_MS = 10_000L
+private const val HTTP_300 = 300
+
+private fun jsonBody(request: RecordedRequest) = Json.parseToJsonElement(checkNotNull(request.body).utf8()).jsonObject
+
+/** Lo que viajó en el POST del pedido: el pedido exacto (la dirección guardada por defecto) y sus cabeceras. */
+private fun assertOrderRequest(order: RecordedRequest) {
+    val body = jsonBody(order)
+    assertEquals("delivery", body.getValue("deliveryMethod").jsonPrimitive.content)
+    assertEquals("prepaid", body.getValue("paymentIntent").jsonPrimitive.content)
+    assertEquals("Jr. Lima 123", body.getValue("deliveryAddress").jsonPrimitive.content)
+    assertEquals("Frente al parque", body.getValue("deliveryReference").jsonPrimitive.content)
+    val coordinates = body.getValue("coordinates").jsonObject
+    assertEquals(
+        -9.3333333,
+        coordinates
+            .getValue("lat")
+            .jsonPrimitive.content
+            .toDouble(),
+        0.0,
+    )
+    assertEquals(
+        -77.5,
+        coordinates
+            .getValue("lng")
+            .jsonPrimitive.content
+            .toDouble(),
+        0.0,
+    )
+    val item =
+        body
+            .getValue("items")
+            .jsonArray
+            .single()
+            .jsonObject
+    assertEquals(ITEM_ID, item.getValue("menuItemId").jsonPrimitive.content)
+    assertEquals("1", item.getValue("quantity").jsonPrimitive.content)
+    assertNotNull(UUID.fromString(order.headers["Idempotency-Key"]))
+    assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
+}
+
+private fun AndroidComposeTestRule<*, ComponentActivity>.waitForText(
+    text: String,
+    substring: Boolean = false,
+) {
+    try {
+        waitUntil(WAIT_MS) {
+            this
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasText(text, substring = substring),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        // Deja a la vista qué había en pantalla cuando se esperaba «$text».
+        throw AssertionError(
+            "No apareció «$text». Pantalla:\n" +
+                onRoot(useUnmergedTree = true).printToString(maxDepth = 12),
+            e,
+        )
+    }
+}
+
+private fun AndroidComposeTestRule<*, ComponentActivity>.waitForDescription(text: String) =
+    waitUntil(WAIT_MS) {
+        this
+            .onAllNodes(hasContentDescription(text, substring = true))
+            .fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+
+private fun AndroidComposeTestRule<*, ComponentActivity>.waitForTag(tag: String) =
+    waitUntil(WAIT_MS) { onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+private fun json(
+    code: Int,
+    body: String,
+): MockResponse =
+    MockResponse
+        .Builder()
+        .code(code)
+        .addHeader("Content-Type", if (code < HTTP_300) "application/json" else "application/problem+json")
+        .body(body)
+        .build()
