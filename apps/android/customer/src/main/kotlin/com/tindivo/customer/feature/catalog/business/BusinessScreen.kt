@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
@@ -82,6 +83,7 @@ internal fun BusinessScreen(
     var openDishId by rememberSaveable { mutableStateOf<String?>(null) }
     // La hoja de información del negocio (CUS-CAT-027): solo hay estado de UI, los datos ya están en la carta.
     var infoOpen by rememberSaveable { mutableStateOf(false) }
+    val infoNow = now ?: remember { Instant.now() }
     val openDish = remember(business, openDishId) { business.findDish(openDishId) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Cerrado o en modo catálogo la carta se ve, pero no se abre la ficha para agregar (CUS-CAT-012, CUS-CAT-015).
@@ -115,37 +117,21 @@ internal fun BusinessScreen(
                 ),
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                when {
-                    searching && business != null -> {
-                        SearchResultsPane(business = business, query = query.orEmpty(), onQueryChange = {
-                            query = it
-                        }, onDishClick = onDishClick, closed = ordering is OrderingMode.Closed)
-                    }
-
-                    state is BusinessUiState.Loaded -> {
-                        MenuList(
+                BusinessBody(
+                    state = state,
+                    business = business,
+                    body =
+                        BodyState(
                             rows = rows,
                             listState = listState,
                             spy = spy,
-                            onDishClick = onDishClick,
+                            barProgress = barProgress,
                             closed = ordering is OrderingMode.Closed,
-                            onInfo = { infoOpen = true },
-                            topBar = {
-                                BusinessTopBar(
-                                    business = business,
-                                    progress = barProgress,
-                                    onSearch = { query = "" },
-                                    onBack = onBack,
-                                    modifier = Modifier.align(Alignment.TopStart),
-                                )
-                            },
-                        )
-                    }
-
-                    else -> {
-                        PendingContent(state = state, onRefresh = onRefresh, onBack = onBack)
-                    }
-                }
+                        ),
+                    query = query,
+                    onQueryChange = { query = it },
+                    actions = BodyActions(onDishClick, { infoOpen = true }, onRefresh, onBack),
+                )
             }
         }
         DishPageHost(
@@ -155,20 +141,75 @@ internal fun BusinessScreen(
             onOverPhoto = { dishOverPhoto = it },
         )
         if (openDish != null) DishSnackbar(snackbarHostState)
-        InfoSheetHost(business = business, now = now, open = infoOpen, onDismiss = { infoOpen = false })
+        if (infoOpen && business != null) {
+            // El horario resalta el día de Lima de [now].
+            BusinessInfoSheet(info = business.toInfo(infoNow), onDismiss = { infoOpen = false })
+        }
     }
 }
 
-/** La hoja de información, mientras esté abierta y haya carta; el horario resalta el día de [now] (Lima). */
+/** Lo que MenuList necesita de la pantalla para pintar la carta. */
+private class BodyState(
+    val rows: List<MenuRow>,
+    val listState: LazyListState,
+    val spy: SectionSpy,
+    val barProgress: () -> Float,
+    val closed: Boolean,
+)
+
+/** Lo que el cuerpo de la pantalla puede pedirle a quien lo usa. */
+private class BodyActions(
+    val onDishClick: ((MenuItemUi) -> Unit)?,
+    val onInfo: () -> Unit,
+    val onRefresh: () -> Unit,
+    val onBack: () -> Unit,
+)
+
+/** El cuerpo de la pantalla: resultados de búsqueda, la carta o la carga y el error. */
 @Composable
-private fun InfoSheetHost(
+private fun BusinessBody(
+    state: BusinessUiState,
     business: BusinessDetailUi?,
-    now: Instant?,
-    open: Boolean,
-    onDismiss: () -> Unit,
+    body: BodyState,
+    query: String?,
+    onQueryChange: (String?) -> Unit,
+    actions: BodyActions,
 ) {
-    val fallback = remember { Instant.now() }
-    if (open && business != null) BusinessInfoSheet(info = business.toInfo(now ?: fallback), onDismiss = onDismiss)
+    when {
+        query != null && business != null -> {
+            SearchResultsPane(
+                business = business,
+                query = query,
+                onQueryChange = onQueryChange,
+                onDishClick = actions.onDishClick,
+                closed = body.closed,
+            )
+        }
+
+        state is BusinessUiState.Loaded -> {
+            MenuList(
+                rows = body.rows,
+                listState = body.listState,
+                spy = body.spy,
+                onDishClick = actions.onDishClick,
+                closed = body.closed,
+                onInfo = actions.onInfo,
+                topBar = {
+                    BusinessTopBar(
+                        business = business,
+                        progress = body.barProgress,
+                        onSearch = { onQueryChange("") },
+                        onBack = actions.onBack,
+                        modifier = Modifier.align(Alignment.TopStart),
+                    )
+                },
+            )
+        }
+
+        else -> {
+            PendingContent(state = state, onRefresh = actions.onRefresh, onBack = actions.onBack)
+        }
+    }
 }
 
 /**

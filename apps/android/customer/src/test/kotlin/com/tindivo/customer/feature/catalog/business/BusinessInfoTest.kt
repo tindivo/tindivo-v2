@@ -81,6 +81,36 @@ class BusinessInfoTest {
     }
 
     @Test
+    fun `un turno que cruza medianoche se muestra entero en su dia y el siguiente no lo hereda`() {
+        // Sábado 18:00–02:00; el domingo tiene su propio turno 11:00–16:00 y el lunes está cerrado.
+        val nightly =
+            listOf(
+                day(5, s1 = "18:00" to "02:00"),
+                day(6, s1 = "11:00" to "16:00"),
+                day(0, open = false, s1 = null),
+            )
+
+        val rows = weekRows(nightly, at("2026-07-11", "20:00"))
+
+        assertEquals(listOf("18:00–02:00"), rows[5].shifts)
+        assertEquals(listOf("11:00–16:00"), rows[6].shifts)
+        assertTrue(rows[0].closed)
+    }
+
+    @Test
+    fun `el turno de madrugada del dia anterior no abre ni cambia el dia siguiente cerrado`() {
+        // Domingo 18:00–02:00 y lunes cerrado: el lunes sigue diciendo Cerrado aunque a la 1:00 de Lima aún atienda.
+        val nightly = listOf(day(6, s1 = "18:00" to "02:00"), day(0, open = false, s1 = null))
+
+        val rows = weekRows(nightly, at("2026-07-13", "01:00"))
+
+        assertEquals(listOf("18:00–02:00"), rows[6].shifts)
+        assertTrue(rows[0].closed)
+        // Hoy es lunes (el día de Lima), no el domingo en que empezó el turno.
+        assertEquals(listOf(0), rows.indices.filter { rows[it].today })
+    }
+
+    @Test
     fun `sin horario publicado no hay filas`() {
         assertEquals(emptyList<WeekRowUi>(), weekRows(emptyList(), at("2026-07-07", "12:00")))
     }
