@@ -20,7 +20,8 @@ private val lineComment = Regex("""//[^\n]*""")
 private fun withoutComments(source: String): String = source.replace(blockComment, "").replace(lineComment, "")
 
 /**
- * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de cada carpeta de producción de `src` en `apps/android`, salvo test, androidTest y testFixtures.
+ * Qué incumple la regla. [files] va de ruta (con `/`) a contenido, de cada carpeta de producción de `src` en
+ * `apps/android`, salvo test, androidTest y testFixtures.
  * Fuera del archivo permitido, cualquier mención de la palabra `runBlocking` (también un import o un comentario) cuenta;
  * dentro, cuentan las llamadas en código y no pueden pasar de [MAX_CALLS_IN_ALLOWED].
  */
@@ -38,7 +39,8 @@ internal fun runBlockingViolations(files: Map<String, String>): List<String> =
 
 /**
  * Trinquete de KT-5: `runBlocking` solo vive en `BearerAuthInterceptor.kt` (OkHttp es bloqueante y corre en sus hilos;
- * ahí toda espera tiene tope). Un módulo nuevo queda cubierto solo: la tarea de pruebas recibe las carpetas de producción de `src` de todos.
+ * ahí toda espera tiene tope). Un módulo nuevo queda cubierto solo: la tarea de pruebas recibe las carpetas de
+ * producción de `src` de todos.
  */
 class RunBlockingConfinadoTest {
     private val sample = ALLOWED_SUFFIX
