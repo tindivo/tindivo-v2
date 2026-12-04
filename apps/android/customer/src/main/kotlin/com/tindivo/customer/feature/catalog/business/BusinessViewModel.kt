@@ -95,6 +95,13 @@ data class BusinessDetailUi(
     /** Tiempo estimado en minutos que manda el servidor (rango); `null` si no llegó. */
     val etaMin: Int? = null,
     val etaMax: Int? = null,
+    /** Dirección en texto del local; `null` si el negocio no la cargó. */
+    val address: String? = null,
+    /** Coordenadas del local (`numeric(10,7)`); la hoja de información las usa para el mapa y «Cómo llegar». */
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val acceptsDelivery: Boolean = false,
+    val acceptsPickup: Boolean = false,
 ) {
     /** Lo que se pinta, de arriba abajo: «Destacados» primero y luego las secciones de la carta. */
     val sections: List<MenuCategoryUi> get() = listOfNotNull(featured) + categories

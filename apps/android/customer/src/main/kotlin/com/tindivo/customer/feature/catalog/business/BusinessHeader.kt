@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoColors
+import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 
@@ -67,6 +70,7 @@ internal fun BusinessHeader(
     business: BusinessDetailUi,
     closed: Boolean = false,
     overlap: Dp = HEADER_OVERLAP,
+    onInfo: (() -> Unit)? = null,
 ) {
     val sheet =
         Modifier
@@ -80,11 +84,17 @@ internal fun BusinessHeader(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         BusinessLogo(business, modifier = Modifier.pullUp(LOGO / 2))
-        Text(
-            text = business.name,
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(top = TindivoSpacing.tight).semantics { heading() },
-        )
+        Row(
+            modifier = Modifier.padding(top = TindivoSpacing.tight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = business.name,
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f, fill = false).semantics { heading() },
+            )
+            onInfo?.let { InfoButton(onClick = it, businessName = business.name) }
+        }
         business.tagline?.let {
             Text(
                 text = it,
@@ -120,6 +130,22 @@ internal fun BusinessHeader(
         }
         // Debajo de la hoja con portada queda aire hasta la primera sección, como el tablero.
         Box(modifier = Modifier.size(TindivoSpacing.tight))
+    }
+}
+
+/** La «i» junto al nombre: abre la hoja con ubicación, horario y modalidades. Toque de 48 dp. */
+@Composable
+private fun InfoButton(
+    onClick: () -> Unit,
+    businessName: String,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(TindivoSpacing.touchTarget)) {
+        Icon(
+            imageVector = TindivoIcons.Info,
+            contentDescription = stringResource(R.string.business_info_open, businessName),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 

@@ -37,6 +37,19 @@ private val PHOTO = 104.dp
 private const val MARK_RATIO = 158f / 93f
 private const val DIMMED_ALPHA = 0.5f
 
+/** Una fila se ve apagada si el negocio está cerrado o si el plato se agotó o no es su turno. */
+internal fun rowDimmed(
+    item: MenuItemUi,
+    closed: Boolean,
+): Boolean = closed || !item.orderable
+
+/** Una fila responde al toque solo si el plato se puede pedir, el negocio no está cerrado y quien la usa dio acción. */
+internal fun rowTappable(
+    item: MenuItemUi,
+    closed: Boolean,
+    hasClick: Boolean,
+): Boolean = hasClick && !closed && item.orderable
+
 /**
  * La fila de un plato, en su tarjeta blanca (tablero «Negocio y carta»). Los textos entran ya como [AnnotatedString]
  * para que los resultados de búsqueda reusen la misma fila con el nombre y la descripción resaltados, sin duplicarla;
@@ -50,14 +63,18 @@ internal fun MenuItemRow(
     name: AnnotatedString = AnnotatedString(menuItem.name),
     description: AnnotatedString? = menuItem.description?.let(::AnnotatedString),
     categoryName: String? = null,
+    closed: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val outer = modifier.fillMaxWidth().padding(horizontal = 16.dp)
-    // Un plato agotado o fuera de su franja no se abre: se sigue viendo, atenuado.
-    if (menuItem.orderable && onClick != null) {
-        TindivoCard(onClick = onClick, modifier = outer) { MenuItemContent(menuItem, name, description, categoryName) }
+    val dimmed = rowDimmed(menuItem, closed)
+    // Un plato agotado, fuera de su franja o de un negocio cerrado no se abre: se sigue viendo, atenuado.
+    if (onClick != null && rowTappable(menuItem, closed, hasClick = true)) {
+        TindivoCard(onClick = onClick, modifier = outer) {
+            MenuItemContent(menuItem, name, description, categoryName, dimmed)
+        }
     } else {
-        TindivoCard(modifier = outer) { MenuItemContent(menuItem, name, description, categoryName) }
+        TindivoCard(modifier = outer) { MenuItemContent(menuItem, name, description, categoryName, dimmed) }
     }
 }
 
@@ -67,12 +84,10 @@ private fun MenuItemContent(
     name: AnnotatedString,
     description: AnnotatedString?,
     categoryName: String?,
+    dimmed: Boolean,
 ) {
     Row(
-        modifier =
-            Modifier
-                .padding(12.dp)
-                .then(if (menuItem.orderable) Modifier else Modifier.alpha(DIMMED_ALPHA)),
+        modifier = Modifier.padding(12.dp).then(if (dimmed) Modifier.alpha(DIMMED_ALPHA) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top,
     ) {

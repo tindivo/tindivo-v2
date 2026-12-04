@@ -29,6 +29,7 @@ internal fun MenuSearchResults(
     business: BusinessDetailUi,
     query: String,
     onDishClick: ((MenuItemUi) -> Unit)?,
+    closed: Boolean = false,
 ) {
     val hits = remember(business, query) { searchMenu(business.categories, query) }
     if (hits.isEmpty()) {
@@ -47,6 +48,7 @@ internal fun MenuSearchResults(
                 name = highlightedText(hit.item.name, hit.nameRanges, highlight),
                 description = hit.item.description?.let { highlightedText(it, hit.descriptionRanges, highlight) },
                 categoryName = hit.categoryName,
+                closed = closed,
                 onClick = onDishClick?.let { click -> { click(hit.item) } },
             )
         }

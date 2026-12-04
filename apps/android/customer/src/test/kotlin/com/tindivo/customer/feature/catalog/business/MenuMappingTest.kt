@@ -119,6 +119,35 @@ class MenuMappingTest {
             assertEquals(BigDecimal("0.00"), group.options[1].price)
         }
 
+    @Test
+    fun `CUS-CAT-027 la direccion, las coordenadas y las modalidades llegan al modelo`() =
+        runTest {
+            val json =
+                menu(option(1, "2.5"))
+                    .replace("\"coordinates_lat\":null", "\"coordinates_lat\":-9.1234567")
+                    .replace("\"coordinates_lng\":null", "\"coordinates_lng\":-77.7654321")
+                    .replace("\"address\":null", "\"address\":\"Jr. Lima 123, San Jacinto\"")
+                    .replace("\"accepts_web_pickup\":true", "\"accepts_web_pickup\":false")
+
+            val business = (load(json) as BusinessUiState.Loaded).business
+
+            assertEquals("Jr. Lima 123, San Jacinto", business.address)
+            assertEquals(-9.1234567, requireNotNull(business.latitude), 0.0)
+            assertEquals(-77.7654321, requireNotNull(business.longitude), 0.0)
+            assertTrue(business.acceptsDelivery)
+            assertEquals(false, business.acceptsPickup)
+        }
+
+    @Test
+    fun `CUS-CAT-027 sin direccion ni coordenadas el modelo las deja vacias`() =
+        runTest {
+            val business = (load(menu(option(1, "2.5"))) as BusinessUiState.Loaded).business
+
+            assertEquals(null, business.address)
+            assertEquals(null, business.latitude)
+            assertEquals(null, business.longitude)
+        }
+
     private fun menuWith(extra: String) =
         menu(option(1, "2.5")).replace("\"schedule\":[],\"opening_confirmed\":null}}", extra + "}}")
 

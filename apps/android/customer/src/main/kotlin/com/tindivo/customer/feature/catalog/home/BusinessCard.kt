@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -42,11 +43,15 @@ import com.tindivo.customer.R
 private val LOGO_SIZE = 72.dp
 private val CARD_MIN_HEIGHT = 92.dp
 private const val CLOSED_ALPHA = 0.45f
+private const val CLOSED_CARD_ALPHA = 0.6f
 private val MARK_HEIGHT = 22.dp
 private const val MARK_RATIO = 158f / 93f
 
 /** Gris para el logo de un negocio cerrado: es la señal grande de «hoy no»; el chip la confirma. */
 private val Grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+/** Un negocio cerrado se ve atenuado, pero se abre: su carta dice cuándo abre (CUS-CAT-012). */
+internal fun cardDimmed(business: BusinessCardUi): Boolean = business.closed
 
 @Composable
 internal fun BusinessCard(
@@ -54,78 +59,93 @@ internal fun BusinessCard(
     whatsapp: Boolean,
     onClick: () -> Unit,
 ) {
-    // Cerrado: fondo gris `surfaceVariant` (#EFF1F4) y el logo en grises; el estado lo dice además la píldora.
+    // Cerrado: fondo gris `surfaceVariant` (#EFF1F4), el logo en grises y la tarjeta atenuada (menos la píldora
+    // «Cerrado ahora»); sigue siendo tocable: abre la carta, que dice cuándo abre.
     TindivoCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        containerColor = if (business.closed) MaterialTheme.colorScheme.surfaceVariant else Color.Unspecified,
+        containerColor = if (cardDimmed(business)) MaterialTheme.colorScheme.surfaceVariant else Color.Unspecified,
     ) {
-        Row(
-            modifier = Modifier.heightIn(min = CARD_MIN_HEIGHT).padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        BusinessCardRow(business, whatsapp)
+    }
+}
+
+@Composable
+private fun BusinessCardRow(
+    business: BusinessCardUi,
+    whatsapp: Boolean,
+) {
+    // Cerrado se atenúa todo menos la píldora «Cerrado ahora»: es la señal que tiene que leerse.
+    val dim = if (cardDimmed(business)) Modifier.alpha(CLOSED_CARD_ALPHA) else Modifier
+    Row(
+        modifier = Modifier.heightIn(min = CARD_MIN_HEIGHT).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BusinessLogo(business, modifier = dim)
+        Column(
+            modifier = Modifier.weight(1f).heightIn(min = LOGO_SIZE),
+            verticalArrangement = Arrangement.Center,
         ) {
-            BusinessLogo(business)
-            Column(
-                modifier = Modifier.weight(1f).heightIn(min = LOGO_SIZE),
-                verticalArrangement = Arrangement.Center,
-            ) {
+            Text(
+                text = business.name,
+                modifier = dim,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            business.tagline?.let {
                 Text(
-                    text = business.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = it,
+                    modifier = dim,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                business.tagline?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    when {
-                        business.closed -> {
-                            Chip(stringResource(R.string.catalog_closed_now), tone = ChipTone.Warning)
-                        }
+            }
+            Row(
+                modifier = Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when {
+                    business.closed -> {
+                        Chip(stringResource(R.string.catalog_closed_now), tone = ChipTone.Warning)
+                    }
 
-                        whatsapp -> {
-                            Chip(stringResource(R.string.catalog_whatsapp_orders), tone = ChipTone.Neutral)
-                        }
+                    whatsapp -> {
+                        Chip(stringResource(R.string.catalog_whatsapp_orders), tone = ChipTone.Neutral)
+                    }
 
-                        // El tiempo estimado solo cuando se puede cumplir: un negocio cerrado no dice cuánto tarda.
-                        else -> {
-                            Chip(stringResource(R.string.catalog_open_now), tone = ChipTone.Success)
-                            MetaText(stringResource(R.string.catalog_eta, business.etaMin, business.etaMax))
-                        }
+                    // El tiempo estimado solo cuando se puede cumplir: un negocio cerrado no dice cuánto tarda.
+                    else -> {
+                        Chip(stringResource(R.string.catalog_open_now), tone = ChipTone.Success)
+                        MetaText(stringResource(R.string.catalog_eta, business.etaMin, business.etaMax))
                     }
                 }
             }
-            // También cerrado: la carta se puede ver (la cabecera dice cuándo abre), así que la tarjeta sigue siendo tocable.
-            // Decorativo: la tarjeta entera ya es el botón que abre el negocio.
-            Icon(
-                imageVector = TindivoIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
         }
+        // Decorativo: la tarjeta entera ya es el botón que abre el negocio.
+        Icon(
+            imageVector = TindivoIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
 /** El logo en un cuadro `primaryContainer` de 72 dp; sin logo, el isotipo (canon: nada de colores inventados). */
 @Composable
-private fun BusinessLogo(business: BusinessCardUi) {
+private fun BusinessLogo(
+    business: BusinessCardUi,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier =
-            Modifier
+            modifier
                 .size(LOGO_SIZE)
                 .clip(MaterialTheme.shapes.medium)
                 .background(

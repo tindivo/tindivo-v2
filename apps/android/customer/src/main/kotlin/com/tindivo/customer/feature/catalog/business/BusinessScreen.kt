@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
@@ -47,6 +48,7 @@ import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.R
 import java.math.BigDecimal
+import java.time.Instant
 
 /** Lo que ocupa la barra fija de la ficha (cantidad y botón): el aviso se pone justo encima. */
 private val DISH_BAR_CLEARANCE = 96.dp
@@ -59,6 +61,7 @@ internal fun BusinessScreen(
     cart: BusinessCartState = BusinessCartState(),
     cartActions: BusinessCartActions = BusinessCartActions({}, {}, {}, {}),
     ordering: OrderingMode = OrderingMode.Open,
+    now: Instant? = null,
 ) {
     // La posición de la carta vive aquí y no en MenuList: al buscar, la lista se reemplaza por los resultados y, al
     // salir, tiene que reaparecer donde estaba.
@@ -78,6 +81,9 @@ internal fun BusinessScreen(
     BackHandler(enabled = searching) { query = null }
     // La ficha abierta se recuerda por id: sobrevive a girar la pantalla y se cierra sola si el plato sale de la carta.
     var openDishId by rememberSaveable { mutableStateOf<String?>(null) }
+    // La hoja de información del negocio (CUS-CAT-027): solo hay estado de UI, los datos ya están en la carta.
+    var infoOpen by rememberSaveable { mutableStateOf(false) }
+    val infoNow = now ?: remember { Instant.now() }
     val openDish = remember(business, openDishId) { business.findDish(openDishId) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Cerrado o en modo catálogo la carta se ve, pero no se abre la ficha para agregar (CUS-CAT-012, CUS-CAT-015).
@@ -111,36 +117,21 @@ internal fun BusinessScreen(
                 ),
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                when {
-                    searching && business != null -> {
-                        SearchResultsPane(business = business, query = query.orEmpty(), onQueryChange = {
-                            query = it
-                        }, onDishClick = onDishClick)
-                    }
-
-                    state is BusinessUiState.Loaded -> {
-                        MenuList(
+                BusinessBody(
+                    state = state,
+                    business = business,
+                    body =
+                        BodyState(
                             rows = rows,
                             listState = listState,
                             spy = spy,
-                            onDishClick = onDishClick,
+                            barProgress = barProgress,
                             closed = ordering is OrderingMode.Closed,
-                            topBar = {
-                                BusinessTopBar(
-                                    business = business,
-                                    progress = barProgress,
-                                    onSearch = { query = "" },
-                                    onBack = onBack,
-                                    modifier = Modifier.align(Alignment.TopStart),
-                                )
-                            },
-                        )
-                    }
-
-                    else -> {
-                        PendingContent(state = state, onRefresh = onRefresh, onBack = onBack)
-                    }
-                }
+                        ),
+                    query = query,
+                    onQueryChange = { query = it },
+                    actions = BodyActions(onDishClick, { infoOpen = true }, onRefresh, onBack),
+                )
             }
         }
         DishPageHost(
@@ -150,6 +141,74 @@ internal fun BusinessScreen(
             onOverPhoto = { dishOverPhoto = it },
         )
         if (openDish != null) DishSnackbar(snackbarHostState)
+        if (infoOpen && business != null) {
+            // El horario resalta el día de Lima de [now].
+            BusinessInfoSheet(info = business.toInfo(infoNow), onDismiss = { infoOpen = false })
+        }
+    }
+}
+
+/** Lo que MenuList necesita de la pantalla para pintar la carta. */
+private class BodyState(
+    val rows: List<MenuRow>,
+    val listState: LazyListState,
+    val spy: SectionSpy,
+    val barProgress: () -> Float,
+    val closed: Boolean,
+)
+
+/** Lo que el cuerpo de la pantalla puede pedirle a quien lo usa. */
+private class BodyActions(
+    val onDishClick: ((MenuItemUi) -> Unit)?,
+    val onInfo: () -> Unit,
+    val onRefresh: () -> Unit,
+    val onBack: () -> Unit,
+)
+
+/** El cuerpo de la pantalla: resultados de búsqueda, la carta o la carga y el error. */
+@Composable
+private fun BusinessBody(
+    state: BusinessUiState,
+    business: BusinessDetailUi?,
+    body: BodyState,
+    query: String?,
+    onQueryChange: (String?) -> Unit,
+    actions: BodyActions,
+) {
+    when {
+        query != null && business != null -> {
+            SearchResultsPane(
+                business = business,
+                query = query,
+                onQueryChange = onQueryChange,
+                onDishClick = actions.onDishClick,
+                closed = body.closed,
+            )
+        }
+
+        state is BusinessUiState.Loaded -> {
+            MenuList(
+                rows = body.rows,
+                listState = body.listState,
+                spy = body.spy,
+                onDishClick = actions.onDishClick,
+                closed = body.closed,
+                onInfo = actions.onInfo,
+                topBar = {
+                    BusinessTopBar(
+                        business = business,
+                        progress = body.barProgress,
+                        onSearch = { onQueryChange("") },
+                        onBack = actions.onBack,
+                        modifier = Modifier.align(Alignment.TopStart),
+                    )
+                },
+            )
+        }
+
+        else -> {
+            PendingContent(state = state, onRefresh = actions.onRefresh, onBack = actions.onBack)
+        }
     }
 }
 
@@ -188,12 +247,13 @@ private fun SearchResultsPane(
     query: String,
     onQueryChange: (String?) -> Unit,
     onDishClick: ((MenuItemUi) -> Unit)?,
+    closed: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(businessName = business.name, query = query, onQueryChange = onQueryChange)
         Box(modifier = Modifier.weight(1f)) {
             if (parseTerms(query).isNotEmpty()) {
-                MenuSearchResults(business = business, query = query, onDishClick = onDishClick)
+                MenuSearchResults(business = business, query = query, onDishClick = onDishClick, closed = closed)
             }
         }
     }
