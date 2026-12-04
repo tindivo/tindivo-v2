@@ -23,7 +23,9 @@ internal enum class OrderArt(
 ) {
     Waiting(R.drawable.img_seg_aceptacion),
     Preparing(R.drawable.img_seg_preparando),
-    Pickup(R.drawable.img_seg_recogiendo),
+
+    /** Recojo listo: la bolsa junto al local. La anterior traía un motorizado. */
+    PickupReady(R.drawable.img_store_bolsa),
     OnTheWay(R.drawable.img_seg_camino),
     AtDoor(R.drawable.img_seg_llego),
     Delivered(R.drawable.img_seg_entregado),
@@ -51,7 +53,7 @@ private fun artOf(
         OrderHero.Received, OrderHero.CallToConfirm, OrderHero.AwaitingAvailability -> OrderArt.Waiting
         OrderHero.PayNow, OrderHero.VerifyingProof, OrderHero.PaymentVerified, OrderHero.Preparing -> OrderArt.Preparing
         OrderHero.OnTheWay -> if (driverAtDoor) OrderArt.AtDoor else OrderArt.OnTheWay
-        OrderHero.ReadyForPickup -> OrderArt.Pickup
+        OrderHero.ReadyForPickup, OrderHero.PickedUp -> OrderArt.PickupReady
         OrderHero.Delivered -> OrderArt.Delivered
         OrderHero.Unknown -> null
     }

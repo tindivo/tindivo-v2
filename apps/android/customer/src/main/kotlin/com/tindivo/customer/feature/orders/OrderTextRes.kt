@@ -22,6 +22,8 @@ internal fun OrderHero.titleRes(): Int =
 
         OrderHero.Delivered -> R.string.order_hero_delivered
 
+        OrderHero.PickedUp -> R.string.order_hero_picked_up
+
         OrderHero.Unknown -> R.string.order_hero_unknown
     }
 
@@ -38,6 +40,7 @@ internal fun OrderHero.subtitleRes(): Int? =
         OrderHero.OnTheWay -> R.string.order_hero_on_the_way_sub
         OrderHero.ReadyForPickup -> R.string.order_hero_ready_sub
         OrderHero.Delivered -> R.string.order_hero_delivered_sub
+        OrderHero.PickedUp -> R.string.order_hero_picked_up_sub
         OrderHero.Unknown -> null
     }
 

@@ -34,7 +34,7 @@ class OrderArtTest {
 
     @Test
     fun `listo para recoger, entregado y lo que no se sabe`() {
-        assertEquals(OrderArt.Pickup, art(OrderHero.ReadyForPickup))
+        assertEquals(OrderArt.PickupReady, art(OrderHero.ReadyForPickup))
         assertEquals(OrderArt.Delivered, art(OrderHero.Delivered))
         assertNull(art(OrderHero.Unknown))
     }
