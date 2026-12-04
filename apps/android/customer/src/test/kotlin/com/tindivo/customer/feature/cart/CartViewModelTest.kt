@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ class CartViewModelTest {
                     scope = CoroutineScope(dispatcher),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
+                NO_ACCOUNT_SESSION,
             )
     }
 

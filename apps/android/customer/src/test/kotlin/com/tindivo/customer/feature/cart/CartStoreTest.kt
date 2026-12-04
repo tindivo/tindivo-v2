@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,7 @@ class CartStoreTest {
                 scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
                 produceFile = { file },
             ),
+            NO_ACCOUNT_SESSION,
         )
 
     private fun line(

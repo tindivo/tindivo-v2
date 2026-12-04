@@ -42,6 +42,7 @@ class ReorderViewModelTest : OrdersHarness() {
                 scope = CoroutineScope(dispatcher),
                 produceFile = { File(folder.root, "tindivo_cart.json") },
             ),
+            store.state,
         )
 
     private fun reorderViewModel(cart: CartStore) = ReorderViewModel(repository(), store, cart)

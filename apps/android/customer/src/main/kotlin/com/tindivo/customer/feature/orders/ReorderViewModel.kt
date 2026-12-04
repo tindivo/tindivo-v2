@@ -141,18 +141,30 @@ internal class ReorderViewModel
         /**
          * La única puerta por la que algo llega a [outcome]: solo si la cuenta que pidió sigue siendo la vigente. Si
          * cambió o se cerró la sesión, el resultado (platos, negocio, error) era de otra persona y se descarta sin avisar.
+         * Se comprueba, se asigna y se vuelve a comprobar: el almacén real escribe la sesión desde otro hilo, y entre la
+         * primera lectura y la asignación puede cambiar. Un cambio anterior a la segunda lectura lo limpia esta puerta;
+         * uno posterior, el colector de la sesión.
          */
         private fun publish(
             started: Int,
             account: String,
             result: ReorderOutcome,
         ) {
-            if (ended || !epoch.isCurrent(started, account)) {
+            if (!stillTheSame(started, account)) {
                 pending = null
                 return
             }
             _outcome.value = result
+            if (!stillTheSame(started, account)) {
+                _outcome.value = null
+                pending = null
+            }
         }
+
+        private fun stillTheSame(
+            started: Int,
+            account: String,
+        ) = !ended && epoch.isCurrent(started, account)
 
         /** Terminó la sesión de esta pantalla: se cancela lo que vuele y se olvida todo, también lo ya publicado. */
         private fun end() {

@@ -5,6 +5,7 @@ import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,7 @@ class BusinessCartViewModelTest {
                     scope = CoroutineScope(dispatcher),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
+                NO_ACCOUNT_SESSION,
             )
     }
 

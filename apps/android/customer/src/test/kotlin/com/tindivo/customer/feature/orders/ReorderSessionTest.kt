@@ -64,6 +64,7 @@ class ReorderSessionTest : OrdersHarness() {
                 scope = CoroutineScope(dispatcher),
                 produceFile = { File(folder.root, "tindivo_cart.json") },
             ),
+            store.state,
         )
 
     private fun otherBusinessLine() = CartLine("x", "Ceviche", BigDecimal("18.00"), emptyList(), null, 1, null)

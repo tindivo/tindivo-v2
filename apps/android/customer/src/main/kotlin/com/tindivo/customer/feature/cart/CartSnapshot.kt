@@ -22,6 +22,12 @@ data class CartSnapshot(
      * conserva (deshacer una edición no la libera); solo vale mientras su huella sea la de la bolsa vigente.
      */
     val reservation: CartReservation? = null,
+    /**
+     * La cuenta que repuso esta bolsa con «Volver a pedir» (CUS-CRT-012); `null` si la armó el aparato (desde la carta:
+     * CUS-CRT-004) o es un archivo anterior a este campo. Solo [CartStore.addAll] lo escribe. Una bolsa con dueño solo
+     * la ve esa cuenta: para otra (o para un invitado) es «no hay bolsa», sin borrarla.
+     */
+    val owner: String? = null,
 )
 
 /**

@@ -1,9 +1,11 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,6 +31,7 @@ class CartStoreAddAllTest {
                 scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
                 produceFile = { File(folder.root, "tindivo_cart.json") },
             ),
+            MutableStateFlow<SessionState>(SessionState.SignedIn("A")),
         )
 
     private fun line(

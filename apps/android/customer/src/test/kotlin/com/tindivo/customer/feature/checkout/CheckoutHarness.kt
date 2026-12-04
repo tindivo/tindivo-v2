@@ -20,6 +20,7 @@ import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.session.FakeSessionStore
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -91,7 +92,7 @@ abstract class CheckoutHarness {
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
             )
-        cartStore = CartStore(cartDisk)
+        cartStore = CartStore(cartDisk, NO_ACCOUNT_SESSION)
         happyPath()
     }
 

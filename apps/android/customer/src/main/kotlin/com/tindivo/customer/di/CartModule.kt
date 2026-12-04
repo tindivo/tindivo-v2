@@ -6,6 +6,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.session.SessionStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -28,6 +29,7 @@ object CartModule {
     fun provideCartStore(
         @ApplicationContext context: Context,
         @IoDispatcher io: CoroutineDispatcher,
+        sessionStore: SessionStore,
     ): CartStore =
         CartStore(
             DataStoreFactory.create(
@@ -36,5 +38,6 @@ object CartModule {
                 scope = CoroutineScope(io + SupervisorJob()),
                 produceFile = { File(context.filesDir, CART_FILE) },
             ),
+            sessionStore.state,
         )
 }

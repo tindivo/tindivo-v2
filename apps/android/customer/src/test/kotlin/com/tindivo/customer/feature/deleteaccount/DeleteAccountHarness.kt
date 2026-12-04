@@ -22,6 +22,7 @@ import com.tindivo.customer.feature.checkout.OrderAttemptLedger
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -83,7 +84,7 @@ internal abstract class DeleteAccountHarness {
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
             )
-        cartStore = CartStore(cartData)
+        cartStore = CartStore(cartData, NO_ACCOUNT_SESSION)
         // Nunca se llama: solo está para que el 426 tenga dónde avisarse.
         val unused =
             SystemRepository(
