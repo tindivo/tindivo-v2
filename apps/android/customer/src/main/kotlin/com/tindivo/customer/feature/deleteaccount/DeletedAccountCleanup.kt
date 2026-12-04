@@ -44,16 +44,19 @@ enum class CleanupOutcome {
  * - el intento de pedido del checkout de esa cuenta ([OrderAttemptLedger.forgetAccount]): es solo suyo, se quita
  *   siempre;
  * - la sesión ([SessionStore.signOutLocally]): solo si sigue siendo la de esa cuenta, sin llamar a Auth;
- * - la bolsa ([CartStore.clearIf]): es del aparato, no de una cuenta; se vacía solo si nadie entró desde que se
- *   confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es la misma
- *   bolsa que había al borrar (su huella).
+ * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir» es de la cuenta y
+ *   se borra siempre, también al retomar en otro proceso y aunque entretanto haya entrado otra persona. Después
+ *   [CartStore.clearIf], para la bolsa sin dueño, que es del aparato, no de una cuenta: se vacía solo si nadie entró
+ *   desde que se confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es
+ *   la misma bolsa que había al borrar (su huella).
  *
  * Antes de empezar se apunta en [journal] la cuenta (solo la cuenta, nunca la bolsa). Si una etapa falla, las demás se
  * intentan igual, nada sale como excepción y la cuenta queda pendiente: [start] la retoma al arrancar la app y cada vez
- * que alguien entra. Las dos primeras etapas son solo de esa cuenta y se repiten sin riesgo. La bolsa se intenta vaciar
- * solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si ahí falla, se conserva: no hay forma
- * durable de demostrar que nadie entró entre un proceso y otro, así que tras reabrir la app la bolsa no se toca (un
- * registro escrito por una versión anterior con su bolsa se retoma igual, sin ella).
+ * que alguien entra. Las dos primeras etapas y el primer paso de la bolsa son solo de esa cuenta y se repiten sin riesgo.
+ * La bolsa sin dueño se intenta vaciar solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si
+ * ahí falla, se conserva: no hay forma durable de demostrar que nadie entró entre un proceso y otro, así que tras
+ * reabrir la app esa bolsa no se toca (un registro escrito por una versión anterior con su bolsa se retoma igual, sin
+ * ella). La repuesta con «Volver a pedir» sí se borra al retomar: su dueño está grabado en ella.
  *
  * Lo demás que depende de la cuenta vive en memoria (ViewModels) y se suelta al ver la sesión cerrada.
  */
@@ -160,12 +163,17 @@ class DeletedAccountCleanup
                 attempt { sessionStore.signOutLocally(accountId) }
                     .map { closed -> closed || !sessionStore.closePending.value }
                     .getOrDefault(false)
+            // La bolsa repuesta por esta cuenta es suya: se borra siempre, sin mirar la sesión ni si hay bolsa apuntada.
+            val purged = attempt { cartStore.purgeOwnedBy(accountId) }.isSuccess
             val target = pending[accountId]
             val cartDone =
-                target == null ||
-                    attempt {
-                        cartStore.clearIf(target.fingerprint) { isDeviceOf(accountId, target.generation) }
-                    }.isSuccess
+                purged &&
+                    (
+                        target == null ||
+                            attempt {
+                                cartStore.clearIf(target.fingerprint) { isDeviceOf(accountId, target.generation) }
+                            }.isSuccess
+                    )
             // Vaciada o no (porque ya no era de esa cuenta): la bolsa no se vuelve a intentar.
             if (cartDone) pending[accountId] = null
             val done = ledgerDone && sessionDone && cartDone

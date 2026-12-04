@@ -51,6 +51,7 @@ sealed interface AddAllResult {
  * La bolsa repuesta con «Volver a pedir» lleva dueño ([CartSnapshot.owner]): [session] dice quién es la cuenta vigente y
  * una bolsa con otro dueño es, para quien lee o escribe, «no hay bolsa» (se lee `null`, se parte de vacío al
  * escribir y las demás operaciones no la tocan). La sesión se lee en el momento de cada lectura y de cada escritura.
+ * La única operación que actúa sobre una bolsa ajena a la sesión vigente es [purgeOwnedBy].
  */
 class CartStore(
     private val store: DataStore<CartSnapshot?>,
@@ -187,6 +188,16 @@ class CartStore(
 
     suspend fun clear() {
         store.updateData { raw -> if (raw.isForeign()) raw else null }
+    }
+
+    /**
+     * Vacía la bolsa si la repuso [accountId] con «Volver a pedir» ([CartSnapshot.owner]); con otro dueño, o sin él, no
+     * toca nada. Es la ÚNICA operación que actúa sobre una bolsa ajena a la sesión vigente, y por eso no mira la
+     * sesión, ni la huella, ni ninguna generación: lo que borra es de esa cuenta, esté quien esté en el aparato. Es lo que
+     * usa el borrado de la cuenta.
+     */
+    suspend fun purgeOwnedBy(accountId: String) {
+        store.updateData { current -> if (current?.owner == accountId) null else current }
     }
 
     /**

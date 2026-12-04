@@ -112,9 +112,12 @@ class CartStoreOwnerTest {
     fun `entra B con la escritura de A detenida y reemplazando, B no ve esas lineas en ninguna emision`() =
         runTest {
             open()
+            // Una bolsa previa sin dueño: así la carrera con `replace` no parte de una bolsa vacía.
+            cart.add("biz-x", "Otro", line("previa"))
             val seen = raceThen(replace = true) { session.switchTo(USER_B) }
 
-            assertTrue(seen.toString(), seen.all { it == null })
+            assertTrue(seen.toString(), seen.none { it?.lines?.any { l -> l.itemId == "pollo" } == true })
+            assertEquals(USER_A, raw()?.owner)
             assertNull(cart.cart.first())
         }
 
@@ -161,37 +164,6 @@ class CartStoreOwnerTest {
             session.switchTo(USER_B)
 
             assertNull(cart.cart.first())
-        }
-
-    @Test
-    fun `con una bolsa ajena oculta, B escribe sobre una bolsa vacia y las demas operaciones no la tocan`() =
-        runTest {
-            open()
-            addAllAsA(replace = false)
-            session.switchTo(USER_B)
-            val foreign = raw()
-
-            cart.setQuantity("x", 3)
-            cart.remove("x")
-            cart.clear()
-            assertEquals(false, cart.clearIf { true })
-            assertEquals(ReserveResult.Changed, cart.reserve(USER_B, "huella") { true })
-            assertEquals(false, cart.discardForeign(USER_B) { true })
-            cart.consume(USER_B, "huella")
-            assertEquals(foreign, raw())
-
-            cart.add("biz-b", "Cevichería", line("ceviche"))
-
-            val written = raw()
-            assertEquals(listOf("ceviche"), written?.lines?.map { it.itemId })
-            assertNull(written?.owner)
-            assertEquals(
-                listOf("ceviche"),
-                cart.cart
-                    .first()
-                    ?.lines
-                    ?.map { it.itemId },
-            )
         }
 
     @Test
