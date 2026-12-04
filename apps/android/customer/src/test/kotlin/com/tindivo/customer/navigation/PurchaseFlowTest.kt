@@ -83,6 +83,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -102,10 +103,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * TST-6: el flujo crítico de compra del cliente, con la interfaz real, contra una API simulada. Recorre Inicio →
  * negocio → plato → bolsa → checkout → confirmar → pedido creado → seguimiento, con las rutas y callbacks de
- * [AppNavHost] copiados en un grafo propio, y las pantallas, ViewModels y repositorios reales; solo el servidor
- * (MockWebServer, con las formas del contrato REST v1), la sesión (de prueba, sin Google) y la lectura de ubicación son
- * falsos. Hilt queda fuera: cada ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no
- * añade dependencias).
+ * [AppNavHost] copiados en un grafo propio, y las pantallas, ViewModels y repositorios reales. Son dobles de prueba:
+ * el servidor (MockWebServer, con las formas del contrato REST v1), la sesión (`FakeSessionStore`), la lectura de
+ * ubicación (`CheckoutGps { null }`), el almacén del libro de intentos (`MemoryLedgerStore`) y su consulta de intentos
+ * (`FakeAttemptLookup`, definidos en `CheckoutFixtures.kt`), el debounce de la cotización (`QuoteDebounce { }`), la
+ * espera del seguimiento (`PollingDelay`) y un DataStore temporal para la bolsa. El libro `OrderAttemptLedger`, el
+ * generador de claves y la transmisión de la clave en `CheckoutViewModel` son los reales. Hilt queda fuera: cada
+ * ViewModel se arma a mano con los mismos colaboradores que le da la app (la prueba no añade dependencias).
  *
  * El recorrido es: delivery, dirección guardada, pago adelantado (sin ubicación ni efectivo que elegir).
  *
@@ -141,6 +145,9 @@ class PurchaseFlowTest {
 
     /** Los alcances de fondo de la prueba (ConfigService y DataStore de la bolsa): se cancelan al terminar. */
     private val scopesJob = Job()
+
+    /** El libro de intentos es uno solo por cuenta y proceso, como el de la app: lo comparten todas las compras. */
+    private val ledger = OrderAttemptLedger(MemoryLedgerStore(), FakeAttemptLookup())
 
     private lateinit var catalog: CatalogRepository
     private lateinit var addresses: AddressRepository
@@ -208,12 +215,65 @@ class PurchaseFlowTest {
     fun `el cliente recorre la compra completa con envio gratis por la promo hasta ver su pedido creado`() =
         comprar(promo = true)
 
+    @Test
+    fun `dos compras de la misma cuenta mandan claves de idempotencia distintas`() {
+        handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo = false)) }
+        handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo = false)) }
+        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, fill(ORDER_DETAIL_TEMPLATE, promo = false)) }
+        compose.setContent { TindivoTheme { PurchaseGraph() } }
+
+        buyFromHome(promo = false)
+        compose.waitForText("#TDV-ABCD2345")
+        // La primera compra ya está creada: se vuelve a Inicio y se hace otra igual con la misma cuenta y el mismo libro.
+        compose.runOnUiThread { nav.popBackStack() }
+        buyFromHome(promo = false)
+        compose.waitForText("#TDV-ABCD2345")
+
+        val keys =
+            requests
+                .filter { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
+                .map { UUID.fromString(it.headers["Idempotency-Key"]) }
+        assertEquals("pedidos enviados: $keys", 2, keys.size)
+        assertNotEquals("la segunda compra reutilizó la clave de la primera", keys[0], keys[1])
+    }
+
     private fun comprar(promo: Boolean) {
         handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo)) }
         handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo)) }
         handlers["GET /customer/orders/$ORDER_ID"] = { json(200, fill(ORDER_DETAIL_TEMPLATE, promo)) }
         compose.setContent { TindivoTheme { PurchaseGraph() } }
 
+        buyFromHome(promo)
+
+        // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
+        compose.waitForText("#TDV-ABCD2345")
+        assertEquals(
+            listOf("CatalogHomeRoute", "OrderDetailRoute"),
+            nav.currentBackStack.value
+                .filter { it.destination.route != null && it.destination !is androidx.navigation.NavGraph }
+                .map {
+                    it.destination.route
+                        ?.substringAfterLast('.')
+                        ?.substringBefore('/')
+                        ?.substringBefore('?')
+                },
+        )
+
+        // La cotización se pidió al servidor para un delivery, y su total es el que ve la persona.
+        val quote = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/checkout/quote" }
+        val quoted = quote.map { jsonBody(it).getValue("deliveryMethod").jsonPrimitive.content }
+        assertTrue("cotizaciones: $quoted", quoted.isNotEmpty() && quoted.all { it == "delivery" })
+
+        // Lo que viajó al servidor: el pedido exacto (la dirección guardada por defecto) y una clave de idempotencia.
+        val order = requests.single { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
+        assertOrderRequest(order)
+        assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
+
+        assertBagEmptyAndNothingUnhandled()
+    }
+
+    /** Desde Inicio: abre el negocio, agrega el plato, pasa por la bolsa y confirma el pedido en el checkout. */
+    private fun buyFromHome(promo: Boolean) {
         // Inicio: la lista viene de la API simulada.
         compose.waitForText("Pollería Don Lucho")
         compose.onNodeWithText("Pollería Don Lucho", useUnmergedTree = true).performClick()
@@ -244,32 +304,6 @@ class PurchaseFlowTest {
                 .getOrNull(SemanticsProperties.Selected) == true
         }
         confirmWithServerTotal(promo)
-
-        // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
-        compose.waitForText("#TDV-ABCD2345")
-        assertEquals(
-            listOf("CatalogHomeRoute", "OrderDetailRoute"),
-            nav.currentBackStack.value
-                .filter { it.destination.route != null && it.destination !is androidx.navigation.NavGraph }
-                .map {
-                    it.destination.route
-                        ?.substringAfterLast('.')
-                        ?.substringBefore('/')
-                        ?.substringBefore('?')
-                },
-        )
-
-        // La cotización se pidió al servidor para un delivery, y su total es el que ve la persona.
-        val quote = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/checkout/quote" }
-        val quoted = quote.map { jsonBody(it).getValue("deliveryMethod").jsonPrimitive.content }
-        assertTrue("cotizaciones: $quoted", quoted.isNotEmpty() && quoted.all { it == "delivery" })
-
-        // Lo que viajó al servidor: el pedido exacto (la dirección guardada por defecto) y una clave de idempotencia.
-        val order = requests.single { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/orders" }
-        assertOrderRequest(order)
-        assertTrue(requests.any { it.url.encodedPath == "/api/v1/customer/orders/$ORDER_ID" })
-
-        assertBagEmptyAndNothingUnhandled()
     }
 
     /**
@@ -394,7 +428,7 @@ class PurchaseFlowTest {
             loader = loader,
             checkout = checkout,
             cartStore = cartStore,
-            ledger = OrderAttemptLedger(MemoryLedgerStore(), FakeAttemptLookup()),
+            ledger = ledger,
             sessionStore = session,
             debounce = QuoteDebounce { },
             configService = configService,
