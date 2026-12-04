@@ -308,7 +308,7 @@
     <string name="order_hero_on_the_way">En camino</string>
     <string name="order_hero_on_the_way_sub">El motorizado va en ruta</string>
     <string name="order_hero_ready">Listo para recoger</string>
-    <string name="order_hero_ready_sub">Pásalo a recoger en el local</string>
+    <string name="order_hero_ready_sub">Tu pedido te espera en el local. Pasa a recogerlo.</string>
     <string name="order_hero_delivered">Entregado</string>
     <string name="order_hero_delivered_sub">¡Buen provecho!</string>
     <string name="order_hero_unknown">Tu pedido sigue en curso</string>
