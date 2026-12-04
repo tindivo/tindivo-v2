@@ -29,6 +29,8 @@ internal class HeldIo : AutoCloseable {
 
     override fun close() {
         release()
-        executor.shutdownNow()
+        // Lo que ya salió al hilo termina antes de seguir: una reanudación tardía no debe caer en un Main retirado.
+        executor.shutdown()
+        check(executor.awaitTermination(HELD_IO_WAIT_SECONDS, TimeUnit.SECONDS)) { "el hilo no terminó" }
     }
 }
