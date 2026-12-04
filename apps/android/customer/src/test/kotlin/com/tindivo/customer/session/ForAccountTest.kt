@@ -1,12 +1,17 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** El sello de cuenta: un dato solo sale para la cuenta con la que se calculó, y para ninguna otra. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ForAccountTest {
     @Test
     fun `se abre con la misma cuenta`() {
@@ -45,14 +50,29 @@ class ForAccountTest {
     @Test
     fun `la vista publica abre el sello con la cuenta de cada lectura`() {
         val source = MutableStateFlow<ForAccount<String>?>(ForAccount.seal("A", "de A"))
-        var account: String? = "A"
-        val opened = source.openedFor({ account }, "nada") { it }
+        val session = MutableStateFlow<SessionState>(SessionState.SignedIn("A"))
+        val opened = source.openedFor(session, "nada") { it }
 
         assertEquals("de A", opened.value)
-        account = "B"
+        session.value = SessionState.SignedIn("B")
         assertEquals("nada", opened.value)
-        account = "A"
+        session.value = SessionState.SignedIn("A")
         source.value = null
         assertEquals("nada", opened.value)
     }
+
+    @Test
+    fun `un colector suscrito deja de ver lo de A al cambiar la cuenta aunque la fuente no emita`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val source = MutableStateFlow<ForAccount<String>?>(ForAccount.seal("A", "de A"))
+            val session = MutableStateFlow<SessionState>(SessionState.SignedIn("A"))
+            val seen = mutableListOf<String>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                source.openedFor(session, "nada") { it }.collect { seen += it }
+            }
+
+            session.value = SessionState.SignedIn("B")
+
+            assertEquals(listOf("de A", "nada"), seen)
+        }
 }

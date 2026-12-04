@@ -150,6 +150,8 @@ class CheckoutViewModel
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
             gps.reset()
+            // La bolsa que se abrió para otra cuenta no es de esta: no se carga ni se arranca nada con ella.
+            if (cartOpenedFor != sessionStore.state.value.signedInAccount()) cart = null
             val empty = cart?.isEmpty() != false
             mutableState.update {
                 CheckoutUiState(
@@ -159,15 +161,12 @@ class CheckoutViewModel
                             empty -> CheckoutPhase.EmptyBag
                             else -> CheckoutPhase.Loading
                         },
-                    // Las líneas son de la cuenta que se fue. Solo se conservan las de una bolsa que ya se abrió para la
-                    // cuenta vigente (si su entrega llegó antes que este cierre); si no, las trae la bolsa de la nueva.
-                    lines = linesOpenedFor(sessionStore.state.value.signedInAccount()),
+                    // Solo quedan las líneas de una bolsa abierta para la cuenta vigente (si su entrega llegó antes que
+                    // este cierre); si no, las trae la bolsa de la nueva.
+                    lines = cart?.takeIf { !it.isEmpty() }?.toBagLines().orEmpty(),
                 )
             }
         }
-
-        private fun linesOpenedFor(account: String?): List<BagLineUi> =
-            cart?.takeIf { !it.isEmpty() && cartOpenedFor == account }?.toBagLines().orEmpty()
 
         private fun onCart(current: Cart?) {
             cart = current

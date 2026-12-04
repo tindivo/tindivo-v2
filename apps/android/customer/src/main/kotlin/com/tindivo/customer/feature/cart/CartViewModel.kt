@@ -93,7 +93,7 @@ class CartViewModel
                 )
 
         val state: StateFlow<CartUiState> =
-            cached.openedFor({ sessionStore.state.value.signedInAccount() }, CartUiState.Loading) { it }
+            cached.openedFor(sessionStore.state, CartUiState.Loading) { it }
 
         /** Suma o resta una unidad a la línea; se queda dentro de 1..[MAX_QUANTITY]. */
         fun changeQuantity(

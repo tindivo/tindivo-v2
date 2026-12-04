@@ -65,7 +65,7 @@ class BusinessCartViewModel
     @Inject
     constructor(
         private val store: CartStore,
-        sessionStore: SessionStore,
+        private val sessionStore: SessionStore,
     ) : ViewModel() {
         // La caché lleva el sello de la cuenta; lo público lo abre con la cuenta vigente en cada entrega.
         private val cached: StateFlow<ForAccount<Cart?>?> =
@@ -75,12 +75,15 @@ class BusinessCartViewModel
                 null,
             )
 
-        val cart: StateFlow<Cart?> = cached.openedFor({ sessionStore.state.value.signedInAccount() }, null) { it }
+        val cart: StateFlow<Cart?> = cached.openedFor(sessionStore.state, null) { it }
 
-        private val _outcome = MutableStateFlow<AddOutcome?>(null)
-        val outcome: StateFlow<AddOutcome?> = _outcome.asStateFlow()
+        // El resultado y el plato pendiente llevan el sello de la cuenta que tocó «Agregar»: el nombre del negocio de la
+        // bolsa de A no se le entrega a B ni a un invitado, y «Reemplazar» de B no pisa la bolsa de A.
+        private val _outcome = MutableStateFlow<ForAccount<AddOutcome>?>(null)
+        val outcome: StateFlow<AddOutcome?> =
+            _outcome.openedFor(sessionStore.state, null) { it }
 
-        private var pending: PendingAdd? = null
+        private var pending: ForAccount<PendingAdd>? = null
         private var job: Job? = null
 
         /** Un segundo toque mientras se guarda el primero no suma otra vez. */
@@ -89,21 +92,23 @@ class BusinessCartViewModel
             businessName: String,
             line: CartLine,
         ) = launchOnce {
-            val request = PendingAdd(businessId, businessName, line)
+            val account = sessionStore.state.value.signedInAccount()
+            val request = ForAccount.seal(account, PendingAdd(businessId, businessName, line))
             when (val result = store.add(businessId, businessName, line)) {
                 is AddResult.Added -> {
                     pending = null
-                    _outcome.value = AddOutcome.Added(result.capped)
+                    _outcome.value = ForAccount.seal(account, AddOutcome.Added(result.capped))
                 }
 
                 is AddResult.OtherBusiness -> {
                     pending = request
-                    _outcome.value = AddOutcome.OtherBusiness(result.currentBusinessName, businessName)
+                    _outcome.value =
+                        ForAccount.seal(account, AddOutcome.OtherBusiness(result.currentBusinessName, businessName))
                 }
 
                 AddResult.Full -> {
                     pending = null
-                    _outcome.value = AddOutcome.Full
+                    _outcome.value = ForAccount.seal(account, AddOutcome.Full)
                 }
             }
         }
@@ -111,15 +116,19 @@ class BusinessCartViewModel
         /** La persona aceptó vaciar la bolsa del otro restaurante y empezar con el plato pendiente. */
         fun replaceWithPending() =
             launchOnce {
-                val request = pending ?: return@launchOnce
+                val account = sessionStore.state.value.signedInAccount()
+                val request = pending?.openFor(account) ?: return@launchOnce
                 store.replace(request.businessId, request.businessName, request.line)
                 pending = null
-                _outcome.value = AddOutcome.Added(capped = false)
+                _outcome.value = ForAccount.seal(account, AddOutcome.Added(capped = false))
             }
 
         /** La pantalla ya mostró el resultado (o la persona eligió «Mantener»). */
         fun consumeOutcome() {
-            if (_outcome.value is AddOutcome.OtherBusiness) pending = null
+            if (_outcome.value?.openFor(sessionStore.state.value.signedInAccount()) is AddOutcome.OtherBusiness) {
+                pending =
+                    null
+            }
             _outcome.value = null
         }
 
@@ -130,7 +139,7 @@ class BusinessCartViewModel
                     try {
                         block()
                     } catch (ignored: IOException) {
-                        _outcome.value = AddOutcome.Failed
+                        _outcome.value = ForAccount.seal(sessionStore.state.value.signedInAccount(), AddOutcome.Failed)
                     }
                 }
         }

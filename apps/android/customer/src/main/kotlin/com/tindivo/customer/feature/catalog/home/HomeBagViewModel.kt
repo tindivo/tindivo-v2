@@ -32,7 +32,7 @@ class HomeBagViewModel
                     null,
                 )
 
-        val count: StateFlow<Int> = cached.openedFor({ sessionStore.state.value.signedInAccount() }, 0) { it }
+        val count: StateFlow<Int> = cached.openedFor(sessionStore.state, 0) { it }
 
         private companion object {
             const val STOP_TIMEOUT_MS = 5_000L

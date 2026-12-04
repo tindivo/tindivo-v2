@@ -91,7 +91,7 @@ internal class ReorderViewModel
         // entrega. No hay una comprobación previa que pueda quedar vieja entre leer y asignar.
         private val _outcome = MutableStateFlow<ForAccount<ReorderOutcome>?>(null)
         val outcome: StateFlow<ReorderOutcome?> =
-            _outcome.openedFor({ sessionStore.state.value.signedInAccount() }, null) { it }
+            _outcome.openedFor(sessionStore.state, null) { it }
 
         private var accountId: String? = null
         private var ended = false

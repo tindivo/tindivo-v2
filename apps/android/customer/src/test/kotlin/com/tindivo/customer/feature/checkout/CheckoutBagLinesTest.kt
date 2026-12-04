@@ -1,7 +1,10 @@
 package com.tindivo.customer.feature.checkout
 
 import com.tindivo.customer.feature.cart.CartLine
+import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -88,5 +91,53 @@ class CheckoutBagLinesTest : CheckoutHarness() {
 
             assertTrue(seen.toString(), seen.drop(1).all { it.lines.isEmpty() })
             assertEquals(emptyList<BagLineUi>(), viewModel.state.value.lines)
+        }
+
+    /** La bolsa se entera del cambio de cuenta DESPUÉS que el checkout (sesión propia, atrasada). */
+    private fun laggingCart(): MutableStateFlow<SessionState> {
+        val cartSession = MutableStateFlow<SessionState>(SessionState.SignedIn("user-1"))
+        cartStore = CartStore(cartDisk, cartSession)
+        return cartSession
+    }
+
+    @Test
+    fun `si la sesion cambia antes que la bolsa, B no carga el negocio de A`() =
+        runTest(dispatcher) {
+            val cartSession = laggingCart()
+            bagOfA()
+            val viewModel = viewModel()
+            advanceUntilIdle()
+            assertTrue("A debía cargar su negocio", sent("GET", "/public/businesses/$BUSINESS_ID").isNotEmpty())
+            requests.clear()
+
+            session.switchTo("user-2")
+            advanceUntilIdle()
+            cartSession.value = SessionState.SignedIn("user-2")
+            advanceUntilIdle()
+
+            assertEquals(emptyList<String>(), sent("GET", "/public/businesses/$BUSINESS_ID").map { it.url.toString() })
+            assertEquals(emptyList<BagLineUi>(), viewModel.state.value.lines)
+        }
+
+    @Test
+    fun `si la bolsa cambia antes que la sesion, ninguna emision conserva lineas de A`() =
+        runTest(dispatcher) {
+            val cartSession = laggingCart()
+            bagOfA()
+            val viewModel = viewModel()
+            advanceUntilIdle()
+            assertTrue(
+                viewModel.state.value.lines
+                    .isNotEmpty(),
+            )
+            val seen = recordFromNow(viewModel)
+
+            cartSession.value = SessionState.SignedIn("user-2")
+            advanceUntilIdle()
+
+            assertTrue(seen.toString(), seen.drop(1).all { it.lines.isEmpty() })
+            session.switchTo("user-2")
+            advanceUntilIdle()
+            assertTrue(seen.toString(), seen.drop(1).all { it.lines.isEmpty() })
         }
 }

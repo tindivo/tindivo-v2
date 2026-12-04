@@ -68,7 +68,7 @@ class BolsaSinSelloManualTest {
             private val cached: StateFlow<ForAccount<Int>?> =
                 store.cart.map { s -> s.map { it.cart?.count ?: 0 } }.stateIn(scope, started, null)
 
-            val count: StateFlow<Int> = cached.openedFor({ account() }, 0) { it }
+            val count: StateFlow<Int> = cached.openedFor(session.state, 0) { it }
             """.trimIndent()
 
         assertEquals(emptyList<String>(), sealLeaks(mapOf("feature/x/X.kt" to good)))
