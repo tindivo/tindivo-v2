@@ -137,7 +137,7 @@ internal class PickupTextsTest(
                     "listo para recoger",
                     "ready_for_pickup",
                     title = "Listo para recoger",
-                    subtitle = "Tu pedido te espera en el local. Pasa a recogerlo.",
+                    subtitle = "Ya puedes pasar a recogerlo al local.",
                     art = OrderArt.PickupReady,
                 ),
                 PickupRow(
