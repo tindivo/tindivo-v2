@@ -550,8 +550,6 @@
     <string name="checkout_cta_confirm">Confirmar pedido · %1$s</string>
     <string name="checkout_cta_confirm_short">Confirmar pedido</string>
     <string name="checkout_cta_do_not_close">No cierres esta pantalla.</string>
-    <string name="checkout_sub_prepaid">Todavía no pagas nada. Te avisamos cuando el local confirme.</string>
-    <string name="checkout_sub_cash">Pagas al recibir, directo al motorizado.</string>
 
     <string name="checkout_msg_generic">No pudimos enviar tu pedido. Inténtalo de nuevo.</string>
     <string name="checkout_msg_offline">Sin conexión. Revisa tu internet y vuelve a tocar el botón.</string>
@@ -952,4 +950,10 @@
     <string name="store_gallery_photo">%1$s, foto %2$d de %3$d</string>
     <string name="store_gallery_open">Ampliar foto %1$d de %2$d</string>
     <string name="store_viewer_close">Cerrar</string>
+    <string name="checkout_sub_pay_prepaid">Yape o Plin adelantado: todavía no pagas nada</string>
+    <string name="checkout_sub_pay_cash">Efectivo al recibir</string>
+    <string name="checkout_sub_pay_yape">Yape o Plin al recibir</string>
+    <string name="checkout_sub_shipping">Incluye %1$s de envío</string>
+    <string name="checkout_sub_shipping_free">Envío gratis</string>
+    <string name="checkout_sub_join">%1$s · %2$s</string>
 </resources>

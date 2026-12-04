@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
@@ -122,7 +123,7 @@ private fun RowScope.MethodTile(
                 .heightIn(min = 56.dp)
                 .clip(shape)
                 .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerLowest)
-                .border(if (selected) 2.dp else 1.dp, if (selected) scheme.primary else scheme.outlineVariant, shape)
+                .border(if (selected) TindivoBorder.selected else TindivoBorder.subtle, shape)
                 .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
                 .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
