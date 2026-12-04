@@ -55,6 +55,7 @@ internal fun MenuList(
     onDishClick: ((MenuItemUi) -> Unit)?,
     closed: Boolean,
     topBar: @Composable BoxScope.() -> Unit,
+    onInfo: (() -> Unit)? = null,
 ) {
     // La barra superior flota: el contenido empieza bajo ella. La portada sube ese mismo alto para quedar detrás de
     // la barra, desde el borde de la pantalla.
@@ -74,7 +75,7 @@ internal fun MenuList(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             rows.forEach { row ->
-                item(key = row.key) { MenuRowContent(row, barHeight, spy, onDishClick, closed, pinned) }
+                item(key = row.key) { MenuRowContent(row, barHeight, spy, onDishClick, closed, pinned, onInfo) }
             }
         }
         if (pinned && sections != null) {
@@ -102,6 +103,7 @@ private fun MenuRowContent(
     onDishClick: ((MenuItemUi) -> Unit)?,
     closed: Boolean,
     pinned: Boolean,
+    onInfo: (() -> Unit)?,
 ) {
     when (row) {
         is MenuRow.Banner -> {
@@ -109,7 +111,7 @@ private fun MenuRowContent(
         }
 
         is MenuRow.Header -> {
-            BusinessHeader(row.business, closed = closed)
+            BusinessHeader(row.business, closed = closed, onInfo = onInfo)
         }
 
         is MenuRow.Sections -> {
@@ -126,11 +128,11 @@ private fun MenuRowContent(
         }
 
         is MenuRow.Carousel -> {
-            FeaturedCarousel(items = row.items, onDishClick = onDishClick)
+            FeaturedCarousel(items = row.items, onDishClick = onDishClick, closed = closed)
         }
 
         is MenuRow.Dish -> {
-            MenuItemRow(row.item, onClick = onDishClick?.let { click -> { click(row.item) } })
+            MenuItemRow(row.item, closed = closed, onClick = onDishClick?.let { click -> { click(row.item) } })
         }
     }
 }

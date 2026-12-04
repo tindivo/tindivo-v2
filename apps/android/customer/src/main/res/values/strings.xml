@@ -952,4 +952,17 @@
     <string name="store_gallery_photo">%1$s, foto %2$d de %3$d</string>
     <string name="store_gallery_open">Ampliar foto %1$d de %2$d</string>
     <string name="store_viewer_close">Cerrar</string>
+    <!-- Información del negocio (L3) -->
+    <string name="business_info_open">Información de %1$s</string>
+    <string name="business_info_title">Información del negocio</string>
+    <string name="business_info_where">Ubicación</string>
+    <string name="business_info_directions">Cómo llegar</string>
+    <string name="business_info_schedule">Horario</string>
+    <string name="business_info_today">Hoy</string>
+    <string name="business_info_day_closed">Cerrado</string>
+    <string name="business_info_no_schedule">Este negocio aún no publicó su horario.</string>
+    <string name="business_info_modalities">Cómo lo recibes</string>
+    <string name="business_info_delivery">Delivery a tu dirección</string>
+    <string name="business_info_pickup">Recojo en el local</string>
+    <string name="business_info_map">Mapa con la ubicación de %1$s</string>
 </resources>

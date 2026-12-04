@@ -39,6 +39,7 @@ fun BusinessDestination(
         onBack = onBack,
         cart = bag,
         ordering = ordering,
+        now = now,
         cartActions =
             BusinessCartActions(
                 onAdd = { line -> business?.let { cartViewModel.add(it.id, it.name, line) } },

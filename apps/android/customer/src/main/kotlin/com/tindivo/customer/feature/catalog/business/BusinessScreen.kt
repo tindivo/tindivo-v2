@@ -47,6 +47,7 @@ import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.R
 import java.math.BigDecimal
+import java.time.Instant
 
 /** Lo que ocupa la barra fija de la ficha (cantidad y botón): el aviso se pone justo encima. */
 private val DISH_BAR_CLEARANCE = 96.dp
@@ -59,6 +60,7 @@ internal fun BusinessScreen(
     cart: BusinessCartState = BusinessCartState(),
     cartActions: BusinessCartActions = BusinessCartActions({}, {}, {}, {}),
     ordering: OrderingMode = OrderingMode.Open,
+    now: Instant? = null,
 ) {
     // La posición de la carta vive aquí y no en MenuList: al buscar, la lista se reemplaza por los resultados y, al
     // salir, tiene que reaparecer donde estaba.
@@ -78,6 +80,8 @@ internal fun BusinessScreen(
     BackHandler(enabled = searching) { query = null }
     // La ficha abierta se recuerda por id: sobrevive a girar la pantalla y se cierra sola si el plato sale de la carta.
     var openDishId by rememberSaveable { mutableStateOf<String?>(null) }
+    // La hoja de información del negocio (CUS-CAT-027): solo hay estado de UI, los datos ya están en la carta.
+    var infoOpen by rememberSaveable { mutableStateOf(false) }
     val openDish = remember(business, openDishId) { business.findDish(openDishId) }
     val snackbarHostState = remember { SnackbarHostState() }
     // Cerrado o en modo catálogo la carta se ve, pero no se abre la ficha para agregar (CUS-CAT-012, CUS-CAT-015).
@@ -115,7 +119,7 @@ internal fun BusinessScreen(
                     searching && business != null -> {
                         SearchResultsPane(business = business, query = query.orEmpty(), onQueryChange = {
                             query = it
-                        }, onDishClick = onDishClick)
+                        }, onDishClick = onDishClick, closed = ordering is OrderingMode.Closed)
                     }
 
                     state is BusinessUiState.Loaded -> {
@@ -125,6 +129,7 @@ internal fun BusinessScreen(
                             spy = spy,
                             onDishClick = onDishClick,
                             closed = ordering is OrderingMode.Closed,
+                            onInfo = { infoOpen = true },
                             topBar = {
                                 BusinessTopBar(
                                     business = business,
@@ -150,7 +155,20 @@ internal fun BusinessScreen(
             onOverPhoto = { dishOverPhoto = it },
         )
         if (openDish != null) DishSnackbar(snackbarHostState)
+        InfoSheetHost(business = business, now = now, open = infoOpen, onDismiss = { infoOpen = false })
     }
+}
+
+/** La hoja de información, mientras esté abierta y haya carta; el horario resalta el día de [now] (Lima). */
+@Composable
+private fun InfoSheetHost(
+    business: BusinessDetailUi?,
+    now: Instant?,
+    open: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val fallback = remember { Instant.now() }
+    if (open && business != null) BusinessInfoSheet(info = business.toInfo(now ?: fallback), onDismiss = onDismiss)
 }
 
 /**
@@ -188,12 +206,13 @@ private fun SearchResultsPane(
     query: String,
     onQueryChange: (String?) -> Unit,
     onDishClick: ((MenuItemUi) -> Unit)?,
+    closed: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(businessName = business.name, query = query, onQueryChange = onQueryChange)
         Box(modifier = Modifier.weight(1f)) {
             if (parseTerms(query).isNotEmpty()) {
-                MenuSearchResults(business = business, query = query, onDishClick = onDishClick)
+                MenuSearchResults(business = business, query = query, onDishClick = onDishClick, closed = closed)
             }
         }
     }

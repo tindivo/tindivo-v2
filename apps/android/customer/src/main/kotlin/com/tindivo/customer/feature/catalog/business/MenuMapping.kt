@@ -52,6 +52,11 @@ internal fun GetBusiness200ResponseData.toDetail(): BusinessDetailUi? {
         whatsappNumber = business.whatsappNumber?.takeIf { it.isNotBlank() },
         etaMin = business.estimatedEtaMin,
         etaMax = business.estimatedEtaMax,
+        address = business.address?.takeIf { it.isNotBlank() },
+        latitude = business.coordinatesLat?.toDouble(),
+        longitude = business.coordinatesLng?.toDouble(),
+        acceptsDelivery = business.acceptsWebDelivery,
+        acceptsPickup = business.acceptsWebPickup,
     )
 }
 
