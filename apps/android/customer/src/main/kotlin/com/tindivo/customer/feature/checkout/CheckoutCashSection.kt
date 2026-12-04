@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.checkout
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -15,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.fields.MoneyField
@@ -43,6 +46,8 @@ internal fun CashSelector(
                     selected = choice is CashChoice.Other,
                     onClick = { onChoice(if (choice is CashChoice.Other) choice else CashChoice.Other("")) },
                     label = { Text(stringResource(R.string.checkout_cash_other)) },
+                    colors = cashChipColors(),
+                    border = cashChipBorder(choice is CashChoice.Other),
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
@@ -85,6 +90,8 @@ private fun CashChipView(
     FilterChip(
         selected = selected,
         enabled = chip.enabled,
+        colors = cashChipColors(),
+        border = cashChipBorder(selected),
         onClick = { onChoice(if (chip.exact) CashChoice.Exact else CashChoice.Bill(chip.amount)) },
         label = {
             Column {
@@ -132,3 +139,20 @@ private fun okText(
         rules.maxChange.signum() == 0 -> stringResource(R.string.checkout_cash_ok_no_change_tonight)
         else -> stringResource(R.string.checkout_cash_ok_exact)
     }
+
+/**
+ * Lo elegido se ve como en el resto de la pantalla: relleno `primaryContainer` y letra `onPrimaryContainer`
+ * (el gris `secondaryContainer` por defecto de Material se leía como «deshabilitado»). Lo que no se puede elegir sí
+ * queda apagado.
+ */
+@Composable
+private fun cashChipColors() =
+    FilterChipDefaults.filterChipColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
+
+@Composable
+private fun cashChipBorder(selected: Boolean): BorderStroke =
+    if (selected) TindivoBorder.selected else TindivoBorder.subtle

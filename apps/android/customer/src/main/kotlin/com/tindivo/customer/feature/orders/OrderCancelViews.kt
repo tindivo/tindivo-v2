@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 
 /** Lo que la pantalla le pide a [CancelOrderViewModel]. */
@@ -92,14 +93,12 @@ internal fun CancelRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(
+                    TindivoTextButton(
+                        text = stringResource(R.string.order_cancel_action),
                         onClick = section.actions.askToConfirm,
                         enabled = !section.state.cancelling && !section.state.settled,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Text(text = stringResource(R.string.order_cancel_action), fontWeight = FontWeight.SemiBold)
-                    }
+                        destructive = true,
+                    )
                 }
             }
             if (section.state.confirming) CancelDialog(offer = offer, section = section)

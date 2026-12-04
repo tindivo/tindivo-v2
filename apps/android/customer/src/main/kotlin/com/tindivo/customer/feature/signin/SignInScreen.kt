@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.signin
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,11 +18,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -56,8 +58,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoColors
-import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.BuildConfig
 import com.tindivo.customer.R
@@ -269,21 +272,27 @@ private fun GoogleButton(
     // Con la casilla vacía el botón se ve igual de activo: al tocarlo se explica qué falta (CA-AUT-P1). Solo el lector
     // de pantalla recibe el aviso de estado.
     val offHint = stringResource(R.string.signin_terms_talkback)
-    Button(
+    // Blanco con contorno: las pautas de Google piden su «G» sobre fondo claro, no sobre el naranja del botón principal.
+    OutlinedButton(
         onClick = onClick,
         enabled = !loading,
         modifier =
-            Modifier.fillMaxWidth().height(GOOGLE_BUTTON_HEIGHT).semantics {
+            Modifier.fillMaxWidth().height(TindivoSpacing.primaryButtonHeight).semantics {
                 if (looksOff) stateDescription = offHint
             },
+        colors =
+            ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        border = BorderStroke(TindivoBorder.width, MaterialTheme.colorScheme.outline),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
     ) {
         if (loading) {
             CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
         } else {
-            // Ícono neutro: el logo de Google es de un tercero y la app no trae el recurso oficial.
-            Icon(
-                imageVector = TindivoIcons.Person,
+            Image(
+                painter = painterResource(R.drawable.ic_google_g),
                 contentDescription = null,
                 modifier = Modifier.padding(end = 12.dp).size(24.dp),
             )
@@ -291,8 +300,6 @@ private fun GoogleButton(
         Text(text = stringResource(R.string.signin_google), style = MaterialTheme.typography.titleMedium)
     }
 }
-
-private val GOOGLE_BUTTON_HEIGHT = 56.dp
 
 @Preview(showBackground = true)
 @Composable

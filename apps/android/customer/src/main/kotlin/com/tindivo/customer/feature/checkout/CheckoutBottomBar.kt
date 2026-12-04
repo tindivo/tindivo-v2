@@ -115,14 +115,34 @@ private fun onCta(
     }
 }
 
+/**
+ * La línea bajo el botón: el envío y el medio de pago («Incluye S/ 4.00 de envío · Yape o Plin al recibir»), para que
+ * el importe del botón no quede sin explicación. El envío sale de la cotización tal como la dio el servidor; sin
+ * cotización (o en recojo) se dice solo el pago.
+ */
 @Composable
-private fun supportLine(state: CheckoutUiState): String? =
-    when {
+private fun supportLine(state: CheckoutUiState): String? {
+    val quote = state.quote
+    val pay =
+        when (state.pay) {
+            PayMethod.Prepaid -> stringResource(R.string.checkout_sub_pay_prepaid)
+            PayMethod.Cash -> stringResource(R.string.checkout_sub_pay_cash)
+            PayMethod.Yape -> stringResource(R.string.checkout_sub_pay_yape)
+            else -> null
+        }
+    val shipping =
+        when {
+            state.isPickup || quote == null -> null
+            quote.freeDelivery -> stringResource(R.string.checkout_sub_shipping_free)
+            else -> stringResource(R.string.checkout_sub_shipping, quote.deliveryFee.soles())
+        }
+    return when {
         state.sending -> stringResource(R.string.checkout_cta_do_not_close)
-        state.pay == PayMethod.Prepaid -> stringResource(R.string.checkout_sub_prepaid)
-        state.pay == PayMethod.Cash || state.pay == PayMethod.Yape -> stringResource(R.string.checkout_sub_cash)
-        else -> null
+        pay == null -> null
+        shipping == null -> pay
+        else -> stringResource(R.string.checkout_sub_join, shipping, pay)
     }
+}
 
 /** «Confirmar pedido» y el total en su cápsula; TalkBack lee la frase entera del botón. */
 @Composable

@@ -58,11 +58,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
+import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
 import com.tindivo.customer.feature.catalog.business.DishPhoto
@@ -320,13 +322,13 @@ private fun FilledBag(
         item { TotalsCard(subtotal = state.subtotal) }
         // Destructivo y poco frecuente: al final, como texto, y con confirmación antes de vaciar.
         item {
-            TextButton(
+            TindivoTextButton(
+                text = stringResource(R.string.cart_clear),
                 onClick = onClear,
-                modifier = Modifier.fillMaxWidth().heightIn(min = TindivoSpacing.touchTarget),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(text = stringResource(R.string.cart_clear), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
+                modifier = Modifier.fillMaxWidth(),
+                destructive = true,
+                icon = TindivoIcons.Delete,
+            )
         }
     }
 }
@@ -443,7 +445,8 @@ private fun QuantityControls(
             modifier =
                 Modifier
                     .height(TindivoSpacing.touchTarget)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape)
+                    .border(TindivoBorder.subtle, CircleShape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (line.minusRemoves) {
