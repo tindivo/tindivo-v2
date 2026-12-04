@@ -60,7 +60,6 @@ import com.tindivo.customer.feature.checkout.QuoteDebounce
 import com.tindivo.customer.feature.checkout.SessionTokens
 import com.tindivo.customer.feature.checkout.addressesJson
 import com.tindivo.customer.feature.checkout.profileJson
-import com.tindivo.customer.feature.checkout.quoteJson
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.feature.orders.OrderDetailRoute
 import com.tindivo.customer.feature.orders.OrderDetailScreen
@@ -195,7 +194,7 @@ class PurchaseFlowTest {
         handlers["GET /customer/profile"] = { json(200, profileJson()) }
         handlers["GET /customer/addresses"] = { json(200, addressesJson()) }
         // Siempre la cotización de delivery: el método que viajó se comprueba en la prueba, no se adivina aquí.
-        handlers["POST /customer/checkout/quote"] = { json(200, quoteJson(total = "17.50", subtotal = "12.50")) }
+        handlers["POST /customer/checkout/quote"] = { json(200, QUOTE_JSON) }
         handlers["POST /customer/orders"] = { json(201, CREATED_JSON) }
         handlers["GET /customer/orders/$ORDER_ID"] = { json(200, ORDER_DETAIL_JSON) }
     }
@@ -239,13 +238,12 @@ class PurchaseFlowTest {
                 .config
                 .getOrNull(SemanticsProperties.Selected) == true
         }
-        // El botón dice el total que cotizó el servidor (el espacio de «S/ 17.50» puede ser no separable: se busca 17.50).
-        waitForDescription("17.50")
-        compose
-            .onNode(
-                hasContentDescription("Confirmar pedido", substring = true) and
-                    hasContentDescription("17.50", substring = true),
-            ).performClick()
+        // El botón dice el total que cotizó el servidor (12.50 con envío gratis), no subtotal + envío nominal (17.50).
+        waitForDescription("Confirmar pedido")
+        val confirm = compose.onNode(hasContentDescription("Confirmar pedido", substring = true))
+        val label = confirm.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+        assertTrue("el botón dice «$label»", label.contains("12.50") && !label.contains("17.50"))
+        confirm.performClick()
 
         // Pedido creado: el seguimiento muestra el pedido que devolvió el servidor, y la pila queda Inicio + detalle.
         waitForText("#TDV-ABCD2345")
@@ -494,15 +492,31 @@ class PurchaseFlowTest {
              "schedule":[],"opening_confirmed":null}}
         """
 
+        /**
+         * La cotización del servidor: envío nominal 5.00 pero gratis por la promo de lanzamiento, así que el total es 12.50.
+         * Una app que sumara en el teléfono subtotal + envío nominal mostraría 17.50 y la prueba lo vería.
+         */
+        const val QUOTE_JSON = """
+            {"data":{"businessId":"$BUSINESS_ID","deliveryMethod":"delivery","items":[{"menuItemId":"$ITEM_ID",
+             "name":"1/4 de pollo","quantity":1,"unitPrice":"12.50","lineTotal":"12.50"}],"subtotal":"12.50",
+             "deliveryBand":"near","nominalDeliveryFee":"5.00","deliveryFee":"0.00",
+             "freeDelivery":{"applies":true,"reason":"launch_promo"},"total":"12.50","maxChange":"50.00",
+             "prepayThreshold":"80.00","exceedsPrepayThreshold":false,
+             "payment":{"options":[{"intent":"pending_cash","available":true,"unavailableReason":null},
+             {"intent":"pending_yape","available":true,"unavailableReason":null},
+             {"intent":"prepaid","available":true,"unavailableReason":null}],
+             "cash":{"maxBill":"100.00","maxChange":"50.00","step":"0.50"}}}}
+        """
+
         const val CREATED_JSON = """
             {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
-             "orderAmount":12.5,"deliveryFee":5,"total":17.5,"promoApplied":false,"pickupTiming":null}}
+             "orderAmount":12.5,"deliveryFee":0,"total":12.5,"promoApplied":true,"pickupTiming":null}}
         """
 
         const val ORDER_DETAIL_JSON = """
             {"data":{"id":"$ORDER_ID","shortId":"ABCD2345","orderNumber":8,"status":"pending_acceptance",
              "deliveryMethod":"delivery","paymentIntent":"prepaid","cancelReason":null,"businessId":"$BUSINESS_ID",
-             "businessName":"Pollería Don Lucho","amount":"12.50","deliveryFee":"5.00","total":"17.50",
+             "businessName":"Pollería Don Lucho","amount":"12.50","deliveryFee":"0.00","total":"12.50",
              "createdAt":"2026-10-26T15:00:00.000Z","deliveredAt":null,
              "items":[{"name":"1/4 de pollo","quantity":1,"lineTotal":"12.50","note":null,"modifiers":[]}],
              "customerNotes":null,"deliveryAddress":"Jr. Lima 123","deliveryReference":null,
