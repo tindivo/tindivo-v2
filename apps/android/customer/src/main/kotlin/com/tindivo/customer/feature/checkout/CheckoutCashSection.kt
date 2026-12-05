@@ -28,7 +28,7 @@ import com.tindivo.customer.ui.fields.MoneyField
 import java.math.BigDecimal
 
 /** Etiqueta de prueba del visto del billete elegido. */
-internal const val CASH_CHIP_CHECK_TAG = "cash-chip-check"
+internal const val CASH_CHIP_CHECK_TAG = "cash_chip_check"
 
 /** «¿Con cuánto pagas?»: los montos rápidos de la cotización y «Otro». Las reglas salen de `payment.cash`. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -166,7 +166,7 @@ private fun cashChipColors() =
 private fun cashChipBorder(selected: Boolean): BorderStroke =
     if (selected) TindivoBorder.selected else TindivoBorder.subtle
 
-/** El visto naranja de lo elegido, como el de las otras opciones del checkout; sin elegir no hay ícono. */
+/** El visto naranja de lo elegido (trazo suelto, tamaño de ícono de chip: en `ChoiceRow` va sobre un disco); sin elegir no hay ícono. */
 private fun cashChipCheck(selected: Boolean): (@Composable () -> Unit)? =
     if (selected) {
         {
