@@ -71,8 +71,9 @@ class NativePushPayloadTest {
     }
 
     @Test
-    fun `motorizado asignado y recojo listo se pintan y su toque abre el seguimiento del pedido`() {
-        // Lo que arma `send-push` para `OrderStatusChanged` con `take` y con `ready` de un recojo.
+    fun `ejemplo del contrato - avisos con forma de take y recojo listo se leen y su toque abre el pedido`() {
+        // EJEMPLO DEL CONTRATO, copiado a mano: no prueba que send-push arme esto (eso lo fijan
+        // send-push-customer-text.test.ts y la prueba HTTP). Solo que un payload v1 con esa forma se lee y enruta.
         val avisos =
             listOf(
                 Triple(
@@ -96,7 +97,7 @@ class NativePushPayloadTest {
             val route = payload?.let { NativePushPayload.decodeRoute(it.routeExtras()) }
             assertEquals(tag, DeepLinkTarget.Order("AB2C3D4E"), route?.let(DeepLinkRouter::route))
         }
-        // Dos avisos del mismo pedido no se pisan en la bandeja: la identidad es el tag entero.
+        // Con tags distintos (evento + acción + sid) dos avisos del mismo pedido tienen identidad distinta en la bandeja.
         assertEquals(false, notificationIdentity(avisos[0].first) == notificationIdentity(avisos[1].first))
     }
 
