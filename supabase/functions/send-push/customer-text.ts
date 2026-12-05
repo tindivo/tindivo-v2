@@ -22,3 +22,27 @@ export function courierAssignedText(driverFirstName: string, bizName: string): C
 export function pickupReadyText(bizName: string): CustomerText {
   return { title: 'Tu pedido está listo', body: `Pásalo a recoger en ${bizName}` }
 }
+
+export type CustomerNote = CustomerText & { tag: string; url: string; req: boolean }
+
+/**
+ * La nota entera del aviso de `take` al cliente, o `null` si al despachar el pedido ya no tiene motorizado.
+ *
+ * `driver_id` se lee al DESPACHAR, no al ocurrir el evento: si el motorizado soltó el pedido antes de que saliera el
+ * outbox, decirle al cliente «Un motorizado va por tu pedido» sería falso. «Un motorizado…» queda solo para el que
+ * existe pero no tiene `full_name`. Tag = evento + acción + sid (invariante 5), el mismo que `tagOf` de index.ts.
+ */
+export function courierAssignedNote(args: {
+  sid: string
+  driverId: unknown
+  driverFirstName: string
+  bizName: string
+}): CustomerNote | null {
+  if (typeof args.driverId !== 'string' || !args.driverId) return null
+  return {
+    ...courierAssignedText(args.driverFirstName, args.bizName),
+    tag: `OrderStatusChanged-take-${args.sid}`,
+    url: `/pedido/${args.sid}`,
+    req: false,
+  }
+}
