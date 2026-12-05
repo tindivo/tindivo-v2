@@ -971,4 +971,7 @@
     <string name="business_info_delivery">Delivery a tu dirección</string>
     <string name="business_info_pickup">Recojo en el local</string>
     <string name="business_info_map">Mapa con la ubicación de %1$s</string>
+    <!-- Recojo listo: lo que se le dice al cocinero (P6 fase 1) -->
+    <string name="pickup_say_it_title">Dilo al recoger</string>
+    <string name="pickup_say_it_number_desc">Número de pedido %1$s</string>
 </resources>

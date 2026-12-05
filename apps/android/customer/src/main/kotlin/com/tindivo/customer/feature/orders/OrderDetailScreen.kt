@@ -186,7 +186,7 @@ internal fun OrderDetailScreen(
                             prepay = PrepayParts(prepay, prepayActions),
                             cancel = cancel,
                             supportLink = supportLink,
-                            acceptanceMinutes = acceptanceMinutes,
+                            hints = TrackingHints(acceptanceMinutes, pickupSayItOf(order, customerName)),
                         )
                     }
                 }
@@ -203,7 +203,7 @@ private fun OrderBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    acceptanceMinutes: Int?,
+    hints: TrackingHints,
 ) {
     KeepScreenOn(keepOn = !order.phase.isTerminal())
     LaunchedEffect(order.awaitingPrepayment) {
@@ -224,7 +224,7 @@ private fun OrderBody(
             prepay = prepay,
             cancel = cancel,
             supportLink = supportLink,
-            acceptanceMinutes = acceptanceMinutes,
+            hints = hints,
             modifier = Modifier.weight(1f),
         )
     }
@@ -238,7 +238,7 @@ private fun OrderScrollBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    acceptanceMinutes: Int?,
+    hints: TrackingHints,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -252,7 +252,7 @@ private fun OrderScrollBody(
             art?.let { OrderArtPanel(it) }
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (order.waitingForBusiness) {
-                    AcceptanceWaitBlock(start = order.pendingAcceptanceAt, acceptanceMinutes = acceptanceMinutes)
+                    AcceptanceWaitBlock(start = order.pendingAcceptanceAt, acceptanceMinutes = hints.acceptanceMinutes)
                 } else {
                     OrderHeadlineBlock(headline = order.headline, driver = order.driver)
                 }
@@ -262,6 +262,7 @@ private fun OrderScrollBody(
                 EtaLine(order = order)
             }
         }
+        hints.sayIt?.let { PickupSayItCard(sayIt = it) }
         CancelRow(offer = order.cancel, section = cancel, supportLink = supportLink, onOpenLink = onOpenLink)
         cancel.state.problem?.let { CancelProblemText(problem = it) }
         if (onRate != null) {
@@ -373,3 +374,9 @@ private fun OrderDetailPreview() {
         )
     }
 }
+
+/** Lo que el seguimiento sabe aparte del pedido: el plazo de aceptación y lo que se le dice al cocinero al recoger. */
+private data class TrackingHints(
+    val acceptanceMinutes: Int?,
+    val sayIt: PickupSayIt?,
+)
