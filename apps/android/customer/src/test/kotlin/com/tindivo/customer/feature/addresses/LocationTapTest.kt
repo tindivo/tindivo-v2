@@ -30,7 +30,7 @@ class LocationTapTest {
     }
 
     @Test
-    fun `sin un toque nunca se pide: solo se lee solo con el permiso ya concedido`() {
+    fun `sin un toque nunca se pide, solo se lee solo con el permiso ya concedido`() {
         assertFalse(shouldReadWithoutTap(granted = false))
         assertTrue(shouldReadWithoutTap(granted = true))
     }
