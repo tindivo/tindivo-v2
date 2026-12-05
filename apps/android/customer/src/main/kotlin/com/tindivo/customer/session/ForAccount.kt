@@ -43,6 +43,9 @@ class ForAccount<out T> private constructor(
  *
  * El colector combina la fuente con la sesión: cuando la cuenta cambia, vuelve a abrir el sello y entrega al instante,
  * aunque la fuente no emita (no hace falta que dependa de la sesión).
+ *
+ * Se lee y se colecta en el hilo principal, donde se publica [session] (ver [SessionStore.state]): abrir y entregar van
+ * sin suspensión en medio, así que la publicación de otra cuenta no cabe entre ambos (CAX-003 de N6).
  */
 internal fun <T, R> StateFlow<ForAccount<T>?>.openedFor(
     session: StateFlow<SessionState>,

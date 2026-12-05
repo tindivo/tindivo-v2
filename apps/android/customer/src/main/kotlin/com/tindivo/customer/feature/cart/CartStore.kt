@@ -78,14 +78,22 @@ class CartStore(
     /** Hay una bolsa guardada con dueño y es de otra cuenta que la vigente: las demás operaciones no la tocan. */
     private fun CartSnapshot?.isForeign(): Boolean = this != null && visibleTo(currentAccount()) == null
 
+    /**
+     * Añade [line] a la bolsa de [accountId], la cuenta que pidió (por defecto, la vigente al llamar). La bolsa se lee
+     * con ESA cuenta y, si dentro de la escritura ya no es la vigente, no se toca nada y devuelve `null`: nunca se
+     * calcula con la bolsa de otra cuenta un resultado que quien llamó sellará con la suya (CAX-004 de N6).
+     */
     suspend fun add(
         businessId: String,
         businessName: String,
         line: CartLine,
-    ): AddResult {
+        accountId: String? = currentAccount(),
+    ): AddResult? {
         var result: AddResult? = null
         store.updateData { raw ->
-            val current = raw.visibleTo(currentAccount())
+            result = null
+            if (currentAccount() != accountId) return@updateData raw
+            val current = raw.visibleTo(accountId)
             val outcome = addToCart(current?.toCartOrNull(), businessId, businessName, line)
             result = outcome
             when (outcome) {
@@ -93,7 +101,7 @@ class CartStore(
                 is AddResult.OtherBusiness, AddResult.Full -> raw
             }
         }
-        return checkNotNull(result)
+        return result
     }
 
     /** Empieza una bolsa nueva con [line]: solo después de que la persona aceptó vaciar la del otro negocio. */

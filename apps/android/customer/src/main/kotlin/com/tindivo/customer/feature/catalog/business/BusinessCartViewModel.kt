@@ -94,7 +94,12 @@ class BusinessCartViewModel
         ) = launchOnce {
             val account = sessionStore.state.value.signedInAccount()
             val request = ForAccount.seal(account, PendingAdd(businessId, businessName, line))
-            when (val result = store.add(businessId, businessName, line)) {
+            // La bolsa se consulta con la MISMA cuenta que sella el resultado; si dejó de ser la vigente, no hay resultado.
+            when (val result = store.add(businessId, businessName, line, account)) {
+                null -> {
+                    pending = null
+                }
+
                 is AddResult.Added -> {
                     pending = null
                     _outcome.value = ForAccount.seal(account, AddOutcome.Added(result.capped))

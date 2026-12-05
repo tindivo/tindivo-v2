@@ -29,6 +29,10 @@ sealed interface SignInResult {
  * quien la use no sabe nada del SDK de Auth (DES-2).
  */
 interface SessionStore : AccessTokenSource {
+    /**
+     * La sesión vigente. En la app cambia SOLO en el hilo principal: quien abre un sello ([ForAccount]) en el principal y
+     * entrega lo abierto sin suspenderse en medio nunca entrega datos de una cuenta con otra ya publicada (CAX-003 de N6).
+     */
     val state: StateFlow<SessionState>
 
     /**
