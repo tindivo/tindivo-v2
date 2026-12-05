@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -13,7 +14,8 @@ import org.junit.Test
 /** [SupabaseSessionStore.signOutLocally]: el cierre en el aparato tras borrar la cuenta. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreLocalSignOutTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     @Test
     fun `con la sesion de esa cuenta la cierra y borra lo guardado sin llamar a Auth`() =

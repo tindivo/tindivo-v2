@@ -188,7 +188,9 @@ class SessionPublishOnMainTest {
         const val ACCOUNT_B = "user-b"
         const val NOTHING = "nada"
         const val NEW_RESULT_OF_A = "pedido-de-A-nunca-mostrado"
-        const val HOLD_MILLIS = 1_500L
+
+        // Cuánto retiene el principal; sin la corrección, B debe entrar dentro de este plazo para que la prueba falle.
+        const val HOLD_MILLIS = 5_000L
         const val WAIT_SECONDS = 10L
         const val POLL_MILLIS = 5L
     }

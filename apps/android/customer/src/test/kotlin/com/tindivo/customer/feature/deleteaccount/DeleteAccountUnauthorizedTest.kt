@@ -11,6 +11,7 @@ import com.tindivo.customer.session.SupabaseSessionStore
 import com.tindivo.customer.session.TEST_NOW
 import com.tindivo.customer.session.TokenSnapshot
 import com.tindivo.customer.session.testClock
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.TestScope
@@ -51,7 +52,13 @@ internal class DeleteAccountUnauthorizedTest : DeleteAccountHarness() {
     private fun TestScope.realStore(): SessionStore {
         // Despachador sin confinar: el hilo de OkHttp bloquea en `runBlocking` mientras la E/S acotada del almacén corre, y
         // un despachador de pruebas en pausa no avanzaría hasta que ese hilo vuelva (interbloqueo).
-        val store = SupabaseSessionStore(backend, testClock, backgroundScope + UnconfinedTestDispatcher(testScheduler))
+        val store =
+            SupabaseSessionStore(
+                backend,
+                testClock,
+                backgroundScope + UnconfinedTestDispatcher(testScheduler),
+                publisher = Dispatchers.Unconfined,
+            )
         runCurrent()
         return store
     }

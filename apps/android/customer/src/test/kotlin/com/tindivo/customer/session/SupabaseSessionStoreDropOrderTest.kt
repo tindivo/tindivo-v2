@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -11,7 +12,8 @@ import org.junit.Test
 /** CAX-002: cerrar una cuenta borra primero lo local y solo después publica «sin sesión». */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreDropOrderTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     @Test
     fun `CA-TRK-09 sin sesion solo se publica despues de borrar lo local`() =

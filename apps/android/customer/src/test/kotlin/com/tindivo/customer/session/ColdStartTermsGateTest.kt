@@ -61,7 +61,7 @@ class ColdStartTermsGateTest {
     @Test
     fun `CA-AUT-13 una peticion lanzada durante la restauracion lenta sale sin token y sin llegar a la red`() {
         val gate = CompletableDeferred<Unit>()
-        val store = SupabaseSessionStore(legacySession(gate), clock, scope)
+        val store = SupabaseSessionStore(legacySession(gate), clock, scope, publisher = Dispatchers.Unconfined)
         // La restauración sigue pendiente: la sesión aún no se conoce.
         assertEquals(SessionState.Unknown, store.state.value)
         server.enqueue(MockResponse(code = 200))
@@ -92,7 +92,7 @@ class ColdStartTermsGateTest {
     @Test
     fun `CA-AUT-13 la aceptacion si puede salir durante el bloqueo, con el token`() {
         val gate = CompletableDeferred<Unit>()
-        val store = SupabaseSessionStore(legacySession(gate), clock, scope)
+        val store = SupabaseSessionStore(legacySession(gate), clock, scope, publisher = Dispatchers.Unconfined)
         server.enqueue(MockResponse(code = 200))
         gate.complete(Unit)
 
@@ -119,7 +119,7 @@ class ColdStartTermsGateTest {
                 stored = TokenSnapshot("acceso", "user-1", 2_000_000L, termsUnknown = false)
                 restoreGate = { gate.await() }
             }
-        val store = SupabaseSessionStore(backend, clock, scope)
+        val store = SupabaseSessionStore(backend, clock, scope, publisher = Dispatchers.Unconfined)
         server.enqueue(MockResponse(code = 200))
         gate.complete(Unit)
 

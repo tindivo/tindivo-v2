@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -87,7 +88,8 @@ class SupabaseSessionStoreCloseFailureTest {
             io = StandardTestDispatcher(testScheduler),
         )
 
-    private fun TestScope.store(file: SessionFile) = SupabaseSessionStore(backend(file), clock, backgroundScope)
+    private fun TestScope.store(file: SessionFile) =
+        SupabaseSessionStore(backend(file), clock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     private fun tokens(
         access: String,

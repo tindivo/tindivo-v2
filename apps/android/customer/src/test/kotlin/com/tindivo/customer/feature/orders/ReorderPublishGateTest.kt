@@ -199,7 +199,7 @@ class ReorderPublishGateTest : OrdersHarness() {
     fun `con el almacen de sesion real, si B entra antes de que corra la respuesta, no se emite nada de A`() =
         session {
             val backend = FakeBackend().apply { stored = TokenSnapshot("token-a", "user-1", TEST_NOW + 3600) }
-            val real = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val real = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             backend.signInResult = { TokenSnapshot("token-b", "user-2", TEST_NOW + 3600) }
             // La respuesta se queda detenida en el servidor hasta que la tarea de B está en la cola: sin carrera de relojes.

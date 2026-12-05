@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -107,10 +108,10 @@ class SessionTermsPendingTest {
     fun `CA-AUT-13 el almacen reiniciado no da ninguna sesion utilizable sin aceptacion registrada`() =
         runTest {
             server.enqueue(tokens("acceso", "refresco"))
-            val before = SupabaseSessionStore(backend(), clock, backgroundScope)
+            val before = SupabaseSessionStore(backend(), clock, backgroundScope, publisher = Dispatchers.Unconfined)
             assertEquals(SignInResult.Success, before.signInWithGoogle("id-token", "nonce", termsPending = true))
 
-            val after = SupabaseSessionStore(backend(), clock, backgroundScope)
+            val after = SupabaseSessionStore(backend(), clock, backgroundScope, publisher = Dispatchers.Unconfined)
 
             assertNull(after.accessToken())
         }
@@ -119,11 +120,11 @@ class SessionTermsPendingTest {
     fun `CA-AUT-13 confirmada la aceptacion el almacen reiniciado conserva la sesion`() =
         runTest {
             server.enqueue(tokens("acceso", "refresco"))
-            val before = SupabaseSessionStore(backend(), clock, backgroundScope)
+            val before = SupabaseSessionStore(backend(), clock, backgroundScope, publisher = Dispatchers.Unconfined)
             before.signInWithGoogle("id-token", "nonce", termsPending = true)
             assertEquals(true, before.confirmTerms("user-1"))
 
-            val after = SupabaseSessionStore(backend(), clock, backgroundScope)
+            val after = SupabaseSessionStore(backend(), clock, backgroundScope, publisher = Dispatchers.Unconfined)
 
             assertEquals("acceso", after.accessToken())
         }
@@ -132,12 +133,19 @@ class SessionTermsPendingTest {
     fun `CA-AUT-13 confirmar la aceptacion de otra cuenta no toca la sesion`() =
         runTest {
             server.enqueue(tokens("acceso", "refresco"))
-            val store = SupabaseSessionStore(backend(), clock, backgroundScope)
+            val store = SupabaseSessionStore(backend(), clock, backgroundScope, publisher = Dispatchers.Unconfined)
             store.signInWithGoogle("id-token", "nonce", termsPending = true)
 
             assertEquals(false, store.confirmTerms("user-2"))
 
-            assertNull(SupabaseSessionStore(backend(), clock, backgroundScope).accessToken())
+            assertNull(
+                SupabaseSessionStore(
+                    backend(),
+                    clock,
+                    backgroundScope,
+                    publisher = Dispatchers.Unconfined,
+                ).accessToken(),
+            )
         }
 
     @Test

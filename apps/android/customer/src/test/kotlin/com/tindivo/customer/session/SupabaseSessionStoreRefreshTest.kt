@@ -1,6 +1,7 @@
 package com.tindivo.customer.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,7 +21,8 @@ import java.net.UnknownHostException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreRefreshTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     private fun porVencer() = FakeBackend().apply { stored = testSnapshot("por-vencer", expiresIn = 30) }
 

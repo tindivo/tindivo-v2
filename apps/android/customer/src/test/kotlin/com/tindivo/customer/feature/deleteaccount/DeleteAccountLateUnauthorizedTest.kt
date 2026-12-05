@@ -8,6 +8,7 @@ import com.tindivo.customer.session.TEST_NOW
 import com.tindivo.customer.session.TokenSnapshot
 import com.tindivo.customer.session.testClock
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -30,7 +31,7 @@ internal class DeleteAccountLateUnauthorizedTest : DeleteAccountHarness() {
     private val backend = FakeBackend().apply { stored = TokenSnapshot("token-a", A, TEST_NOW + 3600) }
 
     private fun TestScope.realStore(): SessionStore {
-        val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+        val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
         runCurrent()
         return store
     }

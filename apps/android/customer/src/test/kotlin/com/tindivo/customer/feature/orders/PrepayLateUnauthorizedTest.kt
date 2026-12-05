@@ -11,6 +11,7 @@ import com.tindivo.customer.session.TEST_NOW
 import com.tindivo.customer.session.TokenSnapshot
 import com.tindivo.customer.session.testClock
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -36,7 +37,7 @@ internal class PrepayLateUnauthorizedTest : PrepayHarness() {
     private val unauthorized = ApiResult.Failure(AppError.Known(ApiErrorCode.Unauthorized, 401, null))
 
     private fun TestScope.realStore(): SupabaseSessionStore {
-        val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+        val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
         runCurrent()
         return store
     }

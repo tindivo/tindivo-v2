@@ -1,6 +1,7 @@
 package com.tindivo.customer.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -30,7 +31,7 @@ class SupabaseSessionStoreRestoreTimeoutTest {
                 stored = testSnapshot("t1")
                 restoreGate = { gate.await() }
             }
-        return SupabaseSessionStore(backend, testClock, backgroundScope) to backend
+        return SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined) to backend
     }
 
     @Test

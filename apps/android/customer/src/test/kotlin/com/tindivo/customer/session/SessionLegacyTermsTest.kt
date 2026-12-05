@@ -5,6 +5,7 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -71,6 +72,7 @@ class SessionLegacyTermsTest {
             ),
             clock,
             backgroundScope,
+            publisher = Dispatchers.Unconfined,
         )
 
     // Tal cual lo guardaba la versión anterior: sin `termsAccepted`.

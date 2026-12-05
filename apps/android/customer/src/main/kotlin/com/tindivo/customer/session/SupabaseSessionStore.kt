@@ -85,13 +85,14 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * el que las pantallas abren cada sello ([ForAccount]) y entregan lo abierto sin suspenderse en medio. Así abrir con A y
  * entregar no se puede intercalar con la publicación de B desde otro hilo (CAX-003 de N6): mientras el principal entrega,
  * B espera; cuando B se publica, ninguna apertura con A está a medio entregar. Quien cambia la sesión espera (bajo el
- * candado) a que el principal la publique. El valor por defecto, en línea, es solo para las pruebas que no lo miran.
+ * candado) a que el principal la publique.
+ * No tiene valor por defecto: quien lo construye elige el hilo a propósito (las pruebas sin principal, en línea).
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
     private val clock: Clock,
     private val scope: CoroutineScope,
-    private val publisher: CoroutineDispatcher = Dispatchers.Unconfined,
+    private val publisher: CoroutineDispatcher,
 ) : SessionStore {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Unknown)
@@ -216,12 +217,17 @@ internal class SupabaseSessionStore(
                 // destruir sus claves al despertar. (Refrescar y confirmar solo escriben con una sesión en memoria, y esa
                 // sesión nace aquí, después de esta comprobación.)
                 if (abandonedAlive()) return@withLock SignInResult.Failed
-                adopt(backend.signInWithGoogle(idToken, rawNonce, termsPending))
-                // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
-                mutableClosePending.value = false
-                // Después del estado (ver SessionStore.signInGeneration): quien lea la generación y luego el estado
-                // nunca ve la generación vieja con la cuenta nueva sin darse cuenta.
-                signIns.value += 1
+                val snapshot = backend.signInWithGoogle(idToken, rawNonce, termsPending)
+                // Publicar, la marca de cierre y la generación van juntas y sin cancelación: `adopt` espera al hilo de
+                // publicación, y cancelarse ahí dejaría la cuenta nueva publicada sin su generación.
+                withContext(NonCancellable) {
+                    adopt(snapshot)
+                    // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
+                    mutableClosePending.value = false
+                    // Después del estado (ver SessionStore.signInGeneration): quien lea la generación y luego el estado
+                    // nunca ve la generación vieja con la cuenta nueva sin darse cuenta.
+                    signIns.value += 1
+                }
                 SignInResult.Success
             } catch (e: CancellationException) {
                 throw e

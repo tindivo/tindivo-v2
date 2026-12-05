@@ -1,6 +1,7 @@
 package com.tindivo.customer.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -30,7 +31,7 @@ class SupabaseSessionStoreRestoreTimeoutLateTest {
                 stored = testSnapshot("t1")
                 restoreGate = { gate.await() }
             }
-        return SupabaseSessionStore(backend, testClock, backgroundScope) to backend
+        return SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined) to backend
     }
 
     @Test
@@ -139,7 +140,7 @@ class SupabaseSessionStoreRestoreTimeoutLateTest {
     fun `una restauracion que termina cancelada cuenta como restauracion fallida y salir sigue funcionando`() =
         runTest {
             val backend = FakeBackend().apply { restoreGate = { throw CancellationException("cancelada por dentro") } }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             assertEquals(SessionState.SignedOut, store.state.value)
@@ -158,7 +159,7 @@ class SupabaseSessionStoreRestoreTimeoutLateTest {
                     this.clearGate = { clearGate.await() }
                     signInResult = { testSnapshot("nuevo") }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             val out = async { store.signOut() }

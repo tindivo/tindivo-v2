@@ -92,8 +92,10 @@ class CartStore(
         var result: AddResult? = null
         store.updateData { raw ->
             result = null
-            if (currentAccount() != accountId) return@updateData raw
-            val current = raw.visibleTo(accountId)
+            // Una sola lectura de la cuenta: la comprobación y el cálculo usan la misma, sin hueco entre ambos.
+            val vigente = currentAccount()
+            if (vigente != accountId) return@updateData raw
+            val current = raw.visibleTo(vigente)
             val outcome = addToCart(current?.toCartOrNull(), businessId, businessName, line)
             result = outcome
             when (outcome) {
