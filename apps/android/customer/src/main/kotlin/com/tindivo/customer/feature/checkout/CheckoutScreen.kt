@@ -47,7 +47,7 @@ fun CheckoutDestination(
     profileCompleted: Boolean = false,
     onProfileCompletedHandled: () -> Unit = {},
     viewModel: CheckoutViewModel = hiltViewModel(),
-    session: CheckoutSessionViewModel = hiltViewModel(),
+    sessionSignedIn: (() -> Boolean)? = null,
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     // Volvió de la pantalla «Completa tu perfil» con el perfil ya creado (se llega a ella al entrar con una cuenta
@@ -62,7 +62,7 @@ fun CheckoutDestination(
         state = state,
         actions = actions,
         form = CheckoutFormActions.of(viewModel),
-        sessionSignedIn = session::isSignedIn,
+        sessionSignedIn = sessionSignedIn ?: hiltViewModel<CheckoutSessionViewModel>()::isSignedIn,
     )
 }
 
