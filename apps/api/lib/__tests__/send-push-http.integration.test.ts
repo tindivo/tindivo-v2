@@ -790,6 +790,89 @@ describe.skipIf(!ENABLED)('send-push · HTTP real contra la Edge Function servid
     expect(again.json.throttled).toBe(true)
   })
 
+  // ── Aviso al cliente: motorizado asignado (#231) ───────────────────────────
+  // `driver_id` se lee al despachar: con motorizado, cliente + negocio; si ya lo soltó, solo el negocio.
+  it('take: con motorizado avisa al cliente y al negocio; sin motorizado al despachar, solo al negocio', async () => {
+    await setCut(iso(-5 * MIN))
+    const tag = crypto.randomUUID().slice(0, 8)
+    const created: string[] = []
+    let driverId = ''
+    const errors: string[] = []
+    try {
+      const customer = await localClient.auth.admin.createUser({
+        email: `edge-take-cli-${tag}@integration.local`,
+        password: 'test-password-12345',
+        email_confirm: true,
+      })
+      if (customer.error) throw new Error(customer.error.message)
+      created.push(customer.data.user.id)
+      const drvUser = await localClient.auth.admin.createUser({
+        email: `edge-take-drv-${tag}@integration.local`,
+        password: 'test-password-12345',
+        email_confirm: true,
+      })
+      if (drvUser.error) throw new Error(drvUser.error.message)
+      created.push(drvUser.data.user.id)
+      const { data: drv, error: drvErr } = await localClient
+        .from('drivers')
+        .insert({ user_id: drvUser.data.user.id, full_name: 'Pedro Prueba', phone: '987000222' })
+        .select('id')
+        .single()
+      if (drvErr) throw new Error(`drivers: ${drvErr.message}`)
+      driverId = drv.id
+
+      const takeEvent = async () =>
+        post({
+          event_id: await track(
+            await insertEvent({
+              eventType: 'OrderStatusChanged',
+              aggregateId: seed.orderId,
+              payload: { action: 'take', status: 'heading_to_restaurant' },
+            }),
+          ),
+        })
+
+      const conDriver = await localClient
+        .from('orders')
+        .update({ customer_user_id: customer.data.user.id, driver_id: driverId })
+        .eq('id', seed.orderId)
+      if (conDriver.error) throw new Error(`orders: ${conDriver.error.message}`)
+      const r1 = await takeEvent()
+      expect(r1.status).toBe(200)
+      expect(r1.json.ok).toBe(true)
+      expect(r1.json.recipients).toBe(2) // el cliente («Pedro va por tu pedido») y el dueño del negocio
+
+      const sinDriver = await localClient
+        .from('orders')
+        .update({ driver_id: null })
+        .eq('id', seed.orderId)
+      if (sinDriver.error) throw new Error(`orders: ${sinDriver.error.message}`)
+      const r2 = await takeEvent()
+      expect(r2.status).toBe(200)
+      expect(r2.json.recipients).toBe(1) // solo el negocio: al cliente no se le dice que alguien va
+    } finally {
+      const restore = await localClient
+        .from('orders')
+        .update({ customer_user_id: null, driver_id: null })
+        .eq('id', seed.orderId)
+      if (restore.error) errors.push(`orders: ${restore.error.message}`)
+      if (driverId) {
+        const d = await localClient.from('drivers').delete().eq('id', driverId)
+        if (d.error) errors.push(`drivers: ${d.error.message}`)
+      }
+      for (const id of created) {
+        const u = await localClient.from('users').delete().eq('id', id)
+        if (u.error) errors.push(`users: ${u.error.message}`)
+        const au = await localClient.auth.admin.deleteUser(id)
+        if (au.error) errors.push(`auth.users: ${au.error.message}`)
+      }
+      if (errors.length > 0)
+        console.error(`[send-push-http] limpieza del caso take: ${errors.join('; ')}`)
+    }
+    // Fuera del finally para no tapar el fallo del cuerpo: la limpieza también tiene que salir limpia.
+    expect(errors).toEqual([])
+  })
+
   // ── La RPC no se llama desde fuera ─────────────────────────────────────────
   it('/rest/v1/rpc/claim_push_event con la clave anónima y con un JWT de usuario: rechazada y sin reclamar', async () => {
     await setCut(iso(-5 * MIN))

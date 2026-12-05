@@ -11,6 +11,7 @@ import {
   type NativeApp,
   nativeDeviceFilter,
 } from './native.ts'
+import { courierAssignedNote, pickupReadyText } from './customer-text.ts'
 import { must } from './db-result.ts'
 import { EXPIRED_TITLE, expiredBody } from './expired-text.ts'
 import { asRecord, classifyRequest } from './request-kind.ts'
@@ -97,7 +98,7 @@ async function deliverNative(
   const devices = must(
     await db
     .from('push_devices')
-    .select('id,platform,token,environment')
+    .select('id,platform,token,environment,install_id')
     .eq('user_id', filter.userId)
     .eq('app', filter.app)
     .is('disabled_at', null)
@@ -113,6 +114,7 @@ async function deliverNative(
     token: d.token as string,
     platform: d.platform as 'ios' | 'android',
     environment: d.environment as 'production' | 'sandbox',
+    installId: d.install_id as string,
   }))
   const res = await deliverToDevices(
     rows,
@@ -648,7 +650,7 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
       userId: string | null,
       title: string,
       body: string,
-      o2?: { url?: string; req?: boolean; renotify?: boolean },
+      o2?: { url?: string; req?: boolean; renotify?: boolean; tag?: string },
     ) => {
       if (!userId) return
       out.push({
@@ -656,7 +658,7 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
         app,
         title,
         body,
-        tag: tagOf(sid),
+        tag: o2?.tag ?? tagOf(sid),
         url: o2?.url ?? custUrl,
         requireInteraction: Boolean(o2?.req),
         vibrate: Boolean(o2?.req),
@@ -741,7 +743,8 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
        * mientras tanto, y a partir de `noShowWaitMinutes` la cajera ya puede
        * declarar el planton, que deja strike.
        */
-      push('customer', cust, 'Tu pedido está listo', `Pásalo a recoger en ${bizName}`, { req: true })
+      const listo = pickupReadyText(bizName)
+      push('customer', cust, listo.title, listo.body, { req: true })
       push('negocios', bizUser, 'Pedido listo en el mostrador', `#${sid} · esperando al cliente`, { url: '/' })
     } else if (action === 'ready') {
       /**
@@ -793,6 +796,30 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
         }
       }
     } else if (action === 'take') {
+      /**
+       * EL CLIENTE TAMBIÉN SE ENTERA DE QUE YA HAY QUIEN LLEVE SU PEDIDO.
+       *
+       * Hasta aquí solo avisaba al negocio, y el cliente pasaba de «en cocina» a
+       * «salió» sin saber si alguien lo iba a llevar. Tag `OrderStatusChanged-take-<sid>`
+       * (invariante 5): si el pedido se suelta y lo toma otro, el aviso nuevo
+       * reemplaza al viejo en vez de apilar dos nombres.
+       */
+      // Sin motorizado al despachar (lo soltó antes de que saliera el aviso) no se avisa al cliente.
+      const asignado = o.driver_id
+        ? courierAssignedNote({
+            sid,
+            driverId: o.driver_id,
+            driverFirstName: await driverFirstName(o.driver_id),
+            bizName,
+          })
+        : null
+      if (asignado) {
+        push('customer', cust, asignado.title, asignado.body, {
+          tag: asignado.tag,
+          url: asignado.url,
+          req: asignado.req,
+        })
+      }
       push('negocios', bizUser, 'Motorizado en camino', `Un motorizado va por #${sid}`, { url: '/' })
     } else if (action === 'arrived') {
       push('negocios', bizUser, 'Motorizado en tu local', `Está esperando #${sid}`, { url: '/', req: true })
