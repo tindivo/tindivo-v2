@@ -114,7 +114,8 @@ class PushEntryBindingTest {
             val registrar1 = registrar(session1, rig1).also { it.start() }
             val i0 = puts().single().installId.toString()
             assertEquals(PushInstallation(i0, "A", null), disk.current())
-            // bindTo solo elige qué installId conservar dentro de la cuenta: con null == null lo conserva; quién ve el aviso lo decide belongsTo.
+            // bindTo solo elige qué installId conservar dentro de la cuenta: con null == null lo conserva;
+            // quién ve el aviso lo decide belongsTo.
             assertEquals(i0, disk.bindTo("A", null).installId.toString())
 
             // La liberación de A falla y A reentra, otra vez sin entry.
