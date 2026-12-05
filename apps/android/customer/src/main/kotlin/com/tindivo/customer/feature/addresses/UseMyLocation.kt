@@ -11,11 +11,22 @@ import android.provider.Settings
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -33,7 +44,35 @@ internal class LocationRequester(
     val available: Boolean,
     val canReadSilently: () -> Boolean,
     val request: () -> Unit,
+    /** ¿Un toque abriría ahora el diálogo del sistema? Entonces va antes la línea que explica para qué. */
+    val showReason: () -> Boolean = { false },
 )
+
+/** Qué hace un toque en «Usar mi ubicación» (la decisión pura de [LocationRequester.request]). */
+internal enum class LocationTap { ReadNow, AskNow, StayDeclined, StayDeniedForever }
+
+/**
+ * [answer] es lo último que la persona contestó EN ESTA pantalla (`null` si aún no se le pidió). Con el permiso
+ * concedido se lee sin preguntar. Tras negar (una vez o para siempre) el diálogo no se relanza solo: se repite el aviso
+ * y la persona sigue a mano. Un «Concedido» anterior con el permiso ya perdido es «solo esta vez»: un toque nuevo sí
+ * puede volver a pedirlo.
+ */
+internal fun locationTap(
+    granted: Boolean,
+    answer: LocationPermission?,
+): LocationTap =
+    when {
+        granted -> LocationTap.ReadNow
+        answer == LocationPermission.Denied -> LocationTap.StayDeclined
+        answer == LocationPermission.DeniedForever -> LocationTap.StayDeniedForever
+        else -> LocationTap.AskNow
+    }
+
+/** La línea de «para qué» se ve exactamente cuando el próximo toque abriría el diálogo del sistema. */
+internal fun locationReasonVisible(
+    granted: Boolean,
+    answer: LocationPermission?,
+): Boolean = locationTap(granted, answer) == LocationTap.AskNow
 
 /**
  * «Usar mi ubicación»: el permiso se pide SOLO cuando la persona lo toca (nunca solo al abrir el mapa; con el permiso ya
@@ -66,9 +105,14 @@ internal fun rememberLocationRequester(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    var answer by rememberSaveable { mutableStateOf<LocationPermission?>(null) }
+    var granted by remember { mutableStateOf(hasLocationPermission(context)) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            onPermission(permissionAnswer(grants, activity))
+            val result = permissionAnswer(grants, activity)
+            answer = result
+            granted = result == LocationPermission.Granted
+            onPermission(result)
         }
     val permission = rememberUpdatedState(onPermission)
     return remember(state.locate.available, context, launcher) {
@@ -76,13 +120,38 @@ internal fun rememberLocationRequester(
             available = state.locate.available,
             canReadSilently = { hasLocationPermission(context) },
             request = {
-                if (hasLocationPermission(context)) {
-                    permission.value(LocationPermission.Granted)
-                } else {
-                    launcher.launch(LOCATION_PERMISSIONS)
+                granted = hasLocationPermission(context)
+                when (locationTap(granted, answer)) {
+                    LocationTap.ReadNow -> permission.value(LocationPermission.Granted)
+                    LocationTap.AskNow -> launcher.launch(LOCATION_PERMISSIONS)
+                    LocationTap.StayDeclined -> permission.value(LocationPermission.Denied)
+                    LocationTap.StayDeniedForever -> permission.value(LocationPermission.DeniedForever)
                 }
             },
+            showReason = { locationReasonVisible(granted, answer) },
         )
+    }
+}
+
+/** «Para que el motorizado llegue a tu puerta»: una línea (no un modal) antes del primer diálogo del sistema. */
+@Composable
+internal fun LocationReasonLine(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.location_reason),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+/** «Activar en Ajustes»: un enlace discreto (no un modal), solo cuando Android ya no volverá a preguntar. */
+@Composable
+internal fun LocationSettingsLink(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
+        Text(text = stringResource(R.string.address_form_locate_settings))
     }
 }
 

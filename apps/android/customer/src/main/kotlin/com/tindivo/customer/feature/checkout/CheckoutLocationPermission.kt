@@ -5,14 +5,19 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import com.tindivo.customer.R
 
 /** Los dos permisos de ubicación en tiempo de uso: con solo el aproximado la lectura también sirve. */
 private val LOCATION_PERMISSIONS =
@@ -23,6 +28,19 @@ internal fun CheckoutUiState.needsLocation(): Boolean = !isPickup && (pay == Pay
 
 /** Qué hace un toque en «Confirmar pedido» respecto al permiso de ubicación. */
 internal enum class ConfirmStep { AskPermission, Ignore, Confirm }
+
+/** La línea «Para que el motorizado llegue a tu puerta» va solo antes del primer diálogo del sistema. */
+internal fun confirmReasonVisible(
+    needsLocation: Boolean,
+    asked: Boolean,
+    granted: Boolean,
+): Boolean = needsLocation && !asked && !granted
+
+/** El toque de «Confirmar pedido» y si hay que mostrar antes la línea que explica para qué se pide la ubicación. */
+internal class ConfirmWithLocation(
+    val onClick: () -> Unit,
+    val showReason: Boolean,
+)
 
 /**
  * La decisión pura de [rememberConfirmWithLocation]. Mientras el diálogo del sistema espera respuesta ([waitingAnswer])
@@ -50,7 +68,7 @@ internal fun confirmStep(
 internal fun rememberConfirmWithLocation(
     state: CheckoutUiState,
     onConfirm: () -> Unit,
-): () -> Unit {
+): ConfirmWithLocation {
     val context = LocalContext.current
     var asked by rememberSaveable { mutableStateOf(false) }
     var waitingAnswer by rememberSaveable { mutableStateOf(false) }
@@ -61,7 +79,7 @@ internal fun rememberConfirmWithLocation(
             latestConfirm.value()
         }
     val needsLocation = state.needsLocation()
-    return {
+    val onClick = {
         when (confirmStep(needsLocation, asked, waitingAnswer, hasLocationPermission(context))) {
             ConfirmStep.AskPermission -> {
                 asked = true
@@ -78,6 +96,18 @@ internal fun rememberConfirmWithLocation(
             }
         }
     }
+    return ConfirmWithLocation(onClick, confirmReasonVisible(needsLocation, asked, hasLocationPermission(context)))
+}
+
+/** «Para que el motorizado llegue a tu puerta», bajo el botón, hasta que se hace el primer pedido. */
+@Composable
+internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.location_reason),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
 }
 
 private fun hasLocationPermission(context: Context): Boolean =
