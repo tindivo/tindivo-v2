@@ -9,6 +9,8 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 import java.util.UUID
 
+private const val NOMBRE_DEL_PERFIL = "María Quispe"
+
 /**
  * Seguimiento (tableros 6a–6g): los seis estados con ilustración y el cancelado (SEG-01, SEG-02, SEG-03, SEG-05). Sin
  * relojes: `pendingAcceptanceAt`, `estimatedReadyAt` y el plazo van en `null`, así la captura no depende de la hora.
@@ -116,13 +118,15 @@ internal abstract class SeguimientoCapturasBase(
 
     protected fun seguimiento(
         estado: String,
+        nombre: String? = NOMBRE_DEL_PERFIL,
         escalaDeFuente: Float = 1f,
-    ) = captura("seguimiento_$estado", escalaDeFuente = escalaDeFuente) {
+    ) = captura("seguimiento_$estado${if (nombre == null) "_sin_nombre" else ""}", escalaDeFuente = escalaDeFuente) {
         OrderDetailScreen(
             state = OrderDetailUiState.Loaded(estados.getValue(estado)),
             onRetry = {},
             onOpenLink = {},
             onBack = {},
+            customerName = nombre,
         )
     }
 
@@ -134,6 +138,9 @@ internal abstract class SeguimientoCapturasBase(
 
     @Test
     fun `SEG-03 recojo listo para recoger`() = seguimiento("recojo_listo")
+
+    @Test
+    fun `SEG-03 recojo listo sin nombre en el perfil`() = seguimiento("recojo_listo", nombre = null)
 
     @Test
     fun `SEG-03 recojo entregado`() = seguimiento("recojo_entregado")
