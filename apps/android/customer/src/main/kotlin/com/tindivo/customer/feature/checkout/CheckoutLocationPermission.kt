@@ -99,7 +99,7 @@ internal fun rememberConfirmWithLocation(
     return ConfirmWithLocation(onClick, confirmReasonVisible(needsLocation, asked, hasLocationPermission(context)))
 }
 
-/** «Para que el motorizado llegue a tu puerta», bajo el botón, hasta que se hace el primer pedido. */
+/** «Para que el motorizado llegue a tu puerta», bajo el botón, hasta que se pregunta. */
 @Composable
 internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
     Text(

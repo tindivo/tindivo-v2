@@ -29,6 +29,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tindivo.customer.R
 
@@ -46,16 +48,19 @@ internal class LocationRequester(
     val request: () -> Unit,
     /** ¿Un toque abriría ahora el diálogo del sistema? Entonces va antes la línea que explica para qué. */
     val showReason: () -> Boolean = { false },
+    /** ¿El permiso está concedido ahora? Con él, un aviso de «sin permiso» ya no corresponde. */
+    val permissionGranted: () -> Boolean = { false },
 )
 
 /** Qué hace un toque en «Usar mi ubicación» (la decisión pura de [LocationRequester.request]). */
-internal enum class LocationTap { ReadNow, AskNow, StayDeclined, StayDeniedForever }
+internal enum class LocationTap { ReadNow, AskNow, StayDeniedForever }
 
 /**
- * [answer] es lo último que la persona contestó EN ESTA pantalla (`null` si aún no se le pidió). Con el permiso
- * concedido se lee sin preguntar. Tras negar (una vez o para siempre) el diálogo no se relanza solo: se repite el aviso
- * y la persona sigue a mano. Un «Concedido» anterior con el permiso ya perdido es «solo esta vez»: un toque nuevo sí
- * puede volver a pedirlo.
+ * Esto solo se evalúa ante un TOQUE explícito de la persona ([shouldReadWithoutTap] prohíbe cualquier otro disparo).
+ * [answer] es lo último que contestó EN ESTA pantalla (`null` si aún no se le pidió). Con el permiso concedido se lee
+ * sin preguntar. Tras negar UNA vez, un toque nuevo vuelve a abrir el diálogo (Android lo corta solo tras la segunda
+ * negativa, y entonces es [LocationTap.StayDeniedForever]). Un «Concedido» anterior con el permiso ya perdido es
+ * «solo esta vez»: un toque nuevo también puede volver a pedirlo.
  */
 internal fun locationTap(
     granted: Boolean,
@@ -63,16 +68,30 @@ internal fun locationTap(
 ): LocationTap =
     when {
         granted -> LocationTap.ReadNow
-        answer == LocationPermission.Denied -> LocationTap.StayDeclined
         answer == LocationPermission.DeniedForever -> LocationTap.StayDeniedForever
         else -> LocationTap.AskNow
     }
 
-/** La línea de «para qué» se ve exactamente cuando el próximo toque abriría el diálogo del sistema. */
+/**
+ * Sin un toque de la persona NUNCA se pide ni se relanza el diálogo: lo único que se hace solo es leer, y solo con el
+ * permiso ya concedido (D-E, CAX-001).
+ */
+internal fun shouldReadWithoutTap(granted: Boolean): Boolean = granted
+
+/**
+ * La línea de «para qué» va solo antes del PRIMER diálogo (o del primero tras «solo esta vez»): tras una negativa el
+ * toque vuelve a preguntar, pero la línea no se repite.
+ */
 internal fun locationReasonVisible(
     granted: Boolean,
     answer: LocationPermission?,
-): Boolean = locationTap(granted, answer) == LocationTap.AskNow
+): Boolean = !granted && (answer == null || answer == LocationPermission.Granted)
+
+/** Un aviso de «sin permiso» deja de verse en cuanto el permiso está concedido (p. ej. al volver de Ajustes). */
+internal fun locateNoticeVisible(
+    notice: LocateNotice,
+    granted: Boolean,
+): Boolean = !(granted && (notice == LocateNotice.Denied || notice == LocateNotice.DeniedForever))
 
 /**
  * «Usar mi ubicación»: el permiso se pide SOLO cuando la persona lo toca (nunca solo al abrir el mapa; con el permiso ya
@@ -105,8 +124,10 @@ internal fun rememberLocationRequester(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var answer by rememberSaveable { mutableStateOf<LocationPermission?>(null) }
     var granted by remember { mutableStateOf(hasLocationPermission(context)) }
+    // Al volver a primer plano (p. ej. de Ajustes) se vuelve a leer el permiso: el estado no queda viejo.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = hasLocationPermission(context) }
+    var answer by rememberSaveable { mutableStateOf<LocationPermission?>(null) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
             val result = permissionAnswer(grants, activity)
@@ -118,17 +139,17 @@ internal fun rememberLocationRequester(
     return remember(state.locate.available, context, launcher) {
         LocationRequester(
             available = state.locate.available,
-            canReadSilently = { hasLocationPermission(context) },
+            canReadSilently = { shouldReadWithoutTap(hasLocationPermission(context)) },
             request = {
                 granted = hasLocationPermission(context)
                 when (locationTap(granted, answer)) {
                     LocationTap.ReadNow -> permission.value(LocationPermission.Granted)
                     LocationTap.AskNow -> launcher.launch(LOCATION_PERMISSIONS)
-                    LocationTap.StayDeclined -> permission.value(LocationPermission.Denied)
                     LocationTap.StayDeniedForever -> permission.value(LocationPermission.DeniedForever)
                 }
             },
             showReason = { locationReasonVisible(granted, answer) },
+            permissionGranted = { granted },
         )
     }
 }

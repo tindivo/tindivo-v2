@@ -24,9 +24,24 @@ class LocationTapTest {
     }
 
     @Test
-    fun `negado una vez, otro toque en esta pantalla NO vuelve a abrir el dialogo`() {
-        assertEquals(LocationTap.StayDeclined, locationTap(granted = false, answer = LocationPermission.Denied))
+    fun `negado una vez, un toque explicito vuelve a pedir pero sin repetir la linea`() {
+        assertEquals(LocationTap.AskNow, locationTap(granted = false, answer = LocationPermission.Denied))
         assertFalse(locationReasonVisible(granted = false, answer = LocationPermission.Denied))
+    }
+
+    @Test
+    fun `sin un toque nunca se pide: solo se lee solo con el permiso ya concedido`() {
+        assertFalse(shouldReadWithoutTap(granted = false))
+        assertTrue(shouldReadWithoutTap(granted = true))
+    }
+
+    @Test
+    fun `el aviso de sin permiso desaparece cuando el permiso ya esta concedido`() {
+        assertTrue(locateNoticeVisible(LocateNotice.Denied, granted = false))
+        assertTrue(locateNoticeVisible(LocateNotice.DeniedForever, granted = false))
+        assertFalse(locateNoticeVisible(LocateNotice.Denied, granted = true))
+        assertFalse(locateNoticeVisible(LocateNotice.DeniedForever, granted = true))
+        assertTrue(locateNoticeVisible(LocateNotice.NoFix, granted = true))
     }
 
     @Test

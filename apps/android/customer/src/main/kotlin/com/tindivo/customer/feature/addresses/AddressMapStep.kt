@@ -122,6 +122,7 @@ internal fun MapStep(
             showWelcome = showWelcome,
             canLocate = requester.available,
             showReason = requester.showReason(),
+            permissionGranted = requester.permissionGranted(),
             onUseLocation = {
                 started = true
                 requester.request()
@@ -236,6 +237,7 @@ private fun BottomPanel(
     showWelcome: Boolean,
     canLocate: Boolean,
     showReason: Boolean,
+    permissionGranted: Boolean,
     onUseLocation: () -> Unit,
     onMarkOnMap: () -> Unit,
     onConfirm: () -> Unit,
@@ -251,7 +253,10 @@ private fun BottomPanel(
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            state.locate.notice?.let { PermissionNotice(it) { openAppSettings(context) } }
+            state.locate.notice
+                ?.takeIf {
+                    locateNoticeVisible(it, permissionGranted)
+                }?.let { PermissionNotice(it) { openAppSettings(context) } }
             if (showReason && canLocate) LocationReasonLine()
             if (showWelcome) {
                 Welcome(canLocate, onUseLocation, onMarkOnMap)
