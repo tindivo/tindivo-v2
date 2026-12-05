@@ -398,6 +398,7 @@ class PurchaseFlowTest {
                             onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
                         ),
                     viewModel = remember { checkoutViewModel() },
+                    sessionSignedIn = { true },
                 )
             }
             composable<OrderDetailRoute> { entry -> OrderDetail(entry.toRoute<OrderDetailRoute>().id) }

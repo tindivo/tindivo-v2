@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,7 @@ fun CheckoutDestination(
     profileCompleted: Boolean = false,
     onProfileCompletedHandled: () -> Unit = {},
     viewModel: CheckoutViewModel = hiltViewModel(),
+    sessionSignedIn: (() -> Boolean)? = null,
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     // Volvió de la pantalla «Completa tu perfil» con el perfil ya creado (se llega a ella al entrar con una cuenta
@@ -56,7 +58,12 @@ fun CheckoutDestination(
             onProfileCompletedHandled()
         }
     }
-    CheckoutScreen(state = state, actions = actions, form = CheckoutFormActions.of(viewModel))
+    CheckoutScreen(
+        state = state,
+        actions = actions,
+        form = CheckoutFormActions.of(viewModel),
+        sessionSignedIn = sessionSignedIn ?: hiltViewModel<CheckoutSessionViewModel>()::isSignedIn,
+    )
 }
 
 @Composable
@@ -64,6 +71,7 @@ fun CheckoutScreen(
     state: CheckoutUiState,
     actions: CheckoutActions,
     form: CheckoutFormActions,
+    sessionSignedIn: () -> Boolean,
 ) {
     // Una vez por pedido: la navegación reemplaza el checkout para que «atrás» no vuelva a una bolsa vacía.
     LaunchedEffect(state.createdOrderId) {
@@ -76,10 +84,15 @@ fun CheckoutScreen(
         openings++
         form.sheets.onOpen(sheet)
     }
+    // Sin sesión no hay pantalla propia: SignInHandoff abre Entrar; mientras tanto se ve el marco de carga.
+    SignInHandoff(
+        signedOut = state.phase == CheckoutPhase.SignInRequired,
+        sessionSignedIn = sessionSignedIn,
+        actions = actions,
+    )
     when (state.phase) {
-        CheckoutPhase.Loading -> CheckoutFrame(actions.onBack) { Text(stringResource(R.string.checkout_loading)) }
+        CheckoutPhase.Loading, CheckoutPhase.SignInRequired -> LoadingFrame(actions.onBack)
         CheckoutPhase.Opening -> CheckoutFrame(actions.onBack) { Text(stringResource(R.string.checkout_opening)) }
-        CheckoutPhase.SignInRequired -> SignInRequiredView(actions)
         CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
         CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
         CheckoutPhase.EmptyBag -> EmptyBagView(actions)
@@ -88,6 +101,38 @@ fun CheckoutScreen(
         CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
     }
     CheckoutSheetHost(state = state, actions = form.sheets, openSheet = openSheet, opening = openings)
+}
+
+/**
+ * Sin sesión, «Continuar» lleva directo a Entrar (sin pantalla intermedia). La primera vez que el checkout se ve sin
+ * sesión abre Entrar UNA sola vez; si se vuelve de Entrar y sigue sin sesión, la persona dijo «atrás»: se regresa a la
+ * bolsa, que conserva sus líneas. La marca sobrevive a que la pantalla salga de la composición mientras Entrar está
+ * encima; se borra en cuanto la fase deja de ser «sin sesión», para que una salida posterior vuelva a abrir Entrar.
+ */
+@Composable
+internal fun SignInHandoff(
+    signedOut: Boolean,
+    sessionSignedIn: () -> Boolean,
+    actions: CheckoutActions,
+) {
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(signedOut) {
+        if (!signedOut) {
+            opened = false
+        } else if (opened) {
+            // Volvió de Entrar. «Atrás» solo si el inicio de sesión NO ocurrió: la sesión se lee ahora, no de la fase,
+            // que se actualiza un instante después de que la sesión exista.
+            if (!sessionSignedIn()) actions.onBack()
+        } else {
+            opened = true
+            actions.onSignIn()
+        }
+    }
+}
+
+@Composable
+private fun LoadingFrame(onBack: () -> Unit) {
+    CheckoutFrame(onBack) { Text(stringResource(R.string.checkout_loading)) }
 }
 
 /** Marco con barra superior y contenido centrado, para los estados que no son el formulario. */

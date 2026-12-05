@@ -131,7 +131,7 @@ abstract class CheckoutCapturasBase(
         escalaDeFuente: Float = 1f,
         antes: ComposeContentTestRule.() -> Unit = {},
     ) = captura("checkout_$nombre", escalaDeFuente = escalaDeFuente, antes = antes) {
-        CheckoutScreen(state = estado, actions = sinAcciones, form = sinFormulario)
+        CheckoutScreen(state = estado, actions = sinAcciones, form = sinFormulario, sessionSignedIn = { true })
     }
 
     @Test

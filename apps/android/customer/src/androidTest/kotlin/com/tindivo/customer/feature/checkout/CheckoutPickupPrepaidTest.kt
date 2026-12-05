@@ -65,6 +65,7 @@ class CheckoutPickupPrepaidTest {
                     state = state,
                     actions = CheckoutActions({}, {}, {}, {}, {}),
                     form = noopForm(),
+                    sessionSignedIn = { true },
                 )
             }
         }

@@ -21,15 +21,6 @@ import com.tindivo.customer.support.accountErrorHelpLink
 import com.tindivo.customer.support.openSafely
 
 @Composable
-internal fun SignInRequiredView(actions: CheckoutActions) {
-    CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.checkout_sign_in_title), style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.checkout_sign_in_message))
-        BigButton(R.string.checkout_sign_in, actions.onSignIn)
-    }
-}
-
-@Composable
 internal fun LoadFailedView(
     actions: CheckoutActions,
     onRetry: () -> Unit,
