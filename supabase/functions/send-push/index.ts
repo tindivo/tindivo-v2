@@ -11,6 +11,7 @@ import {
   type NativeApp,
   nativeDeviceFilter,
 } from './native.ts'
+import { courierAssignedText, pickupReadyText } from './customer-text.ts'
 import { must } from './db-result.ts'
 import { EXPIRED_TITLE, expiredBody } from './expired-text.ts'
 import { asRecord, classifyRequest } from './request-kind.ts'
@@ -742,7 +743,8 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
        * mientras tanto, y a partir de `noShowWaitMinutes` la cajera ya puede
        * declarar el planton, que deja strike.
        */
-      push('customer', cust, 'Tu pedido está listo', `Pásalo a recoger en ${bizName}`, { req: true })
+      const listo = pickupReadyText(bizName)
+      push('customer', cust, listo.title, listo.body, { req: true })
       push('negocios', bizUser, 'Pedido listo en el mostrador', `#${sid} · esperando al cliente`, { url: '/' })
     } else if (action === 'ready') {
       /**
@@ -794,6 +796,16 @@ async function buildNotes(eventType: string, aggregateId: string, payload: Recor
         }
       }
     } else if (action === 'take') {
+      /**
+       * EL CLIENTE TAMBIÉN SE ENTERA DE QUE YA HAY QUIEN LLEVE SU PEDIDO.
+       *
+       * Hasta aquí solo avisaba al negocio, y el cliente pasaba de «en cocina» a
+       * «salió» sin saber si alguien lo iba a llevar. Tag `OrderStatusChanged-take-<sid>`
+       * (invariante 5): si el pedido se suelta y lo toma otro, el aviso nuevo
+       * reemplaza al viejo en vez de apilar dos nombres.
+       */
+      const asignado = courierAssignedText(await driverFirstName(o.driver_id), bizName)
+      push('customer', cust, asignado.title, asignado.body)
       push('negocios', bizUser, 'Motorizado en camino', `Un motorizado va por #${sid}`, { url: '/' })
     } else if (action === 'arrived') {
       push('negocios', bizUser, 'Motorizado en tu local', `Está esperando #${sid}`, { url: '/', req: true })

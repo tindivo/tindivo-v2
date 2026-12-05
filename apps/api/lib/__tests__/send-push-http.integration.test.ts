@@ -790,6 +790,40 @@ describe.skipIf(!ENABLED)('send-push · HTTP real contra la Edge Function servid
     expect(again.json.throttled).toBe(true)
   })
 
+  // ── Aviso al cliente: motorizado asignado (#231) ───────────────────────────
+  it('take con cliente: avisa al cliente y al negocio (antes solo al negocio)', async () => {
+    await setCut(iso(-5 * MIN))
+    const customer = await localClient.auth.admin.createUser({
+      email: `edge-take-${crypto.randomUUID().slice(0, 8)}@integration.local`,
+      password: 'test-password-12345',
+      email_confirm: true,
+    })
+    if (customer.error) throw new Error(customer.error.message)
+    const customerId = customer.data.user.id
+    try {
+      const { error: upErr } = await localClient
+        .from('orders')
+        .update({ customer_user_id: customerId })
+        .eq('id', seed.orderId)
+      if (upErr) throw new Error(`orders: ${upErr.message}`)
+      const id = await track(
+        await insertEvent({
+          eventType: 'OrderStatusChanged',
+          aggregateId: seed.orderId,
+          payload: { action: 'take', status: 'preparing' },
+        }),
+      )
+      const r = await post({ event_id: id })
+      expect(r.status).toBe(200)
+      expect(r.json.ok).toBe(true)
+      expect(r.json.recipients).toBe(2) // el cliente («… va por tu pedido») y el dueño del negocio
+    } finally {
+      await localClient.from('orders').update({ customer_user_id: null }).eq('id', seed.orderId)
+      await localClient.from('users').delete().eq('id', customerId)
+      await localClient.auth.admin.deleteUser(customerId)
+    }
+  })
+
   // ── La RPC no se llama desde fuera ─────────────────────────────────────────
   it('/rest/v1/rpc/claim_push_event con la clave anónima y con un JWT de usuario: rechazada y sin reclamar', async () => {
     await setCut(iso(-5 * MIN))
