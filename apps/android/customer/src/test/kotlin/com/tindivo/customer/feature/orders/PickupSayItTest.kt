@@ -1,7 +1,6 @@
 package com.tindivo.customer.feature.orders
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.UUID
@@ -30,39 +29,19 @@ internal class PickupSayItTest {
         )
 
     @Test
-    fun `recojo listo muestra el numero y el nombre`() {
-        val card = requireNotNull(pickupSayItOf(ready, "María Quispe"))
-        assertEquals("ABCD2345", card.shortId)
-        assertEquals("María Quispe", card.name)
-    }
-
-    @Test
-    fun `sin nombre queda solo el numero`() {
-        assertNull(pickupSayItOf(ready, null)?.name)
-        assertNotNull(pickupSayItOf(ready, null))
-        assertNull(pickupSayItOf(ready, "   ")?.name)
-        assertNotNull(pickupSayItOf(ready, "   "))
-    }
-
-    @Test
-    fun `el nombre se recorta`() {
-        assertEquals("Ana", pickupSayItOf(ready, "  Ana ")?.name)
+    fun `recojo listo muestra solo el numero del pedido`() {
+        assertEquals(PickupSayIt(shortId = "ABCD2345"), pickupSayItOf(ready))
     }
 
     @Test
     fun `un pedido de delivery nunca la muestra`() {
-        assertNull(pickupSayItOf(ready.copy(isPickup = false), "Ana"))
-        assertNull(
-            pickupSayItOf(
-                ready.copy(isPickup = false, headline = OrderHeadline.Progress(OrderHero.OnTheWay)),
-                "Ana",
-            ),
-        )
+        assertNull(pickupSayItOf(ready.copy(isPickup = false)))
+        assertNull(pickupSayItOf(ready.copy(isPickup = false, headline = OrderHeadline.Progress(OrderHero.OnTheWay))))
     }
 
     @Test
     fun `recojo en otro estado no la muestra`() {
-        assertNull(pickupSayItOf(ready.copy(etaStage = EtaStage.InProgress), "Ana"))
+        assertNull(pickupSayItOf(ready.copy(etaStage = EtaStage.InProgress)))
         assertNull(
             pickupSayItOf(
                 ready.copy(
@@ -70,14 +49,13 @@ internal class PickupSayItTest {
                     headline = OrderHeadline.Progress(OrderHero.Preparing),
                     etaStage = EtaStage.InProgress,
                 ),
-                "Ana",
             ),
         )
     }
 
     @Test
     fun `recojo con el titular de otro estado no la muestra`() {
-        assertNull(pickupSayItOf(ready.copy(headline = OrderHeadline.Progress(OrderHero.OnTheWay)), "Ana"))
+        assertNull(pickupSayItOf(ready.copy(headline = OrderHeadline.Progress(OrderHero.OnTheWay))))
     }
 
     @Test
@@ -89,7 +67,6 @@ internal class PickupSayItTest {
                     headline = OrderHeadline.Progress(OrderHero.PickedUp),
                     etaStage = EtaStage.Finished,
                 ),
-                "Ana",
             ),
         )
         assertNull(
@@ -99,13 +76,12 @@ internal class PickupSayItTest {
                     headline = OrderHeadline.Cancelled(CancelCopy.BusinessCancelled),
                     etaStage = EtaStage.Finished,
                 ),
-                "Ana",
             ),
         )
     }
 
     @Test
     fun `el lector de pantalla deletrea el codigo caracter a caracter`() {
-        assertEquals("T D V, A B C D 2 3 4 5", spokenCode("ABCD2345"))
+        assertEquals("A B C D 2 3 4 5", spokenCode("ABCD2345"))
     }
 }

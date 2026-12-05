@@ -974,4 +974,5 @@
     <!-- Recojo listo: lo que se le dice al cocinero (P6 fase 1) -->
     <string name="pickup_say_it_title">Dilo al recoger</string>
     <string name="pickup_say_it_number_desc">Número de pedido %1$s</string>
+    <string name="pickup_say_it_number">#%1$s</string>
 </resources>

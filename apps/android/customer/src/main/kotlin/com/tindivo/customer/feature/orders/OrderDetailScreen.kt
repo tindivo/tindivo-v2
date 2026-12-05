@@ -262,6 +262,7 @@ private fun OrderScrollBody(
                 EtaLine(order = order)
             }
         }
+        pickupSayItOf(order)?.let { PickupSayItCard(sayIt = it) }
         CancelRow(offer = order.cancel, section = cancel, supportLink = supportLink, onOpenLink = onOpenLink)
         cancel.state.problem?.let { CancelProblemText(problem = it) }
         if (onRate != null) {
