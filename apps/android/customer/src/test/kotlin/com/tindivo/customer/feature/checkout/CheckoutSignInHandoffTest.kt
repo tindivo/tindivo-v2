@@ -35,6 +35,7 @@ class CheckoutSignInHandoffTest {
 
     private var opened = 0
     private var phase by mutableStateOf(CheckoutPhase.SignInRequired)
+    private var sessionActive = false
     private var ticks by mutableIntStateOf(0)
 
     private val noSheets =
@@ -67,6 +68,7 @@ class CheckoutSignInHandoffTest {
                                     onSeeBusinesses = {},
                                 ),
                             form = form,
+                            sessionSignedIn = { sessionActive },
                         )
                     }
                     composable("signin") {
@@ -115,6 +117,23 @@ class CheckoutSignInHandoffTest {
         continuar()
         compose.onNodeWithText("Pantalla Entrar").assertDoesNotExist()
         assertEquals(0, opened)
+    }
+
+    @Test
+    fun vuelveDeEntrarConSesionPeroLaFaseAunDiceSinSesion_noVaALaBolsa() {
+        launch()
+        continuar()
+        // Entró: la sesión ya existe, pero el checkout todavía no se enteró (la fase sigue en SignInRequired).
+        sessionActive = true
+        compose.onNodeWithText("Atrás desde Entrar").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Bolsa con Medio pollo").assertDoesNotExist()
+        assertEquals(1, opened)
+        // El checkout se entera: carga, sin volver a abrir Entrar.
+        phase = CheckoutPhase.Loading
+        compose.waitForIdle()
+        compose.onNodeWithText("Pantalla Entrar").assertDoesNotExist()
+        assertEquals(1, opened)
     }
 
     @Test
