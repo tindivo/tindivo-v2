@@ -1,4 +1,4 @@
-# Recorrido de una persona SIN sesión: portada → carta → plato → bolsa → primer punto que pide identificación.
+# Recorrido de una persona SIN sesión: portada → carta → plato → bolsa → Entrar (directo, sin pantalla intermedia).
 # Corre contra staging (variante dev). Requiere un negocio abierto hoy en tindivo-dev (La Florencia E2E).
 # Uso: maestro --device <serial> test --test-output-dir <carpeta> invitado-hasta-identificacion.yaml
 appId: com.tindivo.customer.dev
@@ -30,9 +30,10 @@ appId: com.tindivo.customer.dev
 - takeScreenshot: 04-bolsa
 - tapOn: "Continuar(?! con| sin).*"
 - extendedWaitUntil:
-    visible: "Entra para pedir"
+    visible: "Entrar a Tindivo"
     timeout: 15000
-- assertVisible: "Necesitas tu cuenta para confirmar el pedido.*"
+- assertNotVisible: "Entra para pedir"
+- assertVisible: "Continuar con Google"
 - takeScreenshot: 05-identificacion
 # Volver atrás: la bolsa debe seguir con el plato.
 - back

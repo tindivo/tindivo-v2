@@ -59,7 +59,7 @@ El flujo empieza con `clearState`: borra los datos de la app dev en el emulador 
 
 | Archivo | Cubre | Crea datos |
 |---|---|---|
-| `flows/invitado-hasta-identificacion.yaml` | Sin sesión: portada → carta → plato → bolsa → «Entra para pedir»; volver conserva la bolsa. | No |
+| `flows/invitado-hasta-identificacion.yaml` | Sin sesión: portada → carta → plato → bolsa → «Entrar a Tindivo» directo, sin pantalla intermedia; volver conserva la bolsa. | No |
 
 ## Lo que Maestro no cubre bien: prueba MANUAL
 

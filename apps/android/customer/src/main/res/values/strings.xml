@@ -449,9 +449,6 @@
     <string name="checkout_opening">Abriendo tu pedido…</string>
     <string name="checkout_load_failed">No pudimos cargar tu pedido. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="checkout_retry">Reintentar</string>
-    <string name="checkout_sign_in_title">Entra para pedir</string>
-    <string name="checkout_sign_in_message">Necesitas tu cuenta para confirmar el pedido. Tu bolsa se queda como está.</string>
-    <string name="checkout_sign_in">Entrar</string>
     <string name="checkout_bag_title">Tu pedido</string>
     <plurals name="checkout_products">
         <item quantity="one">%1$d producto</item>
