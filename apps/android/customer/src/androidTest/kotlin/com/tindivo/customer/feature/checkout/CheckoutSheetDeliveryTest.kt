@@ -329,7 +329,7 @@ class CheckoutSheetDeliveryTest {
                     LocalCheckoutSheetModels provides models,
                     LocalLifecycleOwner provides lifecycle,
                 ) {
-                    CheckoutScreen(state = state, actions = navigation, form = form)
+                    CheckoutScreen(state = state, actions = navigation, form = form, sessionSignedIn = { true })
                 }
             }
         }

@@ -71,7 +71,7 @@ fun CheckoutScreen(
     state: CheckoutUiState,
     actions: CheckoutActions,
     form: CheckoutFormActions,
-    sessionSignedIn: () -> Boolean = { false },
+    sessionSignedIn: () -> Boolean,
 ) {
     // Una vez por pedido: la navegación reemplaza el checkout para que «atrás» no vuelva a una bolsa vacía.
     LaunchedEffect(state.createdOrderId) {
