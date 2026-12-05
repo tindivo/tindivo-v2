@@ -1,5 +1,7 @@
 package com.tindivo.customer.push
 
+import com.tindivo.customer.navigation.DeepLinkRouter
+import com.tindivo.customer.navigation.DeepLinkTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -66,6 +68,36 @@ class NativePushPayloadTest {
         // Un intent con más claves (las de un aviso de antes, o forjado) solo aporta la ruta, y tras atenderlo se quitan.
         assertEquals("/pedido/AB2C3D4E", NativePushPayload.decodeRoute(valid + ("install" to "x".repeat(10))))
         assertEquals(true, PUSH_EXTRA_KEYS_TO_CLEAR.containsAll(valid.keys + "install"))
+    }
+
+    @Test
+    fun `motorizado asignado y recojo listo se pintan y su toque abre el seguimiento del pedido`() {
+        // Lo que arma `send-push` para `OrderStatusChanged` con `take` y con `ready` de un recojo.
+        val avisos =
+            listOf(
+                Triple(
+                    "OrderStatusChanged-take-AB2C3D4E",
+                    "Pedro va por tu pedido",
+                    "Lo recoge en Pollería Sabor y te lo lleva",
+                ),
+                Triple(
+                    "OrderStatusChanged-ready-AB2C3D4E",
+                    "Tu pedido está listo",
+                    "Pásalo a recoger en Pollería Sabor",
+                ),
+            )
+        for ((tag, title, body) in avisos) {
+            val data = valid + mapOf("type" to "OrderStatusChanged", "tag" to tag, "title" to title, "body" to body)
+
+            val payload = NativePushPayload.decode(data)
+
+            assertEquals(tag, payload?.tag)
+            assertEquals(title, payload?.title)
+            val route = payload?.let { NativePushPayload.decodeRoute(it.routeExtras()) }
+            assertEquals(tag, DeepLinkTarget.Order("AB2C3D4E"), route?.let(DeepLinkRouter::route))
+        }
+        // Dos avisos del mismo pedido no se pisan en la bandeja: la identidad es el tag entero.
+        assertEquals(false, notificationIdentity(avisos[0].first) == notificationIdentity(avisos[1].first))
     }
 
     @Test
