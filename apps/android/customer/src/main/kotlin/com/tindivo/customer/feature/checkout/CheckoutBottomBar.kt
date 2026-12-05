@@ -75,7 +75,7 @@ internal fun CheckoutBottomBar(
                     modifier = Modifier.testTag(PICKUP_POLICY_BAR_TAG),
                 )
             }
-            val onClick = { onCta(cta, state.selectedAddressId, confirm, form, openSheet, goToPayment) }
+            val onClick = { onCta(cta, state.selectedAddressId, confirm.onClick, form, openSheet, goToPayment) }
             if (cta is Cta.Ready) {
                 ConfirmPill(label = cta.label(), total = cta.total.soles(), onClick = onClick)
             } else {
@@ -86,6 +86,7 @@ internal fun CheckoutBottomBar(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            if (confirm.showReason && cta.canConfirm) ConfirmLocationReason()
             supportLine(state)?.let {
                 Text(
                     text = it,

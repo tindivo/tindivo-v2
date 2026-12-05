@@ -199,8 +199,8 @@ class AddressStepsTest {
     fun aDeniedPermissionShowsANeutralNoticeWithoutOpenSettings() {
         show(AddressFormState(loading = false, locate = LocateState(available = true, notice = LocateNotice.Denied)))
 
-        compose.onNodeWithText("Activa el permiso de ubicación", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Abrir Ajustes").assertDoesNotExist()
+        compose.onNodeWithText("No diste permiso de ubicación", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Activar en Ajustes").assertDoesNotExist()
     }
 
     @Test
@@ -213,7 +213,7 @@ class AddressStepsTest {
         )
 
         compose.onNodeWithText("El permiso de ubicación está desactivado", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Abrir Ajustes").assertIsDisplayed()
+        compose.onNodeWithText("Activar en Ajustes").assertIsDisplayed()
     }
 
     @Test

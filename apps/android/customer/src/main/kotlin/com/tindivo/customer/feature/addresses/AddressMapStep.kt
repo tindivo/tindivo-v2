@@ -23,7 +23,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -122,6 +121,8 @@ internal fun MapStep(
             panel = panel,
             showWelcome = showWelcome,
             canLocate = requester.available,
+            showReason = requester.showReason(),
+            permissionGranted = requester.permissionGranted(),
             onUseLocation = {
                 started = true
                 requester.request()
@@ -235,6 +236,8 @@ private fun BottomPanel(
     panel: MapPanel,
     showWelcome: Boolean,
     canLocate: Boolean,
+    showReason: Boolean,
+    permissionGranted: Boolean,
     onUseLocation: () -> Unit,
     onMarkOnMap: () -> Unit,
     onConfirm: () -> Unit,
@@ -250,7 +253,11 @@ private fun BottomPanel(
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            state.locate.notice?.let { PermissionNotice(it) { openAppSettings(context) } }
+            state.locate.notice
+                ?.takeIf {
+                    locateNoticeVisible(it, permissionGranted)
+                }?.let { PermissionNotice(it) { openAppSettings(context) } }
+            if (showReason && canLocate) LocationReasonLine()
             if (showWelcome) {
                 Welcome(canLocate, onUseLocation, onMarkOnMap)
             } else {
@@ -349,9 +356,7 @@ private fun PermissionNotice(
             )
             // «Abrir Ajustes» solo cuando Android ya no volverá a preguntar.
             if (notice == LocateNotice.DeniedForever) {
-                TextButton(onClick = onOpenSettings, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(text = stringResource(R.string.address_form_locate_settings))
-                }
+                LocationSettingsLink(onClick = onOpenSettings)
             }
         }
     }
