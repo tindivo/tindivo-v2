@@ -35,7 +35,6 @@ const nuevaClave = () => {
   claves.push(k)
   return k
 }
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 beforeAll(async () => {
   const { data } = await db.from('app_settings').select('value').eq('key', 'courier').single()
@@ -74,25 +73,39 @@ const B = crypto.randomUUID()
 const args = (key: string, scope: string, userId = A) => ({ key, scope, userId, requestHash: 'h' })
 
 describe('withIdempotency contra la base real', () => {
-  it('1 · dos llamadas concurrentes con la misma clave: el handler corre UNA vez y la otra recibe 409', async () => {
+  it('1 · dos llamadas con la misma clave a la vez: el handler corre UNA vez y la otra recibe 409', async () => {
     const key = nuevaClave()
     let corridas = 0
+    // Candado determinista: el handler de la primera no termina hasta que la segunda ya fue
+    // rechazada, sin depender de cuánto tarde la máquina.
+    let arrancó: () => void = () => {}
+    const handlerArrancó = new Promise<void>((r) => {
+      arrancó = r
+    })
+    let soltar: () => void = () => {}
+    const segundaRechazada = new Promise<void>((r) => {
+      soltar = r
+    })
     const handler = async () => {
       corridas++
-      await sleep(400)
+      arrancó()
+      await segundaRechazada
       return { status: 201, body: { ok: true } }
     }
-    const [r1, r2] = await Promise.allSettled([
-      withIdempotency(db, args(key, 'idem_it_a'), handler),
-      withIdempotency(db, args(key, 'idem_it_a'), handler),
-    ])
+    const primera = withIdempotency(db, args(key, 'idem_it_a'), handler)
+    await handlerArrancó // la primera ya reclamó la clave y está dentro del handler
+    const segunda = await withIdempotency(db, args(key, 'idem_it_a'), handler).then(
+      (value) => ({ value }),
+      (reason: unknown) => ({ reason }),
+    )
+    soltar()
+    expect(await primera).toEqual({ status: 201, body: { ok: true }, replayed: false })
+
     expect(corridas).toBe(1)
-    const ok = [r1, r2].filter((r) => r.status === 'fulfilled')
-    const ko = [r1, r2].filter((r) => r.status === 'rejected') as PromiseRejectedResult[]
-    expect(ok).toHaveLength(1)
-    expect(ko).toHaveLength(1)
-    expect(ko[0]?.reason).toBeInstanceOf(DomainError)
-    expect((ko[0]?.reason as DomainError).code).toBe('conflict')
+    expect('reason' in segunda).toBe(true)
+    const reason = (segunda as { reason: unknown }).reason
+    expect(reason).toBeInstanceOf(DomainError)
+    expect((reason as DomainError).code).toBe('conflict')
     expect((await fila(key, 'idem_it_a'))?.status).toBe('completed')
 
     // Un tercer intento, ya completado, reproduce la respuesta sin correr el handler.
@@ -149,9 +162,10 @@ describe('withIdempotency contra la base real', () => {
       if (error) rpcError(error)
       return { status: 200, body: {} }
     }
-    await expect(withIdempotency(db, args(key, 'idem_it_c'), rechazo)).rejects.toBeInstanceOf(
-      DomainError,
-    )
+    await expect(withIdempotency(db, args(key, 'idem_it_c'), rechazo)).rejects.toMatchObject({
+      code: 'validation_error',
+      message: expect.stringContaining('courier_cancel_reason_required'),
+    })
     expect(await fila(key, 'idem_it_c')).toBeNull()
 
     const r = await withIdempotency(db, args(key, 'idem_it_c'), async () => {
