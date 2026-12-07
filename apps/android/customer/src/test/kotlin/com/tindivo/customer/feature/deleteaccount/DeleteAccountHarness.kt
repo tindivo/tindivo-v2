@@ -151,7 +151,12 @@ internal abstract class DeleteAccountHarness {
     }
 
     protected suspend fun fillCart() {
-        cartStore.add("negocio", "Pollería", CartLine("plato", "Lomo", BigDecimal("12.50"), emptyList(), null, 1, null))
+        cartStore.add(
+            "negocio",
+            "Pollería",
+            CartLine("plato", "Lomo", BigDecimal("12.50"), emptyList(), null, 1, null),
+            null,
+        )
     }
 
     protected suspend fun cart(): Cart? = cartStore.cart.first()

@@ -48,7 +48,7 @@ class CartStoreReservationTest {
 
     private val fingerprint = cartOf().fingerprint()
 
-    private suspend fun CartStore.filled() = add("n", "Pollería", line())
+    private suspend fun CartStore.filled() = add("n", "Pollería", line(), accountId = null)
 
     /** Lo que quedó escrito en el archivo, leído con el serializador real. */
     private suspend fun storedSnapshot(target: File = file()): CartSnapshot? =

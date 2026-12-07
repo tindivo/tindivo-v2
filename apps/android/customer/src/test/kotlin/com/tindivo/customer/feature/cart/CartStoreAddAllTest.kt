@@ -47,7 +47,7 @@ class CartStoreAddAllTest {
     fun `si la cuenta ya no es la vigente dentro de la escritura no cambia nada`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line("a"))
+            store.add("n", "Pollería", line("a"), accountId = null)
             val before = store.cart.first()
 
             val result = store.addAllAs("A", listOf(line("b")), stillValid = { false })
@@ -60,7 +60,7 @@ class CartStoreAddAllTest {
     fun `con la bolsa reservada por otra cuenta no suma y pide confirmar`() =
         runTest {
             val store = store()
-            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
             val before = store.cart.first()
 
@@ -74,7 +74,7 @@ class CartStoreAddAllTest {
     fun `la cuenta que reservo si puede sumar a su propia bolsa`() =
         runTest {
             val store = store()
-            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
 
             assertEquals(AddAllResult.Added, store.addAllAs("A", listOf(line("b"))))
@@ -91,8 +91,8 @@ class CartStoreAddAllTest {
     fun `una cantidad que se toparia rechaza el lote entero y la bolsa queda igual`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line("a", quantity = 49))
-            store.add("n", "Pollería", line("c"))
+            store.add("n", "Pollería", line("a", quantity = 49), accountId = null)
+            store.add("n", "Pollería", line("c"), accountId = null)
             val before = store.cart.first()
 
             val result = store.addAllAs("A", listOf(line("b"), line("a", quantity = 2)))

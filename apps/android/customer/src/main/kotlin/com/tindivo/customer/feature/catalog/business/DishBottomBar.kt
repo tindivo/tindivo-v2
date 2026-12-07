@@ -134,6 +134,32 @@ private fun QuantityStepper(
     }
 }
 
+/**
+ * La bolsa de este teléfono la empezó otra cuenta (CUS-CRT-001 no aplica: puede ser el mismo restaurante). Texto
+ * pendiente de aprobación de Jesús.
+ */
+@Composable
+internal fun ReservedBagDialog(
+    onKeep: () -> Unit,
+    onReplace: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.dish_reserved_bag_title)) },
+        text = { Text(stringResource(R.string.dish_reserved_bag_text)) },
+        dismissButton = {
+            TextButton(onClick = onKeep, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.dish_reserved_bag_cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onReplace, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.dish_reserved_bag_replace))
+            }
+        },
+    )
+}
+
 /** Preguntar antes de vaciar la bolsa de otro restaurante para empezar una en [newBusinessName]. */
 @Composable
 internal fun NewBagDialog(

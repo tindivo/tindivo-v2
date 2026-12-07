@@ -149,14 +149,31 @@ class BusinessCartViewModelTest {
     @Test
     fun `con la bolsa reservada por otra cuenta, agregar pregunta y no mezcla`() =
         runTest {
-            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
             val before = store.cart.first()
             val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedIn("B")))
 
             val outcome = viewModel.addAwait("n", "Pollería", line("b"))
 
-            assertEquals(AddOutcome.OtherBusiness("Pollería", "Pollería"), outcome)
+            assertEquals(AddOutcome.ReservedByOtherAccount, outcome)
             assertEquals(before, store.cart.first())
+        }
+
+    @Test
+    fun `la cuenta dueña de la bolsa reservada no se ve ajena mientras la sesion aun se lee`() =
+        runTest {
+            val first = store.add("n", "Pollería", line("a"), accountId = "A") as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
+            val session = FakeSessionStore(SessionState.Unknown)
+            val viewModel = BusinessCartViewModel(store, session)
+
+            viewModel.add("n", "Pollería", line("b"))
+            // La sesión todavía no se lee: no se decide nada (ni se pregunta, ni se agrega).
+            assertNull(viewModel.outcome.value)
+            session.switchTo("A")
+
+            assertEquals(AddOutcome.Added(capped = false), checkNotNull(viewModel.outcome.first { it != null }))
+            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
         }
 }

@@ -59,7 +59,7 @@ class CartStore(
         businessId: String,
         businessName: String,
         line: CartLine,
-        accountId: String? = null,
+        accountId: String?,
     ): AddResult {
         var result: AddResult? = null
         store.updateData { current ->

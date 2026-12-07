@@ -127,7 +127,7 @@ class CartViewModelTest {
     @Test
     fun `sumar y restar unidades cambia la linea y se detiene en 1`() =
         runTest {
-            store.add("n", "Pollería", line(quantity = 2))
+            store.add("n", "Pollería", line(quantity = 2), accountId = null)
             val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val signature =
@@ -152,8 +152,8 @@ class CartViewModelTest {
     @Test
     fun `quitar una linea y vaciar la bolsa`() =
         runTest {
-            store.add("n", "Pollería", line("a"))
-            store.add("n", "Pollería", line("b"))
+            store.add("n", "Pollería", line("a"), accountId = null)
+            store.add("n", "Pollería", line("b"), accountId = null)
             val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val first =

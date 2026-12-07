@@ -104,6 +104,9 @@ internal fun BagFeedback(
             scope.launch { snackbarHostState.showSnackbar(message) }
         }
     }
+    if (outcome is AddOutcome.ReservedByOtherAccount) {
+        ReservedBagDialog(onKeep = actions.onConsumeOutcome, onReplace = actions.onReplace)
+    }
     if (outcome is AddOutcome.OtherBusiness) {
         NewBagDialog(
             currentBusinessName = outcome.currentBusinessName,

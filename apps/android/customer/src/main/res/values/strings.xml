@@ -110,6 +110,11 @@
     <string name="dish_new_bag_text">Tu bolsa tiene productos de %1$s. Solo puedes pedir de un restaurante a la vez. Si continúas, vaciaremos tu bolsa para empezar en %2$s.</string>
     <string name="dish_new_bag_keep">Mantener</string>
     <string name="dish_new_bag_replace">Vaciar y empezar</string>
+    <!-- Bolsa empezada por otra cuenta en este teléfono: texto PENDIENTE de aprobación de Jesús -->
+    <string name="dish_reserved_bag_title">Hay una bolsa sin terminar</string>
+    <string name="dish_reserved_bag_text">En este teléfono hay una bolsa que empezó otra cuenta. ¿Quieres vaciarla y empezar una nueva?</string>
+    <string name="dish_reserved_bag_replace">Empezar bolsa nueva</string>
+    <string name="dish_reserved_bag_cancel">Cancelar</string>
 
     <string name="cart_bar_label">Ver mi bolsa</string>
     <string name="cart_bar_summary">%1$s · %2$s</string>
