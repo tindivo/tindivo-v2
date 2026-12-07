@@ -24,6 +24,14 @@ enum class ApiErrorCode(
     OrderNotCancellable("order_not_cancellable"),
     PaymentRequired("payment_required"),
     ClientUpgradeRequired("client_upgrade_required"),
+
+    // Razones estables de un pedido rechazado (contrato-rest.md, «Códigos de razón del rechazo de un pedido»).
+    AccountBlocked("account_blocked"),
+    PrepayRequired("prepay_required"),
+    ItemUnavailable("item_unavailable"),
+    BusinessUnavailable("business_unavailable"),
+    OutOfCoverage("out_of_coverage"),
+    CashAmountInvalid("cash_amount_invalid"),
     InternalError("internal_error"),
     ;
 

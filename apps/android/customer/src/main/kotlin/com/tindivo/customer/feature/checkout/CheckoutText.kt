@@ -15,6 +15,11 @@ internal fun CheckoutMessage.text(): String =
         is CheckoutMessage.Server -> detail.ifBlank { stringResource(R.string.checkout_msg_generic) }
         CheckoutMessage.Generic -> stringResource(R.string.checkout_msg_generic)
         CheckoutMessage.Offline -> stringResource(R.string.checkout_msg_offline)
+        CheckoutMessage.PrepayRequired -> stringResource(R.string.checkout_msg_prepay_required)
+        CheckoutMessage.ItemUnavailable -> stringResource(R.string.checkout_msg_item_unavailable)
+        CheckoutMessage.BusinessUnavailable -> stringResource(R.string.checkout_msg_business_unavailable)
+        CheckoutMessage.OutOfCoverage -> stringResource(R.string.checkout_msg_out_of_coverage)
+        CheckoutMessage.CashAmountInvalid -> stringResource(R.string.checkout_msg_cash_invalid)
         CheckoutMessage.QuoteFailed -> stringResource(R.string.checkout_msg_quote_failed)
         CheckoutMessage.StillProcessing -> stringResource(R.string.checkout_msg_still_processing)
         is CheckoutMessage.TotalChanged -> stringResource(R.string.checkout_msg_total_changed, total.soles())

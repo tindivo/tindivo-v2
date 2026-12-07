@@ -553,6 +553,11 @@
 
     <string name="checkout_msg_generic">No pudimos enviar tu pedido. Inténtalo de nuevo.</string>
     <string name="checkout_msg_offline">Sin conexión. Revisa tu internet y vuelve a tocar el botón.</string>
+    <string name="checkout_msg_prepay_required">Este pedido se paga por adelantado. Elige «Yape o Plin por adelantado» para continuar.</string>
+    <string name="checkout_msg_item_unavailable">Algún plato de tu bolsa ya no está disponible. Revisa tu bolsa y vuelve a confirmar.</string>
+    <string name="checkout_msg_business_unavailable">Este restaurante no está recibiendo pedidos ahora. Inténtalo más tarde.</string>
+    <string name="checkout_msg_out_of_coverage">Esa dirección está fuera de la zona de reparto. Elige otra dirección.</string>
+    <string name="checkout_msg_cash_invalid">Revisa con cuánto pagas: el monto no alcanza o no hay vuelto para ese billete.</string>
     <string name="checkout_msg_quote_failed">No pudimos calcular tu pedido. Inténtalo de nuevo.</string>
     <string name="checkout_msg_still_processing">Tu pedido anterior todavía se está procesando. Espera unos segundos y vuelve a tocar.</string>
     <string name="checkout_msg_total_changed">El total cambió a %1$s. Revísalo y vuelve a confirmar.</string>

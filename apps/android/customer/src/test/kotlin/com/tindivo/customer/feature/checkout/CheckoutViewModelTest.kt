@@ -312,7 +312,24 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
-    fun `un rechazo que habla de bloqueo muestra Cuenta en pausa`() =
+    fun `el code account_blocked con el texto real del servidor muestra Cuenta en pausa`() =
+        runTest(dispatcher) {
+            val detail =
+                "Por razones operativas, no podemos procesar tu pedido en este momento. " +
+                    "Escribenos para regularizar."
+            handlers["POST /customer/orders"] = { reply(422, problem(422, "account_blocked", detail)) }
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+            // Con el code, la vista usa sus propios textos y no enseña el del servidor.
+            assertNull(vm.state.value.blockedDetail)
+        }
+
+    @Test
+    fun `un code desconocido que habla de bloqueo sigue mostrando Cuenta en pausa (respaldo)`() =
         runTest(dispatcher) {
             handlers["POST /customer/orders"] = {
                 reply(403, problem(403, "forbidden", "Tu cuenta está bloqueada por incidentes."))
@@ -324,6 +341,59 @@ class CheckoutViewModelTest : CheckoutHarness() {
 
             assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
         }
+
+    @Test
+    fun `el code prepay_required pasa a prepago con su texto propio, tambien en un 403`() =
+        runTest(dispatcher) {
+            handlers["POST /customer/orders"] = {
+                reply(403, problem(403, "prepay_required", "Tu primer pedido debe ser con pago adelantado."))
+            }
+            val vm = ready()
+            vm.selectPay(PayMethod.Cash)
+            vm.selectCash(CashChoice.Exact)
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(PayMethod.Prepaid, vm.state.value.pay)
+            assertEquals(CheckoutMessage.PrepayRequired, vm.state.value.message)
+            assertEquals(CheckoutPhase.Form, vm.state.value.phase)
+        }
+
+    private suspend fun TestScope.rejectionShows(
+        status: Int,
+        code: String,
+        expected: CheckoutMessage,
+    ) {
+        handlers["POST /customer/orders"] = { reply(status, problem(status, code, "texto crudo del servidor")) }
+        val vm = ready()
+
+        vm.confirm()
+        advanceUntilIdle()
+
+        assertEquals(expected, vm.state.value.message)
+        assertEquals(CheckoutPhase.Form, vm.state.value.phase)
+    }
+
+    @Test
+    fun `item_unavailable da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) { rejectionShows(422, "item_unavailable", CheckoutMessage.ItemUnavailable) }
+
+    @Test
+    fun `business_unavailable da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) { rejectionShows(409, "business_unavailable", CheckoutMessage.BusinessUnavailable) }
+
+    @Test
+    fun `out_of_coverage da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) { rejectionShows(422, "out_of_coverage", CheckoutMessage.OutOfCoverage) }
+
+    @Test
+    fun `cash_amount_invalid da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) { rejectionShows(422, "cash_amount_invalid", CheckoutMessage.CashAmountInvalid) }
+
+    @Test
+    fun `un code que la app no conoce muestra el aviso generico`() =
+        runTest(dispatcher) { rejectionShows(422, "razon_nueva", CheckoutMessage.Generic) }
 
     @Test
     fun `un error del servidor conserva la clave y no se reenvia con otra`() =

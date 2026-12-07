@@ -22,7 +22,7 @@ enum class QuoteStatus { Loading, Ready, Failed, Invalid }
 
 /** Un aviso para la barra fija. Los textos viven en `strings.xml`; aquí solo qué pasó. */
 sealed interface CheckoutMessage {
-    /** El texto que mandó el servidor (`detail` del Problem). */
+    /** Respaldo para un `code` que esta versión no conoce (un servidor viejo): el `detail` del Problem. */
     data class Server(
         val detail: String,
     ) : CheckoutMessage
@@ -34,6 +34,21 @@ sealed interface CheckoutMessage {
     data object QuoteFailed : CheckoutMessage
 
     data object StillProcessing : CheckoutMessage
+
+    /** `prepay_required`: el servidor exige pagar por adelantado. */
+    data object PrepayRequired : CheckoutMessage
+
+    /** `item_unavailable`: un plato u opción de la bolsa ya no se puede pedir. */
+    data object ItemUnavailable : CheckoutMessage
+
+    /** `business_unavailable`: el negocio no está recibiendo pedidos. */
+    data object BusinessUnavailable : CheckoutMessage
+
+    /** `out_of_coverage`: la dirección quedó fuera de la zona de reparto. */
+    data object OutOfCoverage : CheckoutMessage
+
+    /** `cash_amount_invalid`: el monto con que paga no cubre, pasa del billete máximo o del vuelto disponible. */
+    data object CashAmountInvalid : CheckoutMessage
 
     /** El total de la cotización de ahora no es el que se enseñó: no se creó nada. */
     data class TotalChanged(
