@@ -7,7 +7,7 @@ depende_de: []
 dinero: true
 codigo:
   web: [apps/customer/lib/cart.ts, apps/customer/lib/cart-refresh.ts, apps/customer/lib/cart-validation.ts]
-  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/Cart.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartStore.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartSnapshot.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartSerializer.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/ModifierSelection.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/Money.kt]
+  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/Cart.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartStore.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartSnapshot.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartSerializer.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/ModifierSelection.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/Money.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/CartMenu.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/cart/LineIssue.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/di/CartMenuModule.kt]
   ios: []
   backend: [packages/contracts/src/cart.ts, packages/contracts/src/requests.ts, packages/contracts/src/client-requests.ts]
 operaciones: []
@@ -88,9 +88,9 @@ reglas: [CART_MAX_LINES, CART_MAX_QUANTITY, CART_MAX_MODIFIERS, checkModifierSel
 | # | Requisito | Hallazgo | Dónde |
 |---|---|---|---|
 | 1 | CUS-CRT-003 | En Android «−» queda deshabilitado con cantidad 1. | `feature/cart/CartViewModel.kt` · `feature/cart/CartScreen.kt` |
-| 2 | CUS-CRT-005 | Android no valida la bolsa contra la carta; solo recibe avisos del servidor al cotizar. | `feature/cart/` |
+| 2 | CUS-CRT-005 | Android no valida la bolsa contra la carta; solo recibe avisos del servidor al cotizar. **Resuelto en Android** (valida al abrir la bolsa, marca cada línea, ofrece «Reintentar» y muestra «—» ante un importe ilegible; prueba: `CartValidationViewModelTest`); la web se apaga (D-27). | `feature/cart/LineIssue.kt` · `feature/cart/CartViewModel.kt` |
 | 3 | CUS-CRT-007 | Android no guarda el método de entrega en la bolsa. | `feature/cart/Cart.kt` · `feature/cart/CartSnapshot.kt` |
-| 4 | CUS-CRT-009 | En Android «Continuar» nunca se deshabilita ni dice por qué. | `feature/cart/CartScreen.kt` |
+| 4 | CUS-CRT-009 | En Android «Continuar» nunca se deshabilita ni dice por qué. **Resuelto en Android** («Continuar» solo avanza con la bolsa validada y dice «Cargando…», «Reintentar», «El restaurante está cerrado ahora» o «solo recibe pedidos por WhatsApp»; prueba: `CartValidationViewModelTest`). | `feature/cart/CartScreen.kt` |
 | 5 | CUS-CRT-010 | Android no muestra la etiqueta de recojo en la bolsa. | `feature/cart/CartScreen.kt` |
 | 6 | CUS-CRT-011 | Los topes son números sueltos en Kotlin y en el contrato, sin fuente común. | `feature/cart/Cart.kt` · `packages/contracts/src/client-requests.ts` |
 | 7 | CUS-CRT-012 | «Volver a pedir» solo abre el negocio en la web. **Resuelto en Android** (repone la bolsa con `getCustomerReorder`, avisa de lo que cambió y pregunta antes de vaciar la bolsa de otro negocio); pendiente en la web, que se apaga (D-27). | `feature/orders/ReorderViewModel.kt` · `apps/customer` |
