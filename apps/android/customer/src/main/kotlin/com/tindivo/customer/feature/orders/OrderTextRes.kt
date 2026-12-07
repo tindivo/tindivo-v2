@@ -66,7 +66,7 @@ internal fun CancelCopy.titleRes(): Int =
  */
 internal fun CancelCopy.bodyRes(
     alreadyPaid: Boolean,
-    prepaid: Boolean = false,
+    prepaid: Boolean,
 ): Int = (if (prepaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
 
 /**
