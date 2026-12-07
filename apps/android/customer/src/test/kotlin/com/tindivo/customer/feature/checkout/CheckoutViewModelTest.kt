@@ -312,12 +312,14 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
-    fun `el code account_blocked con el texto real del servidor muestra Cuenta en pausa`() =
+    fun `la reason account_blocked con el texto real del servidor muestra Cuenta en pausa`() =
         runTest(dispatcher) {
             val detail =
                 "Por razones operativas, no podemos procesar tu pedido en este momento. " +
                     "Escribenos para regularizar."
-            handlers["POST /customer/orders"] = { reply(422, problem(422, "account_blocked", detail)) }
+            handlers["POST /customer/orders"] = {
+                reply(422, problem(422, "validation_error", detail, "account_blocked"))
+            }
             val vm = ready()
 
             vm.confirm()
@@ -329,7 +331,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
-    fun `un code desconocido que habla de bloqueo sigue mostrando Cuenta en pausa (respaldo)`() =
+    fun `sin reason, un texto que habla de bloqueo sigue mostrando Cuenta en pausa (respaldo)`() =
         runTest(dispatcher) {
             handlers["POST /customer/orders"] = {
                 reply(403, problem(403, "forbidden", "Tu cuenta está bloqueada por incidentes."))
@@ -343,10 +345,13 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
-    fun `el code prepay_required pasa a prepago con su texto propio, tambien en un 403`() =
+    fun `la reason prepay_required pasa a prepago con su texto propio, tambien en un 403`() =
         runTest(dispatcher) {
             handlers["POST /customer/orders"] = {
-                reply(403, problem(403, "prepay_required", "Tu primer pedido debe ser con pago adelantado."))
+                reply(
+                    403,
+                    problem(403, "forbidden", "Tu primer pedido debe ser con pago adelantado.", "prepay_required"),
+                )
             }
             val vm = ready()
             vm.selectPay(PayMethod.Cash)
@@ -363,9 +368,10 @@ class CheckoutViewModelTest : CheckoutHarness() {
     private suspend fun TestScope.rejectionShows(
         status: Int,
         code: String,
+        reason: String?,
         expected: CheckoutMessage,
     ) {
-        handlers["POST /customer/orders"] = { reply(status, problem(status, code, "texto crudo del servidor")) }
+        handlers["POST /customer/orders"] = { reply(status, problem(status, code, "texto crudo del servidor", reason)) }
         val vm = ready()
 
         vm.confirm()
@@ -376,24 +382,34 @@ class CheckoutViewModelTest : CheckoutHarness() {
     }
 
     @Test
-    fun `item_unavailable da su aviso propio y no el texto del servidor`() =
-        runTest(dispatcher) { rejectionShows(422, "item_unavailable", CheckoutMessage.ItemUnavailable) }
+    fun `la reason item_unavailable da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) {
+            rejectionShows(422, "validation_error", "item_unavailable", CheckoutMessage.ItemUnavailable)
+        }
 
     @Test
-    fun `business_unavailable da su aviso propio y no el texto del servidor`() =
-        runTest(dispatcher) { rejectionShows(409, "business_unavailable", CheckoutMessage.BusinessUnavailable) }
+    fun `la reason business_unavailable da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) {
+            rejectionShows(409, "conflict", "business_unavailable", CheckoutMessage.BusinessUnavailable)
+        }
 
     @Test
-    fun `out_of_coverage da su aviso propio y no el texto del servidor`() =
-        runTest(dispatcher) { rejectionShows(422, "out_of_coverage", CheckoutMessage.OutOfCoverage) }
+    fun `la reason out_of_coverage da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) {
+            rejectionShows(422, "validation_error", "out_of_coverage", CheckoutMessage.OutOfCoverage)
+        }
 
     @Test
-    fun `cash_amount_invalid da su aviso propio y no el texto del servidor`() =
-        runTest(dispatcher) { rejectionShows(422, "cash_amount_invalid", CheckoutMessage.CashAmountInvalid) }
+    fun `la reason cash_amount_invalid da su aviso propio y no el texto del servidor`() =
+        runTest(dispatcher) {
+            rejectionShows(422, "validation_error", "cash_amount_invalid", CheckoutMessage.CashAmountInvalid)
+        }
 
     @Test
-    fun `un code que la app no conoce muestra el aviso generico`() =
-        runTest(dispatcher) { rejectionShows(422, "razon_nueva", CheckoutMessage.Generic) }
+    fun `una reason que la app no conoce no decide nada y el aviso es el del texto del servidor`() =
+        runTest(dispatcher) {
+            rejectionShows(422, "validation_error", "razon_nueva", CheckoutMessage.Server("texto crudo del servidor"))
+        }
 
     @Test
     fun `un error del servidor conserva la clave y no se reenvia con otra`() =

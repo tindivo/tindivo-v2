@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { orderRejectionCode } from './order-rejection'
+import { orderRejectionReason } from './order-rejection'
 
-describe('orderRejectionCode', () => {
+describe('orderRejectionReason', () => {
   it.each([
     ['pickup_requires_prepaid', 'prepay_required'],
     [
@@ -25,17 +25,32 @@ describe('orderRejectionCode', () => {
       'cash_amount_invalid',
     ],
     [
-      'El vuelto requerido (S/70.00) supera el vuelto disponible esta noche (S/50).',
+      'El vuelto requerido (S/70.00) supera el vuelto disponible esta noche (S/50). Paga con un billete menor o usa Yape/Plin.',
       'cash_amount_invalid',
     ],
-  ])('%s -> %s', (message, code) => {
-    expect(orderRejectionCode(message)).toBe(code)
+  ])('%s -> %s', (message, reason) => {
+    expect(orderRejectionReason(message)).toBe(reason)
   })
 
-  it('un mensaje que no se reconoce sigue siendo validation_error', () => {
-    expect(orderRejectionCode('Modificador no valido para este item')).toBe('validation_error')
-    expect(orderRejectionCode('Ya tienes un pedido activo en este restaurante.')).toBe(
-      'validation_error',
-    )
+  it('el pago mixto rechazado (0283:126) no es un plato no disponible', () => {
+    expect(
+      orderRejectionReason(
+        'El pago mixto no está disponible en el canal de cliente. Elige efectivo, Yape/Plin o prepago.',
+      ),
+    ).toBeUndefined()
+  })
+
+  it('un plato con nombre raro no cambia la razón de otros mensajes', () => {
+    for (const message of [
+      'Hay una opción repetida en «Pago adelantado requerido para primer pedido.».',
+      'Elige una opción de «x no esta disponible» en «Por razones operativas, no podemos procesar tu pedido».',
+    ]) {
+      expect(orderRejectionReason(message)).toBeUndefined()
+    }
+  })
+
+  it('un mensaje que no se reconoce no lleva razón', () => {
+    expect(orderRejectionReason('Modificador no valido para este item')).toBeUndefined()
+    expect(orderRejectionReason('Ya tienes un pedido activo en este restaurante.')).toBeUndefined()
   })
 })

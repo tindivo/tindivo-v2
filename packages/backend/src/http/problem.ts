@@ -2,6 +2,7 @@ import {
   type ApiErrorCode,
   ERROR_CODE_STATUS,
   type ProblemDetails,
+  type ProblemReason,
   type ValidationIssue,
 } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
@@ -21,18 +22,19 @@ interface ProblemOptions {
   requestId?: string | undefined
   headers?: HeadersInit | undefined
   transfer?: ProblemDetails['transfer'] | undefined
-  /** Solo para conservar el HTTP que una guardia ya devolvía al cambiar su `code`; por defecto manda el del código. */
-  status?: number | undefined
+  /** Razón estable de extensión; el `code` y el HTTP no cambian por ella. */
+  reason?: ProblemReason | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
 export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response {
-  const status = opts.status ?? ERROR_CODE_STATUS[code]
+  const status = ERROR_CODE_STATUS[code]
   const body: ProblemDetails = {
     type: 'about:blank',
     title: opts.title ?? code,
     status,
     code,
+    ...(opts.reason === undefined ? {} : { reason: opts.reason }),
     detail: opts.detail,
     requestId: opts.requestId,
     errors: opts.errors,
@@ -74,7 +76,7 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
     })
   }
   if (err instanceof DomainError) {
-    return problem(err.code, { detail: err.message, requestId, headers })
+    return problem(err.code, { detail: err.message, requestId, headers, reason: err.reason })
   }
   logger.error('unhandled_error', {
     ...(requestId === undefined ? {} : { requestId }),

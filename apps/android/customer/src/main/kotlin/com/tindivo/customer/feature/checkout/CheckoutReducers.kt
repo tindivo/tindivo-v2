@@ -1,6 +1,5 @@
 package com.tindivo.customer.feature.checkout
 
-import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.customer.feature.cart.Cart
@@ -73,18 +72,27 @@ private const val FIRST_CLIENT_ERROR = 400
 private const val LAST_CLIENT_ERROR = 499
 private const val UNPROCESSABLE = 422
 
-/** Los `code` de razón de un pedido rechazado: si llega uno, el texto del servidor ya no decide nada. */
-private val ORDER_REASONS =
-    setOf(
-        ApiErrorCode.AccountBlocked,
-        ApiErrorCode.PrepayRequired,
-        ApiErrorCode.ItemUnavailable,
-        ApiErrorCode.BusinessUnavailable,
-        ApiErrorCode.OutOfCoverage,
-        ApiErrorCode.CashAmountInvalid,
-    )
+/** Las razones estables (`reason` del error) de un pedido rechazado; una que esta versión no conoce no decide nada. */
+private enum class Reason(
+    val wire: String,
+) {
+    AccountBlocked("account_blocked"),
+    PrepayRequired("prepay_required"),
+    ItemUnavailable("item_unavailable"),
+    BusinessUnavailable("business_unavailable"),
+    OutOfCoverage("out_of_coverage"),
+    CashAmountInvalid("cash_amount_invalid"),
+}
 
-private fun AppError.reason(): ApiErrorCode? = (this as? AppError.Known)?.code?.takeIf { it in ORDER_REASONS }
+private fun AppError.reason(): Reason? {
+    val wire =
+        when (this) {
+            is AppError.Known -> reason
+            is AppError.Unknown -> reason
+            else -> null
+        }
+    return Reason.entries.firstOrNull { it.wire == wire }
+}
 
 /** Lo que el servidor dice al rechazar un pedido, si es un 4xx con texto; un 5xx o un cuerpo ilegible no se enseñan. */
 internal fun AppError.clientDetail(): String? =
@@ -93,31 +101,39 @@ internal fun AppError.clientDetail(): String? =
         else -> null
     }
 
-/** `account_blocked`; el texto («bloquead…») solo es el respaldo de un servidor que aún no manda el código. */
+/** Por `reason: account_blocked`; el texto («bloquead…») solo es el respaldo de un servidor que aún no la manda. */
 internal fun AppError.isBlockedAccount(): Boolean =
-    when (this) {
-        is AppError.Known -> code == ApiErrorCode.AccountBlocked || (reason() == null && detail.mentionsBlock())
-        is AppError.Unknown -> detail.mentionsBlock()
+    when (reason()) {
+        Reason.AccountBlocked -> true
+        null -> detailOrNull().mentionsBlock()
         else -> false
     }
 
-private fun AppError.Known.legacyPrepay(): Boolean =
-    reason() == null && status == UNPROCESSABLE && detail.orEmpty().contains("adelantado", ignoreCase = true)
+private fun AppError.detailOrNull(): String? =
+    when (this) {
+        is AppError.Known -> detail
+        is AppError.Unknown -> detail
+        else -> null
+    }
 
 private fun String?.mentionsBlock(): Boolean = this?.let(BLOCKED::containsMatchIn) == true
 
-/** `prepay_required`; el 422 con «adelantado» de un servidor viejo («Pago adelantado requerido…») es el respaldo. */
+/** Por `reason: prepay_required`; el 422 con «adelantado» de un servidor viejo es el respaldo. */
 internal fun AppError.isPrepayRequired(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.PrepayRequired || legacyPrepay())
+    when (reason()) {
+        Reason.PrepayRequired -> true
+        null -> this is AppError.Known && status == UNPROCESSABLE && detail.orEmpty().contains("adelantado", true)
+        else -> false
+    }
 
-/** El aviso de un rechazo: por el `code` si lo conocemos; si no, el texto del servidor, o el genérico. */
+/** El aviso de un rechazo: por la razón si la conocemos; si no, el texto del servidor, o el genérico. */
 private fun AppError.rejectionMessage(): CheckoutMessage =
     when (reason()) {
-        ApiErrorCode.PrepayRequired -> CheckoutMessage.PrepayRequired
-        ApiErrorCode.ItemUnavailable -> CheckoutMessage.ItemUnavailable
-        ApiErrorCode.BusinessUnavailable -> CheckoutMessage.BusinessUnavailable
-        ApiErrorCode.OutOfCoverage -> CheckoutMessage.OutOfCoverage
-        ApiErrorCode.CashAmountInvalid -> CheckoutMessage.CashAmountInvalid
+        Reason.PrepayRequired -> CheckoutMessage.PrepayRequired
+        Reason.ItemUnavailable -> CheckoutMessage.ItemUnavailable
+        Reason.BusinessUnavailable -> CheckoutMessage.BusinessUnavailable
+        Reason.OutOfCoverage -> CheckoutMessage.OutOfCoverage
+        Reason.CashAmountInvalid -> CheckoutMessage.CashAmountInvalid
         else -> clientDetail()?.let(CheckoutMessage::Server) ?: CheckoutMessage.Generic
     }
 
@@ -126,7 +142,7 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
     val base = copy(sending = false)
     return when {
         error.isBlockedAccount() -> {
-            // Con el `code` la vista ya lo explica con sus textos; el del servidor solo acompaña al respaldo por texto.
+            // Con la `reason` la vista ya lo explica con sus textos; el del servidor solo acompaña al respaldo por texto.
             val detail = error.clientDetail().takeIf { error.reason() == null }
             base.copy(phase = CheckoutPhase.Blocked, blockedDetail = detail)
         }

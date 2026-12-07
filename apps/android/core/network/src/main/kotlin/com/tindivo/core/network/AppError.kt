@@ -24,14 +24,6 @@ enum class ApiErrorCode(
     OrderNotCancellable("order_not_cancellable"),
     PaymentRequired("payment_required"),
     ClientUpgradeRequired("client_upgrade_required"),
-
-    // Razones estables de un pedido rechazado (contrato-rest.md, «Códigos de razón del rechazo de un pedido»).
-    AccountBlocked("account_blocked"),
-    PrepayRequired("prepay_required"),
-    ItemUnavailable("item_unavailable"),
-    BusinessUnavailable("business_unavailable"),
-    OutOfCoverage("out_of_coverage"),
-    CashAmountInvalid("cash_amount_invalid"),
     InternalError("internal_error"),
     ;
 
@@ -57,6 +49,7 @@ sealed interface AppError {
      *
      * @param transfer solo en el 409 del teléfono (D-63): el número está verificado en otra cuenta y se puede trasladar.
      * @param fieldMessage el mensaje del primer campo inválido de `errors` (422), tal cual lo manda el servidor.
+     * @param reason la razón estable (`reason` del Problem Details, miembro de extensión) de un pedido rechazado, o `null`.
      */
     data class Known(
         val code: ApiErrorCode,
@@ -64,6 +57,7 @@ sealed interface AppError {
         val detail: String?,
         val transfer: TransferOffer? = null,
         val fieldMessage: String? = null,
+        val reason: String? = null,
     ) : AppError
 
     /**
@@ -77,6 +71,7 @@ sealed interface AppError {
         val code: String?,
         val detail: String?,
         val status: Int? = null,
+        val reason: String? = null,
     ) : AppError
 }
 

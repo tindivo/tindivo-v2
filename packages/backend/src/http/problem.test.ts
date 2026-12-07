@@ -1,3 +1,4 @@
+import { DomainError } from '@tindivo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleError, problem } from './problem'
 
@@ -52,15 +53,22 @@ describe('handleError', () => {
   })
 })
 
-describe('problem', () => {
-  it('un código de razón nuevo lleva su HTTP por defecto, o el que la guardia conservaba', async () => {
-    const porDefecto = problem('account_blocked', { detail: 'x' })
-    expect(porDefecto.status).toBe(422)
-    expect(((await porDefecto.json()) as { code: string }).code).toBe('account_blocked')
-    const conservado = problem('prepay_required', { status: 403, detail: 'y' })
-    expect(conservado.status).toBe(403)
-    const cuerpo = (await conservado.json()) as { status: number; code: string }
-    expect(cuerpo.status).toBe(403)
-    expect(cuerpo.code).toBe('prepay_required')
+describe('reason', () => {
+  it('es un miembro de extensión: no cambia code ni HTTP, y sin reason no aparece', async () => {
+    const con = problem('forbidden', { reason: 'prepay_required', detail: 'x' })
+    expect(con.status).toBe(403)
+    expect(await con.json()).toMatchObject({
+      code: 'forbidden',
+      status: 403,
+      reason: 'prepay_required',
+    })
+    const sin = (await problem('forbidden', { detail: 'x' }).json()) as Record<string, unknown>
+    expect('reason' in sin).toBe(false)
+  })
+
+  it('un DomainError con reason la lleva al cuerpo', async () => {
+    const res = handleError(new DomainError('plato', 'validation_error', 'item_unavailable'))
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ code: 'validation_error', reason: 'item_unavailable' })
   })
 })

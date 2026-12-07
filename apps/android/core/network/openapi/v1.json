@@ -48,15 +48,21 @@
               "order_not_cancellable",
               "payment_required",
               "client_upgrade_required",
+              "internal_error"
+            ],
+            "description": "Valores conocidos: validation_error, unauthorized, forbidden, not_found, conflict, idempotency_conflict, rate_limited, invalid_state_transition, business_blocked, order_not_cancellable, payment_required, client_upgrade_required, internal_error. Puede llegar uno nuevo; trátalo como desconocido."
+          },
+          "reason": {
+            "type": "string",
+            "x-known-values": [
               "account_blocked",
               "prepay_required",
               "item_unavailable",
               "business_unavailable",
               "out_of_coverage",
-              "cash_amount_invalid",
-              "internal_error"
+              "cash_amount_invalid"
             ],
-            "description": "Valores conocidos: validation_error, unauthorized, forbidden, not_found, conflict, idempotency_conflict, rate_limited, invalid_state_transition, business_blocked, order_not_cancellable, payment_required, client_upgrade_required, account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid, internal_error. Puede llegar uno nuevo; trátalo como desconocido."
+            "description": "Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que no la conoce la ignora. Valores conocidos: account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid. Puede llegar uno nuevo; trátalo como desconocido."
           },
           "detail": {
             "type": "string"
@@ -3489,7 +3495,7 @@
             }
           },
           "409": {
-            "description": "Problem Details (RFC 9457). `code`: conflict, idempotency_conflict, business_unavailable",
+            "description": "Problem Details (RFC 9457). `code`: conflict, idempotency_conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3499,7 +3505,7 @@
             }
           },
           "422": {
-            "description": "Problem Details (RFC 9457). `code`: validation_error, account_blocked, prepay_required, item_unavailable, out_of_coverage, cash_amount_invalid",
+            "description": "Problem Details (RFC 9457). `code`: validation_error",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9499,7 +9505,7 @@
             }
           },
           "409": {
-            "description": "Problem Details (RFC 9457). `code`: conflict, business_unavailable",
+            "description": "Problem Details (RFC 9457). `code`: conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9509,7 +9515,7 @@
             }
           },
           "422": {
-            "description": "Problem Details (RFC 9457). `code`: validation_error, item_unavailable",
+            "description": "Problem Details (RFC 9457). `code`: validation_error",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9539,7 +9545,7 @@
             }
           }
         },
-        "description": "Todo lo que el checkout pinta, decidido en el servidor con las mismas funciones que usa la creación del pedido: la app no replica ninguna regla. Es solo para pintar; `POST /customer/orders` vuelve a decidir. Un plato que ya no está disponible responde 422.",
+        "description": "Todo lo que el checkout pinta, decidido en el servidor con las mismas funciones que usa la creación del pedido: la app no replica ninguna regla. Es solo para pintar; `POST /customer/orders` vuelve a decidir. Un plato que ya no está disponible responde 422. Un rechazo con razón propia lleva además `reason` en el Problem Details (ver `ProblemDetails.reason`).",
         "parameters": [
           {
             "name": "X-Tindivo-Platform",

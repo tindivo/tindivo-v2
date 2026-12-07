@@ -1,4 +1,9 @@
-import { cents, isMoneyNumber, orderRejectionCode, quoteDelivery } from '@tindivo/backend/ordering'
+import {
+  cents,
+  isMoneyNumber,
+  orderRejectionReason,
+  quoteDelivery,
+} from '@tindivo/backend/ordering'
 import { CreateOrderRequestSchema, getOpenStatus, parseClientContext } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { listCustomerOrders } from '@/lib/customer/history'
@@ -173,8 +178,8 @@ export async function POST(req: Request): Promise<Response> {
       // esta función ya pagó una vez. Lo decide la RPC, dentro de su propia
       // transacción, y su `raise` viaja como 422 con el mismo texto de siempre.
       if (decisionError !== null || decision === 'risk_blocked') {
-        return problem('prepay_required', {
-          status: 403,
+        return problem('forbidden', {
+          reason: 'prepay_required',
           detail: 'Tu primer pedido debe ser con pago adelantado.',
           requestId,
           headers: corsHeaders(req),
@@ -252,8 +257,8 @@ export async function POST(req: Request): Promise<Response> {
         // solo «pedidos mayores a S/80» dejaba fuera esa mitad: una bolsa de
         // S/80 justos con S/2 de envío se rechaza, y el cliente mira su bolsa,
         // ve 80, y el sistema le parece roto.
-        return problem('prepay_required', {
-          status: 403,
+        return problem('forbidden', {
+          reason: 'prepay_required',
           detail: `El total con envío (S/ ${(calculatedTotalCents / 100).toFixed(2)}) pasa de S/ ${threshold}, así que el pago debe ser adelantado.`,
           requestId,
           headers: corsHeaders(req),
@@ -269,7 +274,8 @@ export async function POST(req: Request): Promise<Response> {
       .maybeSingle()
 
     if (!biz?.is_active || biz.is_blocked) {
-      return problem('business_unavailable', {
+      return problem('conflict', {
+        reason: 'business_unavailable',
         detail: 'Este restaurante no está disponible para recibir pedidos.',
         requestId,
         headers: corsHeaders(req),
@@ -439,7 +445,8 @@ export async function POST(req: Request): Promise<Response> {
         if (error.code === 'P0001') {
           throw new DomainError(
             ORDER_RPC_ERRORS[error.message] ?? error.message,
-            orderRejectionCode(error.message),
+            'validation_error',
+            orderRejectionReason(error.message),
           )
         }
         throw new Error(error.message)

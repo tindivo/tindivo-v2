@@ -43,9 +43,10 @@ internal fun toAppError(
                     detail = problem.detail,
                     transfer = problem.transferOffer(),
                     fieldMessage = problem.errors?.firstOrNull()?.message,
+                    reason = problem.reason,
                 )
             }
-                ?: AppError.Unknown(code = code, detail = problem.detail, status = status)
+                ?: AppError.Unknown(code = code, detail = problem.detail, status = status, reason = problem.reason)
         }
     }
 }

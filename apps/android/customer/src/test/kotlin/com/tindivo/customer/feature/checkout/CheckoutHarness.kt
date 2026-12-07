@@ -271,7 +271,10 @@ abstract class CheckoutHarness {
             status: Int,
             code: String,
             detail: String,
-        ) = """{"type":"about:blank","title":"x","status":$status,"code":"$code","detail":"$detail"}"""
+            reason: String? = null,
+        ) = """{"type":"about:blank","title":"x","status":$status,"code":"$code",""" +
+            (reason?.let { """"reason":"$it",""" } ?: "") +
+            """"detail":"$detail"}"""
     }
 }
 

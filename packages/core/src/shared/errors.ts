@@ -1,12 +1,15 @@
-import type { ApiErrorCode } from '@tindivo/contracts'
+import type { ApiErrorCode, ProblemReason } from '@tindivo/contracts'
 
 /** Error base del dominio. `code` mapea al catálogo de errores de la API (RFC 9457). */
 export class DomainError extends Error {
   readonly code: ApiErrorCode
-  constructor(message: string, code: ApiErrorCode) {
+  /** Razón estable opcional (miembro de extensión del Problem Details); no cambia `code` ni el HTTP. */
+  readonly reason?: ProblemReason
+  constructor(message: string, code: ApiErrorCode, reason?: ProblemReason) {
     super(message)
     this.name = this.constructor.name
     this.code = code
+    if (reason !== undefined) this.reason = reason
   }
 }
 
