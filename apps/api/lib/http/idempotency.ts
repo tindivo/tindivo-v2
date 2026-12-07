@@ -1,5 +1,8 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+
+const logger = createLogger({ module: 'idempotency' })
 
 export interface IdempotentResult {
   status: number
@@ -182,16 +185,37 @@ export async function withIdempotency(
   if (claimError) throw new Error(claimError.message)
 
   if (claimed && claimed.length > 0) {
-    const result = await handler()
-    await supabase
-      .from('idempotency_keys')
-      .update({
-        status: 'completed',
-        response_status: result.status,
-        response_body: result.body as never,
-      })
-      .eq('key', key)
-      .eq('scope', scope)
+    let result: { status: number; body: unknown }
+    try {
+      result = await handler()
+    } catch (err) {
+      // El handler falló sin dejar respuesta: la reserva se libera para que el reintento con la
+      // misma clave pueda continuar en vez de recibir 409 durante 24 h (M3).
+      const { error: releaseError } = await supabase
+        .from('idempotency_keys')
+        .delete()
+        .eq('key', key)
+        .eq('scope', scope)
+        .eq('user_id', userId)
+        .eq('status', 'reserved')
+      if (releaseError) {
+        logger.error('idempotency_release_failed', { scope, failure: releaseError })
+      }
+      throw err
+    }
+    const completion = {
+      status: 'completed' as const,
+      response_status: result.status,
+      response_body: result.body as never,
+    }
+    const complete = () =>
+      supabase.from('idempotency_keys').update(completion).eq('key', key).eq('scope', scope)
+    let { error: completeError } = await complete()
+    if (completeError) ({ error: completeError } = await complete())
+    // La operación ya ocurrió: no se la oculta al cliente; se deja rastro y la reserva vence sola.
+    if (completeError) {
+      logger.error('idempotency_complete_failed', { scope, failure: completeError })
+    }
     return { status: result.status, body: result.body, replayed: false }
   }
 

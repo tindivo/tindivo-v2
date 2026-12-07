@@ -1,6 +1,11 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
 import { describe, expect, it } from 'vitest'
-import { CreationRecordReadError, findStoredCreation, readCreationRecord } from '../idempotency'
+import {
+  CreationRecordReadError,
+  findStoredCreation,
+  readCreationRecord,
+  withIdempotency,
+} from '../idempotency'
 
 type Resultado = { data: unknown; error: unknown }
 
@@ -95,5 +100,60 @@ describe('findStoredCreation · la incertidumbre se propaga', () => {
     await expect(findStoredCreation(client, { ...ARGS, requestHash: 'h' })).rejects.toBeInstanceOf(
       CreationRecordReadError,
     )
+  })
+})
+
+describe('withIdempotency · el handler que falla no deja la clave colgada', () => {
+  const args = { key: 'k', scope: 'fraud_claim', userId: 'u', requestHash: 'h' }
+
+  /** Anota las operaciones sobre `idempotency_keys` y puede fallar el `update`. */
+  function clienteConReserva(opts: { updateFalla?: boolean } = {}) {
+    const ops: string[] = []
+    const client = {
+      from() {
+        // `eq` encadena y, a la vez, se puede esperar: una promesa que también tiene `eq`.
+        const chain = (op: string, error: unknown = null) => {
+          ops.push(op)
+          const eq = (): Promise<{ error: unknown }> & { eq: typeof eq; select: () => unknown } => {
+            return Object.assign(Promise.resolve({ error }), {
+              eq,
+              select: async () => ({ data: [{ key: 'k' }], error: null }),
+            })
+          }
+          return { eq, select: async () => ({ data: [{ key: 'k' }], error: null }) }
+        }
+        return {
+          upsert: () => chain('claim'),
+          delete: () => chain('delete'),
+          update: () => chain('update', opts.updateFalla ? { message: 'caída' } : null),
+        }
+      },
+    } as unknown as TypedSupabaseClient
+    return { client, ops }
+  }
+
+  it('si el handler lanza, borra la reserva y relanza el error', async () => {
+    const { client, ops } = clienteConReserva()
+    const boom = new Error('rpc caída')
+    await expect(
+      withIdempotency(client, args, async () => {
+        throw boom
+      }),
+    ).rejects.toBe(boom)
+    expect(ops).toEqual(['claim', 'delete'])
+  })
+
+  it('si el handler responde, completa la clave y devuelve la respuesta', async () => {
+    const { client, ops } = clienteConReserva()
+    const r = await withIdempotency(client, args, async () => ({ status: 201, body: { ok: 1 } }))
+    expect(r).toEqual({ status: 201, body: { ok: 1 }, replayed: false })
+    expect(ops).toEqual(['claim', 'update'])
+  })
+
+  it('si el update a completed falla, lo reintenta una vez y no oculta la respuesta', async () => {
+    const { client, ops } = clienteConReserva({ updateFalla: true })
+    const r = await withIdempotency(client, args, async () => ({ status: 201, body: { ok: 1 } }))
+    expect(r.status).toBe(201)
+    expect(ops).toEqual(['claim', 'update', 'update'])
   })
 })
