@@ -191,7 +191,7 @@ class CartStoreReservationTest {
             store.filled()
             store.reserve("a", fingerprint) { true }
 
-            store.add("n", "Pollería", line(itemId = "otro"))
+            store.add("n", "Pollería", line(itemId = "otro"), accountId = "a")
             assertEquals(CartReservation("a", fingerprint), storedReservation())
             val other = checkNotNull(store.cart.first()).lines.first { it.itemId == "otro" }
             store.remove(other.signature)

@@ -7,6 +7,8 @@ import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.requireAmountText
+import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +63,7 @@ class BusinessCartViewModel
     @Inject
     constructor(
         private val store: CartStore,
+        private val sessionStore: SessionStore,
     ) : ViewModel() {
         val cart: StateFlow<Cart?> =
             store.cart.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
@@ -78,13 +81,19 @@ class BusinessCartViewModel
             line: CartLine,
         ) = launchOnce {
             val request = PendingAdd(businessId, businessName, line)
-            when (val result = store.add(businessId, businessName, line)) {
+            when (val result = store.add(businessId, businessName, line, sessionStore.signedInAccount())) {
                 is AddResult.Added -> {
                     pending = null
                     _outcome.value = AddOutcome.Added(result.capped)
                 }
 
                 is AddResult.OtherBusiness -> {
+                    pending = request
+                    _outcome.value = AddOutcome.OtherBusiness(result.currentBusinessName, businessName)
+                }
+
+                // Reservada por otra cuenta: igual que «Volver a pedir», la persona decide si empieza una bolsa nueva.
+                is AddResult.Foreign -> {
                     pending = request
                     _outcome.value = AddOutcome.OtherBusiness(result.currentBusinessName, businessName)
                 }

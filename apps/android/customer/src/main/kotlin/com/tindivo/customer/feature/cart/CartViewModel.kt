@@ -85,8 +85,7 @@ class CartViewModel
             signature: String,
             delta: Int,
         ) {
-            val line = (state.value as? CartUiState.Filled)?.lines?.firstOrNull { it.signature == signature } ?: return
-            launchStore { store.setQuantity(signature, line.quantity + delta) }
+            launchStore { store.changeQuantity(signature, delta) }
         }
 
         fun remove(signature: String) = launchStore { store.remove(signature) }

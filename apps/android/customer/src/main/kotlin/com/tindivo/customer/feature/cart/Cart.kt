@@ -66,6 +66,11 @@ sealed interface AddResult {
 
     /** La bolsa ya tiene [MAX_LINES] platos distintos: el pedido no admite más. La bolsa no cambia. */
     data object Full : AddResult
+
+    /** La bolsa está reservada por otra cuenta: no se mezcla sin que la persona acepte. La bolsa no cambia. */
+    data class Foreign(
+        val currentBusinessName: String,
+    ) : AddResult
 }
 
 /**
@@ -118,6 +123,22 @@ fun Cart.setQuantity(
         lines =
             lines.map {
                 if (it.signature == signature) it.copy(quantity = quantity.coerceIn(1, MAX_QUANTITY)) else it
+            },
+    )
+
+/** Suma [delta] (puede ser negativo) a la cantidad de una línea, dentro de 1..[MAX_QUANTITY]. */
+fun Cart.changeQuantity(
+    signature: String,
+    delta: Int,
+): Cart =
+    copy(
+        lines =
+            lines.map {
+                if (it.signature == signature) {
+                    it.copy(quantity = (it.quantity.toLong() + delta).coerceIn(1L, MAX_QUANTITY.toLong()).toInt())
+                } else {
+                    it
+                }
             },
     )
 

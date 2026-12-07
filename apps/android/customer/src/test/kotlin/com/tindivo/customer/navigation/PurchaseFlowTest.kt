@@ -374,7 +374,7 @@ class PurchaseFlowTest {
                                 Clock.systemUTC(),
                             )
                         },
-                    cartViewModel = remember { BusinessCartViewModel(cartStore) },
+                    cartViewModel = remember { BusinessCartViewModel(cartStore, FakeSessionStore()) },
                 )
             }
             composable<CartRoute> {

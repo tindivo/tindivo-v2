@@ -51,18 +51,31 @@ class CartStore(
     /** La bolsa vigente, o `null` si no hay ninguna. */
     val cart: Flow<Cart?> = store.data.map { it?.toCartOrNull() }
 
+    /**
+     * Añade [line] a la bolsa. Con la bolsa reservada por una cuenta distinta de [accountId] (la vigente, o `null` sin
+     * sesión) no la mezcla: da [AddResult.Foreign] y no toca nada, igual que [addAll].
+     */
     suspend fun add(
         businessId: String,
         businessName: String,
         line: CartLine,
+        accountId: String? = null,
     ): AddResult {
         var result: AddResult? = null
         store.updateData { current ->
-            val outcome = addToCart(current?.toCartOrNull(), businessId, businessName, line)
+            val cart = current?.toCartOrNull()
+            val reservation = current?.reservation
+            if (cart != null && reservation != null && reservation.accountId != accountId &&
+                reservation.fingerprint == cart.fingerprint()
+            ) {
+                result = AddResult.Foreign(cart.businessName)
+                return@updateData current
+            }
+            val outcome = addToCart(cart, businessId, businessName, line)
             result = outcome
             when (outcome) {
                 is AddResult.Added -> outcome.cart.toSnapshot()?.keepingReservationOf(current)
-                is AddResult.OtherBusiness, AddResult.Full -> current
+                is AddResult.OtherBusiness, AddResult.Full, is AddResult.Foreign -> current
             }
         }
         return checkNotNull(result)
@@ -129,6 +142,12 @@ class CartStore(
                         result = AddAllResult.Full
                         return@updateData current
                     }
+
+                    // `addToCart` no mira la reserva (la mira quien llama); si algún día la devolviera, no se mezcla.
+                    is AddResult.Foreign -> {
+                        result = AddAllResult.Foreign(outcome.currentBusinessName)
+                        return@updateData current
+                    }
                 }
             }
             val snapshot = next?.toSnapshot()
@@ -145,6 +164,20 @@ class CartStore(
             current
                 ?.toCartOrNull()
                 ?.setQuantity(signature, quantity)
+                ?.toSnapshot()
+                ?.keepingReservationOf(current)
+        }
+    }
+
+    /** Suma [delta] a la cantidad de la línea leyendo y escribiendo bajo la misma escritura: dos toques seguidos suman dos. */
+    suspend fun changeQuantity(
+        signature: String,
+        delta: Int,
+    ) {
+        store.updateData { current ->
+            current
+                ?.toCartOrNull()
+                ?.changeQuantity(signature, delta)
                 ?.toSnapshot()
                 ?.keepingReservationOf(current)
         }

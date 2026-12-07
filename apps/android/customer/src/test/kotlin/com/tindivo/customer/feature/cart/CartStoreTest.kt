@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -202,5 +204,58 @@ class CartStoreTest {
             val now = checkNotNull(store.cart.first()).fingerprint()
             assertTrue(store.clearIf(now) { true })
             assertNull(store.cart.first())
+        }
+
+    @Test
+    fun `dos cambios de cantidad a la vez suman los dos`() =
+        runTest {
+            val store = store()
+            store.add("n", "Pollería", line(quantity = 2))
+            val signature = checkNotNull(store.cart.first()).lines.single().signature
+
+            coroutineScope {
+                launch { store.changeQuantity(signature, 1) }
+                launch { store.changeQuantity(signature, 1) }
+            }
+
+            assertEquals(4, checkNotNull(store.cart.first()).count)
+        }
+
+    @Test
+    fun `el cambio de cantidad se queda dentro de 1 a MAX_QUANTITY`() =
+        runTest {
+            val store = store()
+            store.add("n", "Pollería", line(quantity = 1))
+            val signature = checkNotNull(store.cart.first()).lines.single().signature
+
+            store.changeQuantity(signature, -1)
+            assertEquals(1, checkNotNull(store.cart.first()).count)
+            store.changeQuantity(signature, MAX_QUANTITY + 5)
+            assertEquals(MAX_QUANTITY, checkNotNull(store.cart.first()).count)
+        }
+
+    @Test
+    fun `una bolsa reservada por otra cuenta no admite un plato suelto y queda intacta`() =
+        runTest {
+            val store = store()
+            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
+            val before = store.cart.first()
+
+            val result = store.add("n", "Pollería", line("b"), accountId = "B")
+
+            assertEquals(AddResult.Foreign("Pollería"), result)
+            assertEquals(before, store.cart.first())
+        }
+
+    @Test
+    fun `la cuenta que reservo si puede agregar un plato`() =
+        runTest {
+            val store = store()
+            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
+
+            assertTrue(store.add("n", "Pollería", line("b"), accountId = "A") is AddResult.Added)
+            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
         }
 }
