@@ -87,7 +87,8 @@ private enum class Reason(
 
 /**
  * Solo un error de un `code` conocido y pertinente (el de un rechazo de pedido) puede decidir por su `reason` o por el
- * respaldo de texto. Un `code` desconocido ([AppError.Unknown]) o ajeno al rechazo da el aviso genérico (CLI-2).
+ * respaldo de texto. Un `code` desconocido ([AppError.Unknown]) o ajeno al rechazo no decide nada: muestra su
+ * `detail` si es un 4xx (o el genérico si es `Unknown`, CLI-2).
  */
 private val REJECTION_CODES = setOf(ApiErrorCode.ValidationError, ApiErrorCode.Forbidden, ApiErrorCode.Conflict)
 

@@ -274,6 +274,9 @@ class CheckoutReservationTest : CheckoutHarness() {
             }
             assertFalse("la segunda pantalla se quedó enviando", second.state.value.sending)
             assertEquals("la segunda no debe crear nada mientras el POST sigue en vuelo", 1, orders().size)
+            // El `place` de la segunda devuelve Busy: sin aviso y sigue en el formulario.
+            assertNull(second.state.value.message)
+            assertEquals(CheckoutPhase.Form, second.state.value.phase)
             assertTrue(sent("POST", "/customer/checkout/quote").size > quotesBefore)
 
             release.countDown()
@@ -281,6 +284,9 @@ class CheckoutReservationTest : CheckoutHarness() {
 
             assertEquals(1, orders().size)
             assertNull("la bolsa se consume una sola vez", cartStore.cart.first())
+            // Con la bolsa ya vacía, la segunda pantalla pasa a «bolsa vacía», sin ningún aviso.
+            assertEquals(CheckoutPhase.EmptyBag, second.state.value.phase)
+            assertNull(second.state.value.message)
             assertTrue(ledgerStore.ledger.attempts.isEmpty())
         }
 

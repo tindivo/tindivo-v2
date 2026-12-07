@@ -456,6 +456,32 @@ class CheckoutViewModelTest : CheckoutHarness() {
     fun `un code desconocido sin reason que habla de bloqueo ya no muestra Cuenta en pausa`() =
         runTest(dispatcher) { unknownCodeIsGeneric("ninguna", "Tu cuenta está bloqueada") }
 
+    private suspend fun TestScope.foreignErrorDecidesNothing(
+        status: Int,
+        code: String,
+    ) {
+        val detail = "Tu cuenta está bloqueada"
+        handlers["POST /customer/orders"] = { reply(status, problem(status, code, detail, "prepay_required")) }
+        val vm = ready()
+        vm.selectPay(PayMethod.Cash)
+        vm.selectCash(CashChoice.Exact)
+
+        vm.confirm()
+        advanceUntilIdle()
+
+        assertEquals(CheckoutPhase.Form, vm.state.value.phase)
+        assertEquals(PayMethod.Cash, vm.state.value.pay)
+        assertEquals(CheckoutMessage.Server(detail), vm.state.value.message)
+    }
+
+    @Test
+    fun `un 429 conocido pero ajeno al rechazo no decide por reason ni por el texto`() =
+        runTest(dispatcher) { foreignErrorDecidesNothing(429, "rate_limited") }
+
+    @Test
+    fun `un 404 conocido pero ajeno al rechazo no decide por reason ni por el texto`() =
+        runTest(dispatcher) { foreignErrorDecidesNothing(404, "not_found") }
+
     @Test
     fun `un error del servidor conserva la clave y no se reenvia con otra`() =
         runTest(dispatcher) {
