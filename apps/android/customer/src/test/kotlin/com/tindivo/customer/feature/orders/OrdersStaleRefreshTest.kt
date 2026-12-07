@@ -3,9 +3,11 @@ package com.tindivo.customer.feature.orders
 import com.tindivo.customer.feature.MutableClock
 import com.tindivo.customer.feature.STALE_AFTER
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.UUID
 
 /** Al volver a la pestaña «Pedidos» solo se recarga si lo cargado es viejo; la primera entrada no carga dos veces. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,10 +43,12 @@ class OrdersStaleRefreshTest : OrdersHarness() {
         }
 
     @Test
-    fun `si ya pagino no recarga en silencio para no borrarle las paginas`() =
+    fun `si ya pagino recarga la primera pagina y la mezcla sin duplicar ni perder las demas`() =
         runTest {
             server.enqueue(response(200, pageJson(ids(1), next = "c2")))
             server.enqueue(response(200, pageJson(ids(2), next = null)))
+            // La recarga trae un pedido nuevo (3) y el 1 con datos al día.
+            server.enqueue(response(200, pageJson(ids(3, 1), next = "c2")))
             val clock = MutableClock()
             val viewModel = viewModel(clock = clock)
             viewModel.settled()
@@ -53,7 +57,9 @@ class OrdersStaleRefreshTest : OrdersHarness() {
             clock.advance(STALE_AFTER)
             viewModel.refreshIfStale()
 
-            assertEquals(2, server.requestCount)
-            assertEquals(2, (viewModel.state.value as OrdersUiState.Loaded).items.size)
+            assertEquals(3, server.requestCount)
+            val loaded = viewModel.state.first { it is OrdersUiState.Loaded && !it.refreshing } as OrdersUiState.Loaded
+            assertEquals(ids(3, 1, 2).map(UUID::fromString), loaded.items.map { it.id })
+            assertEquals(false, loaded.canLoadMore)
         }
 }

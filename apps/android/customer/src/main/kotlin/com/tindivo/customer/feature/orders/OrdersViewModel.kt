@@ -121,12 +121,12 @@ internal class OrdersViewModel
         }
 
         /**
-         * Al volver a la pestaña: recarga en silencio si lo cargado es viejo (o nunca cargó bien), salvo que la persona ya
-         * haya paginado (se le conservan sus páginas; se refresca con reintento manual o al reabrir). Si ya hay una carga en
-         * curso (la primera entrada) no lanza otra.
+         * Al volver a la pestaña: recarga en silencio si lo cargado es viejo (o nunca cargó bien). Si la persona ya
+         * paginó, la primera página se mezcla con lo que tenía ([mergeFirstPage]): las tarjetas en curso se actualizan y
+         * las páginas de más abajo se conservan. Si ya hay una carga en curso (la primera entrada) no lanza otra.
          */
         fun refreshIfStale() {
-            if (!paged && isStale(lastLoadedAt, clock.instant())) refresh()
+            if (isStale(lastLoadedAt, clock.instant())) refresh()
         }
 
         /**
@@ -154,16 +154,21 @@ internal class OrdersViewModel
                     if (page == null) {
                         settle(OrdersUiState.Failed(unreadableOrderError()))
                     } else {
-                        nextCursor = page.nextCursor
                         lastLoadedAt = clock.instant()
-                        paged = false
-                        settle(
-                            if (page.items.isEmpty() && page.nextCursor == null) {
-                                OrdersUiState.Empty
-                            } else {
-                                OrdersUiState.Loaded(page.items, canLoadMore = page.nextCursor != null)
-                            },
-                        )
+                        if (paged && previous is OrdersUiState.Loaded) {
+                            // El cursor y `canLoadMore` siguen siendo los de la página más profunda ya cargada.
+                            settle(mergeFirstPage(previous, page.items))
+                        } else {
+                            nextCursor = page.nextCursor
+                            paged = false
+                            settle(
+                                if (page.items.isEmpty() && page.nextCursor == null) {
+                                    OrdersUiState.Empty
+                                } else {
+                                    OrdersUiState.Loaded(page.items, canLoadMore = page.nextCursor != null)
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -180,6 +185,19 @@ internal class OrdersViewModel
                     }
                 }
             }
+        }
+
+        /** La primera página recién traída, y debajo lo que ya estaba cargado sin repetir ningún pedido. */
+        private fun mergeFirstPage(
+            previous: OrdersUiState.Loaded,
+            fresh: List<OrderCardUi>,
+        ): OrdersUiState.Loaded {
+            val freshIds = fresh.map { it.id }.toSet()
+            return previous.copy(
+                items = fresh + previous.items.filterNot { it.id in freshIds },
+                refreshing = false,
+                loadMoreFailed = false,
+            )
         }
 
         private suspend fun onNextPage(
