@@ -1,6 +1,7 @@
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { PAYMENT_QR_COLUMNS, toPaymentQrViews } from '@/lib/mappers/payment-qr'
@@ -64,7 +65,7 @@ export async function GET(
         comprobantePrepagoUrl: order.comprobante_prepago_url ?? null,
         awaitingPaymentAt: order.updated_at ?? null,
       },
-      { headers: corsHeaders(req) },
+      { headers: privateHeaders(req) },
     )
   } catch (err) {
     return handleError(err, requestId, req)

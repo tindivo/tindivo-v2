@@ -1,6 +1,7 @@
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -23,7 +24,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
   const requestId = getRequestId(req)
-  const headers = corsHeaders(req)
+  const headers = privateHeaders(req)
   try {
     const { user } = await requireRole(req, 'customer')
     const { id } = await params

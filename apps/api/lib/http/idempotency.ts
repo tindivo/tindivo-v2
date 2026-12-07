@@ -1,5 +1,9 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+import { ZodError } from 'zod'
+
+const logger = createLogger({ module: 'idempotency' })
 
 export interface IdempotentResult {
   status: number
@@ -158,6 +162,21 @@ export async function createIdempotently(
 }
 
 /**
+ * ¿El error es un rechazo determinista en el que NADA se guardó? Una RPC que lanza hace rollback,
+ * así que P0001, P0002, 42501, 22P02 y 23xxx dejan la base como estaba y repetir la clave es
+ * seguro. Un fallo de red, un timeout o un error desconocido puede venir de una escritura que sí
+ * se confirmó y cuya respuesta se perdió: ahí la reserva se conserva (repetir duplicaría).
+ */
+export function isDeterministicRejection(err: unknown): boolean {
+  if (err instanceof DomainError || err instanceof ZodError) return true
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : ''
+  return /^(P0001|P0002|42501|22P02|23\d{3})$/.test(code)
+}
+
+/**
  * Idempotencia estilo Stripe del wrapper LEGADO (fraude, incidentes, traspasos;
  * la creación de pedidos usa `createIdempotently`). Reclama la clave con un
  * INSERT atómico (ON CONFLICT DO NOTHING vía upsert ignoreDuplicates). Si la
@@ -182,16 +201,39 @@ export async function withIdempotency(
   if (claimError) throw new Error(claimError.message)
 
   if (claimed && claimed.length > 0) {
-    const result = await handler()
-    await supabase
-      .from('idempotency_keys')
-      .update({
-        status: 'completed',
-        response_status: result.status,
-        response_body: result.body as never,
-      })
-      .eq('key', key)
-      .eq('scope', scope)
+    let result: { status: number; body: unknown }
+    try {
+      result = await handler()
+    } catch (err) {
+      // Solo un rechazo determinista libera la reserva (M3): el reintento con la misma clave
+      // continúa en vez de recibir 409 durante 24 h. Ante un error incierto la escritura pudo
+      // confirmarse y repetirla duplicaría (p. ej. un reclamo de cobertura): se conserva.
+      if (!isDeterministicRejection(err)) throw err
+      const { error: releaseError } = await supabase
+        .from('idempotency_keys')
+        .delete()
+        .eq('key', key)
+        .eq('scope', scope)
+        .eq('user_id', userId)
+        .eq('status', 'reserved')
+      if (releaseError) {
+        logger.error('idempotency_release_failed', { scope, failure: releaseError })
+      }
+      throw err
+    }
+    const completion = {
+      status: 'completed' as const,
+      response_status: result.status,
+      response_body: result.body as never,
+    }
+    const complete = () =>
+      supabase.from('idempotency_keys').update(completion).eq('key', key).eq('scope', scope)
+    let { error: completeError } = await complete()
+    if (completeError) ({ error: completeError } = await complete())
+    // La operación ya ocurrió: no se la oculta al cliente; se deja rastro y la reserva vence sola.
+    if (completeError) {
+      logger.error('idempotency_complete_failed', { scope, failure: completeError })
+    }
     return { status: result.status, body: result.body, replayed: false }
   }
 

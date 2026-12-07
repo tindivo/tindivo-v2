@@ -451,6 +451,86 @@ describe('advance_courier_order', () => {
     })
     expect(error?.message).toContain('courier_invalid_transition')
   })
+
+  it('el cliente cancela solo lo que nadie aceptó y el evento dice que fue él', async () => {
+    const { error } = await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: customer.userId,
+      p_action: 'cancel',
+      p_cancel_reason: 'customer_cancelled',
+    })
+    expect(error).toBeNull()
+    const { data } = await localClient
+      .from('courier_order_events')
+      .select('actor_role')
+      .eq('courier_order_id', courierOrderId)
+      .eq('event_type', 'courier.cancel')
+      .single()
+    expect(data?.actor_role).toBe('customer')
+  })
+
+  it('el cliente NO cancela una entrega ya aceptada ni en camino (la RPC lanza el error que la ruta mapea a 409)', async () => {
+    const pasos = ['accept', 'depart', 'arrive', 'pick_up', 'depart_dropoff'] as const
+    for (const action of pasos) {
+      const { error: stepErr } = await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: driverA.userId,
+        p_action: action,
+      })
+      expect(stepErr, `acción "${action}" no debía fallar`).toBeNull()
+      const { error } = await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: customer.userId,
+        p_action: 'cancel',
+        p_cancel_reason: 'customer_cancelled',
+      })
+      expect(error?.message, `tras "${action}"`).toContain('courier_invalid_transition')
+      expect((await leer(courierOrderId)).status).not.toBe('cancelled')
+    }
+  })
+
+  it('un cliente que también es motorizado no cancela, por el camino del cliente, lo ya aceptado', async () => {
+    // El mismo usuario es el cliente de la entrega y tiene fila en `drivers`.
+    const { error: dErr } = await localClient.from('drivers').insert({
+      user_id: customer.userId,
+      full_name: 'Cliente motorizado',
+      phone: `+5190${Math.floor(1000000 + Math.random() * 8999999)}`,
+    } as never)
+    if (dErr) throw new Error(`no se pudo crear el motorizado-cliente: ${dErr.message}`)
+    try {
+      await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: driverA.userId,
+        p_action: 'accept',
+      })
+      const { error } = await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: customer.userId,
+        p_action: 'cancel',
+        p_cancel_reason: 'customer_cancelled',
+      })
+      expect(error?.message).toContain('courier_invalid_transition')
+      expect((await leer(courierOrderId)).status).toBe('accepted')
+    } finally {
+      await localClient.from('drivers').delete().eq('user_id', customer.userId)
+    }
+  })
+
+  it('el motorizado dueño de la entrega sigue pudiendo cancelarla (ya aceptada)', async () => {
+    await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: driverA.userId,
+      p_action: 'accept',
+    })
+    const { error } = await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: driverA.userId,
+      p_action: 'cancel',
+      p_cancel_reason: 'other',
+    })
+    expect(error).toBeNull()
+    expect((await leer(courierOrderId)).status).toBe('cancelled')
+  })
 })
 
 describe('expire_courier_orders', () => {

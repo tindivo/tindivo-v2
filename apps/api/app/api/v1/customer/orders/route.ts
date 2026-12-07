@@ -105,7 +105,7 @@ export async function POST(req: Request): Promise<Response> {
     if (stored) {
       return Response.json(stored.body, {
         status: 201,
-        headers: { ...corsHeaders(req), 'idempotency-replayed': 'true' },
+        headers: { ...privateHeaders(req), 'idempotency-replayed': 'true' },
       })
     }
 
@@ -475,7 +475,7 @@ export async function POST(req: Request): Promise<Response> {
 
     return Response.json(result.body, {
       status: result.status,
-      headers: { ...corsHeaders(req), 'idempotency-replayed': String(result.replayed) },
+      headers: { ...privateHeaders(req), 'idempotency-replayed': String(result.replayed) },
     })
   } catch (err) {
     return handleError(err, requestId, req)

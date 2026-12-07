@@ -58,7 +58,17 @@ export function raw<T>(
   return Response.json(data, init(opts))
 }
 
-/** Mapea cualquier error a un Problem Details. ZodError → 422; DomainError → su code. */
+function isInvalidUuidError(err: unknown): boolean {
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message: unknown }).message)
+        : ''
+  return /invalid input syntax for type uuid/i.test(message)
+}
+
+/** Mapea cualquier error a un Problem Details. ZodError y cuerpo no-JSON → 422; id no UUID → 404; DomainError → su code. */
 export function handleError(err: unknown, requestId?: string, req?: Request): Response {
   // Las respuestas de error TAMBIÉN necesitan headers CORS: si no, el browser
   // bloquea su lectura cross-origin y el front ve "Failed to fetch" en vez del mensaje.
@@ -73,6 +83,23 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
   }
   if (err instanceof DomainError) {
     return problem(err.code, { detail: err.message, requestId, headers })
+  }
+  // `await req.json()` con un cuerpo que no es JSON lanza SyntaxError: es un error del
+  // cliente (API-5), no un fallo nuestro; un 500 haría que la app lo reintentara.
+  if (err instanceof SyntaxError) {
+    // Sin el mensaje (puede traer un trozo del cuerpo): solo el rastro para no ocultar un
+    // JSON.parse nuestro que falle con datos del servidor.
+    logger.warn('invalid_json_body', requestId === undefined ? {} : { requestId })
+    return problem('validation_error', {
+      detail: 'El cuerpo de la solicitud no es un JSON válido',
+      requestId,
+      headers,
+    })
+  }
+  // Un `id` de ruta que no es UUID llega a la base y vuelve como 22P02: el recurso no existe.
+  if (isInvalidUuidError(err)) {
+    logger.warn('invalid_uuid_param', requestId === undefined ? {} : { requestId })
+    return problem('not_found', { detail: 'No encontramos ese recurso.', requestId, headers })
   }
   logger.error('unhandled_error', {
     ...(requestId === undefined ? {} : { requestId }),

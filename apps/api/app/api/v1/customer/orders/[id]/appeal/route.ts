@@ -2,7 +2,8 @@ import { CreateOrderAppealRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { toCustomerAppealDto } from '@/lib/mappers/appeal'
@@ -59,7 +60,7 @@ export async function GET(
       refundProofUrl = signed?.signedUrl ?? null
     }
 
-    return ok(toCustomerAppealDto({ ...data, refundProofUrl }), { headers: corsHeaders(req) })
+    return ok(toCustomerAppealDto({ ...data, refundProofUrl }), { headers: privateHeaders(req) })
   } catch (err) {
     return handleError(err, requestId, req)
   }
@@ -95,7 +96,7 @@ export async function POST(
       console.warn('Outbox dispatch warning:', err),
     )
 
-    return ok(data, { headers: corsHeaders(req) })
+    return ok(data, { headers: privateHeaders(req) })
   } catch (err) {
     return handleError(err, requestId, req)
   }

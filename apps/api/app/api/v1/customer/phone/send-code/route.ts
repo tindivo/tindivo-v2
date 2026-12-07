@@ -10,7 +10,8 @@ import {
 import { SendPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { after } from 'next/server'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok, problem } from '@/lib/http/problem'
 import { loadLimits } from '@/lib/http/rate-limit'
 import { getRequestId } from '@/lib/http/request-id'
@@ -88,20 +89,20 @@ export async function POST(req: Request): Promise<Response> {
         console.warn(`[twilio] simulacro · ${maskPhone(fullPhone)} verificado sin código`)
 
         const result = await claimCustomerPhone(service, user.id, fullPhone)
-        const conflict = phoneClaimProblem(result, requestId, corsHeaders(req), {
+        const conflict = phoneClaimProblem(result, requestId, privateHeaders(req), {
           offerTransfer: (await loadPhoneSettings(service)).transferEnabled,
         })
         if (conflict) return conflict
 
         return ok(
           { sent: true, verified: true, channel: 'dev' },
-          { status: 200, headers: corsHeaders(req) },
+          { status: 200, headers: privateHeaders(req) },
         )
       }
       return problem('internal_error', {
         detail: 'Verificación de teléfono no disponible temporalmente.',
         requestId,
-        headers: corsHeaders(req),
+        headers: privateHeaders(req),
       })
     }
 
@@ -137,7 +138,7 @@ export async function POST(req: Request): Promise<Response> {
         },
         {
           status: 503,
-          headers: { 'content-type': 'application/problem+json', ...corsHeaders(req) },
+          headers: { 'content-type': 'application/problem+json', ...privateHeaders(req) },
         },
       )
     }
@@ -156,7 +157,7 @@ export async function POST(req: Request): Promise<Response> {
       return problem('rate_limited', {
         detail: `Ya se pidieron demasiados códigos para este número. Intenta de nuevo en ${phoneLimit.retryAfterSec} s o escríbenos por WhatsApp.`,
         requestId,
-        headers: { ...corsHeaders(req), 'retry-after': String(phoneLimit.retryAfterSec) },
+        headers: { ...privateHeaders(req), 'retry-after': String(phoneLimit.retryAfterSec) },
       })
     }
 
@@ -175,7 +176,7 @@ export async function POST(req: Request): Promise<Response> {
         return problem('unauthorized', {
           detail: 'Esta cuenta ya fue borrada.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
       console.error('[send-code] no se pudo reservar el envío; se rechaza')
@@ -190,7 +191,7 @@ export async function POST(req: Request): Promise<Response> {
         },
         {
           status: 503,
-          headers: { 'content-type': 'application/problem+json', ...corsHeaders(req) },
+          headers: { 'content-type': 'application/problem+json', ...privateHeaders(req) },
         },
       )
     }
@@ -199,7 +200,7 @@ export async function POST(req: Request): Promise<Response> {
       return problem('rate_limited', {
         detail: `Máximo ${maxAttempts} intentos de verificación en 24 horas. Intenta de nuevo más tarde.`,
         requestId,
-        headers: corsHeaders(req),
+        headers: privateHeaders(req),
       })
     }
 
@@ -244,7 +245,7 @@ export async function POST(req: Request): Promise<Response> {
           detail:
             'No pudimos enviarte el SMS. Escríbenos por WhatsApp y te verificamos el número a mano.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
       // RESULTADO INCIERTO (timeout, red caída, 5xx): Twilio pudo aceptar el envío y el SMS llegar. Se conserva la
@@ -253,13 +254,13 @@ export async function POST(req: Request): Promise<Response> {
         detail:
           'No pudimos confirmar el envío del SMS. Si el código te llega, úsalo; si no, escríbenos por WhatsApp y te verificamos el número a mano.',
         requestId,
-        headers: corsHeaders(req),
+        headers: privateHeaders(req),
       })
     }
 
     return ok(
       { sent: true, channel: verification.channel },
-      { status: 200, headers: corsHeaders(req) },
+      { status: 200, headers: privateHeaders(req) },
     )
   } catch (err) {
     return handleError(err, requestId, req)

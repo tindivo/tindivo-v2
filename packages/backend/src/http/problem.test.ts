@@ -50,4 +50,42 @@ describe('handleError', () => {
     }
     expect(written.join('')).toContain('"code":"23505"')
   })
+
+  it('un cuerpo que no es JSON es un 422 validation_error, no un 500', async () => {
+    const res = await new Request('http://x/', { method: 'POST', body: '{"a":' })
+      .json()
+      .catch((e: unknown) => handleError(e, 'req-3'))
+    expect((res as Response).status).toBe(422)
+    const body = (await (res as Response).json()) as { code: string }
+    expect(body.code).toBe('validation_error')
+  })
+
+  it('un id que no es UUID (22P02 de la base) es un 404 not_found, no un 500', async () => {
+    const res = handleError(new Error('invalid input syntax for type uuid: "abc"'), 'req-4')
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as { code: string }).code).toBe('not_found')
+    const plano = handleError({ message: 'invalid input syntax for type uuid: "x"', code: '22P02' })
+    expect(plano.status).toBe(404)
+  })
+
+  it('otro error de sintaxis de la base sigue siendo un 500', () => {
+    expect(handleError(new Error('invalid input syntax for type numeric: "x"')).status).toBe(500)
+  })
+
+  it('el 422 por JSON roto y el 404 por uuid dejan un warn con el requestId y sin el mensaje', () => {
+    const written: string[] = []
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk))
+      return true
+    })
+    handleError(new SyntaxError('Unexpected token juana@example.pe'), 'req-j')
+    handleError(new Error('invalid input syntax for type uuid: "juana@example.pe"'), 'req-u')
+    const log = written.join('')
+    expect(log).toContain('invalid_json_body')
+    expect(log).toContain('invalid_uuid_param')
+    expect(log).toContain('req-j')
+    expect(log).toContain('req-u')
+    expect(log).not.toContain('juana@example.pe')
+    expect(log).not.toContain('unhandled_error')
+  })
 })

@@ -1,6 +1,7 @@
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -34,7 +35,7 @@ export async function POST(
       if (error.code === 'P0001') throw new DomainError(error.message, 'order_not_cancellable')
       throw new Error(error.message)
     }
-    return ok(data, { headers: corsHeaders(req) })
+    return ok(data, { headers: privateHeaders(req) })
   } catch (err) {
     return handleError(err, requestId, req)
   }
