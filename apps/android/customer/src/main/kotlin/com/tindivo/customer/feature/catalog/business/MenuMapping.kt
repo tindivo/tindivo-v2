@@ -6,6 +6,7 @@ import com.tindivo.core.network.generated.model.GetBusiness200ResponseDataCatego
 import com.tindivo.customer.feature.cart.formatSoles
 import com.tindivo.customer.feature.cart.menuPriceOrNull
 import com.tindivo.customer.feature.catalog.home.parseAccent
+import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.Locale
@@ -13,8 +14,8 @@ import java.util.Locale
 internal const val INVALID_MENU = "carta inválida: un precio fuera de numeric(10,2) o una opción repetida"
 
 /**
- * `null` si algún plato o alguna opción trae un precio que no se puede mostrar tal cual (ver [formatPrice]), o si un
- * plato repite un grupo o una opción: la carta falla entera.
+ * `null` si un plato repite un grupo o una opción: la carta falla entera. Un plato o una opción con un precio que no se
+ * puede mostrar tal cual (ver [formatPrice]) no tumba la carta: bloquea solo ese plato ([MenuItemUi.priceUnavailable]).
  */
 internal fun GetBusiness200ResponseData.toDetail(): BusinessDetailUi? {
     val menu =
@@ -80,31 +81,11 @@ private fun GetBusiness200ResponseDataCategoriesInner.toCategory(): MenuCategory
 }
 
 private fun GetBusiness200ResponseDataCategoriesInnerItemsInner.toItem(): MenuItemUi? {
-    // El precio de carta del plato y el de cada opción pasan por la misma validación (ver [menuPriceOrNull]).
-    val base = menuPriceOrNull(basePrice) ?: return null
-    val groups =
-        modifierGroups.map { group ->
-            ModifierGroupUi(
-                id = group.id.toString(),
-                name = group.name,
-                selectionType = group.selectionType,
-                isRequired = group.isRequired,
-                minSelections = group.minSelections,
-                maxSelections = group.maxSelections,
-                priceDisplay = group.priceDisplay,
-                options =
-                    group.options.map { option ->
-                        val price = menuPriceOrNull(option.additionalPrice) ?: return null
-                        ModifierOptionUi(
-                            id = option.id.toString(),
-                            name = option.name,
-                            description = option.description?.takeIf { it.isNotBlank() },
-                            price = price,
-                            priceText = formatSoles(price),
-                        )
-                    },
-            )
-        }
+    // El precio de carta del plato y el de cada opción pasan por la misma validación (ver [menuPriceOrNull]). Un precio
+    // que no se puede mostrar bloquea SOLO ese plato (CA-CRT-16); la carta de los demás sigue en pie.
+    val base = menuPriceOrNull(basePrice)
+    val groups = base?.let { groupsOrNull() }
+    if (base == null || groups == null) return unavailablePrice()
     if (groups.hasRepeatedIds()) return null
     return MenuItemUi(
         id = id.toString(),
@@ -119,6 +100,46 @@ private fun GetBusiness200ResponseDataCategoriesInnerItemsInner.toItem(): MenuIt
         window = DishWindow(days = availableDays, from = availableFrom, to = availableTo),
     )
 }
+
+/** El plato con un precio que no se puede mostrar: «—», sin opciones y no pedible. */
+private fun GetBusiness200ResponseDataCategoriesInnerItemsInner.unavailablePrice() =
+    MenuItemUi(
+        id = id.toString(),
+        name = name,
+        description = description?.takeIf { it.isNotBlank() },
+        price = UNAVAILABLE_AMOUNT,
+        basePrice = BigDecimal.ZERO,
+        modifierGroups = emptyList(),
+        imageUrl = thumbnailUrl?.takeIf { it.isNotBlank() } ?: imageUrl?.takeIf { it.isNotBlank() },
+        available = isAvailable,
+        window = DishWindow(days = availableDays, from = availableFrom, to = availableTo),
+        priceUnavailable = true,
+    )
+
+/** Los grupos de opciones del plato, o `null` si el precio de alguna opción no se puede mostrar. */
+private fun GetBusiness200ResponseDataCategoriesInnerItemsInner.groupsOrNull(): List<ModifierGroupUi>? =
+    modifierGroups.map { group ->
+        ModifierGroupUi(
+            id = group.id.toString(),
+            name = group.name,
+            selectionType = group.selectionType,
+            isRequired = group.isRequired,
+            minSelections = group.minSelections,
+            maxSelections = group.maxSelections,
+            priceDisplay = group.priceDisplay,
+            options =
+                group.options.map { option ->
+                    val price = menuPriceOrNull(option.additionalPrice) ?: return null
+                    ModifierOptionUi(
+                        id = option.id.toString(),
+                        name = option.name,
+                        description = option.description?.takeIf { it.isNotBlank() },
+                        price = price,
+                        priceText = formatSoles(price),
+                    )
+                },
+        )
+    }
 
 /**
  * Un plato que repite un grupo o una opción (sin distinguir mayúsculas) no es una carta que se pueda enseñar: la

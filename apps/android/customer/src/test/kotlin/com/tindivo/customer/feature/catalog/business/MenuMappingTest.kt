@@ -20,6 +20,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -203,11 +204,18 @@ class MenuMappingTest {
         }
 
     @Test
-    fun `una opcion con tres decimales, negativa o enorme deja la carta entera en Failed`() =
+    fun `una opcion con tres decimales, negativa o enorme bloquea solo ese plato con una raya`() =
         runTest {
-            val failed = BusinessUiState.Failed(AppError.Unknown(code = null, detail = INVALID_MENU))
             for (bad in listOf("2.505", "-1", "100000000", "1E+400")) {
-                assertEquals(bad, failed, load(menu(option(1, "1"), option(2, bad))))
+                val state = load(menu(option(1, "1"), option(2, bad))) as BusinessUiState.Loaded
+                val item =
+                    state.business.categories
+                        .single()
+                        .items
+                        .single()
+                assertTrue(bad, item.priceUnavailable)
+                assertEquals(bad, "—", item.price)
+                assertFalse(bad, item.orderable)
             }
         }
 
