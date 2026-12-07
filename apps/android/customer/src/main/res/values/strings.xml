@@ -133,6 +133,20 @@
     <string name="cart_line_more">Agregar una unidad de %1$s</string>
     <string name="cart_option">%1$s: %2$s</string>
     <string name="cart_line_note">Nota: %1$s</string>
+    <!-- Validación de la bolsa contra la carta (CUS-CRT-005, CUS-CRT-009; textos de Docs/producto/bolsa/pantallas/bolsa.md) -->
+    <string name="cart_issue_removed">Este producto ya no está en la carta</string>
+    <string name="cart_issue_sold_out">Agotado por ahora</string>
+    <string name="cart_issue_out_of_window">Hoy no se sirve a esta hora</string>
+    <string name="cart_issue_price_changed">El precio cambió. Quítalo y vuelve a agregarlo.</string>
+    <string name="cart_issue_option_removed">Una opción que elegiste ya no está disponible</string>
+    <string name="cart_issue_price_unavailable">No podemos mostrar el precio por ahora</string>
+    <string name="cart_price_unavailable_a11y">Precio no disponible</string>
+    <string name="cart_notice_menu_unavailable">No pudimos revisar la carta. Toca Reintentar.</string>
+    <string name="cart_notice_amount_unavailable">No podemos mostrar un precio. Intenta de nuevo en un rato.</string>
+    <string name="cart_continue_loading">Cargando…</string>
+    <string name="cart_continue_retry">Reintentar</string>
+    <string name="cart_continue_closed">El restaurante está cerrado ahora</string>
+    <string name="cart_continue_catalog_only">Este restaurante solo recibe pedidos por WhatsApp</string>
 
     <string name="error_network">Sin conexión. Revisa tu internet e inténtalo de nuevo.</string>
     <string name="error_generic">Algo salió mal. Inténtalo de nuevo.</string>

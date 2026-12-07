@@ -1,6 +1,11 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.core.network.CatalogRepository
+import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.RetryInterceptor
+import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.math.BigDecimal
+import java.time.Clock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CartViewModelTest {
@@ -49,6 +55,14 @@ class CartViewModelTest {
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    /** La carta no se puede pedir: estas pruebas son de las cantidades, no de la validación. */
+    private fun unreachableCatalog() =
+        CatalogRepository(
+            "http://127.0.0.1:1/api/v1",
+            createOkHttpClient(ClientInfo("customer", "0.1.0", "1"), retry = RetryInterceptor(sleeper = { _, _ -> })),
+            dispatcher,
+        )
 
     private fun line(
         itemId: String = "plato",
@@ -114,7 +128,7 @@ class CartViewModelTest {
     fun `sumar y restar unidades cambia la linea y se detiene en 1`() =
         runTest {
             store.add("n", "Pollería", line(quantity = 2))
-            val viewModel = CartViewModel(store)
+            val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val signature =
                 viewModel
@@ -140,7 +154,7 @@ class CartViewModelTest {
         runTest {
             store.add("n", "Pollería", line("a"))
             store.add("n", "Pollería", line("b"))
-            val viewModel = CartViewModel(store)
+            val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val first =
                 viewModel

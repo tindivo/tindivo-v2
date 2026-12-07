@@ -35,6 +35,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.feature.cart.CartDestination
 import com.tindivo.customer.feature.cart.CartSerializer
 import com.tindivo.customer.feature.cart.CartSnapshot
@@ -383,7 +384,14 @@ class PurchaseFlowTest {
                     onAddMore = {},
                     onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
                     onCheckout = { nav.navigate(CheckoutRoute) },
-                    viewModel = remember { CartViewModel(cartStore) },
+                    viewModel =
+                        remember {
+                            CartViewModel(
+                                cartStore,
+                                CatalogCartMenuSource(catalog),
+                                Clock.systemUTC(),
+                            )
+                        },
                 )
             }
             composable<CheckoutRoute> {

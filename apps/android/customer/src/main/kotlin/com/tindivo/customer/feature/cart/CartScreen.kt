@@ -45,12 +45,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -68,6 +72,7 @@ import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
 import com.tindivo.customer.feature.catalog.business.DishPhoto
+import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 
 /** Une el ViewModel con la pantalla. [onAddMore] vuelve a la carta del negocio de la bolsa. */
 @Composable
@@ -90,6 +95,7 @@ fun CartDestination(
                 onChangeQuantity = viewModel::changeQuantity,
                 onRemove = viewModel::remove,
                 onClear = viewModel::clear,
+                onRetry = viewModel::retry,
             ),
     )
 }
@@ -102,6 +108,8 @@ class CartActions(
     val onRemove: (String) -> Unit,
     val onClear: () -> Unit,
     val onCheckout: () -> Unit,
+    /** «Reintentar» cuando la carta no respondió: vuelve a pedirla y la validación se repite. */
+    val onRetry: () -> Unit = {},
 )
 
 /**
@@ -125,7 +133,12 @@ fun CartScreen(
         },
         bottomBar = {
             if (state is CartUiState.Filled) {
-                ContinueBar(subtotal = state.subtotal, onClick = actions.onCheckout)
+                ContinueBar(
+                    subtotal = state.subtotal,
+                    gate = state.gate,
+                    onContinue = actions.onCheckout,
+                    onRetry = actions.onRetry,
+                )
             }
         },
     ) { innerPadding ->
@@ -202,13 +215,54 @@ private fun CartTopBar(
     }
 }
 
-/** La píldora de abajo: «Continuar →» y el subtotal en su cápsula oscura, sobre una barra blanca redondeada. */
+/** El texto de «Continuar» según el estado: lo que dice cuando no avanza (CUS-CRT-009). */
+@Composable
+private fun ContinueGate.label(): String =
+    when (this) {
+        ContinueGate.Validating -> {
+            stringResource(R.string.cart_continue_loading)
+        }
+
+        ContinueGate.Retry -> {
+            stringResource(R.string.cart_continue_retry)
+        }
+
+        ContinueGate.Closed -> {
+            stringResource(R.string.cart_continue_closed)
+        }
+
+        ContinueGate.CatalogOnly -> {
+            stringResource(R.string.cart_continue_catalog_only)
+        }
+
+        ContinueGate.Ready, ContinueGate.InvalidLines, ContinueGate.UnreadableAmount -> {
+            stringResource(R.string.cart_continue)
+        }
+    }
+
+/**
+ * La píldora de abajo: «Continuar →» y el subtotal en su cápsula oscura, sobre una barra blanca redondeada. Solo avanza
+ * con [ContinueGate.Ready]; en los demás casos dice por qué (o «Reintentar», que vuelve a pedir la carta). La cápsula del
+ * total solo sale cuando hay un total que mostrar; con un importe roto dice «—», nunca un total parcial.
+ */
 @Composable
 private fun ContinueBar(
     subtotal: String,
-    onClick: () -> Unit,
+    gate: ContinueGate,
+    onContinue: () -> Unit,
+    onRetry: () -> Unit,
 ) {
-    val label = stringResource(R.string.cart_continue)
+    val label = gate.label()
+    val enabled = gate == ContinueGate.Ready || gate == ContinueGate.Retry
+    val showsTotal =
+        gate == ContinueGate.Ready || gate == ContinueGate.InvalidLines || gate == ContinueGate.UnreadableAmount
+    val unavailable = stringResource(R.string.cart_price_unavailable_a11y)
+    val description =
+        if (!showsTotal) {
+            label
+        } else {
+            "$label, ${if (subtotal == UNAVAILABLE_AMOUNT) unavailable else subtotal}"
+        }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -216,10 +270,12 @@ private fun ContinueBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Surface(
-            onClick = onClick,
+            onClick = if (gate == ContinueGate.Retry) onRetry else onContinue,
+            enabled = enabled,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor =
+                if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier =
                 Modifier
                     .navigationBarsPadding()
@@ -227,12 +283,13 @@ private fun ContinueBar(
                     .fillMaxWidth()
                     .heightIn(min = TindivoSpacing.primaryButtonHeight)
                     .clearAndSetSemantics {
-                        contentDescription = "$label, $subtotal"
+                        contentDescription = description
                         role = Role.Button
+                        if (!enabled) disabled()
                     },
         ) {
             Row(
-                modifier = Modifier.padding(start = 24.dp, end = 8.dp),
+                modifier = Modifier.padding(start = 24.dp, end = if (showsTotal) 8.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // «Continuar →» toma lo que deja el subtotal: el monto nunca se corta; con letra grande, el texto sí («…»).
@@ -240,26 +297,35 @@ private fun ContinueBar(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        maxLines = if (showsTotal) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Icon(
-                        imageVector = TindivoIcons.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.padding(start = 8.dp).size(20.dp),
-                    )
+                    if (gate == ContinueGate.Ready) {
+                        Icon(
+                            imageVector = TindivoIcons.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp).size(20.dp),
+                        )
+                    }
                 }
-                Box(
-                    modifier =
-                        Modifier
-                            .padding(start = 8.dp)
-                            .heightIn(min = 40.dp)
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), CircleShape)
-                            .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(text = subtotal, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false)
+                if (showsTotal) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .padding(start = 8.dp)
+                                .heightIn(min = 40.dp)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), CircleShape)
+                                .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = subtotal,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -319,6 +385,7 @@ private fun FilledBag(
             }
         }
         item { AddMorePill(businessName = state.businessName, onClick = { actions.onAddMore(state.businessId) }) }
+        bagNotice(state.gate)?.let { notice -> item { BagNotice(text = stringResource(notice)) } }
         item { TotalsCard(subtotal = state.subtotal) }
         // Destructivo y poco frecuente: al final, como texto, y con confirmación antes de vaciar.
         item {
@@ -392,7 +459,15 @@ private fun CartLineRow(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
-                Text(text = line.total, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                AmountText(text = line.total, style = MaterialTheme.typography.bodyLarge, bold = true)
+            }
+            line.issue?.let { issue ->
+                Text(
+                    text = stringResource(issue.textRes()),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             if (line.options.isNotEmpty() || line.note != null) {
                 FlowRow(
@@ -519,6 +594,52 @@ private fun AddMorePill(
     }
 }
 
+/** El aviso de la bolsa que acompaña a un «Continuar» bloqueado por la carta, o `null` si no hay. */
+private fun bagNotice(gate: ContinueGate): Int? =
+    when (gate) {
+        ContinueGate.Retry -> R.string.cart_notice_menu_unavailable
+        ContinueGate.UnreadableAmount -> R.string.cart_notice_amount_unavailable
+        else -> null
+    }
+
+@Composable
+private fun BagNotice(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.error,
+        // Se anuncia al aparecer y otra vez si el reintento vuelve a fallar (el aviso se recompone).
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+private fun LineIssue.textRes(): Int =
+    when (this) {
+        LineIssue.Removed -> R.string.cart_issue_removed
+        LineIssue.PriceUnavailable -> R.string.cart_issue_price_unavailable
+        LineIssue.SoldOut -> R.string.cart_issue_sold_out
+        LineIssue.OutOfWindow -> R.string.cart_issue_out_of_window
+        LineIssue.PriceChanged -> R.string.cart_issue_price_changed
+        LineIssue.OptionRemoved -> R.string.cart_issue_option_removed
+    }
+
+/** Un importe; la raya de «no se puede mostrar» se lee «Precio no disponible». */
+@Composable
+private fun AmountText(
+    text: String,
+    style: TextStyle,
+    bold: Boolean,
+) {
+    val unavailable = stringResource(R.string.cart_price_unavailable_a11y)
+    Text(
+        text = text,
+        style = style,
+        fontWeight = if (bold) FontWeight.Bold else null,
+        modifier = Modifier.semantics { if (text == UNAVAILABLE_AMOUNT) contentDescription = unavailable },
+    )
+}
+
 @Composable
 private fun TotalsCard(subtotal: String) {
     TindivoCard(modifier = Modifier.fillMaxWidth()) {
@@ -534,7 +655,7 @@ private fun TotalsCard(subtotal: String) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                Text(text = subtotal, style = MaterialTheme.typography.titleLarge)
+                AmountText(text = subtotal, style = MaterialTheme.typography.titleLarge, bold = false)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
