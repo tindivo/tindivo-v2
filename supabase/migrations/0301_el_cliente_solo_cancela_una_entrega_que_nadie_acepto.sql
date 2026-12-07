@@ -10,11 +10,13 @@
 -- Canon: `Docs/producto/entregas/capacidad.md` CUS-ENT-015 y CA-ENT-06: el
 -- cliente cancela mientras nadie la aceptó (`requested`); si no, 409.
 --
--- Cambio: en la acción `cancel`, si el actor no es motorizado y es el cliente
--- de la fila (`customer_user_id`), solo se cancela con `status = 'requested'`
--- (si no, `courier_invalid_transition`, que la ruta mapea a 409), y el evento
--- queda con `actor_role = 'customer'`. Lo que pueden hacer el motorizado y el
--- admin (actor que no es el cliente de la fila) NO cambia.
+-- Cambio: la acción `cancel` con `p_cancel_reason = 'customer_cancelled'` (el
+-- camino del cliente; ninguna otra ruta lo usa) aplica SIEMPRE la regla del
+-- cliente, sea el actor también motorizado o no: solo el dueño de la fila
+-- (`customer_user_id`) y solo con `status = 'requested'` sin motorizado (si no,
+-- `courier_invalid_transition`, que la ruta mapea a 409); el evento queda con
+-- `actor_role = 'customer'`. Lo que pueden hacer el motorizado y el admin, con
+-- otras razones, NO cambia.
 --
 -- Solo `CREATE OR REPLACE` con la misma firma (no crea sobrecarga) y los mismos
 -- permisos de 0233 (`service_role` únicamente; se repiten por si acaso).
@@ -37,11 +39,10 @@ declare
   v_is_customer boolean := false;
 begin
   select id into v_driver_id from public.drivers where user_id = p_actor_user_id;
-  -- El cliente de la fila (si no es motorizado) solo cancela lo no aceptado.
-  v_is_customer := v_driver_id is null and exists (
-    select 1 from public.courier_orders
-    where id = p_courier_order_id and customer_user_id = p_actor_user_id
-  );
+  -- La regla del cliente depende del CAMINO, no de la identidad: la ruta del cliente cancela
+  -- siempre con `customer_cancelled` (el motorizado solo puede `not_ready`, `unreachable` u
+  -- `other`, 0235). Así un usuario que es cliente Y motorizado no la esquiva.
+  v_is_customer := p_action = 'cancel' and p_cancel_reason = 'customer_cancelled';
 
   if p_action = 'accept' then
     if v_driver_id is null then
@@ -140,7 +141,8 @@ begin
     update public.courier_orders
       set status = 'cancelled', cancelled_at = now(), cancel_reason = p_cancel_reason
       where id = p_courier_order_id
-        and ((v_is_customer and status = 'requested' and driver_id is null)
+        and ((v_is_customer and customer_user_id = p_actor_user_id
+              and status = 'requested' and driver_id is null)
           or (not v_is_customer and status not in ('delivered', 'cancelled')))
       returning * into v_row;
     if v_row.id is null then
@@ -162,8 +164,8 @@ begin
   values (
     p_courier_order_id,
     'courier.' || p_action,
-    case when v_driver_id is not null then 'driver'
-         when v_is_customer then 'customer'
+    case when v_is_customer then 'customer'
+         when v_driver_id is not null then 'driver'
          else 'system' end,
     p_actor_user_id,
     jsonb_build_object('cancelReason', p_cancel_reason, 'paymentMethod', p_payment_method)
