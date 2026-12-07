@@ -216,17 +216,20 @@ abstract class CheckoutHarness {
     protected var gpsResets = 0
 
     /** Cada llamada arma un libro nuevo sobre el mismo almacén: así se simula reabrir la pantalla o la app. */
-    protected fun viewModel(): CheckoutViewModel =
+    protected fun viewModel(ledger: OrderAttemptLedger = newLedger()): CheckoutViewModel =
         CheckoutViewModel(
             loader = loader,
             checkout = checkout,
             cartStore = cartStore,
-            ledger = OrderAttemptLedger(ledgerStore, lookup, clock = { ledgerClock() }),
+            ledger = ledger,
             sessionStore = session,
             debounce = QuoteDebounce { },
             configService = configService,
             gps = gpsOverride ?: fakeGps(),
         )
+
+    /** Un libro nuevo sobre el mismo almacén; para dos pantallas a la vez (como el singleton real), se comparte uno. */
+    protected fun newLedger() = OrderAttemptLedger(ledgerStore, lookup, clock = { ledgerClock() })
 
     /** Si se pone, el ViewModel usa esta lectura (por ejemplo la real con un GPS falso) en vez de [fakeGps]. */
     protected var gpsOverride: CheckoutGps? = null

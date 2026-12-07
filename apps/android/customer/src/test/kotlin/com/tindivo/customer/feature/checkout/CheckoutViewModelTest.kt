@@ -411,6 +411,51 @@ class CheckoutViewModelTest : CheckoutHarness() {
             rejectionShows(422, "validation_error", "razon_nueva", CheckoutMessage.Server("texto crudo del servidor"))
         }
 
+    private suspend fun TestScope.unknownCodeIsGeneric(
+        reason: String,
+        detail: String,
+    ) {
+        handlers["POST /customer/orders"] = { reply(422, problem(422, "codigo_nuevo", detail, reason)) }
+        val vm = ready()
+        vm.selectPay(PayMethod.Cash)
+        vm.selectCash(CashChoice.Exact)
+
+        vm.confirm()
+        advanceUntilIdle()
+
+        assertEquals(CheckoutMessage.Generic, vm.state.value.message)
+        assertEquals(CheckoutPhase.Form, vm.state.value.phase)
+        assertEquals(PayMethod.Cash, vm.state.value.pay)
+    }
+
+    @Test
+    fun `un code desconocido con reason account_blocked da el aviso generico`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("account_blocked", "Tu cuenta está bloqueada") }
+
+    @Test
+    fun `un code desconocido con reason prepay_required no cambia a prepago`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("prepay_required", "Pago adelantado requerido") }
+
+    @Test
+    fun `un code desconocido con reason item_unavailable da el aviso generico`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("item_unavailable", "x") }
+
+    @Test
+    fun `un code desconocido con reason business_unavailable da el aviso generico`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("business_unavailable", "x") }
+
+    @Test
+    fun `un code desconocido con reason out_of_coverage da el aviso generico`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("out_of_coverage", "x") }
+
+    @Test
+    fun `un code desconocido con reason cash_amount_invalid da el aviso generico`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("cash_amount_invalid", "x") }
+
+    @Test
+    fun `un code desconocido sin reason que habla de bloqueo ya no muestra Cuenta en pausa`() =
+        runTest(dispatcher) { unknownCodeIsGeneric("ninguna", "Tu cuenta está bloqueada") }
+
     @Test
     fun `un error del servidor conserva la clave y no se reenvia con otra`() =
         runTest(dispatcher) {

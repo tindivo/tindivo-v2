@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.checkout
 
+import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.customer.feature.cart.Cart
@@ -84,13 +85,16 @@ private enum class Reason(
     CashAmountInvalid("cash_amount_invalid"),
 }
 
+/**
+ * Solo un error de un `code` conocido y pertinente (el de un rechazo de pedido) puede decidir por su `reason` o por el
+ * respaldo de texto. Un `code` desconocido ([AppError.Unknown]) o ajeno al rechazo da el aviso genérico (CLI-2).
+ */
+private val REJECTION_CODES = setOf(ApiErrorCode.ValidationError, ApiErrorCode.Forbidden, ApiErrorCode.Conflict)
+
+private fun AppError.rejection(): AppError.Known? = (this as? AppError.Known)?.takeIf { it.code in REJECTION_CODES }
+
 private fun AppError.reason(): Reason? {
-    val wire =
-        when (this) {
-            is AppError.Known -> reason
-            is AppError.Unknown -> reason
-            else -> null
-        }
+    val wire = rejection()?.reason
     return Reason.entries.firstOrNull { it.wire == wire }
 }
 
@@ -102,27 +106,25 @@ internal fun AppError.clientDetail(): String? =
     }
 
 /** Por `reason: account_blocked`; el texto («bloquead…») solo es el respaldo de un servidor que aún no la manda. */
-internal fun AppError.isBlockedAccount(): Boolean =
-    when (reason()) {
+internal fun AppError.isBlockedAccount(): Boolean {
+    val known = rejection() ?: return false
+    return when (reason()) {
         Reason.AccountBlocked -> true
-        null -> detailOrNull().mentionsBlock()
+        null -> known.detail.mentionsBlock()
         else -> false
     }
-
-private fun AppError.detailOrNull(): String? =
-    when (this) {
-        is AppError.Known -> detail
-        is AppError.Unknown -> detail
-        else -> null
-    }
+}
 
 private fun String?.mentionsBlock(): Boolean = this?.let(BLOCKED::containsMatchIn) == true
+
+private fun AppError.Known.mentionsAdvanceOn422(): Boolean =
+    status == UNPROCESSABLE && detail.orEmpty().contains("adelantado", ignoreCase = true)
 
 /** Por `reason: prepay_required`; el 422 con «adelantado» de un servidor viejo es el respaldo. */
 internal fun AppError.isPrepayRequired(): Boolean =
     when (reason()) {
         Reason.PrepayRequired -> true
-        null -> this is AppError.Known && status == UNPROCESSABLE && detail.orEmpty().contains("adelantado", true)
+        null -> rejection()?.mentionsAdvanceOn422() == true
         else -> false
     }
 
