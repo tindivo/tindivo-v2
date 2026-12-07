@@ -59,7 +59,8 @@ android {
         targetSdk = 36
         // KT-15: el versionCode lo pone la CI con -PversionCode=<run_number>; en local vale 1.
         versionCode = providers.gradleProperty("versionCode").map(String::toInt).getOrElse(1)
-        versionName = "0.1.0"
+        // CLI-4: la versión mínima compara versionName, así que cada versión publicada lleva el suyo (-PversionName=x.y.z).
+        versionName = providers.gradleProperty("versionName").getOrElse("0.1.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // La clave del SDK de Maps NUNCA va en el repo: sale de la propiedad Gradle o de la variable de entorno
         // MAPS_API_KEY. Sin ella (la CI) queda vacía y el mapa sale en blanco, que es lo esperado.
@@ -109,10 +110,25 @@ android {
         }
     }
 
+    // Clave de SUBIDA de Play (Play App Signing firma la versión final). Nunca en el repo: la ruta y las contraseñas
+    // llegan por propiedad Gradle o variable de entorno. Sin ellas (la CI) el release sale sin firmar, solo para medir
+    // su peso (D-57); para publicar, `verificarPublicacion` exige la firma.
+    val uploadStoreFile = localSetting("TINDIVO_UPLOAD_STORE_FILE")
+    if (uploadStoreFile.isNotBlank()) {
+        signingConfigs {
+            create("upload") {
+                storeFile = file(uploadStoreFile)
+                storePassword = localSetting("TINDIVO_UPLOAD_STORE_PASSWORD")
+                keyAlias = localSetting("TINDIVO_UPLOAD_KEY_ALIAS")
+                keyPassword = localSetting("TINDIVO_UPLOAD_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // KT-15: R8 y reducción de recursos activos en release. Sin firma: Play App Signing llega después. La CI
-            // construye el AAB prodRelease sin firmar solo para medir su peso (D-57); no se publica.
+            // KT-15: R8 y reducción de recursos activos en release.
+            if (uploadStoreFile.isNotBlank()) signingConfig = signingConfigs.getByName("upload")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -214,6 +230,44 @@ val verificarGoogleIdProd =
         }
     }
 tasks.matching { it.name == "preProdReleaseBuild" }.configureEach { dependsOn(verificarGoogleIdProd) }
+
+// Un AAB para la tienda se construye con -Ppublicar=true (runbook publicar-apps-nativas.md). Entonces falla, en vez de
+// salir en silencio, si falta la firma, la versión, la clave de Maps (mapa en blanco) o Firebase de prod (sin avisos).
+// Solo informa de QUÉ falta, nunca de un valor.
+val publicar = providers.gradleProperty("publicar").map { it == "true" }.orElse(false)
+val verificarPublicacion =
+    tasks.register("verificarPublicacion") {
+        group = "verification"
+        description = "Con -Ppublicar=true, falla si al AAB de la tienda le falta firma, versión, Maps o Firebase."
+        val requeridos =
+            listOf(
+                "TINDIVO_UPLOAD_STORE_FILE",
+                "TINDIVO_UPLOAD_STORE_PASSWORD",
+                "TINDIVO_UPLOAD_KEY_ALIAS",
+                "TINDIVO_UPLOAD_KEY_PASSWORD",
+                "MAPS_API_KEY",
+                "FIREBASE_API_KEY",
+                "FIREBASE_PROJECT_ID",
+                "FIREBASE_SENDER_ID",
+                "FIREBASE_APP_ID_PROD",
+            ).filter { localSetting(it).isBlank() }
+        val sinVersion =
+            listOf("versionCode", "versionName").filter { !providers.gradleProperty(it).isPresent }
+        val almacen = localSetting("TINDIVO_UPLOAD_STORE_FILE")
+        val almacenFalta = almacen.isNotBlank() && !file(almacen).isFile
+        val activo = publicar
+        outputs.upToDateWhen { false }
+        doLast {
+            if (!activo.get()) return@doLast
+            val faltan =
+                requeridos + sinVersion.map { "-P$it" } +
+                    listOfNotNull("el archivo de la clave".takeIf { almacenFalta })
+            if (faltan.isNotEmpty()) {
+                throw GradleException("No se puede construir el AAB de la tienda: falta ${faltan.joinToString(", ")}.")
+            }
+        }
+    }
+tasks.matching { it.name == "preProdReleaseBuild" }.configureEach { dependsOn(verificarPublicacion) }
 
 dependencies {
     implementation(project(":core:network"))

@@ -22,7 +22,12 @@ Runbook de CLI-14 y OPS-6. Lo usan Jesús y los agentes. Alcance, fases y decisi
 
 ## Android
 
-1. `./gradlew :app:bundleProdRelease`: el AAB se firma con la clave de subida; Play App Signing firma la versión final.
+1. Desde `apps/android`: `./gradlew --no-daemon :customer:bundleProdRelease -Ppublicar=true -PversionCode=<n> -PversionName=<x.y.z>`.
+   El AAB se firma con la clave de subida; Play App Signing firma la versión final. La ruta y las contraseñas de la
+   clave (`TINDIVO_UPLOAD_STORE_FILE`, `TINDIVO_UPLOAD_STORE_PASSWORD`, `TINDIVO_UPLOAD_KEY_ALIAS`,
+   `TINDIVO_UPLOAD_KEY_PASSWORD`), `MAPS_API_KEY` y `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_SENDER_ID`,
+   `FIREBASE_APP_ID_PROD` van por variable de entorno, nunca en el repo; con `-Ppublicar=true` el build falla y dice
+   cuál falta. El `versionCode` nunca se repite ni baja.
 2. Subir a la pista de pruebas internas y probar el flujo crítico en un Android real de gama baja.
 3. En la ficha de Google Play, indicar las credenciales del negocio de demostración para el revisor (D-45). Publicar en producción con **despliegue escalonado**, por ejemplo 10 % → 50 % → 100 %.
 4. Vigilar *crashes* y errores durante 48 h. Si suben, detener el despliegue.
