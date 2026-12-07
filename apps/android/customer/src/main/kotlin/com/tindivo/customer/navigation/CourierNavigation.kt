@@ -28,9 +28,11 @@ internal fun NavGraphBuilder.courierDestinations(navController: NavHostControlle
                 CourierHomeActions(
                     onBack = { navController.popBackStack() },
                     onRequest = { navController.navigate(CourierRequestRoute) { launchSingleTop = true } },
-                    onSignIn = { navController.navigate(SignInRoute) },
+                    onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     onOpen = { card, accountId ->
-                        navController.navigate(CourierDetailRoute(card.id.toString(), card.shortId, accountId))
+                        navController.navigate(CourierDetailRoute(card.id.toString(), card.shortId, accountId)) {
+                            launchSingleTop = true
+                        }
                     },
                 ),
         )
@@ -45,7 +47,7 @@ internal fun NavGraphBuilder.courierDestinations(navController: NavHostControlle
             nav =
                 CourierRequestNav(
                     onBack = { navController.popBackStack() },
-                    onSignIn = { navController.navigate(SignInRoute) },
+                    onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     // La entrega existe: la solicitud sale de la pila para que «atrás» no vuelva a un formulario enviado.
                     onCreated = { created, accountId ->
                         navController.navigate(CourierDetailRoute(created.id.toString(), created.shortId, accountId)) {
@@ -53,7 +55,9 @@ internal fun NavGraphBuilder.courierDestinations(navController: NavHostControlle
                             launchSingleTop = true
                         }
                     },
-                    onOpenMine = { navController.navigate(CourierHomeRoute(listOnly = true)) },
+                    onOpenMine = {
+                        navController.navigate(CourierHomeRoute(listOnly = true)) { launchSingleTop = true }
+                    },
                 ),
             profileCompleted = profileCompleted,
             onProfileCompletedHandled = { entry.savedStateHandle[PROFILE_COMPLETED_KEY] = false },

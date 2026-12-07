@@ -17,7 +17,7 @@ internal fun NavGraphBuilder.storeDestinations(navController: NavHostController)
     composable<StoreListRoute> {
         StoreListDestination(
             onBack = { navController.popBackStack() },
-            onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) },
+            onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) { launchSingleTop = true } },
             onNavOut = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
         )
     }
@@ -26,7 +26,9 @@ internal fun NavGraphBuilder.storeDestinations(navController: NavHostController)
             nav =
                 StoreDetailNav(
                     onBack = { navController.popBackStack() },
-                    onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) },
+                    onOpenProduct = { slug ->
+                        navController.navigate(StoreDetailRoute(slug)) { launchSingleTop = true }
+                    },
                     // La lista filtrada reemplaza a la que había: «atrás» no vuelve a una lista con otro filtro.
                     onSeeSimilar = { category ->
                         navController.navigate(StoreListRoute(category)) {

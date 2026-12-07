@@ -212,12 +212,12 @@ private fun StartupLoading() {
 private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
     composable<CatalogHomeRoute> { entry ->
         CatalogHomeDestination(
-            onOpenBusiness = { id -> navController.navigate(BusinessRoute(id)) },
-            onOpenCart = { navController.navigate(CartRoute) },
+            onOpenBusiness = { id -> navController.navigate(BusinessRoute(id)) { launchSingleTop = true } },
+            onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
             onOpenCourier = { navController.navigate(CourierHomeRoute()) { launchSingleTop = true } },
             onOpenStore = { navController.navigate(StoreListRoute()) { launchSingleTop = true } },
-            onOpenAddresses = { navController.navigate(AddressesRoute) },
-            onSignIn = { navController.navigate(SignInRoute) },
+            onOpenAddresses = { navController.navigate(AddressesRoute) { launchSingleTop = true } },
+            onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
         )
         // «¿Cómo estuvo tu pedido?»: sale sola si hay una reseña pendiente. Sin sesión no consulta nada.
         ReviewHost(rememberReviewController(autoPrompt = true))
@@ -226,7 +226,7 @@ private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
     composable<BusinessRoute> {
         BusinessDestination(
             onBack = { navController.popBackStack() },
-            onOpenCart = { navController.navigate(CartRoute) },
+            onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
         )
     }
     composable<CartRoute> {
@@ -235,11 +235,11 @@ private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
             // Si la carta de ese negocio ya está en la pila se vuelve a ella; si no, se abre.
             onAddMore = { id ->
                 if (!navController.popBackStack<BusinessRoute>(inclusive = false)) {
-                    navController.navigate(BusinessRoute(id))
+                    navController.navigate(BusinessRoute(id)) { launchSingleTop = true }
                 }
             },
             onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
-            onCheckout = { navController.navigate(CheckoutRoute) },
+            onCheckout = { navController.navigate(CheckoutRoute) { launchSingleTop = true } },
         )
     }
     checkoutDestination(navController)
@@ -273,21 +273,21 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
                 .value
         AccountDestination(
             onLeave = { navController.popBackStack() },
-            onOpenAddresses = { navController.navigate(AddressesRoute) },
-            onVerifyPhone = { navController.navigate(PhoneVerifyRoute) },
+            onOpenAddresses = { navController.navigate(AddressesRoute) { launchSingleTop = true } },
+            onVerifyPhone = { navController.navigate(PhoneVerifyRoute) { launchSingleTop = true } },
             phoneChanged = phoneChanged,
             onPhoneChangeHandled = { entry.savedStateHandle[PHONE_CHANGED_KEY] = false },
             profile =
                 ProfileLink(
                     completed = entry.profileCompleted(),
                     onCompletedHandled = { entry.savedStateHandle[PROFILE_COMPLETED_KEY] = false },
-                    onOpen = { navController.navigate(ProfileRoute) },
+                    onOpen = { navController.navigate(ProfileRoute) { launchSingleTop = true } },
                 ),
-            onDeleteAccount = { navController.navigate(DeleteAccountRoute) },
+            onDeleteAccount = { navController.navigate(DeleteAccountRoute) { launchSingleTop = true } },
             addressesChanged = addressesChanged,
             onAddressesChangeHandled = { entry.savedStateHandle[ADDRESSES_CHANGED_KEY] = false },
-            onAddAddress = { navController.navigate(AddressFormRoute()) },
-            onEditAddress = { id -> navController.navigate(AddressFormRoute(id)) },
+            onAddAddress = { navController.navigate(AddressFormRoute()) { launchSingleTop = true } },
+            onEditAddress = { id -> navController.navigate(AddressFormRoute(id)) { launchSingleTop = true } },
             // Diagnóstico es una herramienta de desarrollo: en release no hay forma de llegar a ella.
             onOpenDiagnostics =
                 if (BuildConfig.DEBUG) {
@@ -306,7 +306,7 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
                 navController.popBackStack<CatalogHomeRoute>(inclusive = false)
                 navController.currentBackStackEntry?.savedStateHandle?.set(ACCOUNT_DELETED_KEY, generation)
             },
-            onOpenOrders = { navController.navigate(OrdersRoute) },
+            onOpenOrders = { navController.navigate(OrdersRoute) { launchSingleTop = true } },
         )
     }
     composable<PhoneVerifyRoute> {
@@ -333,8 +333,8 @@ private fun NavGraphBuilder.addressesGraph(navController: NavHostController) {
             onChangeHandled = { entry.savedStateHandle[ADDRESSES_CHANGED_KEY] = false },
             onLibraryChanged = navController::signalAddressesChanged,
             onBack = { navController.popBackStack() },
-            onAdd = { navController.navigate(AddressFormRoute()) },
-            onEdit = { id -> navController.navigate(AddressFormRoute(id)) },
+            onAdd = { navController.navigate(AddressFormRoute()) { launchSingleTop = true } },
+            onEdit = { id -> navController.navigate(AddressFormRoute(id)) { launchSingleTop = true } },
         )
     }
     composable<AddressFormRoute> { entry ->
@@ -359,9 +359,9 @@ private fun NavGraphBuilder.ordersGraph(navController: NavHostController) {
         val review = rememberReviewController(autoPrompt = false)
         OrdersDestination(
             onBack = { navController.popBackStack() },
-            onOpenOrder = { id -> navController.navigate(OrderDetailRoute(id)) },
+            onOpenOrder = { id -> navController.navigate(OrderDetailRoute(id)) { launchSingleTop = true } },
             onExplore = { navController.popBackStack(CatalogHomeRoute, inclusive = false) },
-            onOpenCart = { navController.navigate(CartRoute) },
+            onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
             onReviewMoment = { open -> if (open) review.enableAutoPrompt() else review.disableAutoPrompt() },
         )
         ReviewHost(review)
@@ -377,7 +377,7 @@ private fun NavGraphBuilder.ordersGraph(navController: NavHostController) {
             onSignIn = {
                 navController.navigate(SignInRoute) { popUpTo<OrderDetailRoute> { inclusive = true } }
             },
-            onOpenAccount = { navController.navigate(AccountRoute) },
+            onOpenAccount = { navController.navigate(AccountRoute) { launchSingleTop = true } },
         )
     }
 }
@@ -393,8 +393,8 @@ private fun NavGraphBuilder.checkoutDestination(navController: NavHostController
                     onBack = { navController.popBackStack() },
                     // El pedido existe: el checkout y la bolsa vacía salen de la pila; «atrás» va al Inicio.
                     onOrderOpened = { id -> navController.navigate(OrderDetailRoute(id)) { orderCreatedStack() } },
-                    onOpenOrders = { navController.navigate(OrdersRoute) },
-                    onSignIn = { navController.navigate(SignInRoute) },
+                    onOpenOrders = { navController.navigate(OrdersRoute) { launchSingleTop = true } },
+                    onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
                 ),
         )
