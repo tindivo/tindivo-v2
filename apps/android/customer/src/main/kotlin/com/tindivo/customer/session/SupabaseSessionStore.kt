@@ -152,7 +152,13 @@ internal class SupabaseSessionStore(
         return mutex.withLock {
             restoreOnce()
             val token = tokenLocked()
-            AccessGrant(token, onlyForTermsAcceptance = termsRestricted, termsPending = termsPending.value)
+            AccessGrant(
+                token,
+                onlyForTermsAcceptance = termsRestricted,
+                termsPending = termsPending.value,
+                // Sin token pero con la sesión conservada: Auth no se alcanzó (sin sesión, `current` es null).
+                sessionUnreachable = token == null && current != null,
+            )
         }
     }
 
@@ -448,8 +454,10 @@ internal class SupabaseSessionStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            if (!expired && e.neverReachedAuth()) {
-                snapshot.accessToken
+            if (e.neverReachedAuth()) {
+                // La petición nunca llegó a Auth: el refresh token no se gastó. Con el token vigente se sigue con él; ya
+                // vencido, no hay token utilizable ahora, pero la sesión se conserva para reintentar con red.
+                if (expired) null else snapshot.accessToken
             } else {
                 drop()
                 null
@@ -555,11 +563,13 @@ internal class SupabaseSessionStore(
     }
 }
 
-// Solo estos tres errores ocurren antes de que haya conexión con Auth (el nombre no resuelve, la conexión se
-// rechaza o no hay ruta): el refresh token no salió del aparato. Un timeout, un corte a mitad o una respuesta
-// ilegible no prueban nada: el servidor pudo haberlo recibido y rotado.
+// Prueban que el refresh token no salió del aparato: el nombre no resuelve, la conexión se rechaza, no hay ruta, o
+// ([AuthNotReachedException]) la petición falló antes de empezar a escribirse, que cubre el timeout de CONEXIÓN con
+// señal débil y el fallo de TLS. Un timeout de lectura, un corte a mitad o una respuesta ilegible no prueban nada: el
+// servidor pudo haberlo recibido y rotado.
 internal fun IOException.neverReachedAuth(): Boolean =
-    this is UnknownHostException || this is ConnectException || this is NoRouteToHostException
+    this is AuthNotReachedException || this is UnknownHostException || this is ConnectException ||
+        this is NoRouteToHostException
 
 private const val CLEAR_ATTEMPTS = 3
 private const val AUTH_CONNECT_TIMEOUT_SECONDS = 10L

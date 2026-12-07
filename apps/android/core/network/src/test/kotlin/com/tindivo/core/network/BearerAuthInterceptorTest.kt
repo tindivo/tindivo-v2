@@ -11,6 +11,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -69,6 +70,23 @@ class BearerAuthInterceptorTest : HttpClientTestBase() {
         server.enqueue(MockResponse(code = 200))
         assertEquals(200, call(FakeSource(token = null) { null }))
         assertNull(server.takeRequest().headers["Authorization"])
+    }
+
+    @Test
+    fun `con la sesion presente pero inalcanzable la peticion falla como error de red y no sale sin token`() {
+        val source =
+            object : AccessTokenSource {
+                override suspend fun accessToken(): String? = null
+
+                override suspend fun accessGrant() =
+                    AccessGrant(null, onlyForTermsAcceptance = false, sessionUnreachable = true)
+
+                override suspend fun refresh(): String? = null
+
+                override suspend fun refresh(rejected: String): String? = null
+            }
+        assertThrows(java.io.IOException::class.java) { call(source) }
+        assertEquals(0, server.requestCount)
     }
 
     @Test

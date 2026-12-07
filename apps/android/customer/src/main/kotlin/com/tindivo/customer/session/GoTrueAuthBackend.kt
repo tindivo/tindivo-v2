@@ -8,6 +8,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,6 +17,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Lo que se guarda cifrado en el aparato (en [SessionFile]). [toString] no incluye ningún token. */
@@ -40,12 +43,21 @@ internal class AuthHttpException(
     val code: Int,
 ) : IOException("Auth respondió $code")
 
+/**
+ * La petición a Auth falló ANTES de empezar a escribirse (no se resolvió el nombre, no hubo conexión, venció el timeout
+ * de conexión o falló el handshake TLS): Auth no pudo recibir el refresh token. Un timeout de LECTURA, o cualquier corte
+ * después de empezar a enviar, NO es esto: ahí Auth pudo haberlo recibido y rotado.
+ */
+internal class AuthNotReachedException(
+    cause: IOException,
+) : IOException("Auth no se alcanzó: ${cause.javaClass.simpleName}", cause)
+
 /** La respuesta de `POST /token` de Auth (GoTrue); lo demás que trae (correo, metadatos) no se lee. */
 @Serializable
 private class TokenResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
-    @SerialName("expires_in") val expiresIn: Long,
+    @SerialName("expires_in") val expiresIn: Long? = null,
     @SerialName("expires_at") val expiresAt: Long? = null,
     val user: TokenUser,
 )
@@ -259,7 +271,12 @@ internal class GoTrueAuthBackend(
         response: TokenResponse,
         accepted: Boolean?,
     ): TokenSnapshot {
-        val expiresAt = response.expiresAt ?: (clock.instant().epochSecond + response.expiresIn)
+        // Hora LOCAL de recepción + expires_in: `expires_at` es hora del servidor y con el reloj del teléfono corrido
+        // forzaría un refresco en cada llamada. Solo si falta `expires_in` se usa `expires_at`.
+        val expiresAt =
+            response.expiresIn?.let { clock.instant().epochSecond + it }
+                ?: response.expiresAt
+                ?: throw IOException("Auth devolvió una sesión sin vencimiento")
         val session =
             StoredSession(
                 response.accessToken,
@@ -288,9 +305,32 @@ internal class GoTrueAuthBackend(
                     .apply { if (bearer != null) header("Authorization", "Bearer $bearer") }
                     .post(body.toRequestBody(JSON_MEDIA))
                     .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw AuthHttpException(response.code)
-                response.body.string()
+            // `requestHeadersStart` es el primer instante en que algo de la petición puede salir al servidor: si el fallo
+            // llega antes (DNS, conexión, connect timeout, TLS), Auth nunca la vio. Es el criterio más fiable: no depende
+            // del tipo de excepción ni de su mensaje.
+            val sent = AtomicBoolean(false)
+            val listener =
+                object : EventListener() {
+                    override fun requestHeadersStart(call: Call) {
+                        sent.set(true)
+                    }
+                }
+            try {
+                client
+                    .newBuilder()
+                    .eventListener(listener)
+                    .build()
+                    .newCall(request)
+                    .execute()
+                    .use { response ->
+                        if (!response.isSuccessful) throw AuthHttpException(response.code)
+                        response.body.string()
+                    }
+            } catch (e: AuthHttpException) {
+                throw e
+            } catch (e: IOException) {
+                if (sent.get()) throw e
+                throw AuthNotReachedException(e)
             }
         }
 

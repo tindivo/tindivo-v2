@@ -47,6 +47,47 @@ class SupabaseSessionStoreRefreshTest {
     fun `si el refresco proactivo no tiene ruta y el token aun no vencio, se usa y la sesion sigue`() =
         runTest { assertSigueConElTokenActual(NoRouteToHostException("sin ruta")) }
 
+    @Test
+    fun `si el token ya vencio y el refresco no llega a Auth, la sesion se conserva y la proxima llamada reintenta`() =
+        runTest {
+            val backend = FakeBackend().apply { stored = testSnapshot("vencido", expiresIn = -10) }
+            backend.refreshResult = { throw UnknownHostException("sin dns") }
+            val store = store(backend)
+
+            assertNull(store.accessToken())
+            assertEquals(SessionState.SignedIn("user-1"), store.state.value)
+            assertEquals(0, backend.clearCalls)
+
+            // Con red otra vez, el mismo refresh token (nunca gastado) se refresca y la sesion sigue.
+            backend.refreshResult = { testSnapshot("nuevo") }
+            assertEquals("nuevo", store.accessToken())
+            assertEquals(2, backend.refreshCalls)
+            assertEquals(0, backend.clearCalls)
+        }
+
+    @Test
+    fun `si el token ya vencio y el connect timeout vence antes de enviar, la sesion se conserva`() =
+        runTest {
+            val backend = FakeBackend().apply { stored = testSnapshot("vencido", expiresIn = -10) }
+            backend.refreshResult = { throw AuthNotReachedException(SocketTimeoutException("connect timed out")) }
+            val store = store(backend)
+
+            assertNull(store.accessToken())
+            assertEquals(SessionState.SignedIn("user-1"), store.state.value)
+            assertEquals(0, backend.clearCalls)
+        }
+
+    @Test
+    fun `sin red y con el token vencido, el permiso lo marca como sesion presente pero inalcanzable`() =
+        runTest {
+            val backend = FakeBackend().apply { stored = testSnapshot("vencido", expiresIn = -10) }
+            backend.refreshResult = { throw ConnectException("rechazada") }
+            val grant = store(backend).accessGrant()
+
+            assertNull(grant.token)
+            assertEquals(true, grant.sessionUnreachable)
+        }
+
     private suspend fun assertSeCierraYNoSeReenvia(
         store: SupabaseSessionStore,
         backend: FakeBackend,
