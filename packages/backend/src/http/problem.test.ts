@@ -50,4 +50,25 @@ describe('handleError', () => {
     }
     expect(written.join('')).toContain('"code":"23505"')
   })
+
+  it('un cuerpo que no es JSON es un 422 validation_error, no un 500', async () => {
+    const res = await new Request('http://x/', { method: 'POST', body: '{"a":' })
+      .json()
+      .catch((e: unknown) => handleError(e, 'req-3'))
+    expect((res as Response).status).toBe(422)
+    const body = (await (res as Response).json()) as { code: string }
+    expect(body.code).toBe('validation_error')
+  })
+
+  it('un id que no es UUID (22P02 de la base) es un 404 not_found, no un 500', async () => {
+    const res = handleError(new Error('invalid input syntax for type uuid: "abc"'), 'req-4')
+    expect(res.status).toBe(404)
+    expect(((await res.json()) as { code: string }).code).toBe('not_found')
+    const plano = handleError({ message: 'invalid input syntax for type uuid: "x"', code: '22P02' })
+    expect(plano.status).toBe(404)
+  })
+
+  it('otro error de sintaxis de la base sigue siendo un 500', () => {
+    expect(handleError(new Error('invalid input syntax for type numeric: "x"')).status).toBe(500)
+  })
 })
