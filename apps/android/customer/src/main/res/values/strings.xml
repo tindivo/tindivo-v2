@@ -899,6 +899,7 @@
     <string name="store_empty_catalog">Por ahora no hay piezas publicadas.</string>
     <string name="store_empty_whatsapp">Escribir por WhatsApp</string>
     <string name="store_whatsapp_missing">Por ahora no podemos recibir mensajes por WhatsApp desde la app. Inténtalo más tarde.</string>
+    <string name="link_unavailable">No encontramos una app para abrir este enlace en este teléfono.</string>
     <string name="store_whatsapp_unavailable">No encontramos una app para abrir WhatsApp en este teléfono.</string>
     <string name="store_meanwhile">Mientras tanto</string>
     <string name="store_sold_title">Vendidos recientemente</string>

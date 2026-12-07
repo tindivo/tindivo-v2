@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -36,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.BuildConfig
 import com.tindivo.customer.R
+import com.tindivo.customer.support.rememberLinkOpener
 import com.tindivo.customer.ui.fields.NameField
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -136,18 +136,18 @@ private fun ProfileNameField(
 /** La misma aceptación que la web al entrar con Google: el texto con los dos enlaces, que abren el navegador. */
 @Composable
 private fun TermsNotice() {
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(text = stringResource(R.string.profile_terms), style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
-                onClick = { uriHandler.openUri(BuildConfig.WEB_BASE_URL + TERMS_PATH) },
+                onClick = { openLink(BuildConfig.WEB_BASE_URL + TERMS_PATH) },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(text = stringResource(R.string.profile_terms_link))
             }
             TextButton(
-                onClick = { uriHandler.openUri(BuildConfig.WEB_BASE_URL + PRIVACY_PATH) },
+                onClick = { openLink(BuildConfig.WEB_BASE_URL + PRIVACY_PATH) },
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(text = stringResource(R.string.profile_privacy_link))

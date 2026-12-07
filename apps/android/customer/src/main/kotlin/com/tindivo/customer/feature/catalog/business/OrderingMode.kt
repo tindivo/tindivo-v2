@@ -14,11 +14,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tindivo.customer.R
+import com.tindivo.customer.support.rememberLinkOpener
 import java.time.Instant
 import java.time.ZoneId
 
@@ -98,7 +98,7 @@ internal fun ClosedBar(closed: OrderingMode.Closed) {
 /** «Pedir por WhatsApp» y «Llamar», en lugar de la bolsa, para un negocio en modo catálogo. */
 @Composable
 internal fun ContactBar(whatsappNumber: String) {
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     val whatsapp = whatsappUri(whatsappNumber)
     val tel = telUri(whatsappNumber)
     if (whatsapp == null && tel == null) return
@@ -108,12 +108,12 @@ internal fun ContactBar(whatsappNumber: String) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             whatsapp?.let {
-                Button(onClick = { uriHandler.openUri(it) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Button(onClick = { openLink(it) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                     Text(text = stringResource(R.string.business_order_whatsapp))
                 }
             }
             tel?.let {
-                OutlinedButton(onClick = { uriHandler.openUri(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                OutlinedButton(onClick = { openLink(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(text = stringResource(R.string.business_call))
                 }
             }
