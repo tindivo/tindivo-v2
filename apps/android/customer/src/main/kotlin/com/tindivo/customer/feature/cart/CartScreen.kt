@@ -257,11 +257,12 @@ private fun ContinueBar(
     val showsTotal =
         gate == ContinueGate.Ready || gate == ContinueGate.InvalidLines || gate == ContinueGate.UnreadableAmount
     val unavailable = stringResource(R.string.cart_price_unavailable_a11y)
+    val invalidReason = stringResource(R.string.cart_continue_invalid_a11y)
     val description =
-        if (!showsTotal) {
-            label
-        } else {
-            "$label, ${if (subtotal == UNAVAILABLE_AMOUNT) unavailable else subtotal}"
+        when {
+            !showsTotal -> label
+            gate == ContinueGate.InvalidLines -> "$label, $subtotal, $invalidReason"
+            else -> "$label, ${if (subtotal == UNAVAILABLE_AMOUNT) unavailable else subtotal}"
         }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,

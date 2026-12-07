@@ -148,6 +148,8 @@
     <string name="cart_price_unavailable_a11y">Precio no disponible</string>
     <string name="cart_notice_menu_unavailable">No pudimos revisar la carta. Toca Reintentar.</string>
     <string name="cart_notice_amount_unavailable">No podemos mostrar un precio. Intenta de nuevo en un rato.</string>
+    <!-- Solo lo lee TalkBack con «Continuar» apagado por líneas inválidas: texto PENDIENTE de aprobación de Jesús -->
+    <string name="cart_continue_invalid_a11y">quita los productos marcados para continuar</string>
     <string name="cart_continue_loading">Cargando…</string>
     <string name="cart_continue_retry">Reintentar</string>
     <string name="cart_continue_closed">El restaurante está cerrado ahora</string>

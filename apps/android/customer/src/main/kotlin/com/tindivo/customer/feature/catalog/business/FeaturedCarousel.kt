@@ -111,7 +111,12 @@ private fun FeaturedContent(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(text = item.price, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+            Text(
+                text = item.price,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.priceUnavailableLabel(item.priceUnavailable),
+            )
             item.outsideWindow?.let {
                 Text(
                     text = it,

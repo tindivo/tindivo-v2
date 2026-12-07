@@ -124,7 +124,7 @@ class CartValidationViewModelTest {
         "items":[${dishes.joinToString(",")}]}],"schedule":$schedule,"opening_confirmed":null}}"""
 
     private suspend fun TestScope.openBag(vararg lines: CartLine): CartViewModel {
-        lines.forEach { store.add(BUSINESS, "Don Lucho", it) }
+        lines.forEach { store.add(BUSINESS, "Don Lucho", it, accountId = null) }
         val viewModel = CartViewModel(store, CatalogCartMenuSource(catalog), clock())
         // Mantiene viva la suscripción: el estado se calcula solo mientras alguien lo mira.
         backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
@@ -264,6 +264,24 @@ class CartValidationViewModelTest {
             val after = viewModel.state.first { it is CartUiState.Filled && it.lines.size == 1 } as CartUiState.Filled
             assertEquals(ContinueGate.Ready, after.gate)
             assertEquals(requireAmountText(BigDecimal("10")), after.subtotal)
+        }
+
+    @Test
+    fun `un plato con opciones validas, tal como estaba en la carta, deja continuar`() =
+        runTest {
+            val groups =
+                """[{"id":"22222222-2222-4222-8222-222222222222","name":"Salsa","selection_type":"single",
+                "is_required":true,"min_selections":1,"max_selections":1,"price_display":"delta",
+                "options":[{"id":"33333333-3333-4333-8333-333333333333","name":"Ají","description":null,
+                "additional_price":1.5}]}]"""
+            menuBody = menu(dish(1, groups = groups))
+            val chosen = CartModifier("33333333-3333-4333-8333-333333333333", "Salsa", "Ají", BigDecimal("1.50"))
+            val viewModel = openBag(line(1, modifiers = listOf(chosen)))
+
+            val ui = viewModel.settled()
+
+            assertNull(ui.lines.single().issue)
+            assertEquals(ContinueGate.Ready, ui.gate)
         }
 
     private companion object {
