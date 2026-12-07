@@ -1,6 +1,7 @@
 import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+import { ZodError } from 'zod'
 
 const logger = createLogger({ module: 'idempotency' })
 
@@ -161,6 +162,21 @@ export async function createIdempotently(
 }
 
 /**
+ * ¿El error es un rechazo determinista en el que NADA se guardó? Una RPC que lanza hace rollback,
+ * así que P0001, P0002, 42501, 22P02 y 23xxx dejan la base como estaba y repetir la clave es
+ * seguro. Un fallo de red, un timeout o un error desconocido puede venir de una escritura que sí
+ * se confirmó y cuya respuesta se perdió: ahí la reserva se conserva (repetir duplicaría).
+ */
+export function isDeterministicRejection(err: unknown): boolean {
+  if (err instanceof DomainError || err instanceof ZodError) return true
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code: unknown }).code)
+      : ''
+  return /^(P0001|P0002|42501|22P02|23\d{3})$/.test(code)
+}
+
+/**
  * Idempotencia estilo Stripe del wrapper LEGADO (fraude, incidentes, traspasos;
  * la creación de pedidos usa `createIdempotently`). Reclama la clave con un
  * INSERT atómico (ON CONFLICT DO NOTHING vía upsert ignoreDuplicates). Si la
@@ -189,8 +205,10 @@ export async function withIdempotency(
     try {
       result = await handler()
     } catch (err) {
-      // El handler falló sin dejar respuesta: la reserva se libera para que el reintento con la
-      // misma clave pueda continuar en vez de recibir 409 durante 24 h (M3).
+      // Solo un rechazo determinista libera la reserva (M3): el reintento con la misma clave
+      // continúa en vez de recibir 409 durante 24 h. Ante un error incierto la escritura pudo
+      // confirmarse y repetirla duplicaría (p. ej. un reclamo de cobertura): se conserva.
+      if (!isDeterministicRejection(err)) throw err
       const { error: releaseError } = await supabase
         .from('idempotency_keys')
         .delete()

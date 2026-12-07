@@ -56,8 +56,9 @@ export function throwRpcError(error: { code: string; message: string }): never {
     throw new DomainError(error.message, 'forbidden')
   }
 
-  // Cualquier otro código: 500
-  throw new Error(error.message)
+  // Cualquier otro código: 500. Se conserva el SQLSTATE: `withIdempotency` distingue así un
+  // rechazo determinista (23xxx, 22P02: nada se guardó) de un fallo incierto.
+  throw Object.assign(new Error(error.message), { code: error.code })
 }
 
 /**

@@ -1,5 +1,7 @@
+import { DomainError } from '@tindivo/core'
 import type { TypedSupabaseClient } from '@tindivo/supabase'
 import { describe, expect, it } from 'vitest'
+import { ZodError } from 'zod'
 import {
   CreationRecordReadError,
   findStoredCreation,
@@ -109,12 +111,17 @@ describe('withIdempotency · el handler que falla no deja la clave colgada', () 
   /** Anota las operaciones sobre `idempotency_keys` y puede fallar el `update`. */
   function clienteConReserva(opts: { updateFalla?: boolean } = {}) {
     const ops: string[] = []
+    const filtros: string[] = []
     const client = {
       from() {
         // `eq` encadena y, a la vez, se puede esperar: una promesa que también tiene `eq`.
         const chain = (op: string, error: unknown = null) => {
           ops.push(op)
-          const eq = (): Promise<{ error: unknown }> & { eq: typeof eq; select: () => unknown } => {
+          const eq = (
+            col?: string,
+            val?: unknown,
+          ): Promise<{ error: unknown }> & { eq: typeof eq; select: () => unknown } => {
+            if (col !== undefined) filtros.push(`${op}:${col}=${String(val)}`)
             return Object.assign(Promise.resolve({ error }), {
               eq,
               select: async () => ({ data: [{ key: 'k' }], error: null }),
@@ -129,18 +136,49 @@ describe('withIdempotency · el handler que falla no deja la clave colgada', () 
         }
       },
     } as unknown as TypedSupabaseClient
-    return { client, ops }
+    return { client, ops, filtros }
   }
 
-  it('si el handler lanza, borra la reserva y relanza el error', async () => {
-    const { client, ops } = clienteConReserva()
-    const boom = new Error('rpc caída')
-    await expect(
-      withIdempotency(client, args, async () => {
-        throw boom
-      }),
-    ).rejects.toBe(boom)
-    expect(ops).toEqual(['claim', 'delete'])
+  it('un rechazo determinista (DomainError, Zod, P0001, 23xxx) libera SOLO la reserva de este usuario', async () => {
+    const rechazos = [
+      new DomainError('no', 'validation_error'),
+      new ZodError([]),
+      Object.assign(new Error('rpc'), { code: 'P0001' }),
+      Object.assign(new Error('rpc'), { code: '23505' }),
+      { code: '42501', message: 'permiso' },
+    ]
+    for (const boom of rechazos) {
+      const { client, ops, filtros } = clienteConReserva()
+      await expect(
+        withIdempotency(client, args, async () => {
+          throw boom
+        }),
+      ).rejects.toBe(boom)
+      expect(ops).toEqual(['claim', 'delete'])
+      expect(filtros).toEqual([
+        'delete:key=k',
+        'delete:scope=fraud_claim',
+        'delete:user_id=u',
+        'delete:status=reserved',
+      ])
+    }
+  })
+
+  it('un error incierto (red, timeout, sin código) NO libera: el reintento seguirá dando 409', async () => {
+    const inciertos = [
+      new Error('fetch failed'),
+      Object.assign(new Error('timeout'), { code: '57014' }),
+      'cadena',
+    ]
+    for (const boom of inciertos) {
+      const { client, ops } = clienteConReserva()
+      await expect(
+        withIdempotency(client, args, async () => {
+          throw boom
+        }),
+      ).rejects.toBe(boom)
+      expect(ops).toEqual(['claim'])
+    }
   })
 
   it('si el handler responde, completa la clave y devuelve la respuesta', async () => {
