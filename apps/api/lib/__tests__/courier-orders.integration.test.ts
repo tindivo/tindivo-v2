@@ -451,6 +451,59 @@ describe('advance_courier_order', () => {
     })
     expect(error?.message).toContain('courier_invalid_transition')
   })
+
+  it('el cliente cancela solo lo que nadie aceptó y el evento dice que fue él', async () => {
+    const { error } = await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: customer.userId,
+      p_action: 'cancel',
+      p_cancel_reason: 'customer_cancelled',
+    })
+    expect(error).toBeNull()
+    const { data } = await localClient
+      .from('courier_order_events')
+      .select('actor_role')
+      .eq('courier_order_id', courierOrderId)
+      .eq('event_type', 'courier.cancel')
+      .single()
+    expect(data?.actor_role).toBe('customer')
+  })
+
+  it('el cliente NO cancela una entrega ya aceptada ni en camino (409 en la ruta)', async () => {
+    const pasos = ['accept', 'depart', 'arrive', 'pick_up', 'depart_dropoff'] as const
+    for (const action of pasos) {
+      const { error: stepErr } = await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: driverA.userId,
+        p_action: action,
+      })
+      expect(stepErr, `acción "${action}" no debía fallar`).toBeNull()
+      const { error } = await localClient.rpc('advance_courier_order', {
+        p_courier_order_id: courierOrderId,
+        p_actor_user_id: customer.userId,
+        p_action: 'cancel',
+        p_cancel_reason: 'customer_cancelled',
+      })
+      expect(error?.message, `tras "${action}"`).toContain('courier_invalid_transition')
+      expect((await leer(courierOrderId)).status).not.toBe('cancelled')
+    }
+  })
+
+  it('el motorizado dueño de la entrega sigue pudiendo cancelarla (ya aceptada)', async () => {
+    await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: driverA.userId,
+      p_action: 'accept',
+    })
+    const { error } = await localClient.rpc('advance_courier_order', {
+      p_courier_order_id: courierOrderId,
+      p_actor_user_id: driverA.userId,
+      p_action: 'cancel',
+      p_cancel_reason: 'other',
+    })
+    expect(error).toBeNull()
+    expect((await leer(courierOrderId)).status).toBe('cancelled')
+  })
 })
 
 describe('expire_courier_orders', () => {
