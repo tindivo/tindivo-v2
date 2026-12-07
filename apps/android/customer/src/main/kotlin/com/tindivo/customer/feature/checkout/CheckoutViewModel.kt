@@ -17,11 +17,13 @@ import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import javax.inject.Inject
 
@@ -674,16 +676,20 @@ class CheckoutViewModel
             readAtMs: Long?,
         ): PlaceResult<CreateOrder201ResponseData>? =
             try {
-                // La bolsa se consume DENTRO del libro, antes de olvidar el intento; el envío no se cancela.
-                if (reserve(started, account, current) && isCurrent(started, account)) {
-                    val consume: suspend (String) -> Unit = { fingerprint -> cartStore.consume(account, fingerprint) }
-                    ledger.place(account, current, consume) { key ->
-                        checkout.createOrder(withCurrentEvidence(request, readAtMs), key, account).also {
-                            if (it is ApiResult.Failure) reportUpgrade(it.error)
+                // Desde que se reserva la bolsa hasta que el libro consume el intento NO se cancela: salir de la
+                // pantalla limpia el ViewModel, y si el POST ya salió el pedido existe y la bolsa se vacía igual.
+                withContext(NonCancellable) {
+                    // La bolsa se consume DENTRO del libro, antes de olvidar el intento.
+                    if (reserve(started, account, current) && isCurrent(started, account)) {
+                        val consume: suspend (String) -> Unit = { fp -> cartStore.consume(account, fp) }
+                        ledger.place(account, current, consume) { key ->
+                            checkout.createOrder(withCurrentEvidence(request, readAtMs), key, account).also {
+                                if (it is ApiResult.Failure) reportUpgrade(it.error)
+                            }
                         }
+                    } else {
+                        null
                     }
-                } else {
-                    null
                 }
             } catch (ignored: IOException) {
                 if (isCurrent(started, account)) stop(CheckoutMessage.StillProcessing)

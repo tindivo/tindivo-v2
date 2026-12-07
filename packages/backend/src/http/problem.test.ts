@@ -1,5 +1,6 @@
+import { DomainError } from '@tindivo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { handleError } from './problem'
+import { handleError, problem } from './problem'
 
 describe('handleError', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -87,5 +88,25 @@ describe('handleError', () => {
     expect(log).toContain('req-u')
     expect(log).not.toContain('juana@example.pe')
     expect(log).not.toContain('unhandled_error')
+  })
+})
+
+describe('reason', () => {
+  it('es un miembro de extensión: no cambia code ni HTTP, y sin reason no aparece', async () => {
+    const con = problem('forbidden', { reason: 'prepay_required', detail: 'x' })
+    expect(con.status).toBe(403)
+    expect(await con.json()).toMatchObject({
+      code: 'forbidden',
+      status: 403,
+      reason: 'prepay_required',
+    })
+    const sin = (await problem('forbidden', { detail: 'x' }).json()) as Record<string, unknown>
+    expect('reason' in sin).toBe(false)
+  })
+
+  it('un DomainError con reason la lleva al cuerpo', async () => {
+    const res = handleError(new DomainError('plato', 'validation_error', 'item_unavailable'))
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ code: 'validation_error', reason: 'item_unavailable' })
   })
 })

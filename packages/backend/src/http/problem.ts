@@ -2,6 +2,7 @@ import {
   type ApiErrorCode,
   ERROR_CODE_STATUS,
   type ProblemDetails,
+  type ProblemReason,
   type ValidationIssue,
 } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
@@ -21,6 +22,8 @@ interface ProblemOptions {
   requestId?: string | undefined
   headers?: HeadersInit | undefined
   transfer?: ProblemDetails['transfer'] | undefined
+  /** Razón estable de extensión; el `code` y el HTTP no cambian por ella. */
+  reason?: ProblemReason | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
@@ -31,6 +34,7 @@ export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response
     title: opts.title ?? code,
     status,
     code,
+    ...(opts.reason === undefined ? {} : { reason: opts.reason }),
     detail: opts.detail,
     requestId: opts.requestId,
     errors: opts.errors,
@@ -82,7 +86,7 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
     })
   }
   if (err instanceof DomainError) {
-    return problem(err.code, { detail: err.message, requestId, headers })
+    return problem(err.code, { detail: err.message, requestId, headers, reason: err.reason })
   }
   // `await req.json()` con un cuerpo que no es JSON lanza SyntaxError: es un error del
   // cliente (API-5), no un fallo nuestro; un 500 haría que la app lo reintentara.

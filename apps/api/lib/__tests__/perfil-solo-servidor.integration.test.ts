@@ -412,7 +412,10 @@ describe('el teléfono operativo lo decide el perfil', () => {
     expect(profile?.blocked_until).toBeNull()
     const response = await call(createOrder, c, 'POST', orderBody())
     expect(response.status).toBe(422)
-    expect((await response.json()).detail).toContain('Por razones operativas')
+    const rechazo = await response.json()
+    expect(rechazo.code).toBe('validation_error')
+    expect(rechazo.reason).toBe('account_blocked')
+    expect(rechazo.detail).toContain('Por razones operativas')
     const { count: orders } = await db
       .from('orders')
       .select('id', { count: 'exact', head: true })

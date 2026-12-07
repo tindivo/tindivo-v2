@@ -1,4 +1,9 @@
-import { cents, isMoneyNumber, quoteDelivery } from '@tindivo/backend/ordering'
+import {
+  cents,
+  isMoneyNumber,
+  orderRejectionReason,
+  quoteDelivery,
+} from '@tindivo/backend/ordering'
 import { CreateOrderRequestSchema, getOpenStatus, parseClientContext } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { listCustomerOrders } from '@/lib/customer/history'
@@ -174,6 +179,7 @@ export async function POST(req: Request): Promise<Response> {
       // transacción, y su `raise` viaja como 422 con el mismo texto de siempre.
       if (decisionError !== null || decision === 'risk_blocked') {
         return problem('forbidden', {
+          reason: 'prepay_required',
           detail: 'Tu primer pedido debe ser con pago adelantado.',
           requestId,
           headers: corsHeaders(req),
@@ -252,6 +258,7 @@ export async function POST(req: Request): Promise<Response> {
         // S/80 justos con S/2 de envío se rechaza, y el cliente mira su bolsa,
         // ve 80, y el sistema le parece roto.
         return problem('forbidden', {
+          reason: 'prepay_required',
           detail: `El total con envío (S/ ${(calculatedTotalCents / 100).toFixed(2)}) pasa de S/ ${threshold}, así que el pago debe ser adelantado.`,
           requestId,
           headers: corsHeaders(req),
@@ -268,6 +275,7 @@ export async function POST(req: Request): Promise<Response> {
 
     if (!biz?.is_active || biz.is_blocked) {
       return problem('conflict', {
+        reason: 'business_unavailable',
         detail: 'Este restaurante no está disponible para recibir pedidos.',
         requestId,
         headers: corsHeaders(req),
@@ -438,6 +446,7 @@ export async function POST(req: Request): Promise<Response> {
           throw new DomainError(
             ORDER_RPC_ERRORS[error.message] ?? error.message,
             'validation_error',
+            orderRejectionReason(error.message),
           )
         }
         throw new Error(error.message)

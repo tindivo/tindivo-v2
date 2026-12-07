@@ -39,6 +39,21 @@ export const ERROR_CODE_STATUS: Record<ApiErrorCode, number> = {
   internal_error: 500,
 }
 
+/**
+ * `reason`: razón estable de un pedido rechazado, MIEMBRO DE EXTENSIÓN del Problem Details. No sustituye a `code`
+ * (el `code` y el HTTP del rechazo no cambian): un cliente que no lo conoce lo ignora. Solo lo llevan los rechazos
+ * de `POST /customer/orders` y `POST /customer/checkout/quote` que tienen una razón propia.
+ */
+export const PROBLEM_REASONS = [
+  'account_blocked',
+  'prepay_required',
+  'item_unavailable',
+  'business_unavailable',
+  'out_of_coverage',
+  'cash_amount_invalid',
+] as const
+export type ProblemReason = (typeof PROBLEM_REASONS)[number]
+
 /** Detalle de un error de validación por campo. */
 export const ValidationIssueSchema = z.object({
   field: z.string(),
@@ -55,6 +70,7 @@ export const ProblemDetailsSchema = z.object({
   title: z.string(),
   status: z.number().int(),
   code: z.enum(API_ERROR_CODES),
+  reason: z.enum(PROBLEM_REASONS).optional(),
   detail: z.string().optional(),
   instance: z.string().optional(),
   requestId: z.string().optional(),

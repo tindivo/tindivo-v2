@@ -852,7 +852,7 @@ export const OPERATIONS: OperationSpec[] = [
     description:
       'Todo lo que el checkout pinta, decidido en el servidor con las mismas funciones que usa la creación del ' +
       'pedido: la app no replica ninguna regla. Es solo para pintar; `POST /customer/orders` vuelve a decidir. ' +
-      'Un plato que ya no está disponible responde 422.',
+      'Un plato que ya no está disponible responde 422. Un rechazo con razón propia lleva además `reason` en el Problem Details (ver `ProblemDetails.reason`).',
     tags: ['customer'],
     auth: 'customer',
     body: CheckoutQuoteRequestSchema,

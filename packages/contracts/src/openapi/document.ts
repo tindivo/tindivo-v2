@@ -3,6 +3,7 @@ import {
   API_ERROR_CODES,
   type ApiErrorCode,
   ERROR_CODE_STATUS,
+  PROBLEM_REASONS,
   ProblemDetailsSchema,
 } from '../errors'
 import { OPERATIONS, type OperationSpec, type SuccessResponse } from './registry'
@@ -55,6 +56,12 @@ function toSchema(schema: z.ZodType, io: 'input' | 'output'): JsonSchema {
 const ProblemForClientsSchema = ProblemDetailsSchema.extend({
   type: z.string(),
   code: openEnum(API_ERROR_CODES),
+  reason: openEnum(
+    PROBLEM_REASONS,
+    'Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus ' +
+      'respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que ' +
+      'no la conoce la ignora',
+  ).optional(),
 })
 
 function successContent(res: SuccessResponse): JsonSchema | undefined {
