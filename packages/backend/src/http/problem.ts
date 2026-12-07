@@ -87,6 +87,9 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
   // `await req.json()` con un cuerpo que no es JSON lanza SyntaxError: es un error del
   // cliente (API-5), no un fallo nuestro; un 500 haría que la app lo reintentara.
   if (err instanceof SyntaxError) {
+    // Sin el mensaje (puede traer un trozo del cuerpo): solo el rastro para no ocultar un
+    // JSON.parse nuestro que falle con datos del servidor.
+    logger.warn('invalid_json_body', requestId === undefined ? {} : { requestId })
     return problem('validation_error', {
       detail: 'El cuerpo de la solicitud no es un JSON válido',
       requestId,
@@ -95,6 +98,7 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
   }
   // Un `id` de ruta que no es UUID llega a la base y vuelve como 22P02: el recurso no existe.
   if (isInvalidUuidError(err)) {
+    logger.warn('invalid_uuid_param', requestId === undefined ? {} : { requestId })
     return problem('not_found', { detail: 'No encontramos ese recurso.', requestId, headers })
   }
   logger.error('unhandled_error', {

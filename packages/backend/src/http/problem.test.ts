@@ -71,4 +71,21 @@ describe('handleError', () => {
   it('otro error de sintaxis de la base sigue siendo un 500', () => {
     expect(handleError(new Error('invalid input syntax for type numeric: "x"')).status).toBe(500)
   })
+
+  it('el 422 por JSON roto y el 404 por uuid dejan un warn con el requestId y sin el mensaje', () => {
+    const written: string[] = []
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      written.push(String(chunk))
+      return true
+    })
+    handleError(new SyntaxError('Unexpected token juana@example.pe'), 'req-j')
+    handleError(new Error('invalid input syntax for type uuid: "juana@example.pe"'), 'req-u')
+    const log = written.join('')
+    expect(log).toContain('invalid_json_body')
+    expect(log).toContain('invalid_uuid_param')
+    expect(log).toContain('req-j')
+    expect(log).toContain('req-u')
+    expect(log).not.toContain('juana@example.pe')
+    expect(log).not.toContain('unhandled_error')
+  })
 })
