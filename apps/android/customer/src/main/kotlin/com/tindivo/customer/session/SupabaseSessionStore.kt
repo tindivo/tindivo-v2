@@ -152,7 +152,13 @@ internal class SupabaseSessionStore(
         return mutex.withLock {
             restoreOnce()
             val token = tokenLocked()
-            AccessGrant(token, onlyForTermsAcceptance = termsRestricted, termsPending = termsPending.value)
+            AccessGrant(
+                token,
+                onlyForTermsAcceptance = termsRestricted,
+                termsPending = termsPending.value,
+                // Sin token pero con la sesión conservada: Auth no se alcanzó (sin sesión, `current` es null).
+                sessionUnreachable = token == null && current != null,
+            )
         }
     }
 
@@ -448,8 +454,10 @@ internal class SupabaseSessionStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            if (!expired && e.neverReachedAuth()) {
-                snapshot.accessToken
+            if (e.neverReachedAuth()) {
+                // La petición nunca llegó a Auth: el refresh token no se gastó. Con el token vigente se sigue con él; ya
+                // vencido, no hay token utilizable ahora, pero la sesión se conserva para reintentar con red.
+                if (expired) null else snapshot.accessToken
             } else {
                 drop()
                 null

@@ -54,6 +54,11 @@ class AccessGrant(
     val token: String?,
     val onlyForTermsAcceptance: Boolean,
     val termsPending: Boolean = false,
+    /**
+     * Hay sesión, pero ahora no hay token utilizable porque Auth no se alcanzó (sin señal con el token vencido). No es
+     * «sin sesión»: la petición falla como error de red y no sale sin token (una 401 se leería como sesión caducada).
+     */
+    val sessionUnreachable: Boolean = false,
 )
 
 /** La petición no salió: la sesión espera la aceptación de los Términos. */
@@ -146,6 +151,7 @@ class BearerAuthInterceptor(
             if (!grant.termsPending) throw SessionBlockedException()
             grant = awaitAcceptance(chain, deadline)
         }
+        if (grant.sessionUnreachable) throw SessionUnavailableException()
         return grant.token
     }
 
