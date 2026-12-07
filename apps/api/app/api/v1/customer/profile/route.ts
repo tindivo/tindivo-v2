@@ -1,7 +1,8 @@
 import { UpdateCustomerProfileRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -62,7 +63,7 @@ export async function GET(req: Request): Promise<Response> {
         blockedUntil: data.blocked_until,
         blocked,
       },
-      { headers: corsHeaders(req) },
+      { headers: privateHeaders(req) },
     )
   } catch (err) {
     return handleError(err, requestId, req)

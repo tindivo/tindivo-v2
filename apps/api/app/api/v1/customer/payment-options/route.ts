@@ -1,5 +1,6 @@
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createUserClient } from '@/lib/supabase/user'
@@ -38,7 +39,7 @@ export async function GET(req: Request): Promise<Response> {
         prepayRequired: !contraentregaAllowed,
         reason: contraentregaAllowed ? 'trusted' : 'prepay_required',
       },
-      { headers: corsHeaders(req) },
+      { headers: privateHeaders(req) },
     )
   } catch (err) {
     return handleError(err, requestId, req)

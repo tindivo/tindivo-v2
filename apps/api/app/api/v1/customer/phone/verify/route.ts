@@ -5,7 +5,8 @@ import {
 } from '@tindivo/backend/identity/http'
 import { VerifyPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -49,14 +50,14 @@ export async function POST(req: Request): Promise<Response> {
         return problem('internal_error', {
           detail: 'Verificación de teléfono no disponible temporalmente.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
       if (code !== DEV_OTP_CODE) {
         return problem('validation_error', {
           detail: 'Código incorrecto o expirado. Solicita uno nuevo.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
     } else {
@@ -77,7 +78,7 @@ export async function POST(req: Request): Promise<Response> {
         return problem('validation_error', {
           detail: 'Código incorrecto o expirado. Solicita uno nuevo.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
 
@@ -85,19 +86,19 @@ export async function POST(req: Request): Promise<Response> {
         return problem('validation_error', {
           detail: 'Código incorrecto o expirado. Solicita uno nuevo.',
           requestId,
-          headers: corsHeaders(req),
+          headers: privateHeaders(req),
         })
       }
     }
 
     const service = createServiceClient()
     const result = await claimCustomerPhone(service, user.id, fullPhone)
-    const conflict = phoneClaimProblem(result, requestId, corsHeaders(req), {
+    const conflict = phoneClaimProblem(result, requestId, privateHeaders(req), {
       offerTransfer: (await loadPhoneSettings(service)).transferEnabled,
     })
     if (conflict) return conflict
 
-    return ok({ verified: true, phone: fullPhone }, { status: 200, headers: corsHeaders(req) })
+    return ok({ verified: true, phone: fullPhone }, { status: 200, headers: privateHeaders(req) })
   } catch (err) {
     return handleError(err, requestId, req)
   }

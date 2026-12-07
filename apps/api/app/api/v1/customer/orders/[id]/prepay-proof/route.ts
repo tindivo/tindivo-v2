@@ -1,7 +1,8 @@
 import { PrepayProofRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
-import { corsHeaders, handleOptions } from '@/lib/http/cors'
+import { handleOptions } from '@/lib/http/cors'
+import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -52,7 +53,7 @@ export async function POST(
     // Reconfirmación del mismo archivo (respuesta perdida): éxito idempotente,
     // sin gastar intento y sin repetir los avisos.
     if ((data as { replayed?: boolean } | null)?.replayed) {
-      return ok({ ok: true }, { headers: corsHeaders(req) })
+      return ok({ ok: true }, { headers: privateHeaders(req) })
     }
 
     // Los avisos solo salen si el comprobante quedó registrado.
@@ -64,7 +65,7 @@ export async function POST(
       await sendOrderValidation({ orderId: id })
     } catch {}
 
-    return ok({ ok: true }, { headers: corsHeaders(req) })
+    return ok({ ok: true }, { headers: privateHeaders(req) })
   } catch (err) {
     return handleError(err, requestId, req)
   }
