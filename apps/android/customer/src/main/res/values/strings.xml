@@ -110,6 +110,11 @@
     <string name="dish_new_bag_text">Tu bolsa tiene productos de %1$s. Solo puedes pedir de un restaurante a la vez. Si continúas, vaciaremos tu bolsa para empezar en %2$s.</string>
     <string name="dish_new_bag_keep">Mantener</string>
     <string name="dish_new_bag_replace">Vaciar y empezar</string>
+    <!-- Bolsa empezada por otra cuenta en este teléfono: texto PENDIENTE de aprobación de Jesús -->
+    <string name="dish_reserved_bag_title">Hay una bolsa sin terminar</string>
+    <string name="dish_reserved_bag_text">En este teléfono hay una bolsa que empezó otra cuenta. ¿Quieres vaciarla y empezar una nueva?</string>
+    <string name="dish_reserved_bag_replace">Empezar bolsa nueva</string>
+    <string name="dish_reserved_bag_cancel">Cancelar</string>
 
     <string name="cart_bar_label">Ver mi bolsa</string>
     <string name="cart_bar_summary">%1$s · %2$s</string>
@@ -133,6 +138,22 @@
     <string name="cart_line_more">Agregar una unidad de %1$s</string>
     <string name="cart_option">%1$s: %2$s</string>
     <string name="cart_line_note">Nota: %1$s</string>
+    <!-- Validación de la bolsa contra la carta (CUS-CRT-005, CUS-CRT-009; textos de Docs/producto/bolsa/pantallas/bolsa.md) -->
+    <string name="cart_issue_removed">Este producto ya no está en la carta</string>
+    <string name="cart_issue_sold_out">Agotado por ahora</string>
+    <string name="cart_issue_out_of_window">Hoy no se sirve a esta hora</string>
+    <string name="cart_issue_price_changed">El precio cambió. Quítalo y vuelve a agregarlo.</string>
+    <string name="cart_issue_option_removed">Una opción que elegiste ya no está disponible</string>
+    <string name="cart_issue_price_unavailable">No podemos mostrar el precio por ahora</string>
+    <string name="cart_price_unavailable_a11y">Precio no disponible</string>
+    <string name="cart_notice_menu_unavailable">No pudimos revisar la carta. Toca Reintentar.</string>
+    <string name="cart_notice_amount_unavailable">No podemos mostrar un precio. Intenta de nuevo en un rato.</string>
+    <!-- Solo lo lee TalkBack con «Continuar» apagado por líneas inválidas: texto PENDIENTE de aprobación de Jesús -->
+    <string name="cart_continue_invalid_a11y">quita los productos marcados para continuar</string>
+    <string name="cart_continue_loading">Cargando…</string>
+    <string name="cart_continue_retry">Reintentar</string>
+    <string name="cart_continue_closed">El restaurante está cerrado ahora</string>
+    <string name="cart_continue_catalog_only">Este restaurante solo recibe pedidos por WhatsApp</string>
 
     <string name="error_network">Sin conexión. Revisa tu internet e inténtalo de nuevo.</string>
     <string name="error_generic">Algo salió mal. Inténtalo de nuevo.</string>
@@ -320,6 +341,10 @@
     <string name="order_cancel_nothing_charged">No se te cobró nada</string>
     <string name="order_cancel_customer_title">Cancelaste tu pedido</string>
     <string name="order_cancel_customer_body">Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.</string>
+    <string name="order_cancel_customer_prepay_body">Tu pedido fue cancelado porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.</string>
+    <string name="order_cancel_unconfirmed_prepay_body">No pudimos confirmar tu pedido a tiempo, así que lo cancelamos. Puedes volver a pedirlo.</string>
+    <string name="order_cancel_business_prepay_body">Lamentablemente el restaurante no pudo tomar tu pedido. Puedes pedir en otro momento.</string>
+    <string name="order_cancel_no_response_prepay_body">El negocio no respondió a tiempo, así que cancelamos tu pedido. Puedes volver a pedirlo.</string>
     <string name="order_cancel_customer_paid_body">Cancelaste tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.</string>
     <string name="order_cancel_prepay_title">Se acabó el tiempo para pagar</string>
     <string name="order_cancel_prepay_body">El pago no llegó a tiempo, así que cancelamos tu pedido. Puedes volver a pedirlo cuando quieras.</string>
@@ -904,6 +929,7 @@
     <string name="store_empty_catalog">Por ahora no hay piezas publicadas.</string>
     <string name="store_empty_whatsapp">Escribir por WhatsApp</string>
     <string name="store_whatsapp_missing">Por ahora no podemos recibir mensajes por WhatsApp desde la app. Inténtalo más tarde.</string>
+    <string name="link_unavailable">No encontramos una app para abrir este enlace en este teléfono.</string>
     <string name="store_whatsapp_unavailable">No encontramos una app para abrir WhatsApp en este teléfono.</string>
     <string name="store_meanwhile">Mientras tanto</string>
     <string name="store_sold_title">Vendidos recientemente</string>

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,6 +64,30 @@ abstract class BolsaCapturasBase(
             subtotal = "S/ 58.50",
         )
 
+    /** CA-CRT-05: el pollo agotado lleva su aviso y «Continuar» no avanza (se ve apagado, con el total). */
+    private val conLineaAgotada =
+        conDosProductos.copy(
+            lines = conDosProductos.lines.mapIndexed { i, l -> if (i == 0) l.copy(issue = LineIssue.SoldOut) else l },
+            gate = ContinueGate.InvalidLines,
+        )
+
+    /** CA-CRT-14: la carta no respondió; «Continuar» pasa a «Reintentar» y la bolsa avisa. */
+    private val conCartaCaida = conDosProductos.copy(gate = ContinueGate.Retry)
+
+    /** CA-CRT-15: un importe roto: «—» en la línea, en el «Subtotal» y en la píldora. */
+    private val conImporteRoto =
+        conDosProductos.copy(
+            lines =
+                conDosProductos.lines.mapIndexed { i, l ->
+                    if (i == 0) l.copy(issue = LineIssue.PriceUnavailable, total = UNAVAILABLE_AMOUNT) else l
+                },
+            subtotal = UNAVAILABLE_AMOUNT,
+            gate = ContinueGate.UnreadableAmount,
+        )
+
+    /** CA-CRT-07: negocio cerrado. */
+    private val conNegocioCerrado = conDosProductos.copy(gate = ContinueGate.Closed)
+
     private fun captura(
         nombre: String,
         estado: CartUiState,
@@ -79,6 +104,18 @@ abstract class BolsaCapturasBase(
 
     @Test
     fun `BOL-02 con dos productos`() = captura("con2", conDosProductos)
+
+    @Test
+    fun `BOL-03 con una linea agotada`() = captura("agotada", conLineaAgotada)
+
+    @Test
+    fun `BOL-04 con la carta caida`() = captura("carta_caida", conCartaCaida)
+
+    @Test
+    fun `BOL-05 con un importe roto`() = captura("importe_roto", conImporteRoto)
+
+    @Test
+    fun `BOL-06 con el negocio cerrado`() = captura("cerrado", conNegocioCerrado)
 
     @Test
     fun `BOL-01 vacia`() = captura("vacia", CartUiState.Empty)

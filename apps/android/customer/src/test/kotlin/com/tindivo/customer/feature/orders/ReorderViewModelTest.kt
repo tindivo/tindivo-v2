@@ -113,7 +113,7 @@ class ReorderViewModelTest : OrdersHarness() {
             val gone = """{"kind":"item_removed","itemName":"Pollo","menuItemId":null,"before":null,"after":null}"""
             server.enqueue(response(200, body("", gone)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
+            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
@@ -127,7 +127,7 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
+            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
@@ -148,7 +148,7 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
+            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
             val viewModel = reorderViewModel(cart)
             viewModel.reorder(orderId)
 
@@ -164,7 +164,7 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add(BUSINESS_ID.toString(), "Pollería Rosa", otherBusinessLine())
+            cart.add(BUSINESS_ID.toString(), "Pollería Rosa", otherBusinessLine(), accountId = null)
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
@@ -210,7 +210,12 @@ class ReorderViewModelTest : OrdersHarness() {
             server.enqueue(response(200, body("$pollo,$gaseosa")))
             val cart = cartStore()
             repeat(49) { n ->
-                cart.add(BUSINESS_ID.toString(), "Pollería Rosa", otherBusinessLine().copy(itemId = "p$n"))
+                cart.add(
+                    BUSINESS_ID.toString(),
+                    "Pollería Rosa",
+                    otherBusinessLine().copy(itemId = "p$n"),
+                    accountId = null,
+                )
             }
             val viewModel = reorderViewModel(cart)
 
@@ -225,8 +230,8 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body("$pollo,$gaseosa")))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
-            cart.add("otro", "Cevichería", otherBusinessLine().copy(itemId = "y"))
+            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
+            cart.add("otro", "Cevichería", otherBusinessLine().copy(itemId = "y"), accountId = null)
             val viewModel = reorderViewModel(cart)
             viewModel.reorder(orderId)
 
@@ -242,7 +247,7 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine())
+            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
             val viewModel = reorderViewModel(cart)
             viewModel.reorder(orderId)
 

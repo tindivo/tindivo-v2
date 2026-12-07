@@ -17,7 +17,7 @@ internal fun NavGraphBuilder.storeDestinations(navController: NavHostController)
     composable<StoreListRoute> {
         StoreListDestination(
             onBack = { navController.popBackStack() },
-            onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) },
+            onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) { launchSingleTop = true } },
             onNavOut = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
         )
     }
@@ -26,7 +26,7 @@ internal fun NavGraphBuilder.storeDestinations(navController: NavHostController)
             nav =
                 StoreDetailNav(
                     onBack = { navController.popBackStack() },
-                    onOpenProduct = { slug -> navController.navigate(StoreDetailRoute(slug)) },
+                    onOpenProduct = navController::openRelatedProduct,
                     // La lista filtrada reemplaza a la que había: «atrás» no vuelve a una lista con otro filtro.
                     onSeeSimilar = { category ->
                         navController.navigate(StoreListRoute(category)) {
@@ -37,4 +37,13 @@ internal fun NavGraphBuilder.storeDestinations(navController: NavHostController)
                 ),
         )
     }
+}
+
+/**
+ * Abre otra pieza desde el detalle de una pieza («Piezas relacionadas»). SIN `launchSingleTop`: el destino es el mismo
+ * (`StoreDetailRoute`) y Navigation reutilizaría la entrada de arriba, con su ViewModel y su slug viejo; la pantalla no
+ * cambiaría y se perdería el «atrás» a la pieza anterior.
+ */
+internal fun NavHostController.openRelatedProduct(slug: String) {
+    navigate(StoreDetailRoute(slug))
 }

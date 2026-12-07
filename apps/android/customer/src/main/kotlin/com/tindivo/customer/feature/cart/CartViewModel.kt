@@ -2,13 +2,20 @@ package com.tindivo.customer.feature.cart
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.time.Clock
+import java.time.Instant
 import javax.inject.Inject
 
 /** Una opción elegida de un plato, para enseñarla como «Grupo: Opción». */
@@ -28,9 +35,34 @@ data class CartLineUi(
     val canIncrease: Boolean,
     /** La foto del plato tal como se guardó al agregarlo; `null` si no tenía. */
     val imageUrl: String?,
+    /** Por qué esta línea no se puede pedir tal cual, según la carta vigente; `null` si está bien o aún no se sabe. */
+    val issue: LineIssue? = null,
 ) {
     /** Con 1 unidad, «−» pasa a ser un tacho que quita el plato (y «Quitar» sale). */
     val minusRemoves: Boolean get() = quantity <= 1
+}
+
+/** Qué hace «Continuar» (CUS-CRT-005, CUS-CRT-009): solo avanza con [Ready]; en cualquier otro caso se dice por qué. */
+enum class ContinueGate {
+    Ready,
+
+    /** Aún no responde la carta: «Cargando…». */
+    Validating,
+
+    /** La carta no respondió: «Reintentar». */
+    Retry,
+
+    /** Hay líneas que ya no se pueden pedir: se avisa en cada una y no se avanza hasta quitarlas. */
+    InvalidLines,
+
+    /** Hay una línea con un importe que no se puede mostrar: «—» y no se avanza hasta quitarla. */
+    UnreadableAmount,
+
+    /** El negocio pasó a modo catálogo: solo recibe pedidos por WhatsApp. */
+    CatalogOnly,
+
+    /** El negocio está cerrado ahora. */
+    Closed,
 }
 
 sealed interface CartUiState {
@@ -44,6 +76,7 @@ sealed interface CartUiState {
         val businessName: String,
         val lines: List<CartLineUi>,
         val subtotal: String,
+        val gate: ContinueGate = ContinueGate.Ready,
     ) : CartUiState
 }
 
@@ -69,24 +102,115 @@ internal fun Cart?.toUi(): CartUiState {
     )
 }
 
+/** El resultado de pedir la carta del negocio de la bolsa. */
+internal sealed interface MenuCheck {
+    data class Loading(
+        val businessId: String?,
+    ) : MenuCheck
+
+    data class Failed(
+        val businessId: String,
+    ) : MenuCheck
+
+    data class Ready(
+        val businessId: String,
+        val menu: CartMenu,
+    ) : MenuCheck
+}
+
+/**
+ * Valida la bolsa contra la carta vigente [check] en el instante [now] (CUS-CRT-005, CUS-CRT-009): marca cada línea
+ * inválida con su motivo, pone «—» donde un importe no se puede mostrar y decide [ContinueGate]. Sin carta, la bolsa se
+ * ve tal cual y «Continuar» no avanza.
+ */
+internal fun CartUiState.checkedAgainst(
+    cart: Cart?,
+    check: MenuCheck,
+    now: Instant,
+): CartUiState {
+    if (this !is CartUiState.Filled || cart == null) return this
+    val ready = (check as? MenuCheck.Ready)?.takeIf { it.businessId.equals(cart.businessId, ignoreCase = true) }
+    if (ready == null) {
+        val failed = check is MenuCheck.Failed && check.businessId.equals(cart.businessId, ignoreCase = true)
+        return copy(gate = if (failed) ContinueGate.Retry else ContinueGate.Validating)
+    }
+    val issues = validateCart(cart, ready.menu, now)
+    val checkedLines =
+        lines.map { line ->
+            val issue = issues[line.signature]
+            line.copy(
+                issue = issue,
+                total = if (issue == LineIssue.PriceUnavailable) UNAVAILABLE_AMOUNT else line.total,
+            )
+        }
+    val unreadable = issues.values.any { it == LineIssue.PriceUnavailable }
+    val closed = !ready.menu.isOpenAt(now)
+    val gate =
+        when {
+            ready.menu.catalogOnly -> ContinueGate.CatalogOnly
+            closed -> ContinueGate.Closed
+            unreadable -> ContinueGate.UnreadableAmount
+            issues.isNotEmpty() -> ContinueGate.InvalidLines
+            else -> ContinueGate.Ready
+        }
+    return copy(lines = checkedLines, subtotal = if (unreadable) UNAVAILABLE_AMOUNT else subtotal, gate = gate)
+}
+
 @HiltViewModel
 class CartViewModel
     @Inject
     constructor(
         private val store: CartStore,
+        private val menuSource: CartMenuSource,
+        private val clock: Clock,
     ) : ViewModel() {
+        private val menu = MutableStateFlow<MenuCheck>(MenuCheck.Loading(null))
+        private var menuJob: Job? = null
+
         val state: StateFlow<CartUiState> =
-            store.cart
-                .map { it.toUi() }
+            combine(store.cart, menu) { cart, check -> cart.toUi().checkedAgainst(cart, check, clock.instant()) }
                 .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CartUiState.Loading)
+
+        init {
+            // La validación no se guarda: se pide la carta al abrir la bolsa y cuando cambia el negocio de la bolsa.
+            viewModelScope.launch {
+                store.cart
+                    .map { cart -> cart?.takeUnless { it.isEmpty() }?.businessId }
+                    .distinctUntilChanged()
+                    .collect { businessId -> if (businessId != null) loadMenu(businessId) else resetMenu() }
+            }
+        }
+
+        /** «Reintentar»: vuelve a pedir la carta y, al responder, la validación se repite. */
+        fun retry() {
+            val failed = menu.value as? MenuCheck.Failed ?: return
+            loadMenu(failed.businessId)
+        }
+
+        private fun resetMenu() {
+            menuJob?.cancel()
+            menu.value = MenuCheck.Loading(null)
+        }
+
+        private fun loadMenu(businessId: String) {
+            menuJob?.cancel()
+            menu.value = MenuCheck.Loading(businessId)
+            menuJob =
+                viewModelScope.launch {
+                    menu.value =
+                        when (val result = menuSource.menuOf(businessId)) {
+                            is CartMenuResult.Found -> MenuCheck.Ready(businessId, result.menu)
+                            CartMenuResult.Unavailable -> MenuCheck.Failed(businessId)
+                        }
+                }
+        }
 
         /** Suma o resta una unidad a la línea; se queda dentro de 1..[MAX_QUANTITY]. */
         fun changeQuantity(
             signature: String,
             delta: Int,
         ) {
-            val line = (state.value as? CartUiState.Filled)?.lines?.firstOrNull { it.signature == signature } ?: return
-            launchStore { store.setQuantity(signature, line.quantity + delta) }
+            launchStore { store.changeQuantity(signature, delta) }
         }
 
         fun remove(signature: String) = launchStore { store.remove(signature) }

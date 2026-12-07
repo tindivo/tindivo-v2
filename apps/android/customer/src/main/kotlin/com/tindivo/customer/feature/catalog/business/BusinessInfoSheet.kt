@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.catalog.business
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -235,8 +236,13 @@ internal fun openDirections(
     } catch (_: ActivityNotFoundException) {
         val lat = info.latitude ?: return
         val lng = info.longitude ?: return
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, webMapsUri(lat, lng).toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, webMapsUri(lat, lng).toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (_: ActivityNotFoundException) {
+            // Ni app de mapas ni navegador: se avisa y la persona se queda en la pantalla.
+            Toast.makeText(context, R.string.link_unavailable, Toast.LENGTH_SHORT).show()
+        }
     }
 }

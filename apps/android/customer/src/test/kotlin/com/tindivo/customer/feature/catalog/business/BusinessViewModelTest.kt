@@ -100,6 +100,22 @@ class BusinessViewModelTest {
         "available_days":null,"available_from":${quoted(from)},"available_to":${quoted(to)},
         "modifier_groups":[]}"""
 
+    /** Un plato con la misma opción dos veces: la carta entera es inválida (no se deduplica). */
+    private fun dishWithRepeatedOption(
+        id: Int,
+        name: String,
+    ): String {
+        val option =
+            """{"id":"00000000-0000-4000-8000-000000000199","name":"Ají","description":null,"additional_price":1}"""
+        return """{"id":"00000000-0000-4000-8000-00000000000$id","category_id":"11111111-1111-4111-8111-111111111111",
+        "name":"$name","description":null,"base_price":10,"image_url":null,"image_hue":null,
+        "is_available":true,"is_compact":true,"badges":[],"display_order":$id,
+        "available_days":null,"available_from":null,"available_to":null,
+        "modifier_groups":[{"id":"22222222-2222-4222-8222-222222222222","name":"Salsa","selection_type":"multi",
+        "is_required":false,"min_selections":0,"max_selections":2,"price_display":"delta",
+        "options":[$option,$option]}]}"""
+    }
+
     /** Una carta con una sola categoría («Almuerzos») y los platos dados. */
     private fun menu(vararg dishes: String) =
         DETAIL.substringBefore("\"categories\":[") +
@@ -201,14 +217,22 @@ class BusinessViewModelTest {
     }
 
     @Test
-    fun `un precio fuera de numeric(10,2) deja la carta entera en Failed`() =
+    fun `un precio fuera de numeric(10,2) bloquea solo ese plato con una raya y la carta sigue en pie`() =
         runTest {
             for (bad in listOf("12.345", "-1", "100000000", "1e2147483647", "1e-2147483647")) {
                 server.enqueue(response(200, DETAIL.replace("\"base_price\":12.5,", "\"base_price\":$bad,")))
 
-                val state = newViewModel().settled()
+                val state = newViewModel().settled() as BusinessUiState.Loaded
 
-                assertEquals(bad, BusinessUiState.Failed(AppError.Unknown(code = null, detail = INVALID_MENU)), state)
+                val dishes = state.business.categories.flatMap { it.items }
+                val broken = dishes.single { it.name == "1/4 de pollo" }
+                assertTrue(bad, broken.priceUnavailable)
+                assertEquals(bad, "—", broken.price)
+                assertFalse(bad, broken.orderable)
+                // Los demás platos no se tocan: «Gaseosa» sigue agotada, los otros siguen pedibles.
+                val others = dishes.filter { it !== broken }
+                assertTrue(bad, others.none { it.priceUnavailable })
+                assertTrue(bad, others.filter { it.name != "Gaseosa" }.all { it.orderable })
             }
         }
 
@@ -289,13 +313,15 @@ class BusinessViewModelTest {
         }
 
     @Test
-    fun `un precio invalido en un plato oculto sigue haciendo fallar la carta`() =
+    fun `un precio invalido en un plato fuera de franja tambien lo bloquea con la raya`() =
         runTest {
             server.enqueue(response(200, menu(dish(1, "Ceviche", price = "12.345", from = "13:00", to = "15:00"))))
 
             val state = newViewModel().settled()
 
-            assertEquals(BusinessUiState.Failed(AppError.Unknown(code = null, detail = INVALID_MENU)), state)
+            val dish = state.dishes().single()
+            assertTrue(dish.priceUnavailable)
+            assertFalse(dish.orderable)
         }
 
     @Test
@@ -346,8 +372,8 @@ class BusinessViewModelTest {
     fun `una recarga rechazada sin nadie mirando no deja ver la carta anterior, ni al pasar el minuto`() =
         runTest {
             server.enqueue(response(200, menu(dish(1, "Ceviche", price = "10"))))
-            // El plato con el precio ilegible está, además, fuera de su franja (mediodía del lunes en Lima).
-            server.enqueue(response(200, menu(dish(1, "Ceviche", price = "12.345", from = "18:00", to = "22:00"))))
+            // Una carta que no se puede leer (una opción repetida en el plato) se rechaza entera.
+            server.enqueue(response(200, menu(dishWithRepeatedOption(1, "Ceviche"))))
             val viewModel = newViewModel()
             val first = backgroundScope.launch(dispatcher) { viewModel.screen().collect {} }
             assertEquals(listOf("Ceviche"), viewModel.names())

@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -64,6 +63,7 @@ import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.BuildConfig
 import com.tindivo.customer.R
+import com.tindivo.customer.support.rememberLinkOpener
 
 /** Une el ViewModel con la pantalla y con el selector de Google; es lo único de este archivo que conoce Hilt. */
 @Composable
@@ -74,7 +74,7 @@ fun SignInDestination(
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val termsChecked by viewModel.termsChecked.collectAsStateWithLifecycle()
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     val closePending = viewModel.closePending.collectAsStateWithLifecycle().value
     val context = LocalContext.current
     val google = remember(context) { CredentialManagerGoogleSource(context, BuildConfig.GOOGLE_WEB_CLIENT_ID) }
@@ -92,7 +92,7 @@ fun SignInDestination(
         onBack = onBack,
         termsChecked = termsChecked,
         onTermsChecked = viewModel::onTermsChecked,
-        onOpenLink = { path -> uriHandler.openUri(BuildConfig.WEB_BASE_URL + path) },
+        onOpenLink = { path -> openLink(BuildConfig.WEB_BASE_URL + path) },
         closePending = closePending,
         onRetryClose = viewModel::retryClose,
     )

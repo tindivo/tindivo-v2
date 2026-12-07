@@ -120,7 +120,7 @@ private fun MenuItemContent(
                 text = menuItem.price,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier = Modifier.padding(top = 4.dp).priceUnavailableLabel(menuItem.priceUnavailable),
             )
             // «Agotado» (lo marca la cajera) y «no es su turno» son cosas distintas: la franja dice cuándo vuelve.
             if (!menuItem.available || menuItem.outsideWindow != null) {

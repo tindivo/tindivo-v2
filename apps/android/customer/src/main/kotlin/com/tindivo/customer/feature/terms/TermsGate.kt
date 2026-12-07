@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -31,6 +30,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.customer.BuildConfig
 import com.tindivo.customer.R
+import com.tindivo.customer.support.rememberLinkOpener
 
 /**
  * Cubre toda la app mientras una sesión guardada por la versión anterior no tiene la aceptación de los Términos
@@ -42,7 +42,7 @@ fun TermsGate(viewModel: TermsGateViewModel = hiltViewModel()) {
     val required = viewModel.required.collectAsStateWithLifecycle().value
     if (!required) return
     val state = viewModel.state.collectAsStateWithLifecycle().value
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     BackHandler {}
     Surface(modifier = Modifier.fillMaxSize().pointerInput(Unit) {}) {
         Column(
@@ -57,11 +57,11 @@ fun TermsGate(viewModel: TermsGateViewModel = hiltViewModel()) {
             Text(text = stringResource(R.string.terms_gate_message), style = MaterialTheme.typography.bodyLarge)
             Row {
                 TextButton(
-                    onClick = { uriHandler.openUri(BuildConfig.WEB_BASE_URL + "/terminos") },
+                    onClick = { openLink(BuildConfig.WEB_BASE_URL + "/terminos") },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(text = stringResource(R.string.signin_terms_link)) }
                 TextButton(
-                    onClick = { uriHandler.openUri(BuildConfig.WEB_BASE_URL + "/privacidad") },
+                    onClick = { openLink(BuildConfig.WEB_BASE_URL + "/privacidad") },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(text = stringResource(R.string.signin_privacy_link)) }
             }

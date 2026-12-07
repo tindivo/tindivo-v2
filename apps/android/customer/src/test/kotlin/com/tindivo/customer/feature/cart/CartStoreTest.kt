@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -57,7 +59,7 @@ class CartStoreTest {
     @Test
     fun `agregar escribe los importes del archivo como cadena`() =
         runTest {
-            val result = store().add("n", "Pollería", line(quantity = 2))
+            val result = store().add("n", "Pollería", line(quantity = 2), accountId = null)
 
             assertTrue(result is AddResult.Added)
             val text = file().readText()
@@ -68,9 +70,9 @@ class CartStoreTest {
     fun `la misma firma suma y un plato de otro negocio no toca la bolsa`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(quantity = 2))
-            store.add("n", "Pollería", line(quantity = 3))
-            val other = store.add("m", "Chifa", line(itemId = "arroz"))
+            store.add("n", "Pollería", line(quantity = 2), accountId = null)
+            store.add("n", "Pollería", line(quantity = 3), accountId = null)
+            val other = store.add("m", "Chifa", line(itemId = "arroz"), accountId = null)
 
             assertEquals(AddResult.OtherBusiness("Pollería"), other)
             val cart = checkNotNull(store.cart.first())
@@ -82,7 +84,7 @@ class CartStoreTest {
     fun `replace empieza una bolsa nueva del otro negocio`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line())
+            store.add("n", "Pollería", line(), accountId = null)
             store.replace("m", "Chifa", line(itemId = "arroz"))
 
             val cart = checkNotNull(store.cart.first())
@@ -94,8 +96,8 @@ class CartStoreTest {
     fun `cambiar la cantidad, quitar y vaciar`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line("a"))
-            store.add("n", "Pollería", line("b"))
+            store.add("n", "Pollería", line("a"), accountId = null)
+            store.add("n", "Pollería", line("b"), accountId = null)
             val signature = checkNotNull(store.cart.first()).lines[0].signature
 
             store.setQuantity(signature, 4)
@@ -107,7 +109,7 @@ class CartStoreTest {
             store.remove(checkNotNull(store.cart.first()).lines.single().signature)
             assertNull(store.cart.first())
 
-            store.add("n", "Pollería", line())
+            store.add("n", "Pollería", line(), accountId = null)
             store.clear()
             assertNull(store.cart.first())
         }
@@ -116,7 +118,7 @@ class CartStoreTest {
     fun `dos agregados a la vez no se pisan`() =
         runTest {
             val store = store()
-            List(10) { async { store.add("n", "Pollería", line()) } }.awaitAll()
+            List(10) { async { store.add("n", "Pollería", line(), accountId = null) } }.awaitAll()
 
             assertEquals(10, checkNotNull(store.cart.first()).count)
         }
@@ -128,7 +130,7 @@ class CartStoreTest {
             val store = store()
 
             assertNull(store.cart.first())
-            store.add("n", "Pollería", line())
+            store.add("n", "Pollería", line(), accountId = null)
             assertEquals(1, checkNotNull(store.cart.first()).count)
         }
 
@@ -143,7 +145,7 @@ class CartStoreTest {
             val store = store()
 
             assertNull(store.cart.first())
-            store.add("m", "Chifa", line())
+            store.add("m", "Chifa", line(), accountId = null)
             assertEquals("m", checkNotNull(store.cart.first()).businessId)
         }
 
@@ -153,9 +155,9 @@ class CartStoreTest {
             val store = store()
             val top = "99999999.99"
             val options = List(MAX_MODIFIERS) { CartModifier("o$it", "Extras", "Opción $it", BigDecimal(top)) }
-            repeat(MAX_LINES) { store.add("n", "Pollería", line("p$it", top, MAX_QUANTITY, options)) }
+            repeat(MAX_LINES) { store.add("n", "Pollería", line("p$it", top, MAX_QUANTITY, options), accountId = null) }
 
-            assertEquals(AddResult.Full, store.add("n", "Pollería", line("otro")))
+            assertEquals(AddResult.Full, store.add("n", "Pollería", line("otro"), accountId = null))
             val cart = checkNotNull(store.cart.first())
             assertEquals(MAX_LINES, cart.lines.size)
             assertEquals(BigDecimal("5249999999475.00"), cart.subtotal)
@@ -179,7 +181,7 @@ class CartStoreTest {
     fun `clearIf vacia la bolsa solo si la condicion se cumple dentro de la escritura`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line())
+            store.add("n", "Pollería", line(), accountId = null)
 
             assertEquals(false, store.clearIf { false })
             assertEquals(1, checkNotNull(store.cart.first()).lines.size)
@@ -192,9 +194,9 @@ class CartStoreTest {
     fun `clearIf con huella vacia solo la bolsa de esa huella`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line())
+            store.add("n", "Pollería", line(), accountId = null)
             val before = checkNotNull(store.cart.first()).fingerprint()
-            store.add("n", "Pollería", line(itemId = "otro"))
+            store.add("n", "Pollería", line(itemId = "otro"), accountId = null)
 
             assertEquals(false, store.clearIf(before) { true })
             assertEquals(2, checkNotNull(store.cart.first()).lines.size)
@@ -202,5 +204,58 @@ class CartStoreTest {
             val now = checkNotNull(store.cart.first()).fingerprint()
             assertTrue(store.clearIf(now) { true })
             assertNull(store.cart.first())
+        }
+
+    @Test
+    fun `dos cambios de cantidad a la vez suman los dos`() =
+        runTest {
+            val store = store()
+            store.add("n", "Pollería", line(quantity = 2), accountId = null)
+            val signature = checkNotNull(store.cart.first()).lines.single().signature
+
+            coroutineScope {
+                launch { store.changeQuantity(signature, 1) }
+                launch { store.changeQuantity(signature, 1) }
+            }
+
+            assertEquals(4, checkNotNull(store.cart.first()).count)
+        }
+
+    @Test
+    fun `el cambio de cantidad se queda dentro de 1 a MAX_QUANTITY`() =
+        runTest {
+            val store = store()
+            store.add("n", "Pollería", line(quantity = 1), accountId = null)
+            val signature = checkNotNull(store.cart.first()).lines.single().signature
+
+            store.changeQuantity(signature, -1)
+            assertEquals(1, checkNotNull(store.cart.first()).count)
+            store.changeQuantity(signature, MAX_QUANTITY + 5)
+            assertEquals(MAX_QUANTITY, checkNotNull(store.cart.first()).count)
+        }
+
+    @Test
+    fun `una bolsa reservada por otra cuenta no admite un plato suelto y queda intacta`() =
+        runTest {
+            val store = store()
+            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
+            val before = store.cart.first()
+
+            val result = store.add("n", "Pollería", line("b"), accountId = "B")
+
+            assertEquals(AddResult.Foreign("Pollería"), result)
+            assertEquals(before, store.cart.first())
+        }
+
+    @Test
+    fun `la cuenta que reservo si puede agregar un plato`() =
+        runTest {
+            val store = store()
+            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
+
+            assertTrue(store.add("n", "Pollería", line("b"), accountId = "A") is AddResult.Added)
+            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
         }
 }

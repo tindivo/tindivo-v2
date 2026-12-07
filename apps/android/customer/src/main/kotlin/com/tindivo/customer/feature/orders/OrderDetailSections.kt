@@ -87,7 +87,7 @@ internal fun OrderHeadlineBlock(
                     }
                 }
                 Text(
-                    text = stringResource(headline.copy.bodyRes(headline.alreadyPaid)),
+                    text = stringResource(headline.copy.bodyRes(headline.alreadyPaid, headline.prepaid)),
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }

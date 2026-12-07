@@ -39,9 +39,14 @@ data class MenuItemUi(
     val window: DishWindow,
     /** «Solo sáb y dom, de 11:00 a 15:00» mientras el plato esté fuera de su franja; `null` si se sirve ahora. */
     val outsideWindow: String? = null,
+    /**
+     * El servidor mandó un precio del plato o de una opción que no se puede mostrar (CA-CRT-16): el plato se ve con
+     * «—», apagado, y no se puede pedir. Los demás platos de la carta no se ven afectados.
+     */
+    val priceUnavailable: Boolean = false,
 ) {
-    /** Se puede pedir: no se acabó y es su turno. */
-    val orderable: Boolean get() = available && outsideWindow == null
+    /** Se puede pedir: no se acabó, es su turno y su precio se puede mostrar. */
+    val orderable: Boolean get() = available && outsideWindow == null && !priceUnavailable
 }
 
 /** Un grupo de opciones del plato. [selectionType] y [priceDisplay] llegan como los sirve la carta. */

@@ -48,7 +48,7 @@ class CartStoreReservationTest {
 
     private val fingerprint = cartOf().fingerprint()
 
-    private suspend fun CartStore.filled() = add("n", "Pollería", line())
+    private suspend fun CartStore.filled() = add("n", "Pollería", line(), accountId = null)
 
     /** Lo que quedó escrito en el archivo, leído con el serializador real. */
     private suspend fun storedSnapshot(target: File = file()): CartSnapshot? =
@@ -191,7 +191,7 @@ class CartStoreReservationTest {
             store.filled()
             store.reserve("a", fingerprint) { true }
 
-            store.add("n", "Pollería", line(itemId = "otro"))
+            store.add("n", "Pollería", line(itemId = "otro"), accountId = "a")
             assertEquals(CartReservation("a", fingerprint), storedReservation())
             val other = checkNotNull(store.cart.first()).lines.first { it.itemId == "otro" }
             store.remove(other.signature)

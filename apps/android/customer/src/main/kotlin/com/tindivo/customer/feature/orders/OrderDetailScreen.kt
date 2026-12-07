@@ -27,7 +27,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +47,7 @@ import com.tindivo.customer.support.CustomerNameViewModel
 import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
 import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.orderHelpLink
+import com.tindivo.customer.support.rememberLinkOpener
 import java.util.UUID
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -81,7 +81,7 @@ internal fun OrderDetailDestination(
     val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     // «Entrar con otra cuenta»: al cerrarse la sesión se va a entrar; en cualquier otro cierre, se vuelve atrás.
     var switching by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state) {
@@ -101,13 +101,7 @@ internal fun OrderDetailDestination(
         state = state,
         onRetry = viewModel::retry,
         // El enlace lleva el teléfono del motorizado: no se registra en ningún log. Si el aparato no puede abrirlo, no pasa nada.
-        onOpenLink = { link ->
-            try {
-                uriHandler.openUri(link)
-            } catch (_: IllegalArgumentException) {
-                // Sin app que abra el enlace: se queda en la pantalla, sin registrar nada.
-            }
-        },
+        onOpenLink = openLink,
         onBack = onBack,
         canRate = canRate,
         onRate = onRate,

@@ -7,14 +7,19 @@ import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.requireAmountText
+import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import javax.inject.Inject
 
@@ -48,6 +53,9 @@ sealed interface AddOutcome {
         val newBusinessName: String,
     ) : AddOutcome
 
+    /** La bolsa la empezó otra cuenta en este teléfono: la persona decide si la vacía y empieza una nueva. */
+    data object ReservedByOtherAccount : AddOutcome
+
     /** La bolsa ya tiene el máximo de platos distintos del pedido; no se añadió. */
     data object Full : AddOutcome
 
@@ -61,6 +69,7 @@ class BusinessCartViewModel
     @Inject
     constructor(
         private val store: CartStore,
+        private val sessionStore: SessionStore,
     ) : ViewModel() {
         val cart: StateFlow<Cart?> =
             store.cart.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
@@ -78,7 +87,7 @@ class BusinessCartViewModel
             line: CartLine,
         ) = launchOnce {
             val request = PendingAdd(businessId, businessName, line)
-            when (val result = store.add(businessId, businessName, line)) {
+            when (val result = store.add(businessId, businessName, line, knownAccount())) {
                 is AddResult.Added -> {
                     pending = null
                     _outcome.value = AddOutcome.Added(result.capped)
@@ -89,12 +98,27 @@ class BusinessCartViewModel
                     _outcome.value = AddOutcome.OtherBusiness(result.currentBusinessName, businessName)
                 }
 
+                // Reservada por otra cuenta: un texto propio (el restaurante puede ser el mismo), sin dar un motivo falso.
+                is AddResult.Foreign -> {
+                    pending = request
+                    _outcome.value = AddOutcome.ReservedByOtherAccount
+                }
+
                 AddResult.Full -> {
                     pending = null
                     _outcome.value = AddOutcome.Full
                 }
             }
         }
+
+        /**
+         * La cuenta vigente, esperando a que la sesión se lea del aparato (arranque): con la sesión aún desconocida, la
+         * dueña de una bolsa reservada se vería como ajena. Si no se conoce a tiempo, es `null` (la reserva se trata como
+         * ajena y la persona decide; nada se pierde sin su confirmación).
+         */
+        private suspend fun knownAccount(): String? =
+            withTimeoutOrNull(SESSION_WAIT_MILLIS) { sessionStore.state.first { it !is SessionState.Unknown } }
+                ?.signedInAccount()
 
         /** La persona aceptó vaciar la bolsa del otro restaurante y empezar con el plato pendiente. */
         fun replaceWithPending() =
@@ -107,7 +131,9 @@ class BusinessCartViewModel
 
         /** La pantalla ya mostró el resultado (o la persona eligió «Mantener»). */
         fun consumeOutcome() {
-            if (_outcome.value is AddOutcome.OtherBusiness) pending = null
+            if (_outcome.value is AddOutcome.OtherBusiness || _outcome.value is AddOutcome.ReservedByOtherAccount) {
+                pending = null
+            }
             _outcome.value = null
         }
 
@@ -131,5 +157,6 @@ class BusinessCartViewModel
 
         private companion object {
             const val STOP_TIMEOUT_MILLIS = 5_000L
+            const val SESSION_WAIT_MILLIS = 3_000L
         }
     }

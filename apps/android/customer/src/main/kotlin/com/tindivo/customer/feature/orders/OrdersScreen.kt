@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +31,7 @@ import com.tindivo.customer.R
 import com.tindivo.customer.support.CustomerNameViewModel
 import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
 import com.tindivo.customer.support.SupportViewModel
+import com.tindivo.customer.support.rememberLinkOpener
 import java.util.UUID
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -50,7 +50,7 @@ internal fun OrdersDestination(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
-    val uriHandler = LocalUriHandler.current
+    val openLink = rememberLinkOpener()
     LifecycleResumeEffect(viewModel) {
         viewModel.refreshIfStale()
         onPauseOrDispose {}
@@ -72,13 +72,7 @@ internal fun OrdersDestination(
                 supportNumber = supportNumber,
                 customerName = customerName,
                 onReorder = reorderViewModel::reorder,
-                onOpenLink = { link ->
-                    try {
-                        uriHandler.openUri(link)
-                    } catch (_: IllegalArgumentException) {
-                        // Sin app que abra el enlace: se queda en la pantalla, sin registrar nada.
-                    }
-                },
+                onOpenLink = openLink,
             ),
     )
     ReorderHost(
