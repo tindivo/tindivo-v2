@@ -334,6 +334,10 @@
     <string name="order_cancel_nothing_charged">No se te cobró nada</string>
     <string name="order_cancel_customer_title">Cancelaste tu pedido</string>
     <string name="order_cancel_customer_body">Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.</string>
+    <string name="order_cancel_customer_prepay_body">Tu pedido fue cancelado porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.</string>
+    <string name="order_cancel_unconfirmed_prepay_body">No pudimos confirmar tu pedido a tiempo, así que lo cancelamos. Puedes volver a pedirlo.</string>
+    <string name="order_cancel_business_prepay_body">Lamentablemente el restaurante no pudo tomar tu pedido. Puedes pedir en otro momento.</string>
+    <string name="order_cancel_no_response_prepay_body">El negocio no respondió a tiempo, así que cancelamos tu pedido. Puedes volver a pedirlo.</string>
     <string name="order_cancel_customer_paid_body">Cancelaste tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.</string>
     <string name="order_cancel_prepay_title">Se acabó el tiempo para pagar</string>
     <string name="order_cancel_prepay_body">El pago no llegó a tiempo, así que cancelamos tu pedido. Puedes volver a pedirlo cuando quieras.</string>

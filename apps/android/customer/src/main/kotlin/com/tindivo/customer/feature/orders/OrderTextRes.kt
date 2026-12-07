@@ -64,7 +64,26 @@ internal fun CancelCopy.titleRes(): Int =
  * El cuerpo del aviso de cancelación. Con [alreadyPaid], los cuatro motivos en los que la web diría «sin costo» o «no
  * se te cobró nada» cambian a la frase que pide escribir por WhatsApp para coordinar el pago (`cancelledCopy`).
  */
-internal fun CancelCopy.bodyRes(alreadyPaid: Boolean): Int =
+internal fun CancelCopy.bodyRes(
+    alreadyPaid: Boolean,
+    prepaid: Boolean = false,
+): Int = (if (prepaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
+
+/**
+ * En un prepago no se afirma nada sobre el cobro (igual que la pastilla, ver [nothingCharged]): el Yape va directo al
+ * negocio y Tindivo no sabe si ya se pagó. Los cuatro motivos cuyo cuerpo dice «sin costo» o «no se te cobró nada» usan
+ * el mismo texto sin esa frase; el resto no la lleva y devuelve `null`.
+ */
+private fun CancelCopy.withoutChargeClaimRes(): Int? =
+    when (this) {
+        CancelCopy.CustomerCancelled -> R.string.order_cancel_customer_prepay_body
+        CancelCopy.CouldNotConfirm -> R.string.order_cancel_unconfirmed_prepay_body
+        CancelCopy.BusinessCancelled -> R.string.order_cancel_business_prepay_body
+        CancelCopy.BusinessNoResponse -> R.string.order_cancel_no_response_prepay_body
+        else -> null
+    }
+
+private fun CancelCopy.baseBodyRes(alreadyPaid: Boolean): Int =
     when (this) {
         CancelCopy.CustomerCancelled -> {
             if (alreadyPaid) R.string.order_cancel_customer_paid_body else R.string.order_cancel_customer_body

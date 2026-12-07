@@ -199,6 +199,30 @@ class OrderDetailMappingTest {
     }
 
     @Test
+    fun `un prepago cancelado por el negocio sin pago enviado no afirma nada sobre el cobro`() {
+        // awaiting_payment → cancelled por el negocio: la pastilla ya no dice «No se te cobró nada»; el cuerpo tampoco.
+        val headline =
+            detail(status = "cancelled", cancelReason = "business_cancelled", paymentIntent = "prepaid")
+                .toDetailUi()
+                ?.headline as OrderHeadline.Cancelled
+        assertEquals(CancelCopy.BusinessCancelled, headline.copy)
+        assertEquals(false, headline.alreadyPaid)
+        assertEquals(true, headline.prepaid)
+        assertEquals(false, headline.copy.nothingCharged(headline.prepaid))
+        assertEquals(
+            R.string.order_cancel_business_prepay_body,
+            headline.copy.bodyRes(headline.alreadyPaid, headline.prepaid),
+        )
+        // Mismo caso en efectivo: sigue diciendo que no se cobró nada (es cierto: no pudo salir dinero).
+        assertEquals(R.string.order_cancel_business_body, CancelCopy.BusinessCancelled.bodyRes(false, prepaid = false))
+        // Los otros tres motivos con la misma frase siguen la misma regla; los demás no cambian.
+        assertEquals(R.string.order_cancel_customer_prepay_body, CancelCopy.CustomerCancelled.bodyRes(false, true))
+        assertEquals(R.string.order_cancel_unconfirmed_prepay_body, CancelCopy.CouldNotConfirm.bodyRes(false, true))
+        assertEquals(R.string.order_cancel_no_response_prepay_body, CancelCopy.BusinessNoResponse.bodyRes(false, true))
+        assertEquals(R.string.order_cancel_admin_body, CancelCopy.AdminCancelled.bodyRes(false, true))
+    }
+
+    @Test
     fun `prepay_timeout elige el texto segun el estado del comprobante`() {
         fun copy(
             proofStatus: String?,
