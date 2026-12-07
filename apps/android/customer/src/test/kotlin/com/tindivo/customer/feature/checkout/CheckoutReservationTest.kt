@@ -235,7 +235,7 @@ class CheckoutReservationTest : CheckoutHarness() {
         }
 
     @Test
-    fun `si la pantalla se destruye con el POST retenido el nuevo confirmar consulta y abre el pedido`() =
+    fun `si la pantalla se destruye con el POST retenido el envio termina y la bolsa se vacia`() =
         runTest(dispatcher) {
             val vm = formOfA()
             confirmWithPostHeld(vm)
@@ -245,20 +245,8 @@ class CheckoutReservationTest : CheckoutHarness() {
             settle()
 
             assertEquals(1, orders().size)
-            assertNotNull("nadie vació la bolsa", cartStore.cart.first())
-            assertEquals(1, ledgerStore.ledger.attempts.size)
-
-            lookup.next = createdOrder()
-            val reopened = viewModel()
-            settle()
-            assertEquals(CheckoutPhase.Form, reopened.state.value.phase)
-            reopened.confirm()
-            settle()
-
-            assertEquals(1, orders().size)
-            assertEquals(CheckoutPhase.Opening, reopened.state.value.phase)
-            assertEquals(ORDER_ID, reopened.state.value.createdOrderId)
-            assertNull(cartStore.cart.first())
+            assertNull("la bolsa se vacía igual que en el camino normal", cartStore.cart.first())
+            assertTrue(ledgerStore.ledger.attempts.isEmpty())
         }
 
     @Test
