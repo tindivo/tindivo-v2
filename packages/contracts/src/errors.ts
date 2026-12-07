@@ -18,6 +18,13 @@ export const API_ERROR_CODES = [
   'order_not_cancellable',
   'payment_required',
   'client_upgrade_required',
+  // Razones estables de un pedido rechazado (aditivas; ver contrato-rest.md §«Códigos de razón»).
+  'account_blocked',
+  'prepay_required',
+  'item_unavailable',
+  'business_unavailable',
+  'out_of_coverage',
+  'cash_amount_invalid',
   'internal_error',
 ] as const
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number]
@@ -36,6 +43,12 @@ export const ERROR_CODE_STATUS: Record<ApiErrorCode, number> = {
   order_not_cancellable: 409,
   payment_required: 402,
   client_upgrade_required: 426,
+  account_blocked: 422,
+  prepay_required: 422,
+  item_unavailable: 422,
+  business_unavailable: 409,
+  out_of_coverage: 422,
+  cash_amount_invalid: 422,
   internal_error: 500,
 }
 

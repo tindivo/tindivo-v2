@@ -21,11 +21,13 @@ interface ProblemOptions {
   requestId?: string | undefined
   headers?: HeadersInit | undefined
   transfer?: ProblemDetails['transfer'] | undefined
+  /** Solo para conservar el HTTP que una guardia ya devolvía al cambiar su `code`; por defecto manda el del código. */
+  status?: number | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
 export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response {
-  const status = ERROR_CODE_STATUS[code]
+  const status = opts.status ?? ERROR_CODE_STATUS[code]
   const body: ProblemDetails = {
     type: 'about:blank',
     title: opts.title ?? code,

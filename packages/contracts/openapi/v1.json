@@ -48,9 +48,15 @@
               "order_not_cancellable",
               "payment_required",
               "client_upgrade_required",
+              "account_blocked",
+              "prepay_required",
+              "item_unavailable",
+              "business_unavailable",
+              "out_of_coverage",
+              "cash_amount_invalid",
               "internal_error"
             ],
-            "description": "Valores conocidos: validation_error, unauthorized, forbidden, not_found, conflict, idempotency_conflict, rate_limited, invalid_state_transition, business_blocked, order_not_cancellable, payment_required, client_upgrade_required, internal_error. Puede llegar uno nuevo; trátalo como desconocido."
+            "description": "Valores conocidos: validation_error, unauthorized, forbidden, not_found, conflict, idempotency_conflict, rate_limited, invalid_state_transition, business_blocked, order_not_cancellable, payment_required, client_upgrade_required, account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid, internal_error. Puede llegar uno nuevo; trátalo como desconocido."
           },
           "detail": {
             "type": "string"
@@ -3483,7 +3489,7 @@
             }
           },
           "409": {
-            "description": "Problem Details (RFC 9457). `code`: conflict, idempotency_conflict",
+            "description": "Problem Details (RFC 9457). `code`: conflict, idempotency_conflict, business_unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3493,7 +3499,7 @@
             }
           },
           "422": {
-            "description": "Problem Details (RFC 9457). `code`: validation_error",
+            "description": "Problem Details (RFC 9457). `code`: validation_error, account_blocked, prepay_required, item_unavailable, out_of_coverage, cash_amount_invalid",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9493,7 +9499,7 @@
             }
           },
           "409": {
-            "description": "Problem Details (RFC 9457). `code`: conflict",
+            "description": "Problem Details (RFC 9457). `code`: conflict, business_unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9503,7 +9509,7 @@
             }
           },
           "422": {
-            "description": "Problem Details (RFC 9457). `code`: validation_error",
+            "description": "Problem Details (RFC 9457). `code`: validation_error, item_unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {

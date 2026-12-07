@@ -72,7 +72,10 @@ export async function POST(req: Request): Promise<Response> {
     if (bizErr) throw new Error(bizErr.message)
     if (!biz) throw new DomainError('Este restaurante no existe', 'not_found')
     if (!biz.is_active || biz.is_blocked) {
-      throw new DomainError('Este restaurante no está disponible para recibir pedidos.', 'conflict')
+      throw new DomainError(
+        'Este restaurante no está disponible para recibir pedidos.',
+        'business_unavailable',
+      )
     }
 
     // ── Precios del carrito ──────────────────────────────────────────────────
@@ -132,11 +135,11 @@ export async function POST(req: Request): Promise<Response> {
       if (!dish || dish.business_id !== body.businessId || !dish.is_available || dish.deleted_at) {
         throw new DomainError(
           'Hay platos de tu bolsa que ya no están disponibles.',
-          'validation_error',
+          'item_unavailable',
         )
       }
       if (orderable.get(dish.id) !== true) {
-        throw new DomainError(`"${dish.name}" no se sirve en este turno.`, 'validation_error')
+        throw new DomainError(`"${dish.name}" no se sirve en este turno.`, 'item_unavailable')
       }
       const groups = (links ?? []).filter((l) => l.item_id === dish.id).map((l) => l.group)
       const issue = checkModifierSelection(groups, line.modifiers ?? [], optionGroupOf)[0]

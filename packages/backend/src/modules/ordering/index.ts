@@ -1,4 +1,5 @@
 export * from './domain/delivery-fee'
+export * from './domain/order-rejection'
 export * from './domain/quote-payment'
 export * from './domain/travel-minutes'
 export * from './infra/delivery-quote'

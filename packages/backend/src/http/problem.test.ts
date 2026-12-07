@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { handleError } from './problem'
+import { handleError, problem } from './problem'
 
 describe('handleError', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -49,5 +49,18 @@ describe('handleError', () => {
       }
     }
     expect(written.join('')).toContain('"code":"23505"')
+  })
+})
+
+describe('problem', () => {
+  it('un código de razón nuevo lleva su HTTP por defecto, o el que la guardia conservaba', async () => {
+    const porDefecto = problem('account_blocked', { detail: 'x' })
+    expect(porDefecto.status).toBe(422)
+    expect(((await porDefecto.json()) as { code: string }).code).toBe('account_blocked')
+    const conservado = problem('prepay_required', { status: 403, detail: 'y' })
+    expect(conservado.status).toBe(403)
+    const cuerpo = (await conservado.json()) as { status: number; code: string }
+    expect(cuerpo.status).toBe(403)
+    expect(cuerpo.code).toBe('prepay_required')
   })
 })
