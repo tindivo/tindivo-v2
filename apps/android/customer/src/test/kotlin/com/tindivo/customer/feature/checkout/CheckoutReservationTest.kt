@@ -250,6 +250,41 @@ class CheckoutReservationTest : CheckoutHarness() {
         }
 
     @Test
+    fun `con el POST retenido, otro checkout que confirma antes de liberarlo no crea un segundo pedido`() =
+        runTest(dispatcher) {
+            // Una sola instancia del libro, como el singleton de Hilt: es la que excluye a las dos pantallas.
+            val ledger = newLedger()
+            fillCart()
+            val first = viewModel(ledger)
+            val second = viewModel(ledger)
+            advanceUntilIdle()
+            assertEquals(CheckoutPhase.Form, first.state.value.phase)
+            assertEquals(CheckoutPhase.Form, second.state.value.phase)
+            io.controlled = true
+            confirmWithPostHeld(first)
+
+            first.viewModelScope.cancel() // la primera pantalla se destruye con el POST en el servidor
+            runCurrent()
+            second.confirm() // la segunda confirma ANTES de liberar el POST retenido
+            val quotesBefore = sent("POST", "/customer/checkout/quote").size
+            var spins = 0
+            while (second.state.value.sending && spins++ < MAX_SPINS) {
+                runCurrent()
+                Thread.sleep(SPIN_MS)
+            }
+            assertFalse("la segunda pantalla se quedó enviando", second.state.value.sending)
+            assertEquals("la segunda no debe crear nada mientras el POST sigue en vuelo", 1, orders().size)
+            assertTrue(sent("POST", "/customer/checkout/quote").size > quotesBefore)
+
+            release.countDown()
+            settle()
+
+            assertEquals(1, orders().size)
+            assertNull("la bolsa se consume una sola vez", cartStore.cart.first())
+            assertTrue(ledgerStore.ledger.attempts.isEmpty())
+        }
+
+    @Test
     fun `al reabrir tras caer antes de consumir el libro y la bolsa persistidos dan AlreadyCreated con un solo POST`() =
         runTest(dispatcher) {
             val vm = readyWithoutThreads()
@@ -604,6 +639,8 @@ class CheckoutReservationTest : CheckoutHarness() {
 
     private companion object {
         const val WAIT_SECONDS = 5L
+        const val MAX_SPINS = 1000
+        const val SPIN_MS = 10L
         const val USER_A = "user-1"
         const val USER_B = "user-2"
     }
