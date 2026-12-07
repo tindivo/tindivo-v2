@@ -137,9 +137,94 @@ class GoTrueAuthBackendRefreshTest {
         // Sin conexiones reutilizables: la petición tiene que intentar conectar de nuevo.
         client.connectionPool.evictAll()
 
-        assertThrows(ConnectException::class.java) { runBlocking { first.refresh() } }
+        assertThrows(AuthNotReachedException::class.java) { runBlocking { first.refresh() } }
 
         assertEquals("acceso-1", runBlocking { backend(file).restore() }?.accessToken)
+    }
+
+    // Un socket cuyo connect vence por tiempo, como con señal débil.
+    private class TimingOutSocketFactory : javax.net.SocketFactory() {
+        private val real = getDefault()
+
+        override fun createSocket() =
+            object : java.net.Socket() {
+                override fun connect(
+                    endpoint: java.net.SocketAddress?,
+                    timeout: Int,
+                ): Unit = throw java.net.SocketTimeoutException("connect timed out")
+            }
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+        ) = real.createSocket(host, port)
+
+        override fun createSocket(
+            host: String?,
+            port: Int,
+            localAddress: java.net.InetAddress?,
+            localPort: Int,
+        ) = real.createSocket(host, port, localAddress, localPort)
+
+        override fun createSocket(
+            host: java.net.InetAddress?,
+            port: Int,
+        ) = real.createSocket(host, port)
+
+        override fun createSocket(
+            address: java.net.InetAddress?,
+            port: Int,
+            localAddress: java.net.InetAddress?,
+            localPort: Int,
+        ) = real.createSocket(address, port, localAddress, localPort)
+    }
+
+    @Test
+    fun `un connect timeout no envia nada, la marca se retira y la sesion anterior se restaura`() {
+        val file = SharedFile()
+        server.enqueue(tokens("acceso-1", "refresh-1"))
+        signedIn(file)
+        // Sin conexiones reutilizables: la petición tiene que abrir un socket nuevo (el de la fábrica que vence).
+        client.connectionPool.evictAll()
+        val weak =
+            GoTrueAuthBackend(
+                authUrl,
+                "pk-prueba",
+                client.newBuilder().socketFactory(TimingOutSocketFactory()).build(),
+                file,
+                clock,
+                Dispatchers.IO,
+            )
+        runBlocking { weak.restore() }
+
+        val error = assertThrows(IOException::class.java) { runBlocking { weak.refresh() } }
+
+        assertEquals(true, error.neverReachedAuth())
+        assertEquals("acceso-1", runBlocking { backend(file).restore() }?.accessToken)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `un read timeout tras enviar deja la marca y un backend nuevo no restaura nada`() {
+        val file = SharedFile()
+        server.enqueue(tokens("acceso-1", "refresh-1"))
+        signedIn(file)
+        server.enqueue(MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.Stall).build())
+        val impatient =
+            GoTrueAuthBackend(
+                authUrl,
+                "pk-prueba",
+                client.newBuilder().readTimeout(java.time.Duration.ofMillis(300)).build(),
+                file,
+                clock,
+                Dispatchers.IO,
+            )
+        runBlocking { impatient.restore() }
+
+        val error = assertThrows(IOException::class.java) { runBlocking { impatient.refresh() } }
+
+        assertEquals(false, error.neverReachedAuth())
+        assertNull(runBlocking { backend(file).restore() })
     }
 
     @Test

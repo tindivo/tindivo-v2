@@ -66,6 +66,18 @@ class SupabaseSessionStoreRefreshTest {
         }
 
     @Test
+    fun `si el token ya vencio y el connect timeout vence antes de enviar, la sesion se conserva`() =
+        runTest {
+            val backend = FakeBackend().apply { stored = testSnapshot("vencido", expiresIn = -10) }
+            backend.refreshResult = { throw AuthNotReachedException(SocketTimeoutException("connect timed out")) }
+            val store = store(backend)
+
+            assertNull(store.accessToken())
+            assertEquals(SessionState.SignedIn("user-1"), store.state.value)
+            assertEquals(0, backend.clearCalls)
+        }
+
+    @Test
     fun `sin red y con el token vencido, el permiso lo marca como sesion presente pero inalcanzable`() =
         runTest {
             val backend = FakeBackend().apply { stored = testSnapshot("vencido", expiresIn = -10) }

@@ -563,11 +563,13 @@ internal class SupabaseSessionStore(
     }
 }
 
-// Solo estos tres errores ocurren antes de que haya conexión con Auth (el nombre no resuelve, la conexión se
-// rechaza o no hay ruta): el refresh token no salió del aparato. Un timeout, un corte a mitad o una respuesta
-// ilegible no prueban nada: el servidor pudo haberlo recibido y rotado.
+// Prueban que el refresh token no salió del aparato: el nombre no resuelve, la conexión se rechaza, no hay ruta, o
+// ([AuthNotReachedException]) la petición falló antes de empezar a escribirse, que cubre el timeout de CONEXIÓN con
+// señal débil y el fallo de TLS. Un timeout de lectura, un corte a mitad o una respuesta ilegible no prueban nada: el
+// servidor pudo haberlo recibido y rotado.
 internal fun IOException.neverReachedAuth(): Boolean =
-    this is UnknownHostException || this is ConnectException || this is NoRouteToHostException
+    this is AuthNotReachedException || this is UnknownHostException || this is ConnectException ||
+        this is NoRouteToHostException
 
 private const val CLEAR_ATTEMPTS = 3
 private const val AUTH_CONNECT_TIMEOUT_SECONDS = 10L
