@@ -78,12 +78,14 @@ class GoTrueAuthBackendTest {
         refresh: String,
         expiresAt: Long? = null,
         userId: String = "user-1",
+        expiresIn: Long? = 3600,
     ) = MockResponse
         .Builder()
         .code(200)
         .addHeader("Content-Type", "application/json")
         .body(
-            """{"access_token":"$access","token_type":"bearer","expires_in":3600,""" +
+            """{"access_token":"$access","token_type":"bearer",""" +
+                (if (expiresIn != null) """"expires_in":$expiresIn,""" else "") +
                 (if (expiresAt != null) """"expires_at":$expiresAt,""" else "") +
                 """"refresh_token":"$refresh","user":{"id":"$userId","email":"cliente@correo.pe"}}""",
         ).build()
@@ -151,6 +153,26 @@ class GoTrueAuthBackendTest {
         }
 
     @Test
+    fun `el vencimiento sale de la hora local mas expires_in aunque expires_at venga de un reloj distinto`() =
+        runTest {
+            server.enqueue(tokens("acceso-1", "refresh-1", expiresAt = now + 100_000))
+
+            val snapshot = backend(MemoryFile()).signInWithGoogle("id", "nonce", termsPending = false)
+
+            assertEquals(now + 3600, snapshot.expiresAtEpochSeconds)
+        }
+
+    @Test
+    fun `sin expires_in el vencimiento cae a expires_at`() =
+        runTest {
+            server.enqueue(tokens("acceso-1", "refresh-1", expiresAt = now + 5000, expiresIn = null))
+
+            val snapshot = backend(MemoryFile()).signInWithGoogle("id", "nonce", termsPending = false)
+
+            assertEquals(now + 5000, snapshot.expiresAtEpochSeconds)
+        }
+
+    @Test
     fun `una instancia nueva restaura la sesion guardada y refresca con su refresh token`() =
         runTest {
             val file = MemoryFile()
@@ -161,7 +183,7 @@ class GoTrueAuthBackendTest {
             val again = backend(file)
             assertSnapshot("acceso-1", "user-1", now + 3600, again.restore())
 
-            server.enqueue(tokens("acceso-2", "refresh-2", expiresAt = now + 7200))
+            server.enqueue(tokens("acceso-2", "refresh-2", expiresIn = 7200))
             val refreshed = again.refresh()
 
             assertSnapshot("acceso-2", "user-1", now + 7200, refreshed)
@@ -173,7 +195,7 @@ class GoTrueAuthBackendTest {
             assertEquals("refresh-1", body.getValue("refresh_token").jsonPrimitive.content)
 
             // El refresh token rotó: el siguiente refresh ya usa el nuevo, también tras reabrir la app.
-            server.enqueue(tokens("acceso-3", "refresh-3", expiresAt = now + 9000))
+            server.enqueue(tokens("acceso-3", "refresh-3", expiresIn = 9000))
             val reopened = backend(file)
             reopened.restore()
             reopened.refresh()

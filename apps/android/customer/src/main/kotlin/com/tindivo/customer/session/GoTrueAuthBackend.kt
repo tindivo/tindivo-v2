@@ -45,7 +45,7 @@ internal class AuthHttpException(
 private class TokenResponse(
     @SerialName("access_token") val accessToken: String,
     @SerialName("refresh_token") val refreshToken: String,
-    @SerialName("expires_in") val expiresIn: Long,
+    @SerialName("expires_in") val expiresIn: Long? = null,
     @SerialName("expires_at") val expiresAt: Long? = null,
     val user: TokenUser,
 )
@@ -259,7 +259,12 @@ internal class GoTrueAuthBackend(
         response: TokenResponse,
         accepted: Boolean?,
     ): TokenSnapshot {
-        val expiresAt = response.expiresAt ?: (clock.instant().epochSecond + response.expiresIn)
+        // Hora LOCAL de recepción + expires_in: `expires_at` es hora del servidor y con el reloj del teléfono corrido
+        // forzaría un refresco en cada llamada. Solo si falta `expires_in` se usa `expires_at`.
+        val expiresAt =
+            response.expiresIn?.let { clock.instant().epochSecond + it }
+                ?: response.expiresAt
+                ?: throw IOException("Auth devolvió una sesión sin vencimiento")
         val session =
             StoredSession(
                 response.accessToken,
