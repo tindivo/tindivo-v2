@@ -1,12 +1,14 @@
 import {
   claimCustomerPhone,
-  DEV_OTP_CODE,
   loadPhoneSettings,
-  OTP_DEV_SIMULATION,
   phoneClaimProblem,
+} from '@tindivo/backend/identity/http'
+import {
+  DEV_OTP_CODE,
+  OTP_DEV_SIMULATION,
   twilioClient,
   VERIFY_SERVICE_SID,
-} from '@tindivo/backend/identity/http'
+} from '@tindivo/backend/identity/twilio'
 import { VerifyPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { requireRole } from '@/lib/http/auth'
 import { handleOptions } from '@/lib/http/cors'

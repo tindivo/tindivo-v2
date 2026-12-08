@@ -62,10 +62,7 @@ vi.mock('@/lib/http/rate-limit', () => ({
   loadLimits: async () => ({ otp_phone: { limit: 5, windowSec: 86400 } }),
 }))
 vi.mock('next/server', () => ({ after: (fn: () => unknown) => void fn() }))
-// El SDK real tarda en cargar y aquí el cliente lo pone `twilioState`.
-vi.mock('twilio', () => ({ default: () => ({}) }))
-vi.mock('@tindivo/backend/identity/http', async (orig) => ({
-  ...(await orig<typeof import('@tindivo/backend/identity/http')>()),
+vi.mock('@tindivo/backend/identity/twilio', () => ({
   DEV_OTP_CODE: '000000',
   VERIFY_SERVICE_SID: 'VAx',
   get twilioClient() {

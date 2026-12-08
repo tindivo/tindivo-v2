@@ -3,13 +3,15 @@ import {
   claimCustomerPhone,
   loadPhoneSettings,
   maskPhone,
-  OTP_DEV_SIMULATION,
   phoneClaimProblem,
   releasePhoneCode,
   reservePhoneCode,
+} from '@tindivo/backend/identity/http'
+import {
+  OTP_DEV_SIMULATION,
   twilioClient,
   VERIFY_SERVICE_SID,
-} from '@tindivo/backend/identity/http'
+} from '@tindivo/backend/identity/twilio'
 import { createLogger } from '@tindivo/backend/shared'
 import { SendPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { after } from 'next/server'

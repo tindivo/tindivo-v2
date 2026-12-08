@@ -48,6 +48,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL ??= LOCAL_URL
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= LOCAL_ANON_KEY
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= LOCAL_SERVICE_ROLE_KEY
 
+import { DEV_OTP_CODE } from '@tindivo/backend/identity/twilio'
 import { POST as adminStoreImage } from '../../app/api/v1/admin/store/[id]/images/route'
 import { PATCH as adminStorePatch } from '../../app/api/v1/admin/store/[id]/route'
 import { POST as adminStoreStatus } from '../../app/api/v1/admin/store/[id]/status/route'
@@ -123,7 +124,6 @@ import {
   DELETE as deletePushSubscription,
   GET as listPushSubscriptions,
 } from '../../app/api/v1/push/subscriptions/route'
-import { DEV_OTP_CODE } from '../twilio/client'
 
 // biome-ignore lint/suspicious/noExplicitAny: las tablas de Store aún no están en database.types.ts
 const sdb = db as any

@@ -35,9 +35,9 @@ process.env.NEXT_PUBLIC_SUPABASE_URL ??= LOCAL_URL
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= LOCAL_ANON_KEY
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= LOCAL_SERVICE_ROLE_KEY
 
+import { DEV_OTP_CODE, OTP_DEV_SIMULATION } from '@tindivo/backend/identity/twilio'
 import { POST as sendCode } from '../../app/api/v1/customer/phone/send-code/route'
 import { POST as verifyCode } from '../../app/api/v1/customer/phone/verify/route'
-import { DEV_OTP_CODE, OTP_DEV_SIMULATION } from '../twilio/client'
 
 const BASE = 'http://localhost:3001/api/v1'
 /**
@@ -199,7 +199,7 @@ describe('simulacro local de OTP', () => {
     vi.stubEnv('NODE_ENV', 'production')
     vi.resetModules()
     try {
-      const enProduccion = await import('../twilio/client')
+      const enProduccion = await import('@tindivo/backend/identity/twilio')
       expect(enProduccion.twilioClient).toBeNull()
       expect(enProduccion.OTP_DEV_SIMULATION).toBe(false)
     } finally {

@@ -7,7 +7,7 @@
  * su `.d.mts`). Sin dependencias y puro: recibe el entorno, no lee `process.env`.
  *
  * QUÉ ES «PUEDE MANDAR SMS REALES». No lo decide el nombre del entorno
- * (production/preview/development) sino su configuración: `lib/twilio/client.ts`
+ * (production/preview/development) sino su configuración: `packages/backend/src/modules/identity/infra/twilio-client.ts`
  * construye el cliente de Twilio —y por tanto envía de verdad— cuando están las
  * tres variables, sea cual sea el entorno; sin ellas el cliente es `null` y el
  * endpoint simula (fuera de producción) o responde 500. Una preview con las
@@ -17,7 +17,7 @@
  * Mismo criterio de «presente» que `client.ts`: `.trim()` y no vacío.
  */
 
-/** Las tres que `lib/twilio/client.ts` exige para construir el cliente. */
+/** Las tres que `packages/backend/src/modules/identity/infra/twilio-client.ts` exige para construir el cliente. */
 export const TWILIO_VARS = ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SERVICE_SID']
 
 /** Las tres que necesita el límite por número (`lib/otp/phone-limit.ts`). */
