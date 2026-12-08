@@ -193,7 +193,7 @@
     <string name="account_permissions_title">Permisos</string>
     <string name="account_location_label">Ubicación</string>
     <string name="account_location_on">Activada. Solo se usa mientras tienes la app abierta.</string>
-    <string name="account_location_off">Desactivada. Sirve para ubicar tu puerta en el mapa y para pagar al recibir.</string>
+    <string name="account_location_off">Desactivada. Sirve para ubicar tu puerta en el mapa y para validar el pago al recibir.</string>
     <string name="account_location_enable">Activar</string>
     <string name="account_loading">Cargando</string>
     <string name="account_retry">Reintentar</string>
@@ -676,7 +676,7 @@
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
     <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos comprobar que estás en la zona de reparto. Actívalo en Ajustes y vuelve a intentar.</string>
     <string name="checkout_gps_open_settings">Abrir Ajustes</string>
-    <string name="checkout_location_reason">Al confirmar leemos tu ubicación una sola vez, para comprobar que estás en la zona de reparto y puedas pagar al recibir.</string>
+    <string name="checkout_location_reason">Al confirmar leemos tu ubicación una sola vez para validar el pago al recibir. Si no la das, igual puedes pedir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>

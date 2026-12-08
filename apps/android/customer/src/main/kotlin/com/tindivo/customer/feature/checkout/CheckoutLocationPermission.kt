@@ -110,9 +110,11 @@ internal fun rememberConfirmWithLocation(
 }
 
 /**
- * Qué se hace con la ubicación al confirmar, en una tarjeta informativa encima del botón y hasta que se pregunta. Es
- * la razón verdadera: la ubicación es la evidencia para poder pagar al recibir (`antifraude.md`). La de direcciones
- * ([com.tindivo.customer.feature.addresses.LocationReasonLine]) conserva la suya, que ahí sí es «llegar a tu puerta».
+ * Qué se hace con la ubicación al confirmar, en una tarjeta informativa encima del botón y hasta que se pregunta. La
+ * ubicación es una de las evidencias para validar el pago al recibir (`antifraude.md`), pero no la única: un cliente
+ * conocido paga al recibir sin ella, y el GPS mide la distancia al punto de entrega, no una «zona». Por eso el texto
+ * dice que se puede pedir igual. La de direcciones ([com.tindivo.customer.feature.addresses.LocationReasonLine])
+ * conserva la suya, que ahí sí es «llegar a tu puerta».
  */
 @Composable
 internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
