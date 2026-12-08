@@ -18,7 +18,7 @@ internal const val MAX_REVIEW_COMMENT = 400
  * Pasados estos días desde la entrega, la pregunta ya no sale sola; «Calificar» queda en el detalle hasta que cierre la
  * ventana del servidor (21 días). Constante de la app por ahora: pasarla a `app_settings` es un cambio aditivo de API.
  */
-internal const val REVIEW_PROMPT_MAX_AGE_DAYS = 7L
+internal const val REVIEW_PROMPT_MAX_AGE_DAYS = 3L
 
 /** En el Inicio la pregunta espera a que la lista esté cargada y este rato más: no apenas se abre la app. */
 internal const val REVIEW_PROMPT_DELAY_MS = 800L

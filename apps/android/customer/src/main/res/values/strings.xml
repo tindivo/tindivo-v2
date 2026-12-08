@@ -68,8 +68,8 @@
     <string name="business_opens_today">Abre hoy a las %1$s</string>
     <string name="business_opens_tomorrow">Abre mañana a las %1$s</string>
     <string name="business_opens_day">Abre el %1$s a las %2$s</string>
-    <string name="business_closed_unconfirmed">Hoy todavía no abre. Suele atender hasta las %1$s: vuelve a mirar en un rato.</string>
-    <string name="business_closed_unconfirmed_plain">Hoy todavía no abre. Vuelve a mirar en un rato.</string>
+    <string name="business_closed_unconfirmed">Hoy todavía no abre. Suele atender hasta las %1$s: vuelve a revisar en un rato.</string>
+    <string name="business_closed_unconfirmed_plain">Hoy todavía no abre. Vuelve a revisar en un rato.</string>
     <string name="business_pill_opens_today">Cerrado · abre hoy a las %1$s</string>
     <string name="business_pill_opens_tomorrow">Cerrado · abre mañana a las %1$s</string>
     <string name="business_pill_opens_day">Cerrado · abre el %1$s a las %2$s</string>
@@ -193,7 +193,7 @@
     <string name="account_permissions_title">Permisos</string>
     <string name="account_location_label">Ubicación</string>
     <string name="account_location_on">Activada. Solo se usa mientras tienes la app abierta.</string>
-    <string name="account_location_off">Desactivada. Sirve para ubicar tu puerta en el mapa y para validar el pago al recibir.</string>
+    <string name="account_location_off">Desactivada. La usamos para ubicar tu puerta en el mapa y para saber si puedes pagar al recibir.</string>
     <string name="account_location_enable">Activar</string>
     <string name="account_loading">Cargando</string>
     <string name="account_retry">Reintentar</string>
@@ -471,7 +471,7 @@
     <string name="review_tags_title">¿Qué destacarías?</string>
     <string name="review_comment_add">Agregar un comentario</string>
     <string name="review_comment_label">Tu comentario (opcional)</string>
-    <string name="review_comment_placeholder">Cuéntanos qué pasó</string>
+    <string name="review_comment_placeholder">Cuéntanos cómo te fue</string>
     <string name="review_comment_count">%1$d/%2$d</string>
     <string name="review_send">Enviar</string>
     <string name="review_sending">Enviando…</string>
@@ -674,9 +674,9 @@
     <string name="checkout_sheet_close">Cerrar</string>
     <!-- Sin ubicación al pedir a domicilio y pagar al recibir (como GeoBlockSheet de la web). -->
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
-    <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos comprobar que estás en la zona de reparto. Actívalo en Ajustes y vuelve a intentar.</string>
+    <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos confirmar que estás en la zona de reparto para que pagues al recibir. Actívalo en Ajustes y vuelve a intentar.</string>
     <string name="checkout_gps_open_settings">Abrir Ajustes</string>
-    <string name="checkout_location_reason">Al confirmar leemos tu ubicación una sola vez para validar el pago al recibir. Si no la das, igual puedes pedir.</string>
+    <string name="checkout_location_reason">Al confirmar, vemos tu ubicación una sola vez para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>

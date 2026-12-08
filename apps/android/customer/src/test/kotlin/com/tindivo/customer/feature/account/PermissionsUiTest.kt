@@ -57,8 +57,9 @@ class PermissionsUiTest {
         composeRule.setContent { TindivoTheme { LocationPermissionRow(granted = false, onEnable = {}) } }
         composeRule.onNodeWithText("Activar").assertIsDisplayed()
         composeRule
-            .onNodeWithText("Desactivada. Sirve para ubicar tu puerta en el mapa y para validar el pago al recibir.")
-            .assertIsDisplayed()
+            .onNodeWithText(
+                "Desactivada. La usamos para ubicar tu puerta en el mapa y para saber si puedes pagar al recibir.",
+            ).assertIsDisplayed()
     }
 
     @Test

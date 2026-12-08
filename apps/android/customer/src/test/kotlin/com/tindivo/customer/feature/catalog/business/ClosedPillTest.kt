@@ -74,7 +74,7 @@ class ClosedPillTest {
             }
         }
         composeRule
-            .onNodeWithText("Hoy todavía no abre. Suele atender hasta las 22:00: vuelve a mirar en un rato.")
+            .onNodeWithText("Hoy todavía no abre. Suele atender hasta las 22:00: vuelve a revisar en un rato.")
             .assertIsDisplayed()
     }
 
@@ -83,7 +83,7 @@ class ClosedPillTest {
         composeRule.setContent {
             TindivoTheme { ClosedBar(OrderingMode.Closed(OpenStatus.Closed(null, 0, notConfirmed = true), null)) }
         }
-        composeRule.onNodeWithText("Hoy todavía no abre. Vuelve a mirar en un rato.").assertIsDisplayed()
+        composeRule.onNodeWithText("Hoy todavía no abre. Vuelve a revisar en un rato.").assertIsDisplayed()
     }
 
     @Test

@@ -102,7 +102,7 @@ class ReviewViewModelTest {
             auth = BearerAuthInterceptor(server.url("/"), tokens),
         )
 
-    /** Un día después de la entrega del [PENDING] (2026-10-26T15:00Z): dentro de los 7 días de la pregunta. */
+    /** Un día después de la entrega del [PENDING] (2026-10-26T15:00Z): dentro de los 3 días de la pregunta. */
     private val now: Instant = Instant.parse("2026-10-27T15:00:00Z")
     private val promptStore = InMemoryReviewPromptStore()
 
@@ -848,10 +848,10 @@ class ReviewViewModelTest {
         }
 
     @Test
-    fun `CA2_3 una entrega de hace 8 dias no pregunta sola y de hace 6 si`() =
+    fun `CA2_3 una entrega de hace 4 dias no pregunta sola y de hace 2 si`() =
         runTest {
             server.enqueue(ok(PENDING))
-            val old = viewModel(at = Instant.parse("2026-11-03T15:00:00Z"))
+            val old = viewModel(at = Instant.parse("2026-10-30T15:00:00Z"))
             old.state.first { it.pending != null }
             old.enableAutoPrompt()
             assertEquals(ReviewStep.Hidden, old.state.value.step)
@@ -860,7 +860,7 @@ class ReviewViewModelTest {
             assertEquals(ReviewStep.Form, old.state.value.step)
 
             server.enqueue(ok(PENDING))
-            val recent = viewModel(at = Instant.parse("2026-11-01T15:00:00Z"))
+            val recent = viewModel(at = Instant.parse("2026-10-28T15:00:00Z"))
             recent.state.first { it.pending != null }
             recent.enableAutoPrompt()
             assertEquals(ReviewStep.Prompt, recent.state.value.step)
@@ -870,21 +870,21 @@ class ReviewViewModelTest {
     fun `CA2_4 solo pregunta por un pedido entregado despues de la ultima respuesta de esa cuenta`() =
         runTest {
             val mark = Instant.parse("2026-12-01T10:00:00Z")
-            val at = Instant.parse("2026-12-04T10:00:00Z")
+            val at = Instant.parse("2026-12-02T10:00:00Z")
 
-            server.enqueue(ok(pendingDeliveredAt("2026-11-29T15:00:00.000Z")))
+            server.enqueue(ok(pendingDeliveredAt("2026-11-30T15:00:00.000Z")))
             val older = viewModel(marks = InMemoryReviewPromptStore(userId, mark), at = at)
             older.state.first { it.pending != null }
             older.enableAutoPrompt()
             assertEquals(ReviewStep.Hidden, older.state.value.step)
 
-            server.enqueue(ok(pendingDeliveredAt("2026-12-03T15:00:00.000Z")))
+            server.enqueue(ok(pendingDeliveredAt("2026-12-01T15:00:00.000Z")))
             val newer = viewModel(marks = InMemoryReviewPromptStore(userId, mark), at = at)
             newer.state.first { it.pending != null }
             newer.enableAutoPrompt()
             assertEquals(ReviewStep.Prompt, newer.state.value.step)
 
-            server.enqueue(ok(pendingDeliveredAt("2026-11-29T15:00:00.000Z")))
+            server.enqueue(ok(pendingDeliveredAt("2026-11-30T15:00:00.000Z")))
             val otherAccount = viewModel(marks = InMemoryReviewPromptStore("otra-cuenta", mark), at = at)
             otherAccount.state.first { it.pending != null }
             otherAccount.enableAutoPrompt()
