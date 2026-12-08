@@ -81,7 +81,10 @@ export async function launchBrowser(): Promise<Browser> {
       // conserva la causa: los dos modos de romperse (el `bin/` que no viaja en
       // la traza, el binario que no arranca) dan mensajes muy distintos y hay
       // que poder distinguirlos sin volver a instrumentar nada.
-      log.error('chromium_start_failed', { error: err })
+      log.error('chromium_start_failed', {
+        error: err,
+        binMissing: err instanceof Error && /does not exist/.test(err.message),
+      })
       throw new DomainError(
         'No se pudo generar el PDF: el motor de reportes no arrancó. Ya estamos avisados.',
         'internal_error',
