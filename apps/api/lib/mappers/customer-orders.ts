@@ -1,3 +1,5 @@
+import type { CurrentWait, WaitOrder } from '@tindivo/backend/ordering'
+
 /**
  * Pedidos de comida del cliente, tal como los ve él en su historial y en el
  * detalle. Dinero como texto (D-39). Las columnas internas (comisiones, riesgo,
@@ -55,13 +57,16 @@ export interface OrderDetailRow extends OrderSummaryRow {
   driver_id: string | null
   pending_acceptance_at: string | null
   validating_at: string | null
+  awaiting_payment_at: string | null
+  validation_context: string | null
+  updated_at: string
 }
 
 export const ORDER_SUMMARY_COLUMNS =
   'id,short_id,order_number,status,delivery_method,payment_intent,cancel_reason,business_id,order_amount,delivery_fee,created_at,delivered_at,customer_order_items(item_name_snapshot,quantity,line_total,created_at)' as const
 
 export const ORDER_DETAIL_COLUMNS =
-  'id,short_id,order_number,status,delivery_method,payment_intent,cancel_reason,business_id,order_amount,delivery_fee,created_at,delivered_at,customer_notes,delivery_address,delivery_reference,delivery_coordinates_lat,delivery_coordinates_lng,client_pays_with,change_to_give,estimated_ready_at,arrived_at_customer_at,proof_attempt,payment_verified_at,payment_proof_status,driver_id,pending_acceptance_at,validating_at,customer_order_items(item_name_snapshot,quantity,line_total,note,created_at,customer_order_item_modifiers(group_name_snapshot,option_name_snapshot,additional_price_snapshot,created_at))' as const
+  'id,short_id,order_number,status,delivery_method,payment_intent,cancel_reason,business_id,order_amount,delivery_fee,created_at,delivered_at,customer_notes,delivery_address,delivery_reference,delivery_coordinates_lat,delivery_coordinates_lng,client_pays_with,change_to_give,estimated_ready_at,arrived_at_customer_at,proof_attempt,payment_verified_at,payment_proof_status,driver_id,pending_acceptance_at,validating_at,awaiting_payment_at,validation_context,updated_at,customer_order_items(item_name_snapshot,quantity,line_total,note,created_at,customer_order_item_modifiers(group_name_snapshot,option_name_snapshot,additional_price_snapshot,created_at))' as const
 
 /** Un instante de la base (`+00:00`, microsegundos) como UTC con `Z` (API-8); `null` se queda en `null`. */
 const utcOrNull = (value: string | null): string | null =>
@@ -69,6 +74,20 @@ const utcOrNull = (value: string | null): string | null =>
 
 const byCreatedAt = <T extends { created_at?: string }>(a: T, b: T): number =>
   (a.created_at ?? '').localeCompare(b.created_at ?? '')
+
+/** Las columnas del pedido que deciden su plazo (`currentWaitOf`), tal como las entrega la base. */
+export function waitOrderOf(row: OrderDetailRow): WaitOrder {
+  return {
+    status: row.status,
+    paymentIntent: row.payment_intent,
+    validationContext: row.validation_context,
+    createdAt: row.created_at,
+    pendingAcceptanceAt: row.pending_acceptance_at,
+    awaitingPaymentAt: row.awaiting_payment_at,
+    validatingAt: row.validating_at,
+    updatedAt: row.updated_at,
+  }
+}
 
 function base(row: OrderSummaryRow, businessName: string | null) {
   const totalCents =
@@ -107,6 +126,7 @@ export function toOrderDetailDto(
   businessName: string | null,
   driver: { name: string } | null,
   travelMinutes: { min: number; max: number } | null,
+  currentWait: CurrentWait | null = null,
 ) {
   const hasPoint = row.delivery_coordinates_lat !== null && row.delivery_coordinates_lng !== null
   return {
@@ -141,6 +161,7 @@ export function toOrderDetailDto(
     pendingAcceptanceAt: utcOrNull(row.pending_acceptance_at),
     validatingAt: utcOrNull(row.validating_at),
     travelMinutes,
+    currentWait,
     // El cliente nunca recibe el teléfono del motorizado (decisión de Jesús, 2026-11-17): el campo
     // sigue en el contrato por las apps ya instaladas y viaja siempre en null.
     driver: driver ? { name: driver.name, phone: null } : null,

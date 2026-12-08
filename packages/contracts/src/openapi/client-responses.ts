@@ -14,6 +14,7 @@ import {
   PICKUP_TIMINGS,
   REORDER_CHANGE_KINDS,
   REPORT_STATUSES,
+  WAIT_KINDS,
 } from '../enums'
 import {
   legacyMoney,
@@ -445,6 +446,31 @@ export const CustomerOrderDetailSchema = z.object({
     .nullable()
     .optional()
     .meta({ description: 'Rango de minutos del trayecto, de app_settings.timers' }),
+  currentWait: z
+    .object({
+      kind: openEnum(
+        WAIT_KINDS,
+        'Qué plazo corre: validation (el negocio valida al cliente nuevo), acceptance (el negocio acepta), payment (el cliente paga y sube la captura) o proof_review (el negocio revisa la captura)',
+      ),
+      startedAt: timestampOut,
+      deadlineAt: timestampOut.meta({
+        description: 'Cuándo vence el plazo (UTC): al llegar, el servidor cancela el pedido solo',
+      }),
+      totalMinutes: z.number().int().meta({
+        description:
+          'Duración completa del plazo, de app_settings.timers (nunca escrita en la app)',
+      }),
+      remainingSeconds: z.number().int().min(0).meta({
+        description:
+          'Segundos que quedaban al responder; 0 si ya venció. Se ancla con un reloj monótono, no con la hora del aparato',
+      }),
+    })
+    .nullable()
+    .optional()
+    .meta({
+      description:
+        'El plazo que corre sobre el pedido ahora mismo; null si ninguno (o si timers no trae el valor). Calca los cuatro plazos de la cancelación automática',
+    }),
 })
 
 /**

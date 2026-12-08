@@ -1137,6 +1137,59 @@ describe('POST /customer/checkout/quote · payment', () => {
     expect(r.body.data.status).toBe('validando')
   })
 
+  // CA-T1-4 (UX de la espera): el servidor dice qué plazo corre; los minutos son los de la base.
+  it('CA-T1-4 un pedido en `validando` trae `currentWait` con los minutos de `app_settings.timers`', async () => {
+    const c = await crearCliente()
+    const r = await crear(c, 'pending_cash', {
+      gpsValidation: { method: 'gps_high_accuracy', lat: PIN.lat, lng: PIN.lng, accuracyM: 10 },
+    })
+    expect(r.status, JSON.stringify(r.body)).toBe(201)
+    const id = r.body.data.id as string
+    expect(r.body.data.status).toBe('validando')
+
+    const { data: fila } = await db
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'timers')
+      .single()
+    const timers = fila?.value as Record<string, unknown>
+    const previo = timers.validationMinutes as number
+    const leer = async () => (await pedir(getOrder, { bearer: c.token, params: { id } })).body.data
+
+    try {
+      const antes = await leer()
+      expect(antes.currentWait).toMatchObject({ kind: 'validation', totalMinutes: previo })
+      expect(antes.currentWait.remainingSeconds).toBeGreaterThan(0)
+      expect(antes.currentWait.remainingSeconds).toBeLessThanOrEqual(previo * 60)
+      expect(new Date(antes.currentWait.deadlineAt).getTime()).toBe(
+        new Date(antes.currentWait.startedAt).getTime() + previo * 60_000,
+      )
+      expect(antes.currentWait.deadlineAt).toMatch(/Z$/)
+
+      // Al cambiar el valor en la base, la respuesta siguiente lo refleja.
+      const nuevo = previo + 3
+      await db
+        .from('app_settings')
+        .update({ value: { ...timers, validationMinutes: nuevo } as never })
+        .eq('key', 'timers')
+      const despues = await leer()
+      expect(despues.currentWait).toMatchObject({ kind: 'validation', totalMinutes: nuevo })
+
+      // Sin la clave, el servidor no inventa un número: no hay plazo.
+      const { validationMinutes: _quitada, ...sinClave } = timers
+      await db
+        .from('app_settings')
+        .update({ value: sinClave as never })
+        .eq('key', 'timers')
+      expect((await leer()).currentWait).toBeNull()
+    } finally {
+      await db
+        .from('app_settings')
+        .update({ value: timers as never })
+        .eq('key', 'timers')
+    }
+  })
+
   // CAX-002: la guardia HTTP de la creación y la cotización calculan el MISMO total
   // (envío gratis, banda cercana o lejana) y coinciden en cada umbral.
   describe('umbral de prepago: cotización y creación coinciden', () => {

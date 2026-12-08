@@ -1,6 +1,7 @@
+import { currentWaitOf } from '@tindivo/backend/ordering'
 import { CustomerOrderDetailSchema } from '@tindivo/contracts/openapi'
 import { describe, expect, it } from 'vitest'
-import { type OrderDetailRow, toOrderDetailDto } from '../mappers/customer-orders'
+import { type OrderDetailRow, toOrderDetailDto, waitOrderOf } from '../mappers/customer-orders'
 
 /**
  * Capacidad `seguimiento`: lo que el servidor le da al cliente para el tiempo y el motorizado.
@@ -38,6 +39,9 @@ function row(extra: Partial<OrderDetailRow> = {}): OrderDetailRow {
     driver_id: null,
     pending_acceptance_at: '2026-11-16T15:01:00.000Z',
     validating_at: null,
+    awaiting_payment_at: null,
+    validation_context: null,
+    updated_at: '2026-11-16T15:00:30.000Z',
     ...extra,
   }
 }
@@ -107,5 +111,34 @@ describe('los instantes y el trayecto del detalle', () => {
     expect(
       toOrderDetailDto(row({ pending_acceptance_at: null }), null, null, null).pendingAcceptanceAt,
     ).toBeNull()
+  })
+})
+
+describe('el plazo que corre (`currentWait`) en el detalle del pedido', () => {
+  const TIMERS = { acceptanceMinutes: 8, validationMinutes: 8 }
+  const NOW = new Date('2026-11-16T15:05:00.000Z')
+
+  it('CUS-TRK-005 viaja anulable: sin plazo es null y el DTO sigue cumpliendo el contrato', () => {
+    const dto = toOrderDetailDto(row(), 'La Florencia', null, TRAVEL)
+    expect(dto.currentWait).toBeNull()
+    expect(CustomerOrderDetailSchema.safeParse(dto).success).toBe(true)
+  })
+
+  it('CUS-TRK-005 lleva el plazo calculado desde las columnas del pedido', () => {
+    const r = row({
+      status: 'validando',
+      payment_intent: 'pending_yape',
+      validating_at: '2026-11-16T15:00:00+00:00',
+    })
+    const wait = currentWaitOf(waitOrderOf(r), TIMERS, NOW)
+    const dto = toOrderDetailDto(r, 'La Florencia', null, TRAVEL, wait)
+    expect(dto.currentWait).toEqual({
+      kind: 'validation',
+      startedAt: '2026-11-16T15:00:00.000Z',
+      deadlineAt: '2026-11-16T15:08:00.000Z',
+      totalMinutes: 8,
+      remainingSeconds: 180,
+    })
+    expect(CustomerOrderDetailSchema.safeParse(dto).success).toBe(true)
   })
 })
