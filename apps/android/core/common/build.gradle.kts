@@ -5,7 +5,7 @@ plugins {
 }
 
 // Módulo Kotlin/JVM puro (KT-2): sin Android ni Compose, se prueba con el JDK solo. Es el destino de la unificación
-// (`:customer` aún no lo usa) de las utilidades de dinero, celular, hora de Lima, enlaces de WhatsApp y cancelación
+// (`:customer` ya lo usa para la hora de Lima) de las utilidades de dinero, celular, hora de Lima, enlaces de WhatsApp y cancelación
 // que hoy se repiten en :customer.
 // El JDK local puede ser más nuevo que el 21 de la CI: se compila a bytecode 21 sin exigir ese toolchain.
 java {
