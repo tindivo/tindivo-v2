@@ -1,9 +1,12 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { PushSubscriptionRequestSchema, PushUnsubscribeRequestSchema } from '@tindivo/contracts'
 import { requireUser } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
+
+const log = createLogger({ module: 'push-subscriptions' })
 
 export const dynamic = 'force-dynamic'
 
@@ -54,7 +57,7 @@ export async function POST(req: Request): Promise<Response> {
       .delete()
       .eq('endpoint', body.endpoint)
       .neq('user_id', user.id)
-    if (e1) console.error('[push:subscribe] cleanup-foreign failed', e1.message)
+    if (e1) log.error('subscribe_cleanup_foreign_failed', { error: e1 })
 
     // 2) Zombies del MISMO usuario en el MISMO DISPOSITIVO.
     // Mismo install_id + endpoint distinto = endpoint rotado.
@@ -86,7 +89,7 @@ export async function POST(req: Request): Promise<Response> {
         .eq('user_id', user.id)
         .eq('install_id', body.installId)
         .neq('endpoint', body.endpoint)
-      if (e2) console.error('[push:subscribe] cleanup-zombies failed', e2.message)
+      if (e2) log.error('subscribe_cleanup_zombies_failed', { error: e2 })
     }
 
     // 3) Upsert. onConflict se mantiene en 'user_id,endpoint'
@@ -109,10 +112,7 @@ export async function POST(req: Request): Promise<Response> {
     )
     if (error) throw new Error(error.message)
 
-    console.log('[push:subscribe] ok', {
-      userId: user.id,
-      endpointHead: body.endpoint.slice(0, 40),
-    })
+    log.info('subscribe_ok', { requestId })
 
     return ok({ subscribed: true }, { status: 201, headers: corsHeaders(req) })
   } catch (err) {
@@ -209,10 +209,10 @@ export async function DELETE(req: Request): Promise<Response> {
 
     const borradas = data?.length ?? 0
 
-    console.log('[push:unsubscribe] ok', {
-      userId: user.id,
-      alcance: 'all' in body ? 'todos' : 'id' in body ? body.id : body.endpoint.slice(0, 40),
-      borradas,
+    log.info('unsubscribe_ok', {
+      requestId,
+      scope: 'all' in body ? 'all' : 'id' in body ? 'id' : 'endpoint',
+      removed: borradas,
     })
 
     return ok({ unsubscribed: true, removed: borradas }, { headers: corsHeaders(req) })

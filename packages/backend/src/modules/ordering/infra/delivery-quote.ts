@@ -1,5 +1,8 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+import { createLogger } from '../../../shared/logger'
 import { type DeliveryBand, nominalDeliveryFee } from '../domain/delivery-fee'
+
+const log = createLogger({ module: 'delivery-quote' })
 
 export interface DeliveryQuote {
   deliveryBand: DeliveryBand | null
@@ -65,7 +68,7 @@ export async function quoteDelivery(
       if (error) {
         if ((input.onBandError ?? 'throw') === 'throw') throw new Error(error.message)
         reliable = false
-        console.error(`[${input.logScope}] banda del punto:`, error.message)
+        log.error('band_for_point_failed', { scope: input.logScope, error })
       } else if (band === 'far') deliveryBand = 'far'
     }
     const { data: bandsSetting, error: bandsErr } = await service
@@ -76,7 +79,7 @@ export async function quoteDelivery(
       .maybeSingle()
     if (bandsErr) {
       reliable = false
-      console.error(`[${input.logScope}] tarifas por banda:`, bandsErr.message)
+      log.error('band_fees_failed', { scope: input.logScope, error: bandsErr })
     }
     let businessFee = input.businessDeliveryFee
     if (businessFee === undefined) {
@@ -87,7 +90,7 @@ export async function quoteDelivery(
         .maybeSingle()
       if (bizErr) {
         reliable = false
-        console.error(`[${input.logScope}] tarifa del negocio:`, bizErr.message)
+        log.error('business_fee_failed', { scope: input.logScope, error: bizErr })
       }
       businessFee = biz?.delivery_fee ?? null
     }
@@ -101,7 +104,7 @@ export async function quoteDelivery(
     // sirve para pintar, no para rechazar (CAX-006).
     if (!fee.reliable) {
       reliable = false
-      console.error(`[${input.logScope}] tarifa de banda o del negocio no ordinaria`)
+      log.error('fee_not_ordinary', { scope: input.logScope })
     }
     nominalCents = fee.cents
   }
@@ -114,7 +117,7 @@ export async function quoteDelivery(
     )
     if (promoErr) {
       reliable = false
-      console.error(`[${input.logScope}] promo de envío:`, promoErr.message)
+      log.error('promo_free_delivery_failed', { scope: input.logScope, error: promoErr })
     } else if ((promo as { eligible?: boolean } | null)?.eligible === true) {
       freeReason = 'launch_promo'
     }
@@ -125,7 +128,7 @@ export async function quoteDelivery(
       })
       if (dishRpcErr) {
         reliable = false
-        console.error(`[${input.logScope}] envío gratis por plato:`, dishRpcErr.message)
+        log.error('dish_free_delivery_failed', { scope: input.logScope, error: dishRpcErr })
       } else if (dish === true) freeReason = 'dish'
     }
   }

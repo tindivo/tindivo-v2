@@ -1,4 +1,7 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+import { createLogger } from '../../../shared/logger'
+
+const log = createLogger({ module: 'identity' })
 
 /** Claves de `app_settings` del celular. Los valores de arranque los siembra la migración 0293. */
 export const PHONE_CODE_MAX_PER_24H_KEY = 'phone_code_max_per_24h'
@@ -14,13 +17,15 @@ export type PhoneSettings = { maxCodesPer24h: number; transferEnabled: boolean }
 export function parsePhoneCodeMax(raw: unknown): number {
   if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
     if (raw <= PHONE_CODE_MAX_PER_24H_CEILING) return raw
-    console.warn(
-      `[identity] ${PHONE_CODE_MAX_PER_24H_KEY}=${raw} pasa el techo de ${PHONE_CODE_MAX_PER_24H_CEILING}: se acota`,
-    )
+    log.warn('phone_code_max_over_ceiling', {
+      key: PHONE_CODE_MAX_PER_24H_KEY,
+      value: raw,
+      ceiling: PHONE_CODE_MAX_PER_24H_CEILING,
+    })
     return PHONE_CODE_MAX_PER_24H_CEILING
   }
   if (raw !== undefined) {
-    console.warn(`[identity] ${PHONE_CODE_MAX_PER_24H_KEY} no es válido: rige el tope de siempre`)
+    log.warn('phone_code_max_invalid', { key: PHONE_CODE_MAX_PER_24H_KEY })
   }
   return PHONE_CODE_MAX_PER_24H_DEFAULT
 }
@@ -37,10 +42,7 @@ export async function loadPhoneSettings(db: TypedSupabaseClient): Promise<PhoneS
     .select('key,value')
     .in('key', [PHONE_CODE_MAX_PER_24H_KEY, PHONE_TRANSFER_ENABLED_KEY])
   if (error || !data) {
-    console.error(
-      '[identity] no se pudo leer app_settings del celular: rige lo más estricto',
-      error?.message,
-    )
+    log.error('phone_settings_read_failed', { error })
   }
   const rows = error || !data ? [] : data
   const value = (key: string) => rows.find((r) => r.key === key)?.value

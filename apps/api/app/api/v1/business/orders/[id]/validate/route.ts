@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
 import { requireRole } from '@/lib/http/auth'
@@ -7,6 +8,8 @@ import { getRequestId } from '@/lib/http/request-id'
 import { sendOrderCreated } from '@/lib/inngest/client'
 import { processPendingOutboxEvents } from '@/lib/outbox/processor'
 import { createServiceClient } from '@/lib/supabase/service'
+
+const log = createLogger({ module: 'business-validate' })
 
 export const dynamic = 'force-dynamic'
 
@@ -59,16 +62,20 @@ export async function POST(
     if (result?.status === 'pending_acceptance') {
       try {
         await sendOrderCreated({ orderId: id })
-      } catch {}
+      } catch (err) {
+        log.warn('timer_schedule_failed', { requestId, timer: 'order_created', error: err })
+      }
     } else if (result?.status === 'awaiting_payment') {
       try {
         const { sendOrderPaymentTimeout } = await import('@/lib/inngest/client')
         await sendOrderPaymentTimeout({ orderId: id })
-      } catch {}
+      } catch (err) {
+        log.warn('timer_schedule_failed', { requestId, timer: 'payment_timeout', error: err })
+      }
     } else if (result?.status === 'cancelled') {
       // El trigger trg_orders_outbox_events ya encoló atómicamente el evento order/proof-rejected-final en outbox_events
       processPendingOutboxEvents().catch((err: unknown) =>
-        console.warn('Outbox dispatch warning:', err),
+        log.warn('outbox_dispatch_failed', { requestId, error: err }),
       )
     }
 
