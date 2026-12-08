@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,17 +38,15 @@ import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
 
 private val BANNER_MIN_HEIGHT = 96.dp
-private val ART_WIDTH = 96.dp
-private val ART_OVERHANG = 8.dp
+private val TEXT_CLEARANCE = 130.dp
 private val PILL_HEIGHT = 28.dp
 
 /**
- * LA ÚNICA PUERTA PARA LA ILUSTRACIÓN. `null` = el banner se arma sin imagen y el texto ocupa todo el ancho. Cuando
- * llegue `img_banner_comida.webp` (solo la ilustración, fondo transparente, sin texto dentro, menos de 80 KB), basta
- * poner aquí `R.drawable.img_banner_comida`.
+ * LA ÚNICA PUERTA PARA LA ILUSTRACIÓN (`img_banner_comida.webp`, fondo transparente, sin texto). `null` = el banner se
+ * arma sin imagen y el texto ocupa todo el ancho.
  */
 @DrawableRes
-internal val FOOD_BANNER_ART: Int? = null
+internal val FOOD_BANNER_ART: Int? = R.drawable.img_banner_comida
 
 /**
  * El banner de comida del Inicio, en el lugar del de Entregas mientras Entregas esté fuera del lanzamiento. Misma
@@ -77,12 +73,14 @@ internal fun FoodBanner(
                 ).clickable(onClick = onClick, role = Role.Button),
     ) {
         if (art != null) {
-            // Decorativa: el título ya dice de qué va el banner.
+            // Decorativa: el título ya dice de qué va el banner. La mitad izquierda de la imagen es transparente, y
+            // ajustada al alto del banner y pegada a la derecha deja el texto libre sin escalarlo.
             Image(
                 painter = painterResource(art),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.align(Alignment.CenterEnd).offset(x = ART_OVERHANG).width(ART_WIDTH),
+                alignment = Alignment.CenterEnd,
+                modifier = Modifier.matchParentSize(),
             )
         }
         Column(
@@ -91,7 +89,7 @@ internal fun FoodBanner(
                     .fillMaxWidth()
                     .heightIn(min = BANNER_MIN_HEIGHT)
                     .padding(horizontal = TindivoSpacing.screen, vertical = 12.dp)
-                    .padding(end = if (art != null) ART_WIDTH - ART_OVERHANG else 0.dp),
+                    .padding(end = if (art != null) TEXT_CLEARANCE else 0.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
