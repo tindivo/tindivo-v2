@@ -1,7 +1,11 @@
 import {
   claimCustomerPhone,
+  DEV_OTP_CODE,
   loadPhoneSettings,
+  OTP_DEV_SIMULATION,
   phoneClaimProblem,
+  twilioClient,
+  VERIFY_SERVICE_SID,
 } from '@tindivo/backend/identity/http'
 import { VerifyPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { requireRole } from '@/lib/http/auth'
@@ -10,12 +14,6 @@ import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
-import {
-  DEV_OTP_CODE,
-  OTP_DEV_SIMULATION,
-  twilioClient,
-  VERIFY_SERVICE_SID,
-} from '@/lib/twilio/client'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +41,7 @@ export async function POST(req: Request): Promise<Response> {
      *
      * Un código que no sea el maestro se rechaza igual que uno malo de Twilio,
      * con el mismo mensaje, para que la pantalla de error también se pueda
-     * probar. El detalle de los dos candados está en `lib/twilio/client.ts`.
+     * probar. El detalle de los dos candados está en `packages/backend/src/modules/identity/infra/twilio-client.ts`.
      */
     if (!twilioClient) {
       if (!OTP_DEV_SIMULATION) {

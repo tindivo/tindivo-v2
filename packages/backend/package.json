@@ -24,6 +24,7 @@
     "@tindivo/contracts": "workspace:*",
     "@tindivo/core": "workspace:*",
     "@tindivo/supabase": "workspace:*",
+    "twilio": "^6.0.2",
     "zod": "catalog:"
   },
   "devDependencies": {

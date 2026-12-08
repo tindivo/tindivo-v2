@@ -18,14 +18,14 @@ export function parsePhoneCodeMax(raw: unknown): number {
   if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1) {
     if (raw <= PHONE_CODE_MAX_PER_24H_CEILING) return raw
     log.warn('phone_code_max_over_ceiling', {
-      key: PHONE_CODE_MAX_PER_24H_KEY,
+      setting: PHONE_CODE_MAX_PER_24H_KEY,
       value: raw,
       ceiling: PHONE_CODE_MAX_PER_24H_CEILING,
     })
     return PHONE_CODE_MAX_PER_24H_CEILING
   }
   if (raw !== undefined) {
-    log.warn('phone_code_max_invalid', { key: PHONE_CODE_MAX_PER_24H_KEY })
+    log.warn('phone_code_max_invalid', { setting: PHONE_CODE_MAX_PER_24H_KEY })
   }
   return PHONE_CODE_MAX_PER_24H_DEFAULT
 }

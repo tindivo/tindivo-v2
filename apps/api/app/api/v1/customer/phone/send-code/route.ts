@@ -3,10 +3,14 @@ import {
   claimCustomerPhone,
   loadPhoneSettings,
   maskPhone,
+  OTP_DEV_SIMULATION,
   phoneClaimProblem,
   releasePhoneCode,
   reservePhoneCode,
+  twilioClient,
+  VERIFY_SERVICE_SID,
 } from '@tindivo/backend/identity/http'
+import { createLogger } from '@tindivo/backend/shared'
 import { SendPhoneCodeRequestSchema } from '@tindivo/contracts'
 import { after } from 'next/server'
 import { requireRole } from '@/lib/http/auth'
@@ -19,7 +23,8 @@ import { alertOps } from '@/lib/ops/alert-ops'
 import { getPhoneLogStore, otpPhoneSecret, reserveOtpPhone } from '@/lib/otp/phone-limit'
 import { missingPhoneLimitConfig } from '@/lib/otp/sms-guard.mjs'
 import { createServiceClient } from '@/lib/supabase/service'
-import { OTP_DEV_SIMULATION, twilioClient, VERIFY_SERVICE_SID } from '@/lib/twilio/client'
+
+const log = createLogger({ module: 'send-code' })
 
 export const dynamic = 'force-dynamic'
 
@@ -86,7 +91,7 @@ export async function POST(req: Request): Promise<Response> {
        * lea una respuesta y tenga que saber si aquí hubo un SMS de verdad.
        */
       if (OTP_DEV_SIMULATION) {
-        console.warn(`[twilio] simulacro · ${maskPhone(fullPhone)} verificado sin código`)
+        log.warn('otp_simulation_verified', { requestId, maskedTo: maskPhone(fullPhone) })
 
         const result = await claimCustomerPhone(service, user.id, fullPhone)
         const conflict = phoneClaimProblem(result, requestId, privateHeaders(req), {
@@ -179,7 +184,7 @@ export async function POST(req: Request): Promise<Response> {
           headers: privateHeaders(req),
         })
       }
-      console.error('[send-code] no se pudo reservar el envío; se rechaza')
+      log.error('reserve_failed_rejected', { requestId })
       return Response.json(
         {
           type: 'about:blank',
@@ -225,11 +230,16 @@ export async function POST(req: Request): Promise<Response> {
     } catch (twilioErr) {
       const e = twilioErr as { code?: number; status?: number; message?: string }
       // Solo el código y el estado de Twilio (el mensaje es libre y puede citar el número) y el número enmascarado.
-      console.error(
-        `[twilio] verificación rechazada · code=${e.code} status=${e.status}` +
-          ` · to=${maskPhone(fullPhone)} channel=sms locale=es` +
-          ` · serviceSid=${VERIFY_SERVICE_SID.slice(0, 2)}…(${VERIFY_SERVICE_SID.length})`,
-      )
+      log.error('twilio_verification_rejected', {
+        requestId,
+        twilioCode: e.code,
+        twilioStatus: e.status,
+        maskedTo: maskPhone(fullPhone),
+        channel: 'sms',
+        locale: 'es',
+        serviceSidPrefix: VERIFY_SERVICE_SID.slice(0, 2),
+        serviceSidLength: VERIFY_SERVICE_SID.length,
+      })
       if (isTwilioRejection(e)) {
         // Rechazo inequívoco (4xx con código de la API de Twilio): el SMS no
         // salió y no gasta el cupo del número. La devolución va tras la
@@ -239,7 +249,7 @@ export async function POST(req: Request): Promise<Response> {
         try {
           await releasePhoneCode(service, user.id, attemptId)
         } catch {
-          console.error('[send-code] no se pudo liberar el cupo reservado; queda gastado')
+          log.error('release_failed_quota_spent', { requestId })
         }
         return problem('internal_error', {
           detail:

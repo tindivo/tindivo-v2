@@ -62,7 +62,10 @@ vi.mock('@/lib/http/rate-limit', () => ({
   loadLimits: async () => ({ otp_phone: { limit: 5, windowSec: 86400 } }),
 }))
 vi.mock('next/server', () => ({ after: (fn: () => unknown) => void fn() }))
-vi.mock('@/lib/twilio/client', () => ({
+// El SDK real tarda en cargar y aquí el cliente lo pone `twilioState`.
+vi.mock('twilio', () => ({ default: () => ({}) }))
+vi.mock('@tindivo/backend/identity/http', async (orig) => ({
+  ...(await orig<typeof import('@tindivo/backend/identity/http')>()),
   DEV_OTP_CODE: '000000',
   VERIFY_SERVICE_SID: 'VAx',
   get twilioClient() {
@@ -244,13 +247,13 @@ describe('send-code · segunda defensa de configuración', () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://x.upstash.io')
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 't')
     dbState.release = { data: null, error: { message: 'caído +51987654321' } }
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const error = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     verifyCreate.mockRejectedValue({ code: 21211, status: 400, message: 'x' })
     const res = await call()
     const logged = error.mock.calls.map((c) => c.map(String).join(' ')).join('\n')
     error.mockRestore()
     expect(res.status).toBe(500)
-    expect(logged).toContain('no se pudo liberar el cupo')
+    expect(logged).toContain('release_failed_quota_spent')
     expect(logged).not.toContain('987654321')
   })
 
@@ -260,10 +263,11 @@ describe('send-code · segunda defensa de configuración', () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://x.upstash.io')
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 't')
     const lines: string[] = []
-    const spies = (['error', 'warn', 'log', 'info'] as const).map((m) =>
-      vi
-        .spyOn(console, m)
-        .mockImplementation((...a: unknown[]) => void lines.push(a.map(String).join(' '))),
+    const spies = (['stderr', 'stdout'] as const).map((m) =>
+      vi.spyOn(process[m], 'write').mockImplementation((chunk: unknown) => {
+        lines.push(String(chunk))
+        return true
+      }),
     )
     verifyCreate.mockRejectedValue({
       code: 60200,
@@ -280,7 +284,7 @@ describe('send-code · segunda defensa de configuración', () => {
     await call()
     for (const s of spies) s.mockRestore()
     const all = lines.join('\n')
-    expect(all).toContain('code=60200')
+    expect(all).toContain('"twilioCode":60200')
     expect(all).toContain('+51******321')
     expect(all).not.toContain('987654321')
     expect(all).not.toContain('000000')
