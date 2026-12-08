@@ -254,7 +254,10 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
             onBack = { navController.popBackStack() },
             // Cuenta sin perfil: el nombre reemplaza a la entrada y, al terminar, se vuelve a donde estaba.
             onNeedsProfile = {
-                navController.navigate(ProfileRoute) { popUpTo<SignInRoute> { inclusive = true } }
+                navController.navigate(ProfileRoute) {
+                    popUpTo<SignInRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
             },
         )
     }
@@ -291,7 +294,7 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
             // Diagnóstico es una herramienta de desarrollo: en release no hay forma de llegar a ella.
             onOpenDiagnostics =
                 if (BuildConfig.DEBUG) {
-                    { navController.navigate(DiagnosticsRoute) }
+                    { navController.navigate(DiagnosticsRoute) { launchSingleTop = true } }
                 } else {
                     null
                 },
