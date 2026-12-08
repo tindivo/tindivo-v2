@@ -5,6 +5,9 @@ import com.tindivo.customer.config.COURIER_IN_LAUNCH
 /** Las cuatro pestañas raíz de la barra inferior. */
 enum class RootTab { Home, Courier, Orders, Account }
 
+/** El nombre de la ruta tipada de cada pestaña, escrito a mano; `RootTabsTest` lo compara con el real. */
+internal fun routeNameOf(tab: RootTab): String = ROUTES.getValue(tab)
+
 private val ROUTES =
     mapOf(
         RootTab.Home to "com.tindivo.customer.navigation.CatalogHomeRoute",

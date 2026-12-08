@@ -84,4 +84,12 @@ class RootTabsTest {
     fun `con sesion ninguna pestana pide entrar`() {
         RootTab.entries.forEach { assertFalse(tabNeedsSignIn(it, signedIn = true)) }
     }
+
+    @Test
+    fun `CA4_5 el texto de cada pestana es el nombre de su ruta tipada`() {
+        assertEquals(CatalogHomeRoute.serializer().descriptor.serialName, routeNameOf(RootTab.Home))
+        assertEquals(CourierHomeRoute.serializer().descriptor.serialName, routeNameOf(RootTab.Courier))
+        assertEquals(OrdersRoute.serializer().descriptor.serialName, routeNameOf(RootTab.Orders))
+        assertEquals(AccountRoute.serializer().descriptor.serialName, routeNameOf(RootTab.Account))
+    }
 }
