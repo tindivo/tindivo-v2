@@ -100,7 +100,8 @@ internal fun OrderDetailDestination(
     OrderDetailScreen(
         state = state,
         onRetry = viewModel::retry,
-        // El enlace lleva el teléfono del motorizado: no se registra en ningún log. Si el aparato no puede abrirlo, no pasa nada.
+        // El enlace es el de soporte (sin el teléfono del motorizado): no se registra en ningún log. Si el aparato no
+        // puede abrirlo, no pasa nada.
         onOpenLink = openLink,
         onBack = onBack,
         canRate = canRate,

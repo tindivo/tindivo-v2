@@ -92,7 +92,6 @@
     <string name="dish_note_label">Nota (opcional)</string>
     <string name="dish_note_placeholder">Ej. sin cebolla, bien cocido, tocar timbre 2 veces…</string>
     <string name="dish_note_counter">%1$d/%2$d</string>
-    <string name="dish_quantity_label">Cantidad</string>
     <string name="dish_quantity_less">Una menos</string>
     <string name="dish_quantity_more">Una más</string>
     <string name="dish_add_cta">Agregar · %1$s</string>
@@ -180,7 +179,6 @@
     <string name="signin_error">No se pudo entrar. Inténtalo otra vez.</string>
     <string name="signin_unavailable">El inicio de sesión aún no está disponible en esta versión.</string>
 
-    <string name="account_back">Volver</string>
     <string name="account_title">Cuenta</string>
     <string name="account_loading">Cargando</string>
     <string name="account_retry">Reintentar</string>
@@ -261,7 +259,6 @@
     <string name="address_map_type_map">Mapa</string>
     <string name="address_map_type_satellite">Satélite</string>
     <string name="address_summary_confirmed">Ubicación confirmada</string>
-    <string name="address_summary_map_description">Mapa con la ubicación que marcaste.</string>
     <string name="address_street_searching">Buscando tu calle…</string>
     <string name="address_street_suggested">Sugerida desde el mapa · edítala</string>
     <string name="address_street_locality">Solo encontramos «%1$s». Escribe tu calle.</string>
@@ -275,7 +272,6 @@
     <string name="address_form_delete_confirm">Sí, eliminar</string>
     <string name="address_form_save">Guardar dirección</string>
     <string name="address_form_save_changes">Guardar cambios</string>
-    <string name="address_form_saving">Guardando…</string>
     <string name="address_form_deleting">Eliminando…</string>
     <string name="address_form_not_found">Esa dirección ya no existe.</string>
     <!-- «Usar mi ubicación»: los textos de la web (apps/customer/lib/geolocation.ts), con «permiso» en vez de «navegador». -->
@@ -491,7 +487,6 @@
     <string name="checkout_method_delivery">Delivery</string>
     <string name="checkout_method_pickup">Recojo</string>
     <string name="checkout_pickup_policy">Te lo guardamos hasta el cierre. Si no pasas a recogerlo, no se devuelve.</string>
-    <string name="checkout_pickup_point">Punto de recojo</string>
     <string name="checkout_pickup_closes">Cierra a las %1$s</string>
     <string name="checkout_pickup_at">Recoges tu pedido en el local</string>
     <string name="checkout_address_title">Entregar en</string>
@@ -608,7 +603,6 @@
     <string name="phone_resend">Reenviar código</string>
     <string name="phone_resend_in">Reenviar en %1$s</string>
     <string name="phone_verified_toast">Celular verificado</string>
-    <string name="phone_resend_wait">Podrás reenviar el código en %1$d s</string>
     <string name="phone_change_number">Cambiar número</string>
     <string name="phone_sending">Enviando</string>
     <string name="phone_done_title">Número verificado</string>
@@ -725,7 +719,6 @@
     <string name="prepay_close">Cerrar</string>
     <string name="prepay_upload">Ya pagué · Subir captura</string>
     <string name="prepay_upload_hint">Que se vea tu nombre y la hora del pago.</string>
-    <string name="prepay_preview_title">Tu captura</string>
     <string name="prepay_preview_description">Vista previa de tu captura de pago</string>
     <string name="prepay_change">Cambiar</string>
     <string name="prepay_send">Enviar comprobante</string>
@@ -776,9 +769,7 @@
     <string name="courier_retry">Reintentar</string>
     <string name="courier_route">%1$s → %2$s</string>
     <string name="courier_card_meta_short">%1$s · %2$s</string>
-    <string name="courier_card_meta">#%1$s · %2$s · %3$s</string>
     <string name="courier_free">Sin cobro</string>
-    <string name="courier_loading">Cargando…</string>
 
     <string name="courier_label_requested">Buscando motorizado</string>
     <string name="courier_label_confirmed">Confirmado</string>
@@ -819,7 +810,6 @@
     <string name="courier_allowed_check_weight">Lo que envío está permitido, cabe en la mochila del motorizado y pesa hasta %1$s kg.</string>
     <string name="courier_prohibited_info">No se puede enviar: alcohol, tabaco y vapeadores; joyas, metales y piedras preciosas; efectivo, billetes y moneda; armas, municiones y armas blancas; explosivos, pólvora, fuegos artificiales y venenos; drogas; material obsceno; animales vivos; objetos robados ni artículos de venta restringida. Los documentos sí. El motorizado puede rechazar la entrega si al recoger no cumple esto.</string>
     <string name="courier_submit">Pedir entrega · %1$s</string>
-    <string name="courier_sending">Enviando…</string>
     <string name="courier_missing_origin_place">Falta elegir dónde recogemos</string>
     <string name="courier_missing_destination_place">Falta elegir dónde entregamos</string>
     <string name="courier_missing_origin_reference">Falta cómo llegar a donde recogemos</string>
@@ -870,7 +860,6 @@
     <string name="courier_cancel_question">¿Cancelar esta solicitud? Los motorizados dejarán de verla.</string>
     <string name="courier_cancel_keep">No, esperar</string>
     <string name="courier_cancel_confirm">Sí, cancelar</string>
-    <string name="courier_cancelling">Cancelando…</string>
     <string name="courier_cancel_error_network">No pudimos cancelar: revisa tu conexión.</string>
     <string name="courier_cancel_error_generic">No se pudo cancelar.</string>
     <string name="courier_reason_no_driver">No hubo motorizado disponible.</string>
@@ -884,7 +873,6 @@
     <string name="courier_delivered_text">Tu entrega llegó.</string>
 
     <!-- Pantallas de Entregas: portada, solicitud y seguimiento (textos de la web cuando los hay). -->
-    <string name="courier_entry_card_cta">Llevar algo de un lugar a otro</string>
     <string name="courier_active_title">Entrega en curso</string>
     <string name="courier_loading_list">Cargando tus entregas</string>
     <string name="courier_loading_request">Preparando tu solicitud</string>
@@ -908,8 +896,6 @@
     <string name="courier_step_done">%1$s: hecho</string>
     <string name="courier_step_pending">%1$s: pendiente</string>
     <!-- Tindivo Store: lista -->
-    <string name="store_entry_title">Tindivo Store</string>
-    <string name="store_entry_card_cta">Piezas únicas de segunda mano en San Jacinto. Las pides por WhatsApp →</string>
     <string name="store_title">Tindivo Store</string>
     <string name="store_subtitle">Piezas únicas de segunda mano. Las pides por WhatsApp y pagas al recibir.</string>
     <string name="store_back">Volver</string>
