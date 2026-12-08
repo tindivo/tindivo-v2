@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
+import com.tindivo.customer.support.LocationPermission
 
 /** Une el ViewModel con la pantalla. [onDone] se llama al guardar, al borrar y si la sesión se cierra. */
 @Composable

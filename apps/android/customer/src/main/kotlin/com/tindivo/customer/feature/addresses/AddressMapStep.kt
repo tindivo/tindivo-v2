@@ -46,6 +46,7 @@ import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
+import com.tindivo.customer.support.openAppSettings
 import kotlinx.coroutines.delay
 
 private const val PILL_MS = 4_000L

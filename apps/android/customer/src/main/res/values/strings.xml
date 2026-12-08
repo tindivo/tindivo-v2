@@ -183,6 +183,11 @@
     <string name="signin_unavailable">El inicio de sesión aún no está disponible en esta versión.</string>
 
     <string name="account_title">Cuenta</string>
+    <string name="account_permissions_title">Permisos</string>
+    <string name="account_location_label">Ubicación</string>
+    <string name="account_location_on">Activada. Solo se usa mientras tienes la app abierta.</string>
+    <string name="account_location_off">Desactivada. Sirve para ubicar tu puerta en el mapa y para pagar al recibir.</string>
+    <string name="account_location_enable">Activar</string>
     <string name="account_loading">Cargando</string>
     <string name="account_retry">Reintentar</string>
     <string name="account_phone_missing">Falta verificar tu teléfono para pedir</string>
@@ -662,7 +667,9 @@
     <string name="checkout_sheet_close">Cerrar</string>
     <!-- Sin ubicación al pedir a domicilio y pagar al recibir (como GeoBlockSheet de la web). -->
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
-    <string name="checkout_gps_body_permission">Activa el permiso de ubicación en los ajustes del teléfono y vuelve a intentar.</string>
+    <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos comprobar que estás en la zona de reparto. Actívalo en Ajustes y vuelve a intentar.</string>
+    <string name="checkout_gps_open_settings">Abrir Ajustes</string>
+    <string name="checkout_location_reason">Al confirmar leemos tu ubicación una sola vez, para comprobar que estás en la zona de reparto y puedas pagar al recibir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>
@@ -750,9 +757,10 @@
     <!-- Avisos del pedido (push nativo, spec de notificaciones). El canal se ve en los ajustes de la app. -->
     <string name="push_channel_orders">Avisos de tus pedidos</string>
     <string name="push_channel_orders_description">Te avisamos cuando tu pedido cambia de estado.</string>
-    <string name="push_offer_title">¿Activar notificaciones?</string>
-    <string name="push_offer_body">Te avisamos de tus pedidos.</string>
-    <string name="push_offer_accept">Sí, activar</string>
+    <string name="push_offer_title">¿Te avisamos cómo va tu pedido?</string>
+    <string name="push_offer_body">Te llega un aviso cada vez que tu pedido avanza, aunque tengas la app cerrada. Solo avisos de tus pedidos, sin publicidad.</string>
+    <string name="push_toggle_hint_settings">Están apagados en los ajustes del teléfono. Toca el interruptor para abrirlos.</string>
+    <string name="push_offer_accept">Sí, avisarme</string>
     <string name="push_offer_decline">Ahora no</string>
     <string name="push_banner_off">Notificaciones desactivadas</string>
     <string name="push_banner_open_settings">Abrir Ajustes</string>

@@ -5,7 +5,14 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -13,10 +20,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
 
 /** Los dos permisos de ubicación en tiempo de uso: con solo el aproximado la lectura también sirve. */
@@ -29,7 +39,7 @@ internal fun CheckoutUiState.needsLocation(): Boolean = !isPickup && (pay == Pay
 /** Qué hace un toque en «Confirmar pedido» respecto al permiso de ubicación. */
 internal enum class ConfirmStep { AskPermission, Ignore, Confirm }
 
-/** La línea «Para que el motorizado llegue a tu puerta» va solo antes del primer diálogo del sistema. */
+/** La tarjeta que explica para qué se lee la ubicación va solo antes del primer diálogo del sistema. */
 internal fun confirmReasonVisible(
     needsLocation: Boolean,
     asked: Boolean,
@@ -99,15 +109,29 @@ internal fun rememberConfirmWithLocation(
     return ConfirmWithLocation(onClick, confirmReasonVisible(needsLocation, asked, hasLocationPermission(context)))
 }
 
-/** «Para que el motorizado llegue a tu puerta», bajo el botón, hasta que se pregunta. */
+/**
+ * Qué se hace con la ubicación al confirmar, en una tarjeta informativa encima del botón y hasta que se pregunta. Es
+ * la razón verdadera: la ubicación es la evidencia para poder pagar al recibir (`antifraude.md`). La de direcciones
+ * ([com.tindivo.customer.feature.addresses.LocationReasonLine]) conserva la suya, que ahí sí es «llegar a tu puerta».
+ */
 @Composable
 internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
-    Text(
-        text = stringResource(R.string.location_reason),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
-    )
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Decorativo: el texto de al lado ya lo dice todo.
+            Icon(imageVector = TindivoIcons.Place, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(text = stringResource(R.string.checkout_location_reason), style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 private fun hasLocationPermission(context: Context): Boolean =

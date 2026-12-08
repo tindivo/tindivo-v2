@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.addresses
 
+import com.tindivo.customer.support.LocationPermission
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
