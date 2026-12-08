@@ -954,6 +954,22 @@ class ReviewViewModelTest {
             assertTrue(memory.tryClaim())
         }
 
+    @Test
+    fun `CA2_5 cerrar un detalle abierto con Calificar no avisa al servidor ni anota la marca`() =
+        runTest {
+            val viewModel = pendingViewModel()
+            viewModel.openForm()
+            viewModel.onRating(3)
+
+            viewModel.dismiss()
+
+            assertEquals(ReviewStep.Hidden, viewModel.state.value.step)
+            // El pedido sigue pendiente: el botón «Calificar» no se quema por un cierre accidental.
+            assertNotNull(viewModel.state.value.pending)
+            assertEquals(0, promptStore.marks)
+            assertEquals(1, server.requestCount)
+        }
+
     private companion object {
         val ORDER_ID: UUID = UUID.fromString("5b2a737a-018f-4c2d-9a11-6f0d3c1e8a01")
         val ORDER_B_ID: UUID = UUID.fromString("5b2a737a-018f-4c2d-9a11-6f0d3c1e8a99")

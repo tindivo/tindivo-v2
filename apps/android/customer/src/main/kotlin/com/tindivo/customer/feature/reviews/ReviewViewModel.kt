@@ -175,7 +175,7 @@ internal class ReviewViewModel
                 )
             }
             val accountId = loadedFor
-            if (pending != null && accountId != null) {
+            if (!current.openedByUser && pending != null && accountId != null) {
                 viewModelScope.launch {
                     markAnswered(accountId, pending)
                     reviews.dismiss(accountId, pending.orderId)
