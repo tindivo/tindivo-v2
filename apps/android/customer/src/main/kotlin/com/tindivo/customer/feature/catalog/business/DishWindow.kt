@@ -1,7 +1,7 @@
 package com.tindivo.customer.feature.catalog.business
 
+import com.tindivo.core.common.LIMA
 import java.time.Instant
-import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -92,7 +92,6 @@ data class DishWindow(
         const val DAY_MIN = 24 * HOUR_MIN
         const val MAX_HOUR = 23
         const val MAX_MINUTE = 59
-        val LIMA: ZoneId = ZoneId.of("America/Lima")
         val HHMM = Regex("""^(\d{2}):(\d{2})(?::\d{2})?$""")
 
         /** `null` si la franja no discrimina por día: vacío, los siete marcados o ninguno válido. */

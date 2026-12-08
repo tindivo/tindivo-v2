@@ -270,6 +270,7 @@ val verificarPublicacion =
 tasks.matching { it.name == "preProdReleaseBuild" }.configureEach { dependsOn(verificarPublicacion) }
 
 dependencies {
+    implementation(project(":core:common"))
     implementation(project(":core:network"))
     implementation(project(":core:designsystem"))
 

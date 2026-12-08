@@ -1,7 +1,7 @@
 package com.tindivo.customer.feature.catalog.business
 
+import com.tindivo.core.common.LIMA
 import java.time.Instant
-import java.time.ZoneId
 
 /** Una fila de `business_schedule` tal como la manda la carta: `dayOfWeek` 0 = lunes … 6 = domingo. */
 data class ScheduleDayUi(
@@ -113,7 +113,6 @@ private fun minutesOf(value: String?): Int? {
     return if (hour > MAX_HOUR || minute > MAX_MINUTE) null else hour * HOUR_MIN + minute
 }
 
-private val LIMA: ZoneId = ZoneId.of("America/Lima")
 private const val WEEK_DAYS = 7
 private const val HOUR_MIN = 60
 private const val DAY_MIN = 24 * HOUR_MIN

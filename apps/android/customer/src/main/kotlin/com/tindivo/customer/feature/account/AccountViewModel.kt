@@ -10,6 +10,7 @@ import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.core.network.isProfileMissing
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.feature.profile.cleanName
 import com.tindivo.customer.feature.profile.nameProblem
 import com.tindivo.customer.push.PushSignOut
@@ -237,11 +238,6 @@ class AccountViewModel
             }
         }
     }
-
-private fun AppError.isUnauthorized(): Boolean =
-    this is AppError.Known && (code == ApiErrorCode.Unauthorized || status == HTTP_UNAUTHORIZED)
-
-private const val HTTP_UNAUTHORIZED = 401
 
 private fun GetCustomerProfile200ResponseData.toUi() =
     AccountProfileUi(fullName = fullName, phoneVerified = phoneVerified, phone = phone)

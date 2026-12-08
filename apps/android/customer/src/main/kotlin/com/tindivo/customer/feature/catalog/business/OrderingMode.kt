@@ -17,10 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.common.LIMA
 import com.tindivo.customer.R
 import com.tindivo.customer.support.rememberLinkOpener
 import java.time.Instant
-import java.time.ZoneId
 
 /** Lo que el negocio permite hacer ahora con su carta (CUS-CAT-012, CUS-CAT-015). */
 internal sealed interface OrderingMode {
@@ -69,7 +69,6 @@ internal fun telUri(number: String): String? =
     number.filter { it.isDigit() || it == '+' }.takeIf { it.any(Char::isDigit) }?.let { "tel:$it" }
 
 private val DAY_NAMES = listOf("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-private val LIMA: ZoneId = ZoneId.of("America/Lima")
 
 /** El aviso de un negocio cerrado: «Cerrado ahora» y cuándo abre, o por qué no atiende hoy. */
 @Composable
