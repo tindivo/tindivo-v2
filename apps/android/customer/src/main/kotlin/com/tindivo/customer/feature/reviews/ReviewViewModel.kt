@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.time.Clock
+import java.util.logging.Level
+import java.util.logging.Logger
 import javax.inject.Inject
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -234,7 +237,6 @@ internal class ReviewViewModel
         }
 
         // Un fallo del disco no debe estorbar: sin marca, lo peor es que la pregunta salga una vez más.
-        @Suppress("TooGenericExceptionCaught")
         private suspend fun markAnswered(
             accountId: String,
             pending: PendingReviewUi,
@@ -243,8 +245,8 @@ internal class ReviewViewModel
                 promptStore.markAnswered(accountId, pending.deliveredAt)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                Unit
+            } catch (e: IOException) {
+                logger.log(Level.WARNING, "No se pudo anotar la marca de la reseña", e)
             }
         }
 
@@ -270,7 +272,6 @@ internal class ReviewViewModel
          * La pregunta sale sola si hay un pendiente reciente (R3), más nuevo que lo ya respondido (R2) y nadie la mostró
          * antes en esta sesión (R1). La compuerta se reclama al final, ya con todo lo demás comprobado.
          */
-        @Suppress("TooGenericExceptionCaught")
         private fun showPromptIfDue() {
             val current = mutableState.value
             val pending = current.pending?.takeIf { autoPrompt && current.step == ReviewStep.Hidden } ?: return
@@ -282,7 +283,8 @@ internal class ReviewViewModel
                         promptStore.lastAnswered(accountId)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: Exception) {
+                    } catch (e: IOException) {
+                        logger.log(Level.WARNING, "No se pudo leer la marca de la reseña", e)
                         null
                     }
                 if (answered != null && !pending.deliveredAt.isAfter(answered)) return@launch
@@ -296,6 +298,8 @@ internal class ReviewViewModel
             }
         }
     }
+
+private val logger: Logger = Logger.getLogger("ReviewViewModel")
 
 private fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id
 

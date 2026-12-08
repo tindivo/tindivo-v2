@@ -304,6 +304,14 @@ private fun BusinessLogoCircle(pending: PendingReviewUi) {
         modifier = Modifier.size(LOGO_SIZE).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
         contentAlignment = Alignment.Center,
     ) {
+        // El monograma queda debajo: cubre la carga y el fallo del logo, como en la cabecera del negocio.
+        BusinessMonogram(
+            name = pending.businessName,
+            accent = null,
+            closed = false,
+            modifier = Modifier.size(LOGO_SIZE),
+            textStyle = MaterialTheme.typography.titleLarge,
+        )
         if (pending.logoUrl != null) {
             // Decorativo: el nombre del negocio está en la línea de abajo.
             AsyncImage(
@@ -311,14 +319,6 @@ private fun BusinessLogoCircle(pending: PendingReviewUi) {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(LOGO_SIZE),
-            )
-        } else {
-            BusinessMonogram(
-                name = pending.businessName,
-                accent = null,
-                closed = false,
-                modifier = Modifier.size(LOGO_SIZE),
-                textStyle = MaterialTheme.typography.titleLarge,
             )
         }
     }

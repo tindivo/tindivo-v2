@@ -154,7 +154,7 @@ class DeletedAccountCleanup
             }
         }
 
-        // Las tres etapas, cada una por su lado. Devuelve si no queda nada pendiente de [accountId]. Con [mutex].
+        // Las cuatro etapas, cada una por su lado. Devuelve si no queda nada pendiente de [accountId]. Con [mutex].
         private suspend fun runStages(accountId: String): Boolean {
             val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
             // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.

@@ -397,4 +397,30 @@ internal class DeletedAccountCleanupFailureTest : DeleteAccountHarness() {
             assertEquals(before, cartFingerprint())
             assertTrue(journal.entries.none { it.accountId == A && it.cart != null })
         }
+
+    @Test
+    fun `borrar una cuenta olvida su marca de resena y deja la de otra`() =
+        runTest {
+            val deliveredAt = java.time.Instant.parse("2026-12-01T15:00:00Z")
+            reviewPrompt.markAnswered(A, deliveredAt)
+            val vm = viewModel()
+
+            confirmAndDelete(vm)
+            answer(deleted)
+
+            assertEquals(null, reviewPrompt.lastAnswered(A))
+        }
+
+    @Test
+    fun `la marca de otra cuenta sobrevive al borrado de esta`() =
+        runTest {
+            val deliveredAt = java.time.Instant.parse("2026-12-01T15:00:00Z")
+            reviewPrompt.markAnswered(B, deliveredAt)
+            val vm = viewModel()
+
+            confirmAndDelete(vm)
+            answer(deleted)
+
+            assertEquals(deliveredAt, reviewPrompt.lastAnswered(B))
+        }
 }
