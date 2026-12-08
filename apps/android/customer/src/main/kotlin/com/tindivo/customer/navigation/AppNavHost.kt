@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -66,6 +70,7 @@ import com.tindivo.customer.feature.phone.PhoneVerifyRoute
 import com.tindivo.customer.feature.profile.PROFILE_COMPLETED_KEY
 import com.tindivo.customer.feature.profile.ProfileRoute
 import com.tindivo.customer.feature.profile.profileDestination
+import com.tindivo.customer.feature.reviews.REVIEW_PROMPT_DELAY_MS
 import com.tindivo.customer.feature.reviews.ReviewHost
 import com.tindivo.customer.feature.reviews.rememberReviewController
 import com.tindivo.customer.feature.signin.SignInDestination
@@ -73,6 +78,7 @@ import com.tindivo.customer.feature.store.StoreListRoute
 import com.tindivo.customer.feature.terms.TermsGate
 import com.tindivo.customer.feature.terms.TermsGateViewModel
 import com.tindivo.customer.feature.update.UpdateScreen
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
 private const val NAV_FADE_MS = 120
@@ -211,6 +217,16 @@ private fun StartupLoading() {
 /** Portada, negocio, bolsa y checkout. */
 private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
     composable<CatalogHomeRoute> { entry ->
+        // «¿Cómo estuvo tu pedido?»: sale sola si hay una reseña pendiente, pero no apenas abre la app: espera a que la
+        // lista de restaurantes esté a la vista y un rato más (CUS-REV-001). Sin sesión no consulta nada.
+        val review = rememberReviewController(autoPrompt = false)
+        var reviewMoment by remember { mutableStateOf(false) }
+        LaunchedEffect(reviewMoment) {
+            if (reviewMoment) {
+                delay(REVIEW_PROMPT_DELAY_MS)
+                review.enableAutoPrompt()
+            }
+        }
         CatalogHomeDestination(
             onOpenBusiness = { id -> navController.navigate(BusinessRoute(id)) { launchSingleTop = true } },
             onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
@@ -218,9 +234,9 @@ private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
             onOpenStore = { navController.navigate(StoreListRoute()) { launchSingleTop = true } },
             onOpenAddresses = { navController.navigate(AddressesRoute) { launchSingleTop = true } },
             onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
+            onReviewMoment = { loaded -> reviewMoment = loaded },
         )
-        // «¿Cómo estuvo tu pedido?»: sale sola si hay una reseña pendiente. Sin sesión no consulta nada.
-        ReviewHost(rememberReviewController(autoPrompt = true))
+        ReviewHost(review)
         AccountDeletedNotice(entry.savedStateHandle)
     }
     composable<BusinessRoute> {

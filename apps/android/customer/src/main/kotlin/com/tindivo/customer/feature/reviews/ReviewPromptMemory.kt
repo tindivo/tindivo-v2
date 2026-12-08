@@ -1,28 +1,25 @@
 package com.tindivo.customer.feature.reviews
 
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Los pedidos cuya pregunta ya salió en esta sesión de la app. Los dos lugares que preguntan (el inicio y el
- * historial) tienen cada uno su `ReviewViewModel`; esta memoria, de proceso, evita que el segundo vuelva a preguntar lo
- * que el primero ya mostró y la persona descartó (el aviso al servidor sale detrás y puede no haber llegado).
+ * La compuerta común de la pregunta emergente: UNA por sesión, que es la vida del proceso de la app. Hay un
+ * `ReviewViewModel` por pantalla (Inicio, Pedidos, detalle); el primero que la muestra la reclama con [tryClaim] y
+ * ningún otro la vuelve a mostrar en este proceso, sea el pedido que sea ni la pestaña en la que esté la persona.
+ * [release] la devuelve solo cuando la pregunta se retiró sin que la persona hiciera nada, o cambió la cuenta.
  */
 @Singleton
 internal class ReviewPromptMemory
     @Inject
     constructor() {
-        private val asked: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+        private val claimed = AtomicBoolean(false)
 
-        fun wasAsked(orderId: UUID): Boolean = orderId in asked
+        /** `true` solo para quien la reclama primero. */
+        fun tryClaim(): Boolean = claimed.compareAndSet(false, true)
 
-        fun markAsked(orderId: UUID) {
-            asked.add(orderId)
-        }
-
-        fun forget(orderId: UUID) {
-            asked.remove(orderId)
+        fun release() {
+            claimed.set(false)
         }
     }

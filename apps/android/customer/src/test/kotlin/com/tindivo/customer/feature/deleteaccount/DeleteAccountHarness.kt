@@ -138,6 +138,8 @@ internal abstract class DeleteAccountHarness {
         DeletedAccountCleanup(
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
+            com.tindivo.customer.feature.reviews
+                .InMemoryReviewPromptStore(),
             store,
             journal,
             backgroundScope,

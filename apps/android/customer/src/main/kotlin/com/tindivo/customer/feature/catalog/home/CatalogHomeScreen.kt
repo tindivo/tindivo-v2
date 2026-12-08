@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -36,8 +37,8 @@ import com.tindivo.core.designsystem.LoadingState
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
-import com.tindivo.customer.config.COURIER_IN_LAUNCH
 import com.tindivo.customer.R
+import com.tindivo.customer.config.COURIER_IN_LAUNCH
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
 @Composable
@@ -48,6 +49,7 @@ fun CatalogHomeDestination(
     onOpenStore: () -> Unit,
     onOpenAddresses: () -> Unit,
     onSignIn: () -> Unit,
+    onReviewMoment: (Boolean) -> Unit = {},
     viewModel: CatalogHomeViewModel = hiltViewModel(),
     bag: HomeBagViewModel = hiltViewModel(),
     addressViewModel: HomeAddressViewModel = hiltViewModel(),
@@ -60,6 +62,9 @@ fun CatalogHomeDestination(
         addressViewModel.refresh()
         onPauseOrDispose {}
     }
+    // La pregunta de la nota espera a que la lista ya esté a la vista: no sale apenas se abre la app.
+    val loaded = state is CatalogHomeUiState.Loaded
+    LaunchedEffect(loaded) { onReviewMoment(loaded) }
     CatalogHomeScreen(
         state = state,
         onRefresh = viewModel::refresh,

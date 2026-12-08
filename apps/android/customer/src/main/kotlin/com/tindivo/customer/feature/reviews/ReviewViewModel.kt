@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Clock
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * La reseña tras la entrega. Con sesión consulta el pedido pendiente (uno solo); sin sesión no consulta nada. Quien
@@ -31,15 +33,17 @@ internal class ReviewViewModel
         private val reviews: ReviewRepository,
         private val sessionStore: SessionStore,
         private val configService: ConfigService,
-        private val promptMemory: ReviewPromptMemory = ReviewPromptMemory(),
+        private val promptMemory: ReviewPromptMemory,
+        private val promptStore: ReviewPromptStore,
+        private val clock: Clock,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(ReviewUiState())
         val state: StateFlow<ReviewUiState> = mutableState.asStateFlow()
 
         private var autoPrompt = false
 
-        /** La pregunta emergente sale una sola vez por ViewModel, aunque se descarte o se vuelva a la pantalla. */
-        private var promptShown = false
+        /** Este ViewModel reclamó la compuerta de la sesión ([ReviewPromptMemory]) y la tiene. */
+        private var claimedHere = false
         private var loadedFor: String? = null
 
         /**
@@ -68,15 +72,18 @@ internal class ReviewViewModel
             autoPrompt = false
             val current = mutableState.value
             if (current.step != ReviewStep.Prompt) return
-            current.pending?.let { promptMemory.forget(it.orderId) }
-            promptShown = false
+            releaseClaim()
             mutableState.value = current.copy(step = ReviewStep.Hidden)
         }
 
         /** Abre el detalle sin nota puesta (el botón «Calificar» del pedido). */
         fun openForm() {
             mutableState.update {
-                if (it.pending == null || it.submitting) it else it.copy(step = ReviewStep.Form, error = null)
+                if (it.pending == null || it.submitting) {
+                    it
+                } else {
+                    it.copy(step = ReviewStep.Form, error = null, openedByUser = true)
+                }
             }
         }
 
@@ -124,7 +131,10 @@ internal class ReviewViewModel
                     if (!isCurrent(started, accountId)) return@launch
                     when (result) {
                         is ApiResult.Success -> {
-                            mutableState.value = ReviewUiState()
+                            // El pedido conserva su nombre para el «¡Gracias!»; `closeThanks` deja todo limpio.
+                            mutableState.value =
+                                ReviewUiState(pending = pending, step = ReviewStep.Thanks, rating = current.rating)
+                            markAnswered(accountId, pending)
                         }
 
                         is ApiResult.Failure -> {
@@ -136,20 +146,40 @@ internal class ReviewViewModel
                 }
         }
 
+        /** Se terminó el «¡Gracias!» (solo o con «Cerrar»): todo queda como al principio. */
+        fun closeThanks() {
+            if (mutableState.value.step == ReviewStep.Thanks) mutableState.value = ReviewUiState()
+        }
+
         /**
          * «Ahora no» o cerrar: la hoja se va al instante y el aviso al servidor sale detrás; si falla, se ignora. El
-         * pedido se queda como pendiente para que el detalle aún pueda ofrecer «Calificar».
+         * pedido se queda como pendiente para que el detalle aún pueda ofrecer «Calificar». Si el detalle se abrió a
+         * mano con «Calificar», cerrarlo es solo local: ni avisa al servidor ni anota la marca (el botón no se quema).
          */
         fun dismiss() {
             val current = mutableState.value
             if (current.submitting || current.step == ReviewStep.Hidden) return
+            if (current.step == ReviewStep.Thanks) {
+                closeThanks()
+                return
+            }
             val pending = current.pending
             mutableState.update {
-                it.copy(step = ReviewStep.Hidden, rating = 0, selectedTags = emptySet(), comment = "", error = null)
+                it.copy(
+                    step = ReviewStep.Hidden,
+                    rating = 0,
+                    selectedTags = emptySet(),
+                    comment = "",
+                    error = null,
+                    openedByUser = false,
+                )
             }
             val accountId = loadedFor
             if (pending != null && accountId != null) {
-                viewModelScope.launch { reviews.dismiss(accountId, pending.orderId) }
+                viewModelScope.launch {
+                    markAnswered(accountId, pending)
+                    reviews.dismiss(accountId, pending.orderId)
+                }
             }
         }
 
@@ -193,8 +223,28 @@ internal class ReviewViewModel
             loadJob = null
             submitJob?.cancel()
             submitJob = null
-            promptShown = false
+            releaseClaim()
             mutableState.value = ReviewUiState()
+        }
+
+        private fun releaseClaim() {
+            if (claimedHere) promptMemory.release()
+            claimedHere = false
+        }
+
+        // Un fallo del disco no debe estorbar: sin marca, lo peor es que la pregunta salga una vez más.
+        @Suppress("TooGenericExceptionCaught")
+        private suspend fun markAnswered(
+            accountId: String,
+            pending: PendingReviewUi,
+        ) {
+            try {
+                promptStore.markAnswered(accountId, pending.deliveredAt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Unit
+            }
         }
 
         private suspend fun load(
@@ -204,7 +254,7 @@ internal class ReviewViewModel
             val result = epoch.guarded(started, accountId) { reviews.pending(accountId) } ?: return
             when (result) {
                 is ApiResult.Success -> {
-                    val pending = result.data?.toUi()
+                    val pending = result.data?.toUi(clock)
                     mutableState.update { it.copy(pending = pending) }
                     showPromptIfDue()
                 }
@@ -215,16 +265,35 @@ internal class ReviewViewModel
             }
         }
 
+        /**
+         * La pregunta sale sola si hay un pendiente reciente (R3), más nuevo que lo ya respondido (R2) y nadie la mostró
+         * antes en esta sesión (R1). La compuerta se reclama al final, ya con todo lo demás comprobado.
+         */
+        @Suppress("TooGenericExceptionCaught")
         private fun showPromptIfDue() {
             val current = mutableState.value
-            if (!autoPrompt || promptShown) return
-            val pending = current.pending
-            if (pending == null || current.step != ReviewStep.Hidden) return
-            // Otra pantalla ya la preguntó en esta sesión: no se repite.
-            if (promptMemory.wasAsked(pending.orderId)) return
-            promptMemory.markAsked(pending.orderId)
-            promptShown = true
-            mutableState.value = current.copy(step = ReviewStep.Prompt)
+            if (!autoPrompt || current.step != ReviewStep.Hidden) return
+            val pending = current.pending ?: return
+            val accountId = loadedFor ?: return
+            if (!isFreshForPrompt(pending.deliveredAt, clock.instant())) return
+            viewModelScope.launch {
+                val answered =
+                    try {
+                        promptStore.lastAnswered(accountId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                if (answered != null && !pending.deliveredAt.isAfter(answered)) return@launch
+                val now = mutableState.value
+                // Mientras se leía la marca algo pudo cambiar: otra cuenta, otro pedido, un cierre o una pregunta ya abierta.
+                if (!autoPrompt || loadedFor != accountId) return@launch
+                if (now.step != ReviewStep.Hidden || now.pending?.orderId != pending.orderId) return@launch
+                if (!promptMemory.tryClaim()) return@launch
+                claimedHere = true
+                mutableState.value = now.copy(step = ReviewStep.Prompt)
+            }
         }
     }
 
