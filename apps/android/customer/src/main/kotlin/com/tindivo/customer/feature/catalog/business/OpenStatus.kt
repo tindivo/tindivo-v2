@@ -30,6 +30,8 @@ internal sealed interface OpenStatus {
         val opensAt: String?,
         val daysAhead: Int,
         val notConfirmed: Boolean = false,
+        /** Con [notConfirmed]: hasta qué hora suele atender hoy el turno en curso (`HH:MM`). */
+        val usualClose: String? = null,
     ) : OpenStatus
 
     val allowsOrders: Boolean get() = this !is Closed
@@ -84,7 +86,12 @@ private fun nextOpening(
 private fun confirmed(
     status: OpenStatus.Open,
     openingConfirmed: Boolean?,
-): OpenStatus = if (openingConfirmed == false) OpenStatus.Closed(null, 0, notConfirmed = true) else status
+): OpenStatus =
+    if (openingConfirmed == false) {
+        OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = status.closesAt)
+    } else {
+        status
+    }
 
 private class Shift(
     val start: Int,

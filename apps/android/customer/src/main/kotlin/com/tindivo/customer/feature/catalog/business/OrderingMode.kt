@@ -77,11 +77,29 @@ internal fun ClosedBar(closed: OrderingMode.Closed) {
     val title = stringResource(R.string.business_closed_title)
     val detail =
         when {
-            status.notConfirmed -> stringResource(R.string.business_closed_unconfirmed)
-            status.opensAt == null -> stringResource(R.string.business_closed_no_next)
-            status.daysAhead == 0 -> stringResource(R.string.business_opens_today, status.opensAt)
-            status.daysAhead == 1 -> stringResource(R.string.business_opens_tomorrow, status.opensAt)
-            else -> stringResource(R.string.business_opens_day, closed.opensDay.orEmpty(), status.opensAt)
+            status.notConfirmed && status.usualClose != null -> {
+                stringResource(R.string.business_closed_unconfirmed, status.usualClose)
+            }
+
+            status.notConfirmed -> {
+                stringResource(R.string.business_closed_unconfirmed_plain)
+            }
+
+            status.opensAt == null -> {
+                stringResource(R.string.business_closed_no_next)
+            }
+
+            status.daysAhead == 0 -> {
+                stringResource(R.string.business_opens_today, status.opensAt)
+            }
+
+            status.daysAhead == 1 -> {
+                stringResource(R.string.business_opens_tomorrow, status.opensAt)
+            }
+
+            else -> {
+                stringResource(R.string.business_opens_day, closed.opensDay.orEmpty(), status.opensAt)
+            }
         }
     Surface(shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
         Column(

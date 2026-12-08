@@ -65,7 +65,11 @@
     <string name="business_opens_today">Abre hoy a las %1$s</string>
     <string name="business_opens_tomorrow">Abre mañana a las %1$s</string>
     <string name="business_opens_day">Abre el %1$s a las %2$s</string>
-    <string name="business_closed_unconfirmed">Hoy este restaurante no ha confirmado que atiende</string>
+    <string name="business_closed_unconfirmed">Hoy todavía no abre. Suele atender hasta las %1$s: vuelve a mirar en un rato.</string>
+    <string name="business_closed_unconfirmed_plain">Hoy todavía no abre. Vuelve a mirar en un rato.</string>
+    <string name="business_pill_opens_today">Cerrado · abre hoy a las %1$s</string>
+    <string name="business_pill_opens_tomorrow">Cerrado · abre mañana a las %1$s</string>
+    <string name="business_pill_opens_day">Cerrado · abre el %1$s a las %2$s</string>
     <string name="business_closed_no_next">Consulta su horario más tarde</string>
     <string name="business_order_whatsapp">Pedir por WhatsApp</string>
     <string name="business_call">Llamar</string>

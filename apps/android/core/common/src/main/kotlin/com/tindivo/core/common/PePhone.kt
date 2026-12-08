@@ -49,3 +49,14 @@ fun normalizePePhoneInput(value: String): String = localPePhone(value).take(PE_P
  * de [isLocalPePhone]). Esta normaliza antes, así que es más laxa que ese flujo.
  */
 fun peE164OrNull(phone: String): String? = localPePhone(phone).takeIf(::isLocalPePhone)?.let { "$PE_PREFIX$it" }
+
+/**
+ * Un celular de Perú para MOSTRAR: `+51 923 642 122`. Solo presentación (lo guardado y lo enviado no cambia). Si
+ * [phone] no es un celular peruano, se devuelve tal cual: no se inventa formato para lo que no se reconoce.
+ */
+fun displayPePhone(phone: String): String {
+    val local = peE164OrNull(phone)?.removePrefix(PE_PREFIX) ?: return phone
+    return "$PE_PREFIX ${local.chunked(PE_PHONE_GROUP).joinToString(" ")}"
+}
+
+private const val PE_PHONE_GROUP = 3

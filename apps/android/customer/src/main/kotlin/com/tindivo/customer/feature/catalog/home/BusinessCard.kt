@@ -39,6 +39,7 @@ import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
+import com.tindivo.customer.ui.BusinessMonogram
 
 private val LOGO_SIZE = 72.dp
 private val CARD_MIN_HEIGHT = 92.dp
@@ -163,12 +164,12 @@ private fun BusinessLogo(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Image(
-                bitmap = ImageBitmap.imageResource(R.drawable.ic_tindivo_isotipo),
-                contentDescription = null,
-                modifier = Modifier.height(MARK_HEIGHT).aspectRatio(MARK_RATIO),
-                colorFilter = if (business.closed) Grayscale else null,
-                alpha = if (business.closed) CLOSED_ALPHA else 1f,
+            BusinessMonogram(
+                name = business.name,
+                accent = business.accent,
+                closed = business.closed,
+                modifier = Modifier.fillMaxSize(),
+                textStyle = MaterialTheme.typography.titleLarge,
             )
         }
     }

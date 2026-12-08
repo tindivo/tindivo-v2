@@ -66,6 +66,7 @@ import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
+import com.tindivo.customer.ui.BusinessMonogram
 import kotlinx.coroutines.delay
 
 private const val STEP_MS = 200
@@ -296,7 +297,7 @@ private fun ThanksStep(
     }
 }
 
-/** El logo del negocio en un círculo; sin logo, el isotipo (el monograma del negocio llega con el placeholder digno). */
+/** El logo del negocio en un círculo; sin logo, el monograma del negocio. */
 @Composable
 private fun BusinessLogoCircle(pending: PendingReviewUi) {
     Box(
@@ -312,10 +313,12 @@ private fun BusinessLogoCircle(pending: PendingReviewUi) {
                 modifier = Modifier.size(LOGO_SIZE),
             )
         } else {
-            Image(
-                bitmap = ImageBitmap.imageResource(R.drawable.ic_tindivo_isotipo),
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
+            BusinessMonogram(
+                name = pending.businessName,
+                accent = null,
+                closed = false,
+                modifier = Modifier.size(LOGO_SIZE),
+                textStyle = MaterialTheme.typography.titleLarge,
             )
         }
     }

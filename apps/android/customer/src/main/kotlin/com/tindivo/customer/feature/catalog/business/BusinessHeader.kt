@@ -43,6 +43,7 @@ import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
+import com.tindivo.customer.ui.BusinessMonogram
 
 private val LOGO = 76.dp
 
@@ -71,6 +72,7 @@ internal fun BusinessHeader(
     closed: Boolean = false,
     overlap: Dp = HEADER_OVERLAP,
     onInfo: (() -> Unit)? = null,
+    closedMode: OrderingMode.Closed? = null,
 ) {
     val sheet =
         Modifier
@@ -83,7 +85,7 @@ internal fun BusinessHeader(
         modifier = Modifier.fillMaxWidth().then(sheet).padding(horizontal = TindivoSpacing.screen),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        BusinessLogo(business, modifier = Modifier.pullUp(LOGO / 2))
+        BusinessLogo(business, closed = closed, modifier = Modifier.pullUp(LOGO / 2))
         Row(
             modifier = Modifier.padding(top = TindivoSpacing.tight),
             verticalAlignment = Alignment.CenterVertically,
@@ -121,7 +123,7 @@ internal fun BusinessHeader(
                 modifier = Modifier.padding(top = 6.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.business_closed_title),
+                    text = closedPillText(closedMode),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -130,6 +132,22 @@ internal fun BusinessHeader(
         }
         // Debajo de la hoja con portada queda aire hasta la primera sección, como el tablero.
         Box(modifier = Modifier.size(TindivoSpacing.tight))
+    }
+}
+
+/**
+ * La píldora de un negocio cerrado dice cuándo abre si se sabe («Cerrado · abre hoy a las 18:00»); si no hay próxima
+ * apertura, o hoy todavía no confirmó, «Cerrado ahora».
+ */
+@Composable
+internal fun closedPillText(mode: OrderingMode.Closed?): String {
+    val status = mode?.status
+    val opensAt = status?.opensAt
+    return when {
+        status == null || status.notConfirmed || opensAt == null -> stringResource(R.string.business_closed_title)
+        status.daysAhead == 0 -> stringResource(R.string.business_pill_opens_today, opensAt)
+        status.daysAhead == 1 -> stringResource(R.string.business_pill_opens_tomorrow, opensAt)
+        else -> stringResource(R.string.business_pill_opens_day, mode.opensDay.orEmpty(), opensAt)
     }
 }
 
@@ -177,10 +195,11 @@ internal fun BusinessDetailUi.etaLabel(): Pair<Int, Int>? {
     return if (min in 1..max) min to max else null
 }
 
-/** El logo en un círculo con borde blanco y sombra; sin logo, el isotipo de Tindivo sobre crema. */
+/** El logo en un círculo con borde blanco y sombra; sin logo, el monograma del negocio (debajo de la foto: cubre la carga y el fallo). */
 @Composable
 private fun BusinessLogo(
     business: BusinessDetailUi,
+    closed: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -194,10 +213,12 @@ private fun BusinessLogo(
         contentAlignment = Alignment.Center,
     ) {
         // Decorativo a propósito: el nombre está al lado, y un contentDescription lo haría sonar dos veces.
-        Image(
-            bitmap = ImageBitmap.imageResource(R.drawable.ic_tindivo_isotipo),
-            contentDescription = null,
-            modifier = Modifier.width(38.dp).aspectRatio(MARK_RATIO),
+        BusinessMonogram(
+            name = business.name,
+            accent = business.accent,
+            closed = closed,
+            modifier = Modifier.fillMaxSize(),
+            textStyle = MaterialTheme.typography.headlineSmall,
         )
         business.logoUrl?.let {
             AsyncImage(
