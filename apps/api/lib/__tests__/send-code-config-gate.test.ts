@@ -288,6 +288,49 @@ describe('send-code · segunda defensa de configuración', () => {
     expect(all).not.toContain('Invalid parameter')
   })
 
+  it('CAX-001 · un x-request-id hostil no llega a ningún log ni al cuerpo del error', async () => {
+    for (const [k, v] of Object.entries(TWILIO)) vi.stubEnv(k, v)
+    vi.stubEnv('OTP_PHONE_HMAC_SECRET', 's')
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://x.upstash.io')
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 't')
+    const hostiles = [
+      '+51987654321',
+      '123456',
+      'eyJhbGciOiJIUzI1NiJ9.e30.firma-secreta',
+      TWILIO.TWILIO_VERIFY_SERVICE_SID,
+    ]
+    for (const hostil of hostiles) {
+      const lines: string[] = []
+      const spies = (['stderr', 'stdout'] as const).map((m) =>
+        vi.spyOn(process[m], 'write').mockImplementation((chunk: unknown) => {
+          lines.push(String(chunk))
+          return true
+        }),
+      )
+      verifyCreate.mockRejectedValue({ code: 21211, status: 400, message: 'x' })
+      const res = await (async () => {
+        const { POST } = await import('../../app/api/v1/customer/phone/send-code/route')
+        return POST(
+          new Request('http://localhost:3001/api/v1/customer/phone/send-code', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: 'Bearer x',
+              'x-request-id': hostil,
+            },
+            body: JSON.stringify({ phone: '987654321' }),
+          }),
+        )
+      })()
+      for (const s of spies) s.mockRestore()
+      const body = await res.text()
+      const all = lines.join('\n')
+      expect(all).toContain('twilio_verification_rejected')
+      expect(all).not.toContain(hostil)
+      expect(body).not.toContain(hostil)
+    }
+  })
+
   it('no puede mandar SMS reales (simulacro): comportamiento actual, sin 503 ni alerta', async () => {
     twilioState.client = null
     twilioState.sim = true
