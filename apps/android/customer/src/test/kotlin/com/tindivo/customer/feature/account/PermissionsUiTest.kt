@@ -3,11 +3,13 @@ package com.tindivo.customer.feature.account
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.feature.checkout.CheckoutSheet
 import com.tindivo.customer.feature.checkout.CheckoutSheetActions
 import com.tindivo.customer.feature.checkout.GpsBlockSheet
 import com.tindivo.customer.push.NotificationsToggleRow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,8 +57,19 @@ class PermissionsUiTest {
         composeRule.setContent { TindivoTheme { LocationPermissionRow(granted = false, onEnable = {}) } }
         composeRule.onNodeWithText("Activar").assertIsDisplayed()
         composeRule
-            .onNodeWithText("Desactivada. Sirve para ubicar tu puerta en el mapa y para pagar al recibir.")
+            .onNodeWithText("Desactivada. Sirve para ubicar tu puerta en el mapa y para validar el pago al recibir.")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun `negada para siempre la fila ofrece Abrir Ajustes y no Activar`() {
+        var taps = 0
+        composeRule.setContent {
+            TindivoTheme { LocationPermissionRow(granted = false, deniedForever = true, onEnable = { taps++ }) }
+        }
+        composeRule.onNodeWithText("Activar").assertDoesNotExist()
+        composeRule.onNodeWithText("Abrir Ajustes").assertIsDisplayed().performClick()
+        assertEquals(1, taps)
     }
 
     @Test

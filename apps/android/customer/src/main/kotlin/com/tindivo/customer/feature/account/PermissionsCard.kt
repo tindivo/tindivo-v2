@@ -84,6 +84,7 @@ internal fun PermissionsCard(
             }
         LocationPermissionRow(
             granted = granted,
+            deniedForever = answer == LocationPermission.DeniedForever,
             onEnable = {
                 when (locationTap(granted, answer)) {
                     LocationTap.AskNow -> launcher.launch(LOCATION_PERMISSIONS)
@@ -95,11 +96,15 @@ internal fun PermissionsCard(
     }
 }
 
-/** La fila «Ubicación»: concedida, solo informa; sin permiso, explica para qué sirve y ofrece «Activar». */
+/**
+ * La fila «Ubicación»: concedida, solo informa; sin permiso, explica para qué sirve y ofrece «Activar», que pasa a
+ * «Abrir Ajustes» en cuanto se sabe que el sistema ya no va a preguntar ([deniedForever]).
+ */
 @Composable
 internal fun LocationPermissionRow(
     granted: Boolean,
     onEnable: () -> Unit,
+    deniedForever: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -116,7 +121,9 @@ internal fun LocationPermissionRow(
         }
         if (!granted) {
             TextButton(onClick = onEnable, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(text = stringResource(R.string.account_location_enable))
+                // Negada para siempre, el sistema ya no muestra el diálogo: lo único útil es Ajustes.
+                val label = if (deniedForever) R.string.checkout_gps_open_settings else R.string.account_location_enable
+                Text(text = stringResource(label))
             }
         }
     }
