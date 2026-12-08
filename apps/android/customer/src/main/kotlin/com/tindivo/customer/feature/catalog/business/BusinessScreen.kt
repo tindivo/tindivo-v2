@@ -271,7 +271,7 @@ private fun PendingContent(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            BusinessBanner(url = null, name = "")
+            BusinessBanner(url = null)
             Box(modifier = Modifier.weight(1f)) {
                 when (state) {
                     is BusinessUiState.Failed -> ErrorContent(error = state.error, onRetry = onRefresh)

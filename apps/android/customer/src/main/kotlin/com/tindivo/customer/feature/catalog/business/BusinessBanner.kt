@@ -44,7 +44,6 @@ internal val TOP_BAR_HEIGHT = 56.dp
 @Composable
 internal fun BusinessBanner(
     url: String?,
-    name: String,
     modifier: Modifier = Modifier,
 ) {
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

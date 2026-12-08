@@ -49,7 +49,6 @@ private val LOGO = 76.dp
 
 /** Lo que la hoja de la cabecera sube sobre la portada: 28 dp del tablero más el espacio entre filas. */
 private val HEADER_OVERLAP = 40.dp
-private const val MARK_RATIO = 158f / 93f
 
 /**
  * Sube [by] el contenido sobre lo que tiene encima, sin dejar hueco debajo: la hoja de la cabecera monta sobre la

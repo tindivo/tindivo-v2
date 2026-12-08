@@ -10,6 +10,7 @@ import com.tindivo.customer.error.reportIfUpgradeRequired
 import com.tindivo.customer.session.AccountEpoch
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.support.ReviewPromptStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -272,8 +273,7 @@ internal class ReviewViewModel
         @Suppress("TooGenericExceptionCaught")
         private fun showPromptIfDue() {
             val current = mutableState.value
-            if (!autoPrompt || current.step != ReviewStep.Hidden) return
-            val pending = current.pending ?: return
+            val pending = current.pending?.takeIf { autoPrompt && current.step == ReviewStep.Hidden } ?: return
             val accountId = loadedFor ?: return
             if (!isFreshForPrompt(pending.deliveredAt, clock.instant())) return
             viewModelScope.launch {

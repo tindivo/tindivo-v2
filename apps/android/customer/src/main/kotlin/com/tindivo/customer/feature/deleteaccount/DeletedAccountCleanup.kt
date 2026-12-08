@@ -5,9 +5,9 @@ import com.tindivo.customer.di.ApplicationScope
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
-import com.tindivo.customer.feature.reviews.ReviewPromptStore
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.support.ReviewPromptStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first

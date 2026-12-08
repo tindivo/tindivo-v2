@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.reviews
 
+import com.tindivo.customer.support.ReviewPromptStore
 import java.time.Instant
 
 /** El almacén de la marca en memoria, para las pruebas; cuenta cuántas veces se anotó. */

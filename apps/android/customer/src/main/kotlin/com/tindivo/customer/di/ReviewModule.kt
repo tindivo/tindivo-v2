@@ -6,7 +6,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.feature.reviews.DataStoreReviewPromptStore
 import com.tindivo.customer.feature.reviews.ReviewPromptSerializer
 import com.tindivo.customer.feature.reviews.ReviewPromptSnapshot
-import com.tindivo.customer.feature.reviews.ReviewPromptStore
+import com.tindivo.customer.support.ReviewPromptStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn

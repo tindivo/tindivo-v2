@@ -111,7 +111,7 @@ private fun MenuRowContent(
 ) {
     when (row) {
         is MenuRow.Banner -> {
-            BusinessBanner(row.url, row.name, modifier = Modifier.pullUp(barHeight))
+            BusinessBanner(row.url, modifier = Modifier.pullUp(barHeight))
         }
 
         is MenuRow.Header -> {

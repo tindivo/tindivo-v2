@@ -88,7 +88,7 @@ class ClosedPillTest {
 
     @Test
     fun `CA5_4 la portada sin foto conserva su marca y no tiene ningun texto`() {
-        composeRule.setContent { TindivoTheme { BusinessBanner(url = null, name = "Pollería Don Lucho") } }
+        composeRule.setContent { TindivoTheme { BusinessBanner(url = null) } }
 
         composeRule.onNodeWithTag(BANNER_PLACEHOLDER_TAG).assertIsDisplayed()
         val texts =
