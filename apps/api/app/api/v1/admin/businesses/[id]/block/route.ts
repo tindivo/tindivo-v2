@@ -33,8 +33,7 @@ export async function POST(
     const { id } = await params
     const body = Schema.parse(await req.json())
     const service = createServiceClient()
-    // biome-ignore lint/suspicious/noExplicitAny: database.types.ts aún no trae p_for_debt
-    const { data, error } = await (service as any).rpc('block_business', {
+    const { data, error } = await service.rpc('block_business', {
       p_id: id,
       p_reason: body.reason,
       p_by: user.id,

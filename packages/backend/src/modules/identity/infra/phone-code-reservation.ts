@@ -1,8 +1,5 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
 
-type RpcResult = { data: unknown; error: { message: string; code?: string } | null }
-type UntypedRpc = (fn: string, args: Record<string, unknown>) => Promise<RpcResult>
-
 /** La cuenta se borró mientras tanto: lo dice el disparador `reject_deleted_account` al sellar el envío. */
 export class AccountDeletedError extends Error {}
 
@@ -12,7 +9,6 @@ export class AccountDeletedError extends Error {}
  * Devuelve el id del envío apuntado, o `null` si ya no cabe. Cualquier otro error lanza: quien llama RECHAZA, nunca deja pasar.
  *
  * El cupo solo se devuelve (`releasePhoneCode`) si Twilio rechaza sin ambigüedad; ante la duda se manda menos.
- * La función no está en `database.types.ts` hasta que se aplique la 0293 en la base remota y se corra `pnpm db:types`.
  */
 export async function reservePhoneCode(
   db: TypedSupabaseClient,
@@ -20,8 +16,7 @@ export async function reservePhoneCode(
   phone: string,
   max: number,
 ): Promise<string | null> {
-  const rpc = (db.rpc as unknown as UntypedRpc).bind(db)
-  const { data, error } = await rpc('reserve_phone_code', {
+  const { data, error } = await db.rpc('reserve_phone_code', {
     p_user_id: userId,
     p_phone: phone,
     p_max: max,
@@ -45,8 +40,7 @@ export async function releasePhoneCode(
   userId: string,
   attemptId: string,
 ): Promise<void> {
-  const rpc = (db.rpc as unknown as UntypedRpc).bind(db)
-  const { data, error } = await rpc('release_phone_code', {
+  const { data, error } = await db.rpc('release_phone_code', {
     p_user_id: userId,
     p_attempt_id: attemptId,
   })
