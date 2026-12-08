@@ -36,6 +36,7 @@ import com.tindivo.core.designsystem.LoadingState
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.config.COURIER_IN_LAUNCH
 import com.tindivo.customer.R
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -85,6 +86,7 @@ fun CatalogHomeScreen(
     onOpenStore: () -> Unit = {},
     chip: HomeChip? = HomeChip.Pick,
     onOpenAddress: () -> Unit = {},
+    courierInLaunch: Boolean = COURIER_IN_LAUNCH,
 ) {
     Scaffold(
         topBar = {
@@ -112,6 +114,7 @@ fun CatalogHomeScreen(
                             onOpenBusiness = onOpenBusiness,
                             onOpenCourier = onOpenCourier,
                             onOpenStore = onOpenStore,
+                            courierInLaunch = courierInLaunch,
                         )
                     }
                 }
@@ -126,6 +129,7 @@ private fun BusinessList(
     onOpenBusiness: (id: String) -> Unit,
     onOpenCourier: () -> Unit,
     onOpenStore: () -> Unit,
+    courierInLaunch: Boolean,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -141,7 +145,11 @@ private fun BusinessList(
         }
         // Primero qué se quiere hacer (llevar algo de un lugar a otro), después dónde comer (como la web).
         // La tarjeta de Store no está mientras Store esté fuera del lanzamiento (CUS-CAT-032).
-        item { ServiceGrid(cards = serviceCards(), onOpenCourier = onOpenCourier, onOpenStore = onOpenStore) }
+        // Sin tarjetas (Entregas y Store fuera del lanzamiento) no se emite nada: ni un hueco.
+        val cards = serviceCards(courierInLaunch = courierInLaunch)
+        if (cards.isNotEmpty()) {
+            item { ServiceGrid(cards = cards, onOpenCourier = onOpenCourier, onOpenStore = onOpenStore) }
+        }
         item {
             // Como el tablero: 22 dp sobre el encabezado y el conteo de abiertos alineado a la derecha.
             Row(
@@ -190,6 +198,8 @@ private fun BusinessList(
                 BusinessCard(business = business, whatsapp = true, onClick = { onOpenBusiness(business.id) })
             }
         }
+        // Entregas viene después del lanzamiento: abajo del todo, sin competir con pedir comida.
+        if (!courierInLaunch) item { ComingSoonCard() }
     }
 }
 

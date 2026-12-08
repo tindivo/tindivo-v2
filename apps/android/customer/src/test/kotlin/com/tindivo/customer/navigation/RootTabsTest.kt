@@ -19,14 +19,39 @@ class RootTabsTest {
     @Test
     fun `las cuatro raices son pestanas`() {
         assertEquals(RootTab.Home, rootTabFor(route(CatalogHomeRoute::class)))
-        assertEquals(RootTab.Courier, rootTabFor(route(CourierHomeRoute::class) + "?listOnly={listOnly}"))
+        assertEquals(
+            RootTab.Courier,
+            rootTabFor(route(CourierHomeRoute::class) + "?listOnly={listOnly}", courierInLaunch = true),
+        )
         assertEquals(RootTab.Orders, rootTabFor(route(OrdersRoute::class)))
         assertEquals(RootTab.Account, rootTabFor(route(AccountRoute::class)))
     }
 
     @Test
+    fun `CA1_1 sin Entregas la barra tiene tres pestanas y con Entregas las cuatro de siempre`() {
+        assertEquals(listOf(RootTab.Home, RootTab.Orders, RootTab.Account), visibleTabs(courierInLaunch = false))
+        assertEquals(
+            listOf(RootTab.Home, RootTab.Courier, RootTab.Orders, RootTab.Account),
+            visibleTabs(courierInLaunch = true),
+        )
+    }
+
+    @Test
+    fun `CA1_3 con Entregas apagada su ruta ya no es una pestana`() {
+        val courier = route(CourierHomeRoute::class) + "?listOnly={listOnly}"
+        assertNull(rootTabFor(courier, courierInLaunch = false))
+        assertEquals(RootTab.Courier, rootTabFor(courier, courierInLaunch = true))
+    }
+
+    @Test
     fun `Mis entregas (solo lista) no es una raiz`() {
-        assertNull(rootTabFor(route(CourierHomeRoute::class) + "?listOnly={listOnly}", courierListOnly = true))
+        assertNull(
+            rootTabFor(
+                route(CourierHomeRoute::class) + "?listOnly={listOnly}",
+                courierListOnly = true,
+                courierInLaunch = true,
+            ),
+        )
     }
 
     @Test

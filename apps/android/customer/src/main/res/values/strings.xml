@@ -38,6 +38,9 @@
     <string name="home_courier_title">Entregas</string>
     <string name="home_courier_cta">Pedir una entrega</string>
     <string name="home_store_title">Store</string>
+    <string name="home_soon_badge">Próximamente</string>
+    <string name="home_soon_courier_title">Tindivo Entregas</string>
+    <string name="home_soon_courier_body">Muy pronto podrás mandar tus encargos de un lugar a otro con nuestros motorizados.</string>
     <string name="catalog_open_now">Abierto</string>
     <string name="catalog_home_title">¿Qué pedimos hoy?</string>
     <string name="catalog_home_restaurants">Restaurantes</string>
