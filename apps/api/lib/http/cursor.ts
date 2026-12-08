@@ -1,4 +1,5 @@
 import { DomainError } from '@tindivo/core'
+import { UUID_RE } from './uuid'
 
 /**
  * Cursor de paginación por KEYSET sobre `(created_at desc, id desc)`.
@@ -12,8 +13,6 @@ export interface KeysetCursor {
   id: string
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 export function encodeCursor(c: KeysetCursor): string {
   return Buffer.from(JSON.stringify([c.createdAt, c.id])).toString('base64url')
 }
@@ -26,7 +25,7 @@ export function decodeCursor(raw: string): KeysetCursor {
       if (
         typeof createdAt === 'string' &&
         typeof id === 'string' &&
-        UUID.test(id) &&
+        UUID_RE.test(id) &&
         Number.isFinite(Date.parse(createdAt))
       ) {
         return { createdAt, id }

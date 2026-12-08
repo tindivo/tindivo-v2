@@ -25,24 +25,6 @@ export function parsePerformanceRange(url: URL): PerformanceRequest {
   return { start, end, label: url.searchParams.get('label') ?? `${start} al ${end}` }
 }
 
-export interface BusinessRef {
-  id: string
-  name: string
-}
-
-/** El negocio del usuario autenticado. Nadie pide métricas de otro local. */
-export async function requireOwnBusiness(userId: string): Promise<BusinessRef> {
-  const service = createServiceClient()
-  const { data, error } = await service
-    .from('businesses')
-    .select('id, name')
-    .eq('user_id', userId)
-    .maybeSingle()
-  if (error) throw new Error(error.message)
-  if (!data) throw new DomainError('Negocio no encontrado', 'not_found')
-  return { id: data.id, name: data.name }
-}
-
 /**
  * Todas las cifras del panel «Rendimiento» en una llamada. El cálculo vive en
  * la 0210 y no aquí porque necesita el historial completo del negocio

@@ -1,12 +1,9 @@
+import { requireOwnBusiness } from '@/lib/business/own-business'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
-import {
-  fetchPerformance,
-  parsePerformanceRange,
-  requireOwnBusiness,
-} from '@/lib/reports/performance'
+import { fetchPerformance, parsePerformanceRange } from '@/lib/reports/performance'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +26,7 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const { user } = await requireRole(req, 'business')
     const { start, end } = parsePerformanceRange(new URL(req.url))
-    const biz = await requireOwnBusiness(user.id)
+    const { biz } = await requireOwnBusiness(user.id)
     const payload = await fetchPerformance(biz.id, start, end)
     return ok({ businessName: biz.name, ...payload }, { headers: corsHeaders(req) })
   } catch (err) {

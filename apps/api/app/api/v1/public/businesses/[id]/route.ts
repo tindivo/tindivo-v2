@@ -2,6 +2,7 @@ import { featuredSection } from '@tindivo/contracts'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
+import { UUID_RE } from '@/lib/http/uuid'
 import { hasConfirmedOpening } from '@/lib/opening/service-day'
 import { createServiceClient } from '@/lib/supabase/service'
 
@@ -21,8 +22,6 @@ const BUSINESS_COLUMNS =
  * Sigue aceptando uuid a propósito: hay enlaces repartidos por WhatsApp con esa
  * forma y tienen que seguir abriendo. El front los redirige al slug (301).
  */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 export function OPTIONS(req: Request): Response {
   return handleOptions(req)
 }

@@ -1,12 +1,13 @@
 import { MAX_PAYMENT_QRS, PaymentQrInputSchema, PaymentQrSlotSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
+import { requireOwnBusiness } from '@/lib/business/own-business'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { PAYMENT_QR_COLUMNS, toPaymentQrViews } from '@/lib/mappers/payment-qr'
-import { createServiceClient } from '@/lib/supabase/service'
+import type { createServiceClient } from '@/lib/supabase/service'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,19 +24,6 @@ const DefaultSlotSchema = z.object({ defaultSlot: PaymentQrSlotSchema })
 
 export function OPTIONS(req: Request): Response {
   return handleOptions(req)
-}
-
-/** Resuelve el negocio del usuario autenticado. */
-async function requireOwnBusiness(userId: string) {
-  const service = createServiceClient()
-  const { data, error } = await service
-    .from('businesses')
-    .select('id,default_payment_qr_slot')
-    .eq('user_id', userId)
-    .maybeSingle()
-  if (error) throw new Error(error.message)
-  if (!data) throw new DomainError('Negocio no encontrado', 'not_found')
-  return { service, biz: data }
 }
 
 async function listPayload(
