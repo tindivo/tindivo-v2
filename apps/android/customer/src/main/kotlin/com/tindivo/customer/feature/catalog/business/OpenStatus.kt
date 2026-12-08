@@ -88,7 +88,7 @@ private fun confirmed(
     openingConfirmed: Boolean?,
 ): OpenStatus =
     if (openingConfirmed == false) {
-        OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = status.closesAt)
+        OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = status.closesAt.takeUnless(::coversWholeDay))
     } else {
         status
     }
@@ -125,3 +125,6 @@ private const val HOUR_MIN = 60
 private const val DAY_MIN = 24 * HOUR_MIN
 private const val MAX_HOUR = 23
 private const val MAX_MINUTE = 59
+
+/** Un turno que acaba a las 23:59 (o a medianoche) cubre todo el día: «hasta las 23:59» no informa nada. */
+private fun coversWholeDay(closesAt: String): Boolean = closesAt == "23:59" || closesAt == "00:00"

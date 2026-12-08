@@ -58,8 +58,9 @@ fun tabNeedsSignIn(
 fun isTabSwitch(
     from: String?,
     to: String?,
+    courierInLaunch: Boolean = COURIER_IN_LAUNCH,
 ): Boolean {
-    val a = rootTabFor(from)
-    val b = rootTabFor(to)
+    val a = rootTabFor(from, courierInLaunch = courierInLaunch)
+    val b = rootTabFor(to, courierInLaunch = courierInLaunch)
     return a != null && b != null && a != b
 }

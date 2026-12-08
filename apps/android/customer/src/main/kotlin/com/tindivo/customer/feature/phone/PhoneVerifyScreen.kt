@@ -42,6 +42,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.common.displayPePhone
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.core.designsystem.TindivoTheme
@@ -235,7 +236,7 @@ private fun DoneStep(
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
     Text(
-        text = stringResource(R.string.phone_done_message, state.verifiedPhone.orEmpty()),
+        text = stringResource(R.string.phone_done_message, displayPePhone(state.verifiedPhone.orEmpty())),
         style = MaterialTheme.typography.bodyLarge,
     )
     ActionButton(text = stringResource(R.string.phone_done_close), enabled = true, onClick = actions.onDone)

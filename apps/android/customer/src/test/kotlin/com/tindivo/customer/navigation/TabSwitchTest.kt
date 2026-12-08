@@ -31,8 +31,14 @@ class TabSwitchTest {
     @Test
     fun `la ruta de Entregas con listOnly tiene el mismo patron, asi que entrar a ella sin animar es inocuo`() {
         val courier = CourierHomeRoute::class.qualifiedName + "?listOnly={listOnly}"
-        // Con Entregas fuera del lanzamiento su ruta no es una pestaña: no hay cambio de pestaña que evitar.
+        assertTrue(isTabSwitch(home, courier, courierInLaunch = true))
+        assertFalse(isTabSwitch(courier, courier, courierInLaunch = true))
+    }
+
+    @Test
+    fun `con Entregas fuera del lanzamiento su ruta no es una pestana y no hay cambio que evitar`() {
+        val courier = CourierHomeRoute::class.qualifiedName + "?listOnly={listOnly}"
         assertEquals(COURIER_IN_LAUNCH, isTabSwitch(home, courier))
-        assertFalse(isTabSwitch(courier, courier))
+        assertFalse(isTabSwitch(home, courier, courierInLaunch = false))
     }
 }
