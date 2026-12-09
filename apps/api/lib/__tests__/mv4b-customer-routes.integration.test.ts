@@ -1154,6 +1154,9 @@ describe('POST /customer/checkout/quote · payment', () => {
       .single()
     const timers = fila?.value as Record<string, unknown>
     const previo = timers.validationMinutes as number
+    // El inicio del plazo es la columna `validating_at` que lee la base, no otra.
+    const { data: pedido } = await db.from('orders').select('validating_at').eq('id', id).single()
+    expect(pedido?.validating_at).toBeTruthy()
     const leer = async () => (await pedir(getOrder, { bearer: c.token, params: { id } })).body.data
 
     try {
@@ -1165,6 +1168,9 @@ describe('POST /customer/checkout/quote · payment', () => {
         new Date(antes.currentWait.startedAt).getTime() + previo * 60_000,
       )
       expect(antes.currentWait.deadlineAt).toMatch(/Z$/)
+      expect(new Date(antes.currentWait.startedAt).getTime()).toBe(
+        new Date(pedido?.validating_at as string).getTime(),
+      )
 
       // Al cambiar el valor en la base, la respuesta siguiente lo refleja.
       const nuevo = previo + 3
