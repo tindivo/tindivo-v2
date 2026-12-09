@@ -10894,7 +10894,7 @@
                             "deadlineAt": {
                               "type": "string",
                               "format": "date-time",
-                              "description": "Cuándo vence el plazo (UTC): al llegar, el servidor cancela el pedido solo"
+                              "description": "Momento en que vence el plazo (UTC); si el pedido sigue en ese estado, el servidor lo cancela"
                             },
                             "totalMinutes": {
                               "type": "integer",

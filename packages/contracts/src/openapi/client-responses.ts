@@ -454,7 +454,8 @@ export const CustomerOrderDetailSchema = z.object({
       ),
       startedAt: timestampOut,
       deadlineAt: timestampOut.meta({
-        description: 'Cuándo vence el plazo (UTC): al llegar, el servidor cancela el pedido solo',
+        description:
+          'Momento en que vence el plazo (UTC); si el pedido sigue en ese estado, el servidor lo cancela',
       }),
       totalMinutes: z.number().int().meta({
         description:
