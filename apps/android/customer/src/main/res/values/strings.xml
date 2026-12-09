@@ -563,7 +563,7 @@
     <string name="checkout_pay_reason_other">Por ahora no puedes elegir esta opción en este pedido.</string>
     <string name="checkout_prepay_how">¿Cómo funciona el pago adelantado?</string>
     <string name="checkout_prepay_step1">El local confirma tu pedido.</string>
-    <string name="checkout_prepay_step2">Te avisamos: suena tu celu.</string>
+    <string name="checkout_prepay_step2">Te avisamos aquí y, si activaste los avisos, en tu celular.</string>
     <string name="checkout_prepay_step3">Ahí pagas y subes tu captura.</string>
     <string name="checkout_prepay_direct">Le transfieres directo a %1$s. El número te llega en el seguimiento del pedido.</string>
 
