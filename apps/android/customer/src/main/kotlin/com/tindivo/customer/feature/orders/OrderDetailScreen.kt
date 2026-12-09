@@ -73,7 +73,7 @@ internal fun OrderDetailDestination(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val push = notifications.state.collectAsStateWithLifecycle().value
     NotificationsEffects(notifications)
-    // El primer pedido confirmado ofrece los avisos, una sola vez (CUS-NOT-001).
+    // El primer pedido recién creado, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001).
     LaunchedEffect((state as? OrderDetailUiState.Loaded)?.order?.status) {
         (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
     }

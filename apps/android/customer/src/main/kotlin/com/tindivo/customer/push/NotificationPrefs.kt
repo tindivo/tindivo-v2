@@ -92,13 +92,18 @@ object NotificationPrefsSerializer : Serializer<NotificationPrefsSnapshot> {
 }
 
 /**
- * ¿Es el momento de ofrecer la hoja? Con el pedido ya confirmado por el negocio y aún en curso: no mientras se valida, se
- * espera que el negocio acepte o falta el pago, ni con el pedido terminado (supuesto S1, pregunta a Jesús).
+ * ¿Es el momento de ofrecer la hoja? Al abrir el detalle de un pedido recién creado, en cualquier estado vivo: el aviso que
+ * más falta hace es el primero («el restaurante aceptó», «falta tu pago»), y quien cancela antes de la confirmación nunca
+ * llegaba a verla. No con el pedido terminado ni con un estado que esta versión no conoce (Jesús, 2026-11-17 y la
+ * decisión de Fable del 2026-12-08, `2026-12-08-ux-pedido/PLAN.md` §1.3).
  */
 fun pushOfferMoment(status: String): Boolean = status in OFFER_STATUSES
 
 private val OFFER_STATUSES =
     setOf(
+        "validando",
+        "pending_acceptance",
+        "awaiting_payment",
         "confirmed",
         "preparing",
         "waiting_driver",
