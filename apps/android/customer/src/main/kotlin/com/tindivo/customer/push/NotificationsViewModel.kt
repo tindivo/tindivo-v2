@@ -35,7 +35,7 @@ data class NotificationsUi(
 )
 
 /**
- * Los avisos desde la UI: la hoja del primer pedido recién creado, la franja del detalle y el interruptor de Cuenta. Lo
+ * Los avisos desde la UI: la hoja del primer pedido vivo que se abre, la franja del detalle y el interruptor de Cuenta. Lo
  * del sistema se vuelve a leer en [onResume] (al volver de Ajustes, CA-NOT-05).
  */
 @HiltViewModel
