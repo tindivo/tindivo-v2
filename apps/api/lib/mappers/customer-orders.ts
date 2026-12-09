@@ -126,7 +126,7 @@ export function toOrderDetailDto(
   businessName: string | null,
   driver: { name: string } | null,
   travelMinutes: { min: number; max: number } | null,
-  currentWait: CurrentWait | null = null,
+  currentWait: CurrentWait | null,
 ) {
   const hasPoint = row.delivery_coordinates_lat !== null && row.delivery_coordinates_lng !== null
   return {
