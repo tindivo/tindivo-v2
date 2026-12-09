@@ -231,6 +231,16 @@ class CurrentWaitTest {
         )
     }
 
+    @Test
+    fun `C6 el celular de la nota se escribe como en el checkout, sin +51 y de tres en tres`() {
+        assertEquals("987 654 321", waitPhoneOf("987654321"))
+        assertEquals("987 654 321", waitPhoneOf("+51987654321"))
+        assertEquals("987 654 321", waitPhoneOf(" 51 987-654-321 "))
+        assertNull(waitPhoneOf(null))
+        assertNull(waitPhoneOf("   "))
+        assertNull(waitPhoneOf("sin número"))
+    }
+
     private fun textOf(id: Int): String {
         val name = requireNotNull(namesById[id]) { "recurso $id sin nombre" }
         val raw = Regex("""<string name="$name">(.*?)</string>""").find(strings)?.groupValues?.get(1)

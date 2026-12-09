@@ -73,7 +73,7 @@ internal fun OrderDetailDestination(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val push = notifications.state.collectAsStateWithLifecycle().value
     NotificationsEffects(notifications)
-    // El primer pedido recién creado, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001).
+    // El primer pedido vivo que se abre, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001).
     LaunchedEffect((state as? OrderDetailUiState.Loaded)?.order?.status) {
         (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
     }
@@ -163,7 +163,7 @@ internal fun OrderDetailScreen(
     onBackToMenu: () -> Unit = {},
     acceptanceMinutes: Int? = null,
     customerPhone: String? = null,
-    nanoClock: () -> Long = System::nanoTime,
+    nanoClock: () -> Long = ::monotonicNanos,
     onOpenOrders: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
     notificationsBanner: @Composable () -> Unit = {},
@@ -274,7 +274,7 @@ private fun OrderScrollBody(
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
             // El plazo que se enseña: el del servidor, o el de hoy con `prepayTimers` si la API no lo manda.
             val wait =
-                remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), System.nanoTime()) }
+                remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), waitEnv.nanoClock()) }
             val block = wait.takeIf { it.showsBlock() }
             val art = orderArtOf(order.headline, block != null, driverAtDoor = order.driver?.atDoor == true)
             art?.let { OrderArtPanel(it) }

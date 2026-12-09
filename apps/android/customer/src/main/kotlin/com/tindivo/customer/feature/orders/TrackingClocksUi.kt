@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -30,13 +29,19 @@ import java.time.Instant
 
 private const val TICK_MILLIS = 1_000L
 
-/** El reloj monótono, que avanza cada segundo mientras [keepTicking] diga que el plazo corre. */
+/**
+ * El reloj monótono, que avanza cada segundo mientras [keepTicking] diga que el plazo corre. Se reinicia con cada [wait]
+ * nuevo: si el plazo cambia dentro del mismo bloque (de validación a aceptación, por ejemplo), la cuenta nueva sigue
+ * corriendo aunque el anterior ya hubiera vencido.
+ */
 @Composable
 private fun rememberNanos(
+    wait: CurrentWait,
     nanoClock: () -> Long,
     keepTicking: (Long) -> Boolean,
 ): State<Long> =
-    produceState(initialValue = nanoClock()) {
+    produceState(initialValue = nanoClock(), wait, nanoClock) {
+        value = nanoClock()
         while (keepTicking(value)) {
             delay(TICK_MILLIS)
             value = nanoClock()
@@ -69,9 +74,9 @@ internal fun WaitBlock(
     wait: CurrentWait,
     copy: WaitCopy,
     customerPhone: String?,
-    nanoClock: () -> Long = System::nanoTime,
+    nanoClock: () -> Long = ::monotonicNanos,
 ) {
-    val nowNanos = rememberNanos(nanoClock) { waitClockOf(wait, it) !is AcceptanceClock.Overdue }.value
+    val nowNanos = rememberNanos(wait, nanoClock) { waitClockOf(wait, it) !is AcceptanceClock.Overdue }.value
     val clock = waitClockOf(wait, nowNanos)
     val phase =
         when {
@@ -84,17 +89,15 @@ internal fun WaitBlock(
         (clock as? AcceptanceClock.Running)?.let {
             stringResource(R.string.order_wait_left, clockLabel(it.secondsLeft))
         }
-    val atStart = stringResource(R.string.order_wait_announce_start, title, left.orEmpty())
-    val atUrgent = stringResource(R.string.order_wait_announce_urgent, title, left.orEmpty())
+    val atUrgent = stringResource(R.string.order_wait_announce_urgent, title)
     val atOverdue = stringResource(R.string.order_wait_announce_overdue, title)
-    // Solo cambia con la fase: así TalkBack lo anuncia tres veces, no cada segundo.
+    // Sin la cifra: TalkBack leería un «Quedan 7:59» viejo. Solo cambia con la fase (urgente, vencido); el reloj se
+    // lee como cualquier texto, sin región viva.
     val announcement =
-        remember(phase, title) {
-            when (phase) {
-                WaitPhase.Counting -> atStart
-                WaitPhase.Urgent -> atUrgent
-                WaitPhase.Overdue -> atOverdue
-            }
+        when (phase) {
+            WaitPhase.Counting -> title
+            WaitPhase.Urgent -> atUrgent
+            WaitPhase.Overdue -> atOverdue
         }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(

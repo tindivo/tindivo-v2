@@ -1,8 +1,12 @@
 package com.tindivo.customer.feature.orders
 
+import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataCurrentWait
 import com.tindivo.customer.R
+import com.tindivo.customer.ui.fields.formatPePhone
+import com.tindivo.customer.ui.fields.normalizePePhoneInput
 import java.time.Instant
 
 /** Qué plazo corre sobre el pedido (`currentWait.kind`). Un valor que esta versión no conoce no se representa. */
@@ -33,8 +37,15 @@ internal enum class WaitKind {
 }
 
 /**
+ * El reloj monótono que ancla los plazos: `elapsedRealtimeNanos` sigue contando con el aparato dormido (`nanoTime` se
+ * detiene). En una prueba de JVM sin Robolectric no hay `SystemClock` y el SDK vale 0: ahí vale `nanoTime`.
+ */
+internal fun monotonicNanos(): Long =
+    if (Build.VERSION.SDK_INT == 0) System.nanoTime() else SystemClock.elapsedRealtimeNanos()
+
+/**
  * El plazo que manda el servidor. [remainingSeconds] es lo que quedaba **al recibir la respuesta**; [anchorNanos] es el
- * reloj monótono (`System.nanoTime`) de ese instante: la cuenta no depende de la hora del aparato.
+ * reloj monótono ([monotonicNanos]) de ese instante: la cuenta no depende de la hora del aparato.
  */
 internal data class CurrentWait(
     val kind: WaitKind,
@@ -161,3 +172,10 @@ internal fun waitCopyOf(
         }
     }
 }
+
+/** El celular como lo escribe el checkout («987 654 321», sin +51), o `null` si no hay un número que enseñar. */
+internal fun waitPhoneOf(phone: String?): String? =
+    phone
+        ?.let(::normalizePePhoneInput)
+        ?.takeIf { it.isNotEmpty() }
+        ?.let(::formatPePhone)
