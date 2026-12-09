@@ -61,7 +61,13 @@ internal abstract class SeguimientoCapturasBase(
                 base.copy(
                     waitingForBusiness = true,
                     cancel = CancelOffer.PayOnDelivery,
-                    currentWait = CurrentWait(WaitKind.Acceptance, totalMinutes = 8, remainingSeconds = 480, anchorNanos = ANCLA),
+                    currentWait =
+                        CurrentWait(
+                            WaitKind.Acceptance,
+                            totalMinutes = 8,
+                            remainingSeconds = 480,
+                            anchorNanos = ANCLA,
+                        ),
                 ),
             "preparando" to
                 base.copy(

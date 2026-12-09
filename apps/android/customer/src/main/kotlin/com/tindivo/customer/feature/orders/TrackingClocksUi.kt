@@ -10,8 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -80,7 +80,10 @@ internal fun WaitBlock(
             else -> WaitPhase.Counting
         }
     val title = stringResource(copy.title)
-    val left = (clock as? AcceptanceClock.Running)?.let { stringResource(R.string.order_wait_left, clockLabel(it.secondsLeft)) }
+    val left =
+        (clock as? AcceptanceClock.Running)?.let {
+            stringResource(R.string.order_wait_left, clockLabel(it.secondsLeft))
+        }
     val atStart = stringResource(R.string.order_wait_announce_start, title, left.orEmpty())
     val atUrgent = stringResource(R.string.order_wait_announce_urgent, title, left.orEmpty())
     val atOverdue = stringResource(R.string.order_wait_announce_overdue, title)
@@ -125,7 +128,15 @@ internal fun WaitBlock(
         for (note in copy.notes) {
             val shown = if (note.usesPhone && customerPhone == null) note.withoutPhone() else note
             Text(
-                text = if (shown.usesPhone) stringResource(shown.res, customerPhone.orEmpty()) else stringResource(shown.res),
+                text =
+                    if (shown.usesPhone) {
+                        stringResource(
+                            shown.res,
+                            customerPhone.orEmpty(),
+                        )
+                    } else {
+                        stringResource(shown.res)
+                    },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

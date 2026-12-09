@@ -67,7 +67,7 @@ class NotificationsViewModelTest {
     private fun viewModel(sdk: Int = 34) = NotificationsViewModel(prefs, access, push, sdk)
 
     @Test
-    fun `CA-NOT-01 la hoja sale al abrir un pedido recien creado, en cualquier estado vivo, no con el pedido terminado`() {
+    fun `CA-NOT-01 la hoja sale al abrir un pedido recien creado, en cualquier estado vivo, no terminado`() {
         listOf("delivered", "cancelled", "").forEach {
             val vm = viewModel()
             vm.onOrderStatus(it)

@@ -126,7 +126,11 @@ class CurrentWaitTest {
 
     @Test
     fun `solo el plazo de pago deja la pildora y la tarjeta de hoy`() {
-        val payment = detail(status = "awaiting_payment", paymentIntent = "prepaid").copy(currentWait = serverWait("payment"))
+        val payment =
+            detail(
+                status = "awaiting_payment",
+                paymentIntent = "prepaid",
+            ).copy(currentWait = serverWait("payment"))
         val ui = requireNotNull(payment.toDetailUi(anchorNanos = anchor))
 
         assertEquals(WaitKind.Payment, ui.currentWait?.kind)
@@ -144,7 +148,10 @@ class CurrentWaitTest {
 
         for (kind in listOf(WaitKind.Validation, WaitKind.Acceptance, WaitKind.ProofReview)) {
             for (proof in listOf(false, true)) {
-                assertFalse(kind.name, notes(kind, prepaid = true, proofSent = proof).any { it.contains("no pagas nada") })
+                assertFalse(
+                    kind.name,
+                    notes(kind, prepaid = true, proofSent = proof).any { it.contains("no pagas nada") },
+                )
             }
         }
         assertTrue(notes(WaitKind.Validation, prepaid = false).any { it.contains("no pagas nada") })

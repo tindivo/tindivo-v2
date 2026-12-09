@@ -62,7 +62,10 @@ internal class CustomerNameViewModel
                     result.data.fullName
                         .trim()
                         .takeIf { it.isNotEmpty() }
-                mutablePhone.value = result.data.phone?.trim()?.takeIf { it.isNotEmpty() }
+                mutablePhone.value =
+                    result.data.phone
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
             }
         }
     }

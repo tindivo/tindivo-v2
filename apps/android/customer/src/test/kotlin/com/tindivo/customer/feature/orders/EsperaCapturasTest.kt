@@ -54,7 +54,8 @@ internal abstract class EsperaCapturasBase(
             "validacion" to espera(WaitKind.Validation, total = 8, remaining = 480),
             "aceptacion" to espera(WaitKind.Acceptance, total = 8, remaining = 400),
             "aceptacion_prepago" to espera(WaitKind.Acceptance, total = 8, remaining = 400, prepaid = true),
-            "revision_pago" to espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true, proofSent = true),
+            "revision_pago" to
+                espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true, proofSent = true),
             "revision_pedido" to espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true),
             "urgente" to espera(WaitKind.Validation, total = 8, remaining = 120),
             "confirmando" to espera(WaitKind.Validation, total = 8, remaining = 0),

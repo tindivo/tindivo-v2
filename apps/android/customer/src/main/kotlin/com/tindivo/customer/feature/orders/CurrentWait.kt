@@ -84,17 +84,21 @@ internal fun waitToShow(
     acceptanceMinutes: Int?,
     now: Instant,
     nowNanos: Long,
+): CurrentWait? = order.currentWait ?: fallbackAcceptanceWait(order, acceptanceMinutes, now, nowNanos)
+
+private fun fallbackAcceptanceWait(
+    order: OrderDetailUi,
+    acceptanceMinutes: Int?,
+    now: Instant,
+    nowNanos: Long,
 ): CurrentWait? {
-    order.currentWait?.let { return it }
-    if (!order.waitingForBusiness) return null
-    val clock = acceptanceClockOf(order.pendingAcceptanceAt, acceptanceMinutes, now) ?: return null
-    val minutes = acceptanceMinutes ?: return null
-    val left =
-        when (clock) {
-            is AcceptanceClock.Running -> clock.secondsLeft
-            AcceptanceClock.Overdue -> 0L
-        }
-    return CurrentWait(WaitKind.Acceptance, minutes, left, nowNanos)
+    val clock = acceptanceClockOf(order.pendingAcceptanceAt, acceptanceMinutes, now)
+    return if (!order.waitingForBusiness || acceptanceMinutes == null || clock == null) {
+        null
+    } else {
+        val left = (clock as? AcceptanceClock.Running)?.secondsLeft ?: 0L
+        CurrentWait(WaitKind.Acceptance, acceptanceMinutes, left, nowNanos)
+    }
 }
 
 /** Una frase de la segunda línea: [usesPhone] dice que su texto lleva el celular (`%1$s`). */
@@ -131,7 +135,10 @@ internal fun waitCopyOf(
         )
     return when (kind) {
         WaitKind.Validation -> {
-            WaitCopy(R.string.order_wait_title_validation, listOf(WaitNote(R.string.order_wait_note_call, true), cancels))
+            WaitCopy(
+                R.string.order_wait_title_validation,
+                listOf(WaitNote(R.string.order_wait_note_call, true), cancels),
+            )
         }
 
         WaitKind.Acceptance -> {

@@ -273,7 +273,8 @@ private fun OrderScrollBody(
         // La tarjeta héroe del tablero «Seguimiento»: el estado, los pasos y la hora estimada juntos.
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
             // El plazo que se enseña: el del servidor, o el de hoy con `prepayTimers` si la API no lo manda.
-            val wait = remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), System.nanoTime()) }
+            val wait =
+                remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), System.nanoTime()) }
             val block = wait.takeIf { it.showsBlock() }
             val art = orderArtOf(order.headline, block != null, driverAtDoor = order.driver?.atDoor == true)
             art?.let { OrderArtPanel(it) }
