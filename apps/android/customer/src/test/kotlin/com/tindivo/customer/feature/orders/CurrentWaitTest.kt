@@ -186,6 +186,33 @@ class CurrentWaitTest {
     }
 
     @Test
+    fun `un prepago en validando sin comprobante revisa el pedido, no el pago, y sin no pagas nada`() {
+        val noProof = waitCopyOf(WaitKind.ProofReview, prepaid = true, proofSent = false)
+
+        assertEquals("El restaurante está revisando tu pedido", textOf(noProof.title))
+        assertTrue(noProof.notes.isEmpty())
+        // Con comprobante enviado, sí es «tu pago».
+        assertEquals(
+            "El restaurante está revisando tu pago",
+            textOf(waitCopyOf(WaitKind.ProofReview, prepaid = true, proofSent = true).title),
+        )
+    }
+
+    @Test
+    fun `el detalle sabe si ya hay comprobante enviado por proofAttempt`() {
+        fun ui(proofAttempt: Int) =
+            requireNotNull(
+                detail(status = "validando", paymentIntent = "prepaid", proofAttempt = proofAttempt)
+                    .copy(currentWait = serverWait("proof_review", 10, 600))
+                    .toDetailUi(anchorNanos = anchor),
+            )
+
+        assertFalse(ui(0).proofSent)
+        assertTrue(ui(1).proofSent)
+        assertTrue(ui(0).prepaid)
+    }
+
+    @Test
     fun `la nota de la llamada lleva el celular solo si se conoce`() {
         val withPhone = waitCopyOf(WaitKind.Validation, prepaid = false, proofSent = false).notes.first()
         assertTrue(withPhone.usesPhone)

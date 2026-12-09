@@ -55,6 +55,7 @@ internal abstract class EsperaCapturasBase(
             "aceptacion" to espera(WaitKind.Acceptance, total = 8, remaining = 400),
             "aceptacion_prepago" to espera(WaitKind.Acceptance, total = 8, remaining = 400, prepaid = true),
             "revision_pago" to espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true, proofSent = true),
+            "revision_pedido" to espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true),
             "urgente" to espera(WaitKind.Validation, total = 8, remaining = 120),
             "confirmando" to espera(WaitKind.Validation, total = 8, remaining = 0),
         )
@@ -82,6 +83,9 @@ internal abstract class EsperaCapturasBase(
 
     @Test
     fun `CA-T2-5 revision del pago`() = espera("revision_pago")
+
+    @Test
+    fun `CA-T2-5 revision de un prepago sin comprobante habla del pedido`() = espera("revision_pedido")
 
     @Test
     fun `CA-T2-5 el ultimo tercio en rojo`() = espera("urgente")
