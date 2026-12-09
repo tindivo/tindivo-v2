@@ -14,6 +14,8 @@ internal fun OrderHero.titleRes(): Int =
         OrderHero.PaymentVerified,
         -> R.string.order_hero_received
 
+        OrderHero.Accepted -> R.string.order_hero_accepted
+
         OrderHero.Preparing -> R.string.order_hero_preparing
 
         OrderHero.OnTheWay -> R.string.order_hero_on_the_way
@@ -32,6 +34,7 @@ internal fun OrderHero.subtitleRes(): Int? =
     when (this) {
         OrderHero.Received -> R.string.order_hero_received_sub
         OrderHero.CallToConfirm -> R.string.order_hero_call_to_confirm_sub
+        OrderHero.Accepted -> R.string.order_hero_accepted_sub
         OrderHero.AwaitingAvailability -> R.string.order_hero_awaiting_availability_sub
         OrderHero.PayNow -> R.string.order_hero_pay_now_sub
         OrderHero.VerifyingProof -> R.string.order_hero_verifying_proof_sub

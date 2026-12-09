@@ -7,9 +7,12 @@ import java.util.UUID
 internal enum class OrderHero {
     Received,
 
-    /** Paga al recibir y la cajera tiene que llamar antes (`validando`): «Te llamaremos» (CUS-CHK-027). */
+    /** Paga al recibir y el negocio todavía valida (`validando`); sin plazo del servidor se dice «revisando tu pedido». */
     CallToConfirm,
     AwaitingAvailability,
+
+    /** El restaurante ya aceptó un pedido de pago al recibir (`confirmed`): ya no se «está confirmando». */
+    Accepted,
     PayNow,
     VerifyingProof,
     PaymentVerified,
