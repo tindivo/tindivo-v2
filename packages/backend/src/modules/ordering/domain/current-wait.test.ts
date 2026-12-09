@@ -169,30 +169,69 @@ describe('CA-T1-2 sin plazo que corra', () => {
   })
 })
 
-describe('CA-T1-3 sin ajuste no se inventa un número', () => {
-  const bad: unknown[] = [
-    undefined,
-    null,
-    {},
+/**
+ * Espejo de los `coalesce((timers ->> clave)::int, respaldo)` de la 0287: lo que el cron hará cumplir es lo que se
+ * muestra. Una clave ausente o `null` cae al respaldo del SQL (DECISIONS §10); un entero positivo, aunque llegue como
+ * texto, vale; lo que `::int` no lee, o no es un plazo (0, negativo), no corre ninguno.
+ */
+describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', () => {
+  const fallbackOf = (kind: string) =>
+    ({ acceptance: 5, payment: 15, validation: 5, proof_review: 10 })[kind] as number
+
+  const orders = {
+    acceptance: order({ status: 'pending_acceptance' }),
+    payment: order({ status: 'awaiting_payment', paymentIntent: 'prepaid', awaitingPaymentAt: T0 }),
+    validation: order({ status: 'validando', paymentIntent: 'pending_cash', validatingAt: T0 }),
+    proof_review: order({ status: 'validando', paymentIntent: 'prepaid', validatingAt: T0 }),
+  } as const
+
+  for (const [kind, o] of Object.entries(orders)) {
+    for (const timers of [undefined, null, {}, [], { otraClave: 3 }]) {
+      it(`${kind}: timers = ${JSON.stringify(timers)} → respaldo ${fallbackOf(kind)}`, () => {
+        expect(currentWaitOf(o, timers, at(T0, 1))?.totalMinutes).toBe(fallbackOf(kind))
+      })
+    }
+  }
+
+  it('la clave en null cae al respaldo, como el coalesce', () => {
+    expect(
+      currentWaitOf(orders.acceptance, { acceptanceMinutes: null }, at(T0, 1))?.totalMinutes,
+    ).toBe(5)
+  })
+
+  it('un entero positivo como texto vale, igual que `::int`', () => {
+    expect(
+      currentWaitOf(orders.acceptance, { acceptanceMinutes: '8' }, at(T0, 1))?.totalMinutes,
+    ).toBe(8)
+    expect(
+      currentWaitOf(orders.validation, { validationMinutes: ' 12 ' }, at(T0, 1))?.totalMinutes,
+    ).toBe(12)
+  })
+
+  const unreadable: unknown[] = [
     'x',
+    '',
+    '7.5',
+    '0',
+    '-3',
+    0,
+    -3,
+    7.5,
+    true,
+    {},
     [],
-    { acceptanceMinutes: '8' },
-    { acceptanceMinutes: 0 },
-    { acceptanceMinutes: -3 },
-    { acceptanceMinutes: 7.5 },
-    { acceptanceMinutes: null },
-    { acceptanceMinutes: Number.NaN },
-    { acceptanceMinutes: Number.POSITIVE_INFINITY },
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
   ]
-  for (const timers of bad) {
-    it(`timers = ${JSON.stringify(timers)} → null`, () => {
-      expect(currentWaitOf(order(), timers, at(T0, 10))).toBeNull()
+  for (const value of unreadable) {
+    it(`acceptanceMinutes = ${JSON.stringify(value)} → sin plazo (no se muestra uno que el SQL no aplicaría)`, () => {
+      expect(currentWaitOf(orders.acceptance, { acceptanceMinutes: value }, at(T0, 1))).toBeNull()
     })
   }
 
-  it('falta solo la clave del plazo que corre: null; las demás claves no importan', () => {
-    const { acceptanceMinutes: _drop, ...sin } = TIMERS
-    expect(currentWaitOf(order(), sin, at(T0, 10))).toBeNull()
-    expect(currentWaitOf(order(), { acceptanceMinutes: 8 }, at(T0, 10))?.totalMinutes).toBe(8)
+  it('las demás claves no importan', () => {
+    expect(
+      currentWaitOf(orders.acceptance, { acceptanceMinutes: 8 }, at(T0, 10))?.totalMinutes,
+    ).toBe(8)
   })
 })

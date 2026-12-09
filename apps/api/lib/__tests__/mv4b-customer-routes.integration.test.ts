@@ -1181,13 +1181,13 @@ describe('POST /customer/checkout/quote · payment', () => {
       const despues = await leer()
       expect(despues.currentWait).toMatchObject({ kind: 'validation', totalMinutes: nuevo })
 
-      // Sin la clave, el servidor no inventa un número: no hay plazo.
+      // Sin la clave, el servidor usa el respaldo de la 0287 (validación: 5), el mismo que aplica el cron.
       const { validationMinutes: _quitada, ...sinClave } = timers
       await db
         .from('app_settings')
         .update({ value: sinClave as never })
         .eq('key', 'timers')
-      expect((await leer()).currentWait).toBeNull()
+      expect((await leer()).currentWait).toMatchObject({ kind: 'validation', totalMinutes: 5 })
     } finally {
       await db
         .from('app_settings')

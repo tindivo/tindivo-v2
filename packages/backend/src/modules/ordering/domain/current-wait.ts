@@ -4,8 +4,8 @@
  * Calca los cuatro bloques de `cancel_expired_prepay_orders` (migración 0287): cada `kind` es
  * el plazo tras el cual ese cron cancela el pedido, con el mismo estado, el mismo filtro y el
  * mismo instante de inicio. Así la app nunca promete más (ni menos) tiempo que la base.
- * Los minutos salen de `app_settings.timers`; sin ajuste válido no se inventa un número
- * (el SQL cae a un respaldo; aquí `null`: la app no pinta nada).
+ * Los minutos salen de `app_settings.timers` como los lee el SQL: con la clave ausente, los mismos respaldos del
+ * `coalesce`; con un valor que `::int` no lee, ningún plazo.
  */
 
 import type { WaitKind } from '@tindivo/contracts'
@@ -74,10 +74,36 @@ function startOf(order: WaitOrder, kind: WaitKind): string | null {
   }
 }
 
+/**
+ * Los respaldos de los `coalesce` de la 0287 (DECISIONS §10): lo que el cron aplica si la clave falta. Si cambia allí,
+ * cambia aquí: se muestra el plazo que el servidor va a hacer cumplir.
+ */
+const FALLBACK_MINUTES: Record<WaitKind, number> = {
+  acceptance: 5,
+  payment: 15,
+  validation: 5,
+  proof_review: 10,
+}
+
+/**
+ * Espejo de `coalesce((timers ->> clave)::int, respaldo)`: la clave ausente o `null` usa el respaldo; un entero
+ * positivo vale aunque llegue como texto (`'8'`); lo que `::int` no lee, o no es un plazo (0, negativo), devuelve
+ * `null` y no se enseña ninguno.
+ */
 function minutesOf(timers: unknown, kind: WaitKind): number | null {
-  if (typeof timers !== 'object' || timers === null) return null
-  const value = (timers as Record<string, unknown>)[TIMER_KEY[kind]]
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
+  const bag =
+    typeof timers === 'object' && timers !== null && !Array.isArray(timers)
+      ? (timers as Record<string, unknown>)
+      : {}
+  const value = bag[TIMER_KEY[kind]]
+  if (value === undefined || value === null) return FALLBACK_MINUTES[kind]
+  const n =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\s*\d+\s*$/.test(value)
+        ? Number(value.trim())
+        : Number.NaN
+  return Number.isInteger(n) && n > 0 ? n : null
 }
 
 export function currentWaitOf(order: WaitOrder, timers: unknown, now: Date): CurrentWait | null {

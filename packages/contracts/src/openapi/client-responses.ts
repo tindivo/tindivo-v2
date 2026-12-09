@@ -470,7 +470,7 @@ export const CustomerOrderDetailSchema = z.object({
     .optional()
     .meta({
       description:
-        'El plazo que corre sobre el pedido ahora mismo; null si ninguno (o si timers no trae el valor). Calca los cuatro plazos de la cancelación automática',
+        'El plazo que corre sobre el pedido ahora mismo; null si ninguno (o si timers trae un valor que la base no lee). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática',
     }),
 })
 
