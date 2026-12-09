@@ -331,7 +331,7 @@
 
     <string name="order_hero_received">Pedido recibido</string>
     <string name="order_hero_received_sub">Estamos confirmándolo con el restaurante</string>
-    <string name="order_hero_call_to_confirm_sub">Te llamaremos para confirmar tu pedido</string>
+    <string name="order_hero_call_to_confirm_sub">El restaurante está revisando tu pedido</string>
     <string name="order_hero_awaiting_availability_sub">Esperando confirmación de disponibilidad</string>
     <string name="order_hero_pay_now_sub">Restaurante confirmó. Paga ahora</string>
     <string name="order_hero_verifying_proof_sub">Verificando tu comprobante de pago</string>
@@ -421,9 +421,20 @@
     <string name="order_payment_case">Ver caso de pago</string>
 
     <string name="order_driver_label">Tu motorizado</string>
-    <string name="order_wait_title">Esperando que el negocio acepte</string>
-    <string name="order_wait_status">El negocio está revisando tu pedido</string>
+    <string name="order_wait_title">Esperando que el restaurante acepte</string>
+    <string name="order_wait_title_validation">El restaurante está revisando tu pedido</string>
+    <string name="order_wait_title_proof">El restaurante está revisando tu pago</string>
     <string name="order_wait_respond">Responde en hasta %1$d min</string>
+    <string name="order_wait_left">Quedan %1$s</string>
+    <string name="order_wait_note_call">Como es tu primer pedido por aquí, puede que te llamen al %1$s para confirmarlo.</string>
+    <string name="order_wait_note_call_no_phone">Como es tu primer pedido por aquí, puede que te llamen para confirmarlo.</string>
+    <string name="order_wait_note_cancel_free">Si no responde a tiempo, el pedido se cancela solo y no pagas nada.</string>
+    <string name="order_wait_note_cancel">Si no responde a tiempo, el pedido se cancela solo.</string>
+    <string name="order_wait_note_pay_later">Todavía no pagues: el número te aparece aquí cuando acepte.</string>
+    <string name="order_wait_note_help">Si necesitas ayuda, escríbenos por «Ayuda con este pedido».</string>
+    <string name="order_wait_announce_start">%1$s. %2$s</string>
+    <string name="order_wait_announce_urgent">%1$s. Queda poco tiempo: %2$s</string>
+    <string name="order_wait_announce_overdue">%1$s. Confirmando el resultado</string>
     <string name="order_wait_confirming">Confirmando…</string>
     <string name="order_eta_range">Llega en %1$d–%2$d min</string>
     <string name="order_eta_single">Llega en %1$d min</string>

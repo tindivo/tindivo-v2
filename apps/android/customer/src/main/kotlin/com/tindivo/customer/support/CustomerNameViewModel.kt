@@ -30,6 +30,11 @@ internal class CustomerNameViewModel
         private val mutableName = MutableStateFlow<String?>(null)
         val name: StateFlow<String?> = mutableName.asStateFlow()
 
+        private val mutablePhone = MutableStateFlow<String?>(null)
+
+        /** El celular de la cuenta, para decirle a qué número pueden llamarle; sigue la misma regla que [name]. */
+        val phone: StateFlow<String?> = mutablePhone.asStateFlow()
+
         init {
             viewModelScope.launch {
                 var loadedFor: String? = null
@@ -38,6 +43,7 @@ internal class CustomerNameViewModel
                     if (account != loadedFor) {
                         loadedFor = account
                         mutableName.value = null
+                        mutablePhone.value = null
                         if (account != null) load(account)
                     }
                 }
@@ -56,6 +62,7 @@ internal class CustomerNameViewModel
                     result.data.fullName
                         .trim()
                         .takeIf { it.isNotEmpty() }
+                mutablePhone.value = result.data.phone?.trim()?.takeIf { it.isNotEmpty() }
             }
         }
     }

@@ -191,6 +191,12 @@ internal data class OrderDetailUi(
     val travel: TravelRange? = null,
     /** El `status` tal cual: decide cuándo se ofrecen los avisos (`pushOfferMoment`). */
     val status: String = "",
+    /** El plazo que corre ahora, como lo manda el servidor (`currentWait`); `null` si ninguno o una API anterior. */
+    val currentWait: CurrentWait? = null,
+    /** Pedido de prepago: nunca se le dice «no pagas nada». */
+    val prepaid: Boolean = false,
+    /** Ya mandó un comprobante: decide si la revisión es «de tu pago» o «de tu pedido». */
+    val proofSent: Boolean = false,
 )
 
 /**
