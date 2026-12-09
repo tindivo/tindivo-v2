@@ -125,14 +125,13 @@ describe('el inicio de cada plazo, como el cron', () => {
   })
 })
 
-describe('CA-T1-2 sin plazo que corra', () => {
-  for (const status of ['confirmed', 'preparing', 'delivered', 'cancelled']) {
-    it(`${status} no tiene plazo`, () => {
-      expect(currentWaitOf(order({ status }), TIMERS, at(T0, 10))).toBeNull()
-    })
-  }
-
-  it('un prepago en `validando` sin comprobante no es validación: cae en la revisión (bloque 4)', () => {
+/**
+ * Manda el SQL, no la intuición: el bloque 4 de `cancel_expired_prepay_orders` (migración 0287) cancela por
+ * `prepayVerificationMinutes` a todo `validando` de prepago, haya o no comprobante. Por eso el servidor dice
+ * `proof_review` aunque todavía no haya captura; es la app la que decide cómo titularlo.
+ */
+describe('un prepago en `validando` sin comprobante (bloque 4 de la 0287)', () => {
+  it('no es validación: cae en la revisión', () => {
     const w = currentWaitOf(
       order({
         status: 'validando',
@@ -145,6 +144,14 @@ describe('CA-T1-2 sin plazo que corra', () => {
     )
     expect(w?.kind).toBe('proof_review')
   })
+})
+
+describe('CA-T1-2 sin plazo que corra', () => {
+  for (const status of ['confirmed', 'preparing', 'delivered', 'cancelled']) {
+    it(`${status} no tiene plazo`, () => {
+      expect(currentWaitOf(order({ status }), TIMERS, at(T0, 10))).toBeNull()
+    })
+  }
 
   it('un contexto de validación desconocido en pago al recibir no corre ningún plazo', () => {
     const o = order({

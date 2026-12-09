@@ -8,7 +8,7 @@
  * (el SQL cae a un respaldo; aquí `null`: la app no pinta nada).
  */
 
-export type WaitKind = 'validation' | 'acceptance' | 'payment' | 'proof_review'
+import type { WaitKind } from '@tindivo/contracts'
 
 export interface CurrentWait {
   kind: WaitKind
