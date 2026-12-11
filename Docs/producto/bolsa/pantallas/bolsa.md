@@ -42,7 +42,7 @@ codigo:
 | Negocio cerrado | «Continuar» dice «El restaurante está cerrado ahora» | CUS-CRT-009, CA-CRT-07 |
 | Negocio en modo catálogo | Una bolsa guardada de un negocio que pasó a modo catálogo: «Continuar» no avanza y dice `bolsa.continuar.solo_whatsapp`; la bolsa se puede vaciar (decisión de Jesús, 2026-11-27). Va antes que «cerrado»: el modo catálogo no depende del horario | CUS-CRT-009, CUS-CAT-015 |
 | Recojo | Etiqueta «Recojo», sin la fila del envío | CUS-CRT-010, CA-CRT-08 |
-| Quitar una línea | «Quitaste "[plato]"» con «Deshacer» y una raya que se vacía en 5 s | CUS-CRT-013, CA-CRT-10 |
+| Quitar una línea | «Quitaste "[plato]"» con «Deshacer» y una raya que se vacía en 5 s; con lector de pantalla, sin plazo (CUS-CRT-013) | CUS-CRT-013, CA-CRT-10 |
 | Quitar la última | Pasa a vacía, sin aviso | CUS-CRT-003 |
 | Vaciar | «¿Vaciar tu bolsa?» · «Cancelar» / «Vaciar» (rojo) | CUS-CRT-016, CA-CRT-13 |
 | Tope alcanzado | «+» deshabilitado | CUS-CRT-011, CA-CRT-09 |
