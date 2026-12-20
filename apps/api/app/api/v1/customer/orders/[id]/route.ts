@@ -65,7 +65,8 @@ export async function GET(
         biz?.name ?? null,
         drv ? { name: drv.full_name } : null,
         travelMinutesFrom(timers),
-        currentWaitOf(waitOrderOf(row), timers, new Date()),
+        // `undefined`: no se pudo leer `timers`; el contrato pide `null`, no el respaldo.
+        timers === undefined ? null : currentWaitOf(waitOrderOf(row), timers, new Date()),
       ),
       { headers: privateHeaders(req) },
     )
