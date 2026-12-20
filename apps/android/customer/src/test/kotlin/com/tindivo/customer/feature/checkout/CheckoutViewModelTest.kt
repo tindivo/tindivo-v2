@@ -331,6 +331,45 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `PB-1 el 409 payment_blocked muestra la vista de bloqueo con el short_id del pedido que bloquea`() =
+        runTest(dispatcher) {
+            handlers["POST /customer/orders"] = {
+                reply(
+                    409,
+                    """{"type":"about:blank","title":"conflict","status":409,"code":"conflict",""" +
+                        """"reason":"payment_blocked","blockingShortId":"AB2CD3EF",""" +
+                        """"detail":"No puedes hacer un pedido nuevo hasta resolver el pedido #AB2CD3EF."}""",
+                )
+            }
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(1, orders().size)
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+            assertEquals("AB2CD3EF", vm.state.value.blockedShortId)
+            // La vista explica el caso con sus textos y el short_id; no enseña el detail del servidor.
+            assertNull(vm.state.value.blockedDetail)
+            assertEquals(false, vm.state.value.sending)
+        }
+
+    @Test
+    fun `PB-1 la cuenta en pausa no trae short_id de pago`() =
+        runTest(dispatcher) {
+            handlers["POST /customer/orders"] = {
+                reply(422, problem(422, "validation_error", "Por razones operativas.", "account_blocked"))
+            }
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+            assertNull(vm.state.value.blockedShortId)
+        }
+
+    @Test
     fun `sin reason, un texto que habla de bloqueo sigue mostrando Cuenta en pausa (respaldo)`() =
         runTest(dispatcher) {
             handlers["POST /customer/orders"] = {

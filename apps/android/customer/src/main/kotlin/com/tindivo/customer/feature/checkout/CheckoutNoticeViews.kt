@@ -51,18 +51,27 @@ internal fun EmptyBagView(actions: CheckoutActions) {
     }
 }
 
-/** «Cuenta en pausa»: el bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp. */
+/**
+ * «Cuenta en pausa», o con [paymentBlockShortId] «Tienes un caso de pago pendiente» (PB-1: un pago rechazado sin
+ * resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp.
+ */
 @Composable
 internal fun BlockedView(
     reason: String?,
     actions: CheckoutActions,
     supportViewModel: SupportViewModel = hiltViewModel(),
+    paymentBlockShortId: String? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val number = supportViewModel.number.collectAsStateWithLifecycle().value
     CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.checkout_blocked_title), style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.checkout_blocked_message))
+        if (paymentBlockShortId != null) {
+            Text(stringResource(R.string.checkout_blocked_payment_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.checkout_blocked_payment_message, paymentBlockShortId))
+        } else {
+            Text(stringResource(R.string.checkout_blocked_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.checkout_blocked_message))
+        }
         Text(stringResource(R.string.support_error_phrase))
         reason?.let { Text(it) }
         BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(accountErrorHelpLink(number)) }

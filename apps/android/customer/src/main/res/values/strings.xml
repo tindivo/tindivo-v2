@@ -621,6 +621,8 @@
 
     <string name="checkout_blocked_title">Cuenta en pausa</string>
     <string name="checkout_blocked_message">Tu cuenta está temporalmente pausada por incidentes reiterados en las entregas.</string>
+    <string name="checkout_blocked_payment_title">Tienes un caso de pago pendiente</string>
+    <string name="checkout_blocked_payment_message">No puedes hacer un pedido nuevo hasta que se resuelva tu caso de pago del pedido #%1$s.</string>
     <string name="support_error_phrase">Si crees que hubo un error, escríbenos por WhatsApp.</string>
     <string name="checkout_blocked_whatsapp">Escribir por WhatsApp</string>
     <string name="checkout_blocked_home">Volver al inicio</string>

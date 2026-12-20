@@ -83,6 +83,7 @@ private enum class Reason(
     BusinessUnavailable("business_unavailable"),
     OutOfCoverage("out_of_coverage"),
     CashAmountInvalid("cash_amount_invalid"),
+    PaymentBlocked("payment_blocked"),
 }
 
 /**
@@ -116,6 +117,13 @@ internal fun AppError.isBlockedAccount(): Boolean {
     }
 }
 
+/**
+ * El pedido que bloquea si el rechazo es `reason: payment_blocked` con su `blockingShortId` (PB-1, 0304). Sin el
+ * `short_id` no hay qué mostrar: cae en el aviso de siempre (el `detail` del 409).
+ */
+internal fun AppError.paymentBlockShortId(): String? =
+    rejection()?.takeIf { reason() == Reason.PaymentBlocked }?.blockingShortId
+
 private fun String?.mentionsBlock(): Boolean = this?.let(BLOCKED::containsMatchIn) == true
 
 private fun AppError.Known.mentionsAdvanceOn422(): Boolean =
@@ -143,7 +151,13 @@ private fun AppError.rejectionMessage(): CheckoutMessage =
 /** El estado tras un rechazo del servidor al crear el pedido (la bolsa y la clave no se tocan aquí). */
 internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
     val base = copy(sending = false)
+    val paymentBlock = error.paymentBlockShortId()
     return when {
+        paymentBlock != null -> {
+            // PB-1: el servidor decide el bloqueo; la vista lo explica con sus textos y el pedido a resolver.
+            base.copy(phase = CheckoutPhase.Blocked, blockedShortId = paymentBlock, blockedDetail = null)
+        }
+
         error.isBlockedAccount() -> {
             // Con la `reason` la vista ya lo explica con sus textos; el del servidor solo acompaña al respaldo por texto.
             val detail = error.clientDetail().takeIf { error.reason() == null }

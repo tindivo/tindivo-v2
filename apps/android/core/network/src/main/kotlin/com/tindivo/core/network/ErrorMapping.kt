@@ -44,6 +44,7 @@ internal fun toAppError(
                     transfer = problem.transferOffer(),
                     fieldMessage = problem.errors?.firstOrNull()?.message,
                     reason = problem.reason,
+                    blockingShortId = problem.blockingShortId?.takeIf { it.isNotBlank() },
                 )
             }
                 ?: AppError.Unknown(code = code, detail = problem.detail, status = status, reason = problem.reason)

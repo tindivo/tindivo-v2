@@ -96,7 +96,7 @@ fun CheckoutScreen(
         CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
         CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
         CheckoutPhase.EmptyBag -> EmptyBagView(actions)
-        CheckoutPhase.Blocked -> BlockedView(state.blockedDetail, actions)
+        CheckoutPhase.Blocked -> BlockedView(state.blockedDetail, actions, paymentBlockShortId = state.blockedShortId)
         CheckoutPhase.Reconcile -> ReconcileView(state, actions, form)
         CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
     }

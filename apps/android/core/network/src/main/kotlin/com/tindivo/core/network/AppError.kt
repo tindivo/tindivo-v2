@@ -50,6 +50,7 @@ sealed interface AppError {
      * @param transfer solo en el 409 del teléfono (D-63): el número está verificado en otra cuenta y se puede trasladar.
      * @param fieldMessage el mensaje del primer campo inválido de `errors` (422), tal cual lo manda el servidor.
      * @param reason la razón estable (`reason` del Problem Details, miembro de extensión) de un pedido rechazado, o `null`.
+     * @param blockingShortId solo con `reason: payment_blocked` (PB-1): el pedido cuyo pago rechazado hay que resolver.
      */
     data class Known(
         val code: ApiErrorCode,
@@ -58,6 +59,7 @@ sealed interface AppError {
         val transfer: TransferOffer? = null,
         val fieldMessage: String? = null,
         val reason: String? = null,
+        val blockingShortId: String? = null,
     ) : AppError
 
     /**

@@ -99,6 +99,8 @@ data class CheckoutUiState(
     val locating: Boolean = false,
     val message: CheckoutMessage? = null,
     val blockedDetail: String? = null,
+    /** PB-1: el pedido cuyo pago rechazado sin resolver bloquea pedir otro; con él la vista explica ese caso. */
+    val blockedShortId: String? = null,
     /** Ya abrió «Mis pedidos» desde la vista de reconciliación: recién entonces puede decir «Ya revisé». */
     val reconcileSeen: Boolean = false,
     val createdOrderId: String? = null,
@@ -121,7 +123,7 @@ data class CheckoutUiState(
             "previousPurchase=$previousPurchase, note=***, " +
             "lines=${lines.size}, pay=$pay, cash=$cash, quote=$quote, quoteStatus=$quoteStatus, sending=$sending, " +
             "locating=$locating, " +
-            "message=$message, blockedDetail=$blockedDetail, reconcileSeen=$reconcileSeen, " +
+            "message=$message, blockedDetail=$blockedDetail, blockedShortId=$blockedShortId, reconcileSeen=$reconcileSeen, " +
             "createdOrderId=$createdOrderId, sheet=$sheet)"
 }
 
