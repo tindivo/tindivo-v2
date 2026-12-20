@@ -4,6 +4,7 @@ import type { OrderRow } from '../view-model'
 import {
   channelCounts,
   cobroEnCaja,
+  cobroSuspendido,
   formatReadyDelta,
   getColumn,
   matchesChannel,
@@ -1408,9 +1409,26 @@ describe('withConfirmedPayment · una sola fuente para «cobra» y «confirmado�
     expect(withConfirmedPayment(viejo, 'confirmed').yaCobrado).toBe(true)
   })
 
-  it('lo incierto o sin respuesta no cambia el pedido', () => {
-    expect(withConfirmedPayment(viejo, 'uncertain')).toBe(viejo)
+  it('sin respuesta no cambia el pedido', () => {
     expect(withConfirmedPayment(viejo, undefined)).toBe(viejo)
+  })
+
+  // D-001 (R1 de la versión final): lo incierto suspende las órdenes de cobro en todo el detalle, sin afirmar que
+  // el pago entró.
+  it('lo incierto marca la confirmación como incierta, sin dar el pedido por cobrado', () => {
+    const incierto = withConfirmedPayment(viejo, 'uncertain')
+    expect(incierto.yaCobrado).toBe(false)
+    expect(incierto.confirmacionIncierta).toBe(true)
+    expect(cobroSuspendido(incierto)).toBe(true)
+    expect(pagoUnicoView(incierto)?.stage).toBe('confirmacion_incierta')
+    expect(cobroSuspendido(viejo)).toBe(false)
+  })
+
+  it('lo incierto fuera del pago único no cambia nada', () => {
+    const manual = { ...viejo, source: 'manual' as const }
+    const efectivo = { ...viejo, payment: 'pending_cash' as const }
+    expect(withConfirmedPayment(manual, 'uncertain')).toBe(manual)
+    expect(withConfirmedPayment(efectivo, 'uncertain')).toBe(efectivo)
   })
 
   it('fuera del pago único (manual, recojo, otro método) no cambia nada', () => {

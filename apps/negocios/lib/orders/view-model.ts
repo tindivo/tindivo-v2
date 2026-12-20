@@ -183,6 +183,14 @@ export interface OrderVM {
    */
   paymentReal: UiPayment | null
   /**
+   * Pago único: se pulsó «Sí, me llegó» y se perdió la respuesta, así que no se
+   * sabe si el servidor guardó la confirmación. Solo lo pone `withConfirmedPayment`
+   * (nunca viene de la base). Mientras dure, ninguna superficie manda cobrar
+   * (`cobroSuspendido`) y ninguna afirma que el pago entró: `yaCobrado` sigue en
+   * false.
+   */
+  confirmacionIncierta?: boolean
+  /**
    * Segundos que el pedido lleva encima del motorizado, o `null` fuera de
    * reparto.
    *
@@ -539,15 +547,33 @@ const ESTADOS_ACEPTADOS: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
  * (`payment_verified_at` aún nulo). La tarjeta lo muestra como confirmado; sin
  * esto, el resto del detalle y la comanda seguirían leyendo `yaCobrado` en
  * false y dirían «cobra» a la vez. Con la respuesta confirmada, el pedido se lee
- * como cobrado en todas partes. Lo incierto no cambia nada: ahí la tarjeta
- * misma evita dar instrucción de cobro.
+ * como cobrado en todas partes. Con la respuesta incierta, el pedido sale
+ * marcado `confirmacionIncierta`: nadie lo da por cobrado y nadie manda cobrarlo.
  */
 export function withConfirmedPayment<T extends Parameters<typeof pagoUnicoView>[0]>(
   order: T,
   outcome: 'confirmed' | 'uncertain' | undefined,
 ): T {
-  if (outcome !== 'confirmed' || order.yaCobrado || pagoUnicoView(order) == null) return order
+  if (outcome == null || order.yaCobrado || pagoUnicoView(order) == null) return order
+  // Lo incierto (D-001): no se sabe si el servidor lo guardó. No es «cobrado»,
+  // pero tampoco se puede seguir mandando cobrar: el detalle, la comanda y la
+  // tarjeta del tablero suspenden la orden de cobro con `cobroSuspendido`.
+  if (outcome === 'uncertain') return { ...order, confirmacionIncierta: true }
   return { ...order, yaCobrado: true }
+}
+
+/**
+ * ¿Se calla toda orden de cobro de este pedido? Sí cuando el dinero ya entró y
+ * también cuando la confirmación del pago único quedó incierta: ahí no se manda
+ * cobrar (podría estar pagado) ni se afirma que está pagado (podría no estarlo).
+ * Las superficies que dicen «cobrar» preguntan esto; las que dicen «pagado»
+ * siguen preguntando `yaCobrado`.
+ */
+export function cobroSuspendido(order: {
+  yaCobrado: boolean
+  confirmacionIncierta?: boolean
+}): boolean {
+  return order.yaCobrado || order.confirmacionIncierta === true
 }
 
 export function pagoUnicoView(
@@ -562,7 +588,8 @@ export function pagoUnicoView(
     | 'proofUrl'
     | 'proofAttempt'
     | 'paymentReal'
-  >,
+  > &
+    Partial<Pick<OrderVM, 'confirmacionIncierta'>>,
   opts?: { confirmUncertain?: boolean; confirmedByResponse?: boolean },
 ): PagoUnicoView | null {
   // El manual no tiene app del cliente: su flujo no se toca.
@@ -594,7 +621,7 @@ export function pagoUnicoView(
         ? 'captura_por_revisar'
         : 'sin_captura'
   // Resultado incierto de «Sí, me llegó»: no se afirma nada del cobro en puerta.
-  if (opts?.confirmUncertain) {
+  if (opts?.confirmUncertain || order.confirmacionIncierta) {
     return { stage: 'confirmacion_incierta', canConfirm: true, canReject: false, attempt }
   }
   return { stage, canConfirm: true, canReject: pendiente && attempt >= 1, attempt }

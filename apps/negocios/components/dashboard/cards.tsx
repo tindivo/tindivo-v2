@@ -1,6 +1,7 @@
 'use client'
 
 import { cn, Icon } from '@tindivo/ui'
+import { useOrderWithConfirmation } from '@/features/pedidos/lib/payment-confirmation-memory'
 import { prefetchProofUrl } from '@/features/pedidos/lib/proof-url'
 import { useBusinessTimers } from '@/hooks/use-queue-lead'
 import { buildNegociosCardVM, type CardTone } from '@/lib/orders/card-view-model'
@@ -61,7 +62,11 @@ function NegociosBaseCard({
   onCallDriver,
 }: CardProps) {
   const { queueLeadMinutes, deliveryLateMinutes, noShowWaitMinutes } = useBusinessTimers()
-  const vm = buildNegociosCardVM(order, {
+  // El tablero puede seguir viejo tras «Sí, me llegó» (se perdió el refresco):
+  // la tarjeta lee la misma memoria que el detalle, así que no vuelve a decir
+  // «Cobrar» de algo confirmado ni de algo cuya confirmación quedó incierta
+  // (D-001). Al abrir se pasa el pedido crudo: el detalle aplica la memoria.
+  const vm = buildNegociosCardVM(useOrderWithConfirmation(order), {
     queueLeadMin: queueLeadMinutes,
     deliveryLateMin: deliveryLateMinutes,
     noShowWaitMin: noShowWaitMinutes,

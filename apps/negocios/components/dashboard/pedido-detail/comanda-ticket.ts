@@ -1,4 +1,4 @@
-import type { OrderVM } from '@/lib/orders/view-model'
+import { cobroSuspendido, type OrderVM } from '@/lib/orders/view-model'
 import type { DetailItem } from './types'
 
 export type ComandaMode = 'cocina' | 'motorizado'
@@ -93,6 +93,11 @@ export function buildComandaHtml({
       const yaPago =
         order.method === 'delivery' ? 'YA PAGÓ CON YAPE/PLIN - NO COBRAR' : 'YA PAGÓ EN CAJA'
       paymentDetails = `<div class="bold text-center" style="margin-top: 3px; font-size: 13px;">*** [ ✓ ${yaPago} ] ***</div>`
+    } else if (order.confirmacionIncierta) {
+      // Se perdió la respuesta de «Sí, me llegó» (D-001): quizá ya entró. Ni se
+      // manda cobrar ni se afirma que pagó; quien la lleve pregunta al negocio.
+      paymentDetails =
+        '<div class="bold text-center" style="margin-top: 3px; font-size: 13px;">*** [ PAGO POR CONFIRMAR: CONSULTA AL NEGOCIO ] ***</div>'
     } else {
       paymentDetails = `<div class="bold text-center" style="margin-top: 3px; font-size: 14px;">*** COBRAR AL ENTREGAR: ${fmtMoney(order.total)} ***</div>`
     }
@@ -557,7 +562,7 @@ export function buildComandaHtml({
         : ''
     }
     <div class="row total-grand">
-      <span>${order.yaCobrado ? 'TOTAL:' : 'TOTAL A COBRAR:'}</span>
+      <span>${cobroSuspendido(order) ? 'TOTAL:' : 'TOTAL A COBRAR:'}</span>
       <span>${fmtMoney(order.total)}</span>
     </div>
   </div>

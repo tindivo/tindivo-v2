@@ -204,6 +204,26 @@ describe('buildComandaHtml', () => {
     expect(html).not.toContain('TOTAL A COBRAR')
   })
 
+  // D-001 (R1 de la versión final): se perdió la respuesta de «Sí, me llegó» y el tablero sigue viejo. La comanda
+  // no manda cobrar (ni en la forma de pago ni en el total) y tampoco afirma que ya pagó.
+  it('pago único con la confirmación incierta: la comanda no manda cobrar ni dice que ya pagó', () => {
+    const viejo: OrderVM = {
+      ...baseOrder,
+      method: 'delivery',
+      payment: 'pending_wallet',
+      yaCobrado: false,
+    }
+    const html = buildComandaHtml({
+      order: withConfirmedPayment(viejo, 'uncertain'),
+      items,
+      bizName: 'Al Punto',
+    })
+
+    expect(html).not.toContain('COBRAR')
+    expect(html).not.toContain('YA PAGÓ')
+    expect(html).toContain('PAGO POR CONFIRMAR')
+  })
+
   it('pago único confirmado en el servidor: el total del pie tampoco dice «A COBRAR»', () => {
     const html = buildComandaHtml({
       order: { ...baseOrder, method: 'delivery', payment: 'pending_wallet', yaCobrado: true },
