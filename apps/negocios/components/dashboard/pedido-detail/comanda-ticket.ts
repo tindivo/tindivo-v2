@@ -88,7 +88,7 @@ export function buildComandaHtml({
   } else if (effectivePayment === 'pending_wallet') {
     paymentText = 'BILLETERA (YAPE / PLIN)'
     if (order.yaCobrado) {
-      // En delivery solo el negocio confirma el ingreso del pago único (0296);
+      // En delivery solo el negocio confirma el ingreso del pago único (0302);
       // en recojo, quien lo marca es la cajera al cobrar en el mostrador.
       const yaPago =
         order.method === 'delivery' ? 'YA PAGÓ CON YAPE/PLIN - NO COBRAR' : 'YA PAGÓ EN CAJA'

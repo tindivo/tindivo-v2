@@ -160,7 +160,7 @@ export interface OrderVM {
    * Sale de `orders.payment_verified_at`, que tiene UN solo significado desde la
    * 0181 —«una persona vio el dinero»— y ahora TRES escritores: `validate_order`
    * al aprobar una captura de Yape, `advance_order` acción `accept` al cobrar
-   * un recojo «ahora» en la caja (0224), y `confirm_delivery_payment` (0296)
+   * un recojo «ahora» en la caja (0224), y `confirm_delivery_payment` (0302)
    * cuando el negocio confirma el ingreso de un pago único con entrega.
    *
    * Gobierna dos cosas del mostrador: que el pie de entrega no vuelva a
