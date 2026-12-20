@@ -1,4 +1,4 @@
-import { DomainError } from '@tindivo/core'
+import { DomainError, PaymentBlockedError } from '@tindivo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleError, problem } from './problem'
 
@@ -108,5 +108,28 @@ describe('reason', () => {
     const res = handleError(new DomainError('plato', 'validation_error', 'item_unavailable'))
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({ code: 'validation_error', reason: 'item_unavailable' })
+  })
+})
+
+describe('PB-1 · pedido bloqueado por un pago rechazado sin resolver', () => {
+  it('es 409 conflict con reason payment_blocked y el short_id del pedido que bloquea', async () => {
+    const res = handleError(new PaymentBlockedError('AB2CD3EF'))
+    expect(res.status).toBe(409)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body).toMatchObject({
+      code: 'conflict',
+      status: 409,
+      reason: 'payment_blocked',
+      blockingShortId: 'AB2CD3EF',
+    })
+    expect(body.detail).toContain('#AB2CD3EF')
+  })
+
+  it('sin bloqueo, blockingShortId no aparece', async () => {
+    const body = (await handleError(new DomainError('x', 'conflict')).json()) as Record<
+      string,
+      unknown
+    >
+    expect('blockingShortId' in body).toBe(false)
   })
 })

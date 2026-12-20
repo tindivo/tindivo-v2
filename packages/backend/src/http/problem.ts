@@ -5,7 +5,7 @@ import {
   type ProblemReason,
   type ValidationIssue,
 } from '@tindivo/contracts'
-import { DomainError } from '@tindivo/core'
+import { DomainError, PaymentBlockedError } from '@tindivo/core'
 import { ZodError } from 'zod'
 import { createLogger } from '../shared/logger'
 import { corsHeaders } from './cors'
@@ -24,6 +24,8 @@ interface ProblemOptions {
   transfer?: ProblemDetails['transfer'] | undefined
   /** Razón estable de extensión; el `code` y el HTTP no cambian por ella. */
   reason?: ProblemReason | undefined
+  /** Solo con `reason: payment_blocked` (PB-1): el pedido que hay que resolver. */
+  blockingShortId?: string | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
@@ -39,6 +41,7 @@ export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response
     requestId: opts.requestId,
     errors: opts.errors,
     ...(opts.transfer === undefined ? {} : { transfer: opts.transfer }),
+    ...(opts.blockingShortId === undefined ? {} : { blockingShortId: opts.blockingShortId }),
   }
   return Response.json(body, {
     status,
@@ -86,7 +89,13 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
     })
   }
   if (err instanceof DomainError) {
-    return problem(err.code, { detail: err.message, requestId, headers, reason: err.reason })
+    return problem(err.code, {
+      detail: err.message,
+      requestId,
+      headers,
+      reason: err.reason,
+      blockingShortId: err instanceof PaymentBlockedError ? err.blockingShortId : undefined,
+    })
   }
   // `await req.json()` con un cuerpo que no es JSON lanza SyntaxError: es un error del
   // cliente (API-5), no un fallo nuestro; un 500 haría que la app lo reintentara.

@@ -190,7 +190,10 @@ async function pedir(
   return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers }
 }
 
-/** Un pedido de verdad (la RPC de la creación) y lo cancela para que el cliente quede libre. */
+/**
+ * Un pedido de verdad (la RPC de la creación) y lo cancela para que el cliente quede libre. La cancelación queda
+ * fechada hace 25 h: un `proof_rejected_final` más reciente bloquearía el siguiente pedido (PB-1, 0304).
+ */
 async function pedidoCancelado(c: Cliente, notas?: string): Promise<string> {
   const { data, error } = await db.rpc('create_customer_order', {
     p_customer_user_id: c.id,
@@ -216,7 +219,7 @@ async function pedidoCancelado(c: Cliente, notas?: string): Promise<string> {
     .update({
       status: 'cancelled',
       cancel_reason: 'proof_rejected_final',
-      cancelled_at: new Date().toISOString(),
+      cancelled_at: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
     })
     .eq('id', id)
   return id
@@ -2275,5 +2278,53 @@ describe('un usuario multirol no ve datos de otro cliente', () => {
     expect(del.status).toBe(404)
     const { data } = await db.from('customer_addresses').select('label').eq('id', id).single()
     expect(data?.label).toBe('Casa')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('PB-1 · POST /customer/orders con un pago rechazado sin resolver', () => {
+  it('409 conflict, reason payment_blocked y el short_id del pedido que bloquea; no crea nada', async () => {
+    const c = await crearCliente()
+    const idBloqueo = await pedidoCancelado(c)
+    // Dentro de las 24 h y sin apelación: bloquea (0304).
+    await db.from('orders').update({ cancelled_at: new Date().toISOString() }).eq('id', idBloqueo)
+    const { data: fila } = await db.from('orders').select('short_id').eq('id', idBloqueo).single()
+
+    const r = await pedir(postOrder, {
+      bearer: c.token,
+      method: 'POST',
+      headers: { 'idempotency-key': crypto.randomUUID() },
+      body: {
+        businessId: FIXTURES.BUSINESS_ID,
+        deliveryMethod: 'delivery',
+        paymentIntent: 'prepaid',
+        customerName: NOMBRE,
+        customerPhone: c.tel9,
+        deliveryAddress: 'Jr. Prueba 1',
+        deliveryReference: REF,
+        coordinates: PIN,
+        items: [
+          {
+            menuItemId: FIXTURES.ITEM_POLLO_ID,
+            quantity: 1,
+            modifiers: [FIXTURES.MODOPT_QUESO_ID],
+          },
+        ],
+      },
+    })
+
+    expect(r.status, JSON.stringify(r.body)).toBe(409)
+    expect(r.headers.get('content-type')).toContain('application/problem+json')
+    expect(r.body).toMatchObject({
+      code: 'conflict',
+      reason: 'payment_blocked',
+      blockingShortId: fila?.short_id,
+    })
+    expect(r.body.detail).toContain(`#${fila?.short_id}`)
+    const { count } = await db
+      .from('orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('customer_user_id', c.id)
+    expect(count).toBe(1)
   })
 })

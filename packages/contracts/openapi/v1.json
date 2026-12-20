@@ -60,9 +60,10 @@
               "item_unavailable",
               "business_unavailable",
               "out_of_coverage",
-              "cash_amount_invalid"
+              "cash_amount_invalid",
+              "payment_blocked"
             ],
-            "description": "Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que no la conoce la ignora. Valores conocidos: account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid. Puede llegar uno nuevo; trátalo como desconocido."
+            "description": "Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que no la conoce la ignora. Valores conocidos: account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid, payment_blocked. Puede llegar uno nuevo; trátalo como desconocido."
           },
           "detail": {
             "type": "string"
@@ -111,6 +112,10 @@
               "expiresAt"
             ],
             "additionalProperties": false
+          },
+          "blockingShortId": {
+            "type": "string",
+            "description": "Solo con `reason: payment_blocked` (409 de POST /customer/orders): el `short_id` del pedido cancelado por el 2.º rechazo del comprobante cuyo caso hay que resolver antes de pedir otro. Un cliente que no lo conoce lo ignora"
           }
         },
         "required": [

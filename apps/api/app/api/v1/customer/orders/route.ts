@@ -2,11 +2,12 @@ import {
   cents,
   isMoneyNumber,
   orderRejectionReason,
+  paymentBlockShortId,
   quoteDelivery,
 } from '@tindivo/backend/ordering'
 import { createLogger } from '@tindivo/backend/shared'
 import { CreateOrderRequestSchema, getOpenStatus, parseClientContext } from '@tindivo/contracts'
-import { DomainError } from '@tindivo/core'
+import { DomainError, PaymentBlockedError } from '@tindivo/core'
 import { listCustomerOrders } from '@/lib/customer/history'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
@@ -445,6 +446,9 @@ export async function POST(req: Request): Promise<Response> {
             })
         }
         if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')
+        // PB-1 (0304): un pago rechazado sin resolver bloquea pedir otro. 409 con el pedido que hay que resolver.
+        const blockingShortId = error.code === 'P0001' ? paymentBlockShortId(error) : undefined
+        if (blockingShortId) throw new PaymentBlockedError(blockingShortId)
         if (error.code === 'P0001') {
           throw new DomainError(
             ORDER_RPC_ERRORS[error.message] ?? error.message,

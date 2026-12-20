@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderRejectionReason } from './order-rejection'
+import { orderRejectionReason, paymentBlockShortId } from './order-rejection'
 
 describe('orderRejectionReason', () => {
   it.each([
@@ -52,5 +52,30 @@ describe('orderRejectionReason', () => {
   it('un mensaje que no se reconoce no lleva razón', () => {
     expect(orderRejectionReason('Modificador no valido para este item')).toBeUndefined()
     expect(orderRejectionReason('Ya tienes un pedido activo en este restaurante.')).toBeUndefined()
+  })
+})
+
+describe('paymentBlockShortId (PB-1, 0304)', () => {
+  it('el rechazo payment_block da el short_id del pedido que bloquea', () => {
+    expect(
+      paymentBlockShortId({ message: 'payment_block', details: 'payment_block:AB2CD3EF' }),
+    ).toBe('AB2CD3EF')
+  })
+
+  it('sin el mensaje exacto, o sin un short_id válido en detail, no es un bloqueo por pago', () => {
+    expect(paymentBlockShortId({ message: 'payment_block', details: null })).toBeUndefined()
+    expect(
+      paymentBlockShortId({ message: 'payment_block', details: 'payment_block:' }),
+    ).toBeUndefined()
+    expect(
+      paymentBlockShortId({ message: 'payment_block', details: 'payment_block:AB2CD3EF:x' }),
+    ).toBeUndefined()
+    expect(
+      paymentBlockShortId({ message: 'otro', details: 'payment_block:AB2CD3EF' }),
+    ).toBeUndefined()
+  })
+
+  it('no es una razón por texto: el mensaje payment_block no pasa por orderRejectionReason', () => {
+    expect(orderRejectionReason('payment_block')).toBeUndefined()
   })
 })

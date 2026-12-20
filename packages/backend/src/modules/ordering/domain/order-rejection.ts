@@ -52,3 +52,18 @@ export function orderRejectionReason(message: string): ProblemReason | undefined
   }
   return undefined
 }
+
+const PAYMENT_BLOCK = /^payment_block:([A-Za-z0-9]+)$/
+
+/**
+ * El `short_id` del pedido que bloquea si el rechazo de `create_customer_order` es el de PB-1 (0304: P0001
+ * `payment_block` con `detail = 'payment_block:<short_id>'`); si no, `undefined`. El `short_id` no se valida contra
+ * el alfabeto: viene de la base (invariante 1, nunca al rehidratar).
+ */
+export function paymentBlockShortId(error: {
+  message: string
+  details?: string | null
+}): string | undefined {
+  if (error.message !== 'payment_block') return undefined
+  return PAYMENT_BLOCK.exec(error.details ?? '')?.[1]
+}

@@ -51,6 +51,9 @@ export const PROBLEM_REASONS = [
   'business_unavailable',
   'out_of_coverage',
   'cash_amount_invalid',
+  // PB-1 (0304): un pedido cancelado por el 2.º rechazo del comprobante sigue sin resolverse; va con `conflict` (409)
+  // y con `blockingShortId`, el pedido que hay que resolver.
+  'payment_blocked',
 ] as const
 export type ProblemReason = (typeof PROBLEM_REASONS)[number]
 
@@ -76,5 +79,10 @@ export const ProblemDetailsSchema = z.object({
   requestId: z.string().optional(),
   errors: z.array(ValidationIssueSchema).optional(),
   transfer: PhoneTransferSchema.optional(),
+  /**
+   * Solo con `reason: payment_blocked`: el `short_id` del pedido cuyo pago rechazado bloquea pedir otro (PB-1, 0304).
+   * Miembro de extensión: un cliente que no lo conoce lo ignora.
+   */
+  blockingShortId: z.string().optional(),
 })
 export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>

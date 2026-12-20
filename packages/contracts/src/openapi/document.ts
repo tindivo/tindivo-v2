@@ -62,6 +62,13 @@ const ProblemForClientsSchema = ProblemDetailsSchema.extend({
       'respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que ' +
       'no la conoce la ignora',
   ).optional(),
+  blockingShortId: z
+    .string()
+    .describe(
+      'Solo con `reason: payment_blocked` (409 de POST /customer/orders): el `short_id` del pedido cancelado por el ' +
+        '2.º rechazo del comprobante cuyo caso hay que resolver antes de pedir otro. Un cliente que no lo conoce lo ignora',
+    )
+    .optional(),
 })
 
 function successContent(res: SuccessResponse): JsonSchema | undefined {

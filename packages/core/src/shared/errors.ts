@@ -13,6 +13,22 @@ export class DomainError extends Error {
   }
 }
 
+/**
+ * PB-1 (0304): la cuenta tiene un pedido cancelado por el 2.º rechazo del comprobante sin resolver y no puede crear
+ * otro. 409 `conflict` con `reason: payment_blocked`; [blockingShortId] es el pedido que hay que resolver.
+ */
+export class PaymentBlockedError extends DomainError {
+  readonly blockingShortId: string
+  constructor(blockingShortId: string) {
+    super(
+      `No puedes hacer un pedido nuevo hasta que se resuelva el caso de pago del pedido #${blockingShortId}.`,
+      'conflict',
+      'payment_blocked',
+    )
+    this.blockingShortId = blockingShortId
+  }
+}
+
 export class InvalidStateTransitionError extends DomainError {
   constructor(from: string, to: string) {
     super(`Transición de estado inválida: ${from} → ${to}`, 'invalid_state_transition')
