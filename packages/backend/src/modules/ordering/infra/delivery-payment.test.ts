@@ -137,6 +137,40 @@ describe('prepayTotalText: el total del prepago se suma en céntimos enteros', (
   ])('lanza si el importe es ilegible (%s)', (_nombre, importe) => {
     expect(() => prepayTotalText(importe, 1)).toThrow('Importe del pedido ilegible')
   })
+
+  // CAX-B-003: los céntimos salen del texto decimal (`numeric::text`), dígito a dígito, sin `Number` ni `* 100`.
+  describe('CAX-B-003 céntimos exactos desde el texto decimal de numeric(10,2)', () => {
+    it.each([
+      ['fracciones como texto', '0.10', '0.20', '0.30'],
+      ['fracciones como número', 0.1, 0.2, '0.30'],
+      ['un decimal', '2.5', '0.5', '3.00'],
+      ['cero como texto', '0.00', '0.00', '0.00'],
+      ['cero como número', 0, 0, '0.00'],
+      ['el máximo de numeric(10,2)', '99999999.99', '0.00', '99999999.99'],
+      ['el máximo como número', 99999999.99, 0, '99999999.99'],
+      ['dos máximos', '99999999.99', '99999999.99', '199999999.98'],
+      ['un céntimo sobre cero', '0.00', '0.01', '0.01'],
+    ])('%s: %s + %s = %s', (_caso, importe, envio, total) => {
+      expect(prepayTotalText(importe, envio)).toBe(total)
+    })
+
+    it.each([
+      ['más de dos decimales en texto', '12.345'],
+      ['más de dos decimales en número', 12.345],
+      ['por encima de numeric(10,2)', '100000000.00'],
+      ['exponente', '1e2'],
+      ['hexadecimal', '0x10'],
+      ['espacios', ' 12.35'],
+      ['signo', '+12.35'],
+      ['negativo en texto', '-0.01'],
+      ['infinito', 'Infinity'],
+      ['punto sin céntimos', '12.'],
+      ['booleano', true],
+    ])('lanza con un importe que numeric(10,2) no da (%s)', (_caso, importe) => {
+      expect(() => prepayTotalText(importe, '0.00')).toThrow('Importe del pedido ilegible')
+      expect(() => prepayTotalText('0.00', importe)).toThrow('Importe del pedido ilegible')
+    })
+  })
 })
 
 describe('prepayProofState: qué puede hacer el cliente con la captura', () => {

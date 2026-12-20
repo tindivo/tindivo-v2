@@ -119,21 +119,28 @@ const ACCEPTED = [
   'picked_up',
 ]
 
+/** Lo que `numeric(10,2)::text` puede dar sin signo: hasta 8 enteros y hasta 2 decimales. */
+const NUMERIC_10_2_TEXT = /^(\d{1,8})(?:\.(\d{1,2}))?$/
+
+/**
+ * Céntimos exactos de un importe `numeric(10,2)`, leídos dígito a dígito de su texto decimal: sin `Number(texto)`
+ * ni `* 100`. Un número JSON (lo que entrega PostgREST si no se pide `::text`) se lee por su texto más corto
+ * (`Number#toString`), que para un valor de hasta 10 cifras significativas es el mismo decimal que guardó la base.
+ * Lo que `numeric(10,2)` no puede dar (negativo, más de dos decimales, exponente, hexadecimal, espacios) se rechaza.
+ */
 function toCents(value: unknown): number {
-  // `Number(null)` y `Number("")` dan 0: se rechazan antes de convertir.
-  if (value === null || value === undefined || value === '') {
-    throw new Error('Importe del pedido ilegible')
-  }
-  const n = Number(value)
-  if (!Number.isFinite(n)) throw new Error('Importe del pedido ilegible')
-  return Math.round(n * 100)
+  const text = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : ''
+  const match = NUMERIC_10_2_TEXT.exec(text)
+  if (!match) throw new Error('Importe del pedido ilegible')
+  const [, units = '', fraction = ''] = match
+  // Enteros seguros: como mucho 9 999 999 999 céntimos.
+  return Number.parseInt(units, 10) * 100 + Number.parseInt(fraction.padEnd(2, '0'), 10)
 }
 
 /** Total del prepago como "E.CC": se suma en céntimos enteros, nunca en coma flotante. */
 export function prepayTotalText(orderAmount: unknown, deliveryFee: unknown): string {
-  const cents = toCents(orderAmount) + toCents(deliveryFee)
-  if (cents < 0) throw new Error('Importe del pedido ilegible')
-  return `${Math.trunc(cents / 100)}.${String(cents % 100).padStart(2, '0')}`
+  const digits = String(toCents(orderAmount) + toCents(deliveryFee)).padStart(3, '0')
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
 
 /**
