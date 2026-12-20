@@ -223,6 +223,34 @@ describe('DetailScreen · cancelar un pago ya confirmado avisa de la devolución
     expect(screen.getByText(/se registra la devolución de S\/ 25/)).toBeTruthy()
   })
 
+  it('tablero viejo: recién confirmado (proofStatus sin refrescar) también avisa', async () => {
+    abrirCancelar(pedidoViejo())
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar acción/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ya me llegó el pago' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, me llegó' }))
+    await waitFor(() => expect(screen.getByText(/Ingreso confirmado/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar este pedido/ }))
+    expect(screen.getByText(/se registra la devolución de S\/ 25/)).toBeTruthy()
+  })
+
+  it('prepago verificado: avisa', () => {
+    abrirCancelar({ ...pedidoViejo(), payment: 'prepaid', proofStatus: 'verified' })
+    expect(screen.getByText(/se registra la devolución/)).toBeTruthy()
+  })
+
+  it('manual o recojo con el cobro hecho: no hay devolución que avisar', () => {
+    abrirCancelar({ ...pedidoViejo(), source: 'manual', yaCobrado: true, proofStatus: null })
+    expect(screen.queryByText(/devolución/)).toBeNull()
+    cleanup()
+    abrirCancelar({ ...pedidoViejo(), method: 'pickup', yaCobrado: true, proofStatus: null })
+    expect(screen.queryByText(/devolución/)).toBeNull()
+  })
+
+  it('importe 0: el trigger no registra nada, el modal no promete nada', () => {
+    abrirCancelar({ ...pedidoViejo(), yaCobrado: true, proofStatus: 'verified', total: 0 })
+    expect(screen.queryByText(/devolución/)).toBeNull()
+  })
+
   it('pago único sin confirmar: no hay aviso de devolución', () => {
     abrirCancelar({ ...pedidoViejo(), proofStatus: null, proofAttempt: 0 })
     expect(screen.queryByText(/devolución/)).toBeNull()

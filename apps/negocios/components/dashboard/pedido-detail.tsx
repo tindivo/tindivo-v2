@@ -314,9 +314,12 @@ export function DetailScreen({
     order.method === 'delivery' && order.paymentReal != null && order.paymentReal !== order.payment
   const isOnline = order.source === 'web'
   const pagoUnico = pagoUnicoView(order)
-  // Misma condición que el trigger de devolución (0306): un pago verificado cancelado genera deuda.
+  // Misma condición que el trigger de devolución (0306). En el pago único se lee `yaCobrado`
+  // (`payment_verified_at`): el tablero viejo ya lo trae tras «Sí, me llegó» y `proofStatus` todavía no.
   const refundWarning =
-    order.proofStatus === 'verified' && (order.payment === 'prepaid' || pagoUnico != null)
+    order.total > 0 &&
+    ((order.payment === 'prepaid' && order.proofStatus === 'verified') ||
+      (pagoUnico != null && order.yaCobrado))
       ? `Ya confirmaste este pago: al cancelar se registra la devolución de ${soles(order.total)} en tu cuenta con Tindivo, y se la devuelves al cliente.`
       : null
   const acceptDisabled = busy || isLoadingActions
