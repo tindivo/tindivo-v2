@@ -12,7 +12,13 @@ import {
   needsRecheck,
   recheckWithTimeout,
 } from '@/lib/orders/door-payment'
+import { sessionEpoch } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
+import {
+  isDoorConfirmed,
+  markDoorConfirmed,
+  subscribeDoorConfirmations,
+} from './door-confirmations'
 
 const RECHECK_TIMEOUT_MS = 4000
 
@@ -39,6 +45,10 @@ export type RecheckResult = { door: DoorPayment; failed: boolean; aborted: boole
  *
  * Si la relectura falla o tarda, se sigue con lo que había y `checkFailed` lo
  * dice: la entrega (y la cola offline) nunca se bloquea por esto.
+ *
+ * LO CONFIRMADO SE COMPARTE (D-002). La tarjeta y la hoja montan cada una este
+ * hook; lo que una vio confirmado se apunta en `door-confirmations` (por pedido y
+ * sesión) y la otra nace confirmada, sin releer, aunque sus props sigan viejas.
  */
 export function useDoorPayment(
   order: DoorOrder,
@@ -49,11 +59,14 @@ export function useDoorPayment(
   checkFailed: boolean
   recheckNow: () => Promise<RecheckResult>
 } {
-  const [state, dispatch] = useReducer(
-    doorReducer,
-    order,
-    (o): DoorState => ({ ...initialDoorState(doorPayment(o)), checking: needsRecheck(o) }),
-  )
+  const [state, dispatch] = useReducer(doorReducer, order, (o): DoorState => {
+    const fromProps = doorPayment(o)
+    // Otra vista de esta sesión ya vio la confirmación: se nace en ella.
+    if (fromProps.mode === 'collect' && !o.isManual && isDoorConfirmed(o.id)) {
+      return initialDoorState({ mode: 'confirmed_by_business', proof: fromProps.proof })
+    }
+    return { ...initialDoorState(fromProps), checking: needsRecheck(o) }
+  })
   // Espejo síncrono del estado: el reducer es determinista, así que aplicar el
   // mismo evento aquí y en `dispatch` los mantiene iguales sin esperar al render.
   const stateRef = useRef(state)
@@ -67,6 +80,20 @@ export function useDoorPayment(
     dispatch(event)
   }, [])
 
+  // Lo que la otra vista confirme mientras esta sigue montada, también vale.
+  useEffect(() => {
+    const adopt = () => {
+      if (stateRef.current.door.mode !== 'collect' || orderRef.current.isManual) return
+      if (!isDoorConfirmed(orderId)) return
+      send({
+        type: 'props',
+        door: { mode: 'confirmed_by_business', proof: stateRef.current.door.proof },
+      })
+    }
+    adopt()
+    return subscribeDoorConfirmations(adopt)
+  }, [orderId, send])
+
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -77,7 +104,9 @@ export function useDoorPayment(
   // El detalle cambió (otra lectura trajo la confirmación, la captura…): se
   // recalcula desde él, sin que lo confirmado retroceda por un dato viejo.
   useEffect(() => {
-    send({ type: 'props', door: doorPayment(order) })
+    const door = doorPayment(order)
+    send({ type: 'props', door })
+    if (door.mode === 'confirmed_by_business') markDoorConfirmed(order.id, sessionEpoch())
   }, [
     order.paymentIntent,
     order.paymentVerifiedAt,
@@ -88,11 +117,14 @@ export function useDoorPayment(
   ])
 
   const recheckNow = useCallback(async (): Promise<RecheckResult> => {
-    if (!needsRecheck(orderRef.current)) {
+    // Ya confirmado (por props o por otra vista): no hay nada que releer.
+    if (!needsRecheck(orderRef.current) || stateRef.current.door.mode !== 'collect') {
       return { door: stateRef.current.door, failed: false, aborted: !mounted.current }
     }
     send({ type: 'recheck_start' })
     const gen = stateRef.current.gen
+    // La sesión en que sale la lectura: si vuelve en otra, no se comparte.
+    const epoch = sessionEpoch()
     const { door: fresh, failed } = await recheckWithTimeout(
       stateRef.current.door,
       () => fetchOrderDetail(orderId, { fresh: true }).then((d) => doorPayment(d.order)),
@@ -101,6 +133,7 @@ export function useDoorPayment(
     const done: DoorEvent = { type: 'recheck_done', gen, door: fresh, failed }
     const next = doorReducer(stateRef.current, done)
     send(done)
+    if (fresh.mode === 'confirmed_by_business') markDoorConfirmed(orderId, epoch)
     return {
       door: next.door,
       failed: failed && next.door.mode === 'collect',

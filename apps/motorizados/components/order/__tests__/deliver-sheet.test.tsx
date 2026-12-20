@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchOrderDetail } from '@/lib/orders/detail-cache'
+import { resetDoorConfirmationsForTests } from '@/lib/orders/door-confirmations'
 import type { OrderDetailResponse } from '@/lib/types'
 import { DeliverSheet } from '../deliver-sheet'
 
@@ -61,6 +62,8 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   fetchMock.mockReset()
+  // Cada caso es un pedido nuevo aunque reuse el id: lo confirmado en otro no vale aquí.
+  resetDoorConfirmationsForTests()
 })
 
 function hoja(order: Order) {
