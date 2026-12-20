@@ -111,10 +111,13 @@ internal fun WaitBlock(
                     contentDescription = announcement
                 },
         )
-        Text(
-            text = stringResource(R.string.order_wait_respond, wait.totalMinutes),
-            style = MaterialTheme.typography.bodyLarge,
-        )
+        // Un plazo que el servidor ya da por vencido (0 min o menos) no dice «Responde en hasta 0 min».
+        if (wait.totalMinutes > 0) {
+            Text(
+                text = stringResource(R.string.order_wait_respond, wait.totalMinutes),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
         when (clock) {
             is AcceptanceClock.Running -> {
                 Text(

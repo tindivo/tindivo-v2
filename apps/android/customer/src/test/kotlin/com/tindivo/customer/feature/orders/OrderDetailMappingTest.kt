@@ -57,7 +57,7 @@ class OrderDetailMappingTest {
     }
 
     @Test
-    fun `CA-TRK-05 el detalle lleva la hora de aceptacion, el estimado y el trayecto del servidor`() {
+    fun `CA-TRK-05 el detalle lee la hora de aceptacion y lleva el estimado y el trayecto del servidor`() {
         val ui =
             detail(status = "pending_acceptance", estimatedReadyAt = "2026-10-26T15:30:00Z")
                 .copy(
@@ -66,7 +66,6 @@ class OrderDetailMappingTest {
                 ).toDetailUi()
 
         assertEquals(true, ui?.waitingForBusiness)
-        assertEquals(java.time.Instant.parse("2026-10-26T15:01:00Z"), ui?.pendingAcceptanceAt)
         assertEquals(java.time.Instant.parse("2026-10-26T15:30:00Z"), ui?.estimatedReadyAt)
         assertEquals(TravelRange(20, 25), ui?.travel)
     }
@@ -75,7 +74,7 @@ class OrderDetailMappingTest {
     fun `CA-TRK-05 un servidor que no manda los campos nuevos no rompe el detalle`() {
         val ui = detail(status = "pending_acceptance").toDetailUi()
 
-        assertEquals(null, ui?.pendingAcceptanceAt)
+        assertEquals(null, ui?.currentWait)
         assertEquals(null, ui?.travel)
     }
 

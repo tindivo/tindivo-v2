@@ -116,7 +116,6 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long = mono
         cancel = cancelOfferOf(status, payment),
         waitingForBusiness = status == "pending_acceptance",
         etaStage = etaStageOf(status),
-        pendingAcceptanceAt = pendingAcceptanceAt?.let(::apiInstantOrNull),
         estimatedReadyAt = estimatedReadyAt?.let(::apiInstantOrNull),
         travel = travelMinutes?.let { TravelRange(it.min, it.max) },
         currentWait = currentWait?.toWait(anchorNanos),

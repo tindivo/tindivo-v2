@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,7 +48,6 @@ import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
 import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.orderHelpLink
 import com.tindivo.customer.support.rememberLinkOpener
-import java.time.Instant
 import java.util.UUID
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -66,7 +64,6 @@ internal fun OrderDetailDestination(
     prepayViewModel: PrepayViewModel = hiltViewModel(),
     cancelViewModel: CancelOrderViewModel = hiltViewModel(),
     supportViewModel: SupportViewModel = hiltViewModel(),
-    timersViewModel: OrderTimersViewModel = hiltViewModel(),
     notifications: NotificationsViewModel = hiltViewModel(),
     nameViewModel: CustomerNameViewModel = hiltViewModel(),
 ) {
@@ -78,7 +75,6 @@ internal fun OrderDetailDestination(
         (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
     }
     PushOfferSheet(visible = push.sheetVisible, onAccept = notifications::accept, onDecline = notifications::decline)
-    val acceptanceMinutes = timersViewModel.acceptanceMinutes.collectAsStateWithLifecycle().value
     val prepay = prepayViewModel.state.collectAsStateWithLifecycle().value
     val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
@@ -130,7 +126,6 @@ internal fun OrderDetailDestination(
         supportNumber = supportNumber,
         customerName = customerName,
         onBackToMenu = onBackToMenu,
-        acceptanceMinutes = acceptanceMinutes,
         customerPhone = customerPhone,
         onOpenOrders = onOpenOrders,
         onSwitchAccount = {
@@ -161,7 +156,6 @@ internal fun OrderDetailScreen(
     supportNumber: String = SUPPORT_FALLBACK_WHATSAPP,
     customerName: String? = null,
     onBackToMenu: () -> Unit = {},
-    acceptanceMinutes: Int? = null,
     customerPhone: String? = null,
     nanoClock: () -> Long = ::monotonicNanos,
     onOpenOrders: () -> Unit = {},
@@ -210,7 +204,7 @@ internal fun OrderDetailScreen(
                             prepay = PrepayParts(prepay, prepayActions),
                             cancel = cancel,
                             supportLink = supportLink,
-                            waitEnv = WaitEnv(acceptanceMinutes, customerPhone, nanoClock),
+                            waitEnv = WaitEnv(customerPhone, nanoClock),
                         )
                     }
                 }
@@ -272,10 +266,9 @@ private fun OrderScrollBody(
         OrderTitle(order = order)
         // La tarjeta héroe del tablero «Seguimiento»: el estado, los pasos y la hora estimada juntos.
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
-            // El plazo que se enseña: el del servidor, o el de hoy con `prepayTimers` si la API no lo manda.
-            val wait =
-                remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), waitEnv.nanoClock()) }
-            val block = wait.takeIf { it.showsBlock() }
+            // Solo el plazo que manda el servidor: sin `currentWait` (nulo, ausente o de un tipo desconocido) no hay
+            // cuenta atrás, ni se reconstruye una con datos de la app (contrato §8).
+            val block = order.currentWait.takeIf { it.showsBlock() }
             val art = orderArtOf(order.headline, block != null, driverAtDoor = order.driver?.atDoor == true)
             art?.let { OrderArtPanel(it) }
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -347,9 +340,8 @@ private fun NotYourOrder(
     }
 }
 
-/** Lo que el bloque de espera necesita de fuera: el plazo de respaldo, el celular de la llamada y el reloj monótono. */
+/** Lo que el bloque de espera necesita de fuera: el celular de la llamada y el reloj monótono. */
 private data class WaitEnv(
-    val acceptanceMinutes: Int?,
     val customerPhone: String?,
     val nanoClock: () -> Long,
 )

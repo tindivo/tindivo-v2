@@ -202,8 +202,6 @@ internal data class OrderDetailUi(
     /** Espera a que el negocio acepte (`pending_acceptance`): se enseña la espera con su cuenta atrás. */
     val waitingForBusiness: Boolean = false,
     val etaStage: EtaStage = EtaStage.InProgress,
-    /** Desde cuándo espera al negocio (`pendingAcceptanceAt`); `null` si el servidor no lo manda. */
-    val pendingAcceptanceAt: Instant? = null,
     val estimatedReadyAt: Instant? = null,
     val travel: TravelRange? = null,
     /** El `status` tal cual: decide cuándo se ofrecen los avisos (`pushOfferMoment`). */
