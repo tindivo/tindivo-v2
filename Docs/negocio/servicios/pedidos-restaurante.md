@@ -52,7 +52,7 @@ Mandan los valores de `app_settings.timers`; al 2026-10-10:
 | Plazo | Valor | Para qué |
 |---|---|---|
 | `acceptanceMinutes` | 8 min | El negocio acepta, o el pedido se cancela (`pending_acceptance_timeout`) |
-| `validationMinutes` | 5 min | La cajera valida a un cliente nuevo o con strike, o se cancela (`validation_timeout`) |
+| `validationMinutes` | 8 min (Jesús, 2026-12-05; `0305`) | La cajera valida a un cliente nuevo o con strike, o se cancela (`validation_timeout`) |
 | `paymentMinutes` | 15 min | El cliente de prepago paga y sube la captura |
 | `prepayVerificationMinutes` | 10 min | El negocio verifica el comprobante |
 | `prepExtensionMinutes` · `maxPrepExtensions` | 10 min · 2 veces | Ampliar el tiempo de cocina |

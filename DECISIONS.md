@@ -181,7 +181,7 @@ tindivo-v2/
   -> picked_up -> delivered
 (cualquiera no terminal -> cancelled)
 ```
-`*validando` solo para contraentrega de **cliente nuevo / con strike** (validación humana por llamada, 5 min).
+`*validando` solo para contraentrega de **cliente nuevo / con strike** (validación humana por llamada, `timers.validationMinutes`: 8 min desde el 2026-12-05).
 
 ### Recojo en el local — la rama que se separa al salir de cocina (`0219`/`0220`)
 
@@ -555,7 +555,7 @@ Si algún día se automatiza: el umbral ya está en `app_settings`, pero mete
 | Ventana de aceptación del negocio | **8 min** → no acepta = auto-cancela (`pending_acceptance_timeout`); eran 5 hasta la migración 0186 |
 | Pago y subida de comprobante (prepago) | **15 min** (`awaiting_payment` → `prepay_timeout`); era 10 hasta la migración 0168 |
 | Validación de comprobante (prepago) | **10 min** (separado de los 8 de aceptación) |
-| Validación por llamada (cliente nuevo/strike) | **5 min** → no valida = `validation_timeout` |
+| Validación por llamada (cliente nuevo/strike) | **8 min** (era 5; Jesús, 2026-12-05, migración `0305`) → no valida = `validation_timeout` |
 | Extensión de prep del negocio | **+10 min**, máx **2 veces** (tope +20); notifica al motorizado |
 | Espera del motorizado en puerta (no-show) | **5 min** |
 | Transferencia driver→driver (post-Fase 1) | TTL 30s, timeout-as-accept |
