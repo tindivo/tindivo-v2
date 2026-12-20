@@ -155,9 +155,21 @@ describe('cancel_expired_prepay_orders — los cuatro relojes (integración)', (
   describe('3 · los dos relojes de `validando` no se pisan', () => {
     let contraentrega: SeededOrder
     let prepago: SeededOrder
+    // Los dos plazos salen de la base (`timers.validationMinutes`, 8 desde la 0305;
+    // `timers.prepayVerificationMinutes`, 10): la prueba no los escribe a mano.
+    let validacion: number
+    let revision: number
 
     beforeAll(async () => {
-      // Contraentrega en validación humana: 5 minutos.
+      const timers = await leerTimers()
+      validacion = Number(timers.validationMinutes)
+      revision = Number(timers.prepayVerificationMinutes)
+      if (!(validacion + 1 < revision)) {
+        throw new Error(
+          `hace falta validationMinutes + 1 < prepayVerificationMinutes (${validacion}, ${revision})`,
+        )
+      }
+      // Contraentrega en validación humana: `validationMinutes`.
       contraentrega = await seedPrepaidOrder({ status: 'pending_acceptance' })
       await localClient
         .from('orders')
@@ -165,7 +177,7 @@ describe('cancel_expired_prepay_orders — los cuatro relojes (integración)', (
         .eq('id', contraentrega.orderId)
       await setOrderStatus(contraentrega.orderId, 'validando')
 
-      // Prepago con comprobante en revisión: 10 minutos.
+      // Prepago con comprobante en revisión: `prepayVerificationMinutes`.
       prepago = await seedPrepaidOrder({ status: 'pending_acceptance' })
       await localClient
         .from('orders')
@@ -173,12 +185,12 @@ describe('cancel_expired_prepay_orders — los cuatro relojes (integración)', (
         .eq('id', prepago.orderId)
       await setOrderStatus(prepago.orderId, 'validando')
 
-      // Siete minutos para los dos: pasada la ventana del antifraude, dentro de
-      // la del comprobante. Es el único punto donde los dos relojes discrepan,
-      // así que es donde se ve si están separados de verdad.
+      // Un minuto más que la validación para los dos: pasada la ventana del
+      // antifraude, dentro de la del comprobante. Es el único tramo donde los dos
+      // relojes discrepan, así que es donde se ve si están separados de verdad.
       for (const s of [contraentrega, prepago]) {
         const marca = await ahoraEnLaBase(s.orderId, 'validating_at')
-        await backdateTimestamp(s.orderId, 'validating_at', marca, 7)
+        await backdateTimestamp(s.orderId, 'validating_at', marca, validacion + 1)
       }
       await barrer()
     })
@@ -188,22 +200,23 @@ describe('cancel_expired_prepay_orders — los cuatro relojes (integración)', (
       await cleanup(prepago)
     })
 
-    it('la contraentrega cae a los 5 con `validation_timeout`', async () => {
+    it('la contraentrega cae pasada la validación con `validation_timeout`', async () => {
       // Con `validation_context = 'antifraud'`, que es el valor que el CHECK
       // admite. La 0159 filtraba por `'call'`, imposible, y este pedido se le
-      // escapaba al reloj de 5 para caer en el de 10 con el motivo del prepago.
+      // escapaba al reloj de la validación para caer en el del comprobante con el
+      // motivo del prepago.
       const pedido = await leer(contraentrega.orderId)
       expect(pedido.status).toBe('cancelled')
       expect(pedido.cancel_reason).toBe('validation_timeout')
     })
 
-    it('el prepago con comprobante sigue vivo a los 7: tiene 10', async () => {
+    it('el prepago con comprobante sigue vivo pasada la validación: tiene su propio plazo', async () => {
       expect((await leer(prepago.orderId)).status).toBe('validando')
     })
 
-    it('y cae con `prepay_timeout` una vez pasados los 10', async () => {
+    it('y cae con `prepay_timeout` una vez pasado el plazo del comprobante', async () => {
       const marca = await ahoraEnLaBase(prepago.orderId, 'validating_at')
-      await backdateTimestamp(prepago.orderId, 'validating_at', marca, 5)
+      await backdateTimestamp(prepago.orderId, 'validating_at', marca, revision - validacion)
       await barrer()
       const pedido = await leer(prepago.orderId)
       expect(pedido.status).toBe('cancelled')
