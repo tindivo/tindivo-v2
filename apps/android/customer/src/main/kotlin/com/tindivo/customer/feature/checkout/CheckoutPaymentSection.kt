@@ -104,7 +104,7 @@ private fun PayRows(
                             selected -> payHint(row.method)
                             else -> null
                         },
-                    onClick = { form.onSelectPay(row.method) },
+                    onClick = { form.onSelectPay(row.selects) },
                     leading = { PayArt(method = row.method, enabled = row.available) },
                 )
             }

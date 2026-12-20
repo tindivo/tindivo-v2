@@ -101,9 +101,34 @@ class PaymentChoiceTest {
     @Test
     fun `CA-CHK-09 el cliente nuevo con Prepaid elegido ve la fila de Prepaid en vez de Yape`() {
         assertEquals(
-            listOf(PayRow(PayMethod.Cash, true, null), PayRow(PayMethod.Prepaid, true, null)),
+            listOf(
+                PayRow(PayMethod.Cash, true, null),
+                PayRow(PayMethod.Prepaid, true, null, selects = PayMethod.Yape),
+            ),
             rows(cashOk, yapeOk, prepaidOk, chosen = PayMethod.Prepaid),
         )
+    }
+
+    /**
+     * Hallazgo C: con `prepaid` elegido (el del último pedido, o «Cambiar a pago por adelantado» de la hoja de GPS) y
+     * `pending_yape` disponible, la fila digital pinta el prepago, pero tocarla volvía a elegir `Prepaid` y solo se
+     * salía pasando por «Efectivo». La fila «Yape o Plin» envía `pending_yape` si el servidor lo ofrece disponible y,
+     * si no, `prepaid` (plan 2026-12-08-ux-pedido, T4; CA-T4-1).
+     */
+    @Test
+    fun `CA-T4-1 con Prepaid elegido y Yape disponible, tocar la fila digital elige Yape`() {
+        val digital = rows(cashOk, yapeOk, prepaidOk, chosen = PayMethod.Prepaid).last()
+        assertEquals(PayMethod.Prepaid, digital.method)
+        assertEquals(PayMethod.Yape, digital.selects)
+    }
+
+    @Test
+    fun `la fila digital elige Prepaid solo cuando Yape no esta disponible`() {
+        val yapeOff = PayOption(PayMethod.Yape, false, "exceeds_threshold")
+        assertEquals(PayMethod.Prepaid, rows(cashOk, yapeOff, prepaidOk).last().selects)
+        assertEquals(PayMethod.Prepaid, rows(cashOk, prepaidOk, chosen = PayMethod.Prepaid).last().selects)
+        assertEquals(PayMethod.Yape, rows(cashOk, yapeOk, prepaidOk).last().selects)
+        assertEquals(PayMethod.Cash, rows(cashOk, yapeOk, prepaidOk).first().selects)
     }
 
     @Test

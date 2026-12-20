@@ -84,6 +84,8 @@ data class PayRow(
     val method: PayMethod,
     val available: Boolean,
     val unavailableReason: String?,
+    /** Lo que elige un toque en la fila. */
+    val selects: PayMethod = method,
 )
 
 /**
@@ -91,6 +93,10 @@ data class PayRow(
  * no, tal cual), y después la fila digital «Yape o Plin». Esa fila es `Prepaid` si es lo elegido y se puede, si no
  * `Yape` si se puede, si no `Prepaid` si se puede; y si ninguna se puede, la de `Yape` (o `Prepaid`) apagada con su
  * motivo. La app no decide quién paga cómo: solo escoge cuál de las opciones del servidor pinta en esa fila.
+ *
+ * Lo que pinta y lo que elige un toque no siempre coinciden: tocar la fila digital elige `Yape` si el servidor lo
+ * ofrece disponible y, si no, `Prepaid` (plan 2026-12-08-ux-pedido, T4). Así un `Prepaid` puesto por el último
+ * pedido o por «Cambiar a pago por adelantado» se ve tal cual, pero no deja la fila atascada en el prepago.
  */
 fun payRows(
     options: List<PayOption>,
@@ -108,5 +114,9 @@ fun payRows(
             prepaid?.available == true -> prepaid
             else -> yape ?: prepaid
         }
-    return listOfNotNull(cash, digital).map { PayRow(it.method, it.available, it.unavailableReason) }
+    val digitalSelects = if (yape?.available == true) PayMethod.Yape else digital?.method
+    return listOfNotNull(
+        cash?.let { PayRow(it.method, it.available, it.unavailableReason) },
+        digital?.let { PayRow(it.method, it.available, it.unavailableReason, digitalSelects ?: it.method) },
+    )
 }
