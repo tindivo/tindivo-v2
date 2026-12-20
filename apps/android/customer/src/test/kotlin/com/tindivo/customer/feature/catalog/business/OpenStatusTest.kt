@@ -76,8 +76,17 @@ class OpenStatusTest {
     @Test
     fun `dentro del horario pero sin confirmar la jornada esta cerrado`() {
         val noConfirmado = openStatus(week, at("2026-07-07", "20:00"), false)
-        assertEquals(OpenStatus.Closed(null, 0, notConfirmed = true), noConfirmado)
+        assertEquals(OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = "23:00"), noConfirmado)
         assertEquals(OpenStatus.Open("23:00"), openStatus(week, at("2026-07-07", "20:00"), null))
         assertEquals(OpenStatus.Open("23:00"), openStatus(week, at("2026-07-07", "20:00"), true))
+    }
+
+    @Test
+    fun `un turno que cubre todo el dia no anuncia hasta las 23 59`() {
+        val allDay = List(7) { day(it, "00:00" to "23:59") }
+
+        val status = openStatus(allDay, at("2026-07-07", "12:00"), false)
+
+        assertEquals(OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = null), status)
     }
 }

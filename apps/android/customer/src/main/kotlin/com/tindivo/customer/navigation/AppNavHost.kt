@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -66,6 +70,7 @@ import com.tindivo.customer.feature.phone.PhoneVerifyRoute
 import com.tindivo.customer.feature.profile.PROFILE_COMPLETED_KEY
 import com.tindivo.customer.feature.profile.ProfileRoute
 import com.tindivo.customer.feature.profile.profileDestination
+import com.tindivo.customer.feature.reviews.REVIEW_PROMPT_DELAY_MS
 import com.tindivo.customer.feature.reviews.ReviewHost
 import com.tindivo.customer.feature.reviews.rememberReviewController
 import com.tindivo.customer.feature.signin.SignInDestination
@@ -73,6 +78,7 @@ import com.tindivo.customer.feature.store.StoreListRoute
 import com.tindivo.customer.feature.terms.TermsGate
 import com.tindivo.customer.feature.terms.TermsGateViewModel
 import com.tindivo.customer.feature.update.UpdateScreen
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
 private const val NAV_FADE_MS = 120
@@ -136,6 +142,7 @@ fun AppNavHost(
                     courierListOnly = backStackEntry?.arguments?.getBoolean("listOnly") == true,
                 )
             val signedIn = accountEntry.signedIn.collectAsStateWithLifecycle().value
+            val tabSelect = rememberTabSelect(navController, tab, signedIn)
             NavHost(
                 navController = navController,
                 startDestination = CatalogHomeRoute,
@@ -186,7 +193,7 @@ fun AppNavHost(
                 if (BuildConfig.DEBUG) composable<DiagnosticsRoute> { DiagnosticsDestination() }
             }
             if (tab != null) {
-                BottomTabBar(selected = tab, onSelect = { navController.openTab(it, signedIn) })
+                BottomTabBar(selected = tab, onSelect = tabSelect)
             }
         }
         // Un aviso tocado (KT-11). Solo aquí, con el NavHost armado: con la actualización obligatoria, la restauración
@@ -211,6 +218,16 @@ private fun StartupLoading() {
 /** Portada, negocio, bolsa y checkout. */
 private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
     composable<CatalogHomeRoute> { entry ->
+        // «¿Cómo estuvo tu pedido?»: sale sola si hay una reseña pendiente, pero no apenas abre la app: espera a que la
+        // lista de restaurantes esté a la vista y un rato más (CUS-REV-001). Sin sesión no consulta nada.
+        val review = rememberReviewController(autoPrompt = false)
+        var reviewMoment by remember { mutableStateOf(false) }
+        LaunchedEffect(reviewMoment) {
+            if (reviewMoment) {
+                delay(REVIEW_PROMPT_DELAY_MS)
+                review.enableAutoPrompt()
+            }
+        }
         CatalogHomeDestination(
             onOpenBusiness = { id -> navController.navigate(BusinessRoute(id)) { launchSingleTop = true } },
             onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
@@ -218,9 +235,9 @@ private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
             onOpenStore = { navController.navigate(StoreListRoute()) { launchSingleTop = true } },
             onOpenAddresses = { navController.navigate(AddressesRoute) { launchSingleTop = true } },
             onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
+            onReviewMoment = { loaded -> reviewMoment = loaded },
         )
-        // «¿Cómo estuvo tu pedido?»: sale sola si hay una reseña pendiente. Sin sesión no consulta nada.
-        ReviewHost(rememberReviewController(autoPrompt = true))
+        ReviewHost(review)
         AccountDeletedNotice(entry.savedStateHandle)
     }
     composable<BusinessRoute> {
@@ -233,11 +250,7 @@ private fun NavGraphBuilder.catalogGraph(navController: NavHostController) {
         CartDestination(
             onBack = { navController.popBackStack() },
             // Si la carta de ese negocio ya está en la pila se vuelve a ella; si no, se abre.
-            onAddMore = { id ->
-                if (!navController.popBackStack<BusinessRoute>(inclusive = false)) {
-                    navController.navigate(BusinessRoute(id)) { launchSingleTop = true }
-                }
-            },
+            onAddMore = navController::addMoreFromCart,
             onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
             onCheckout = { navController.navigate(CheckoutRoute) { launchSingleTop = true } },
         )
@@ -254,7 +267,10 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
             onBack = { navController.popBackStack() },
             // Cuenta sin perfil: el nombre reemplaza a la entrada y, al terminar, se vuelve a donde estaba.
             onNeedsProfile = {
-                navController.navigate(ProfileRoute) { popUpTo<SignInRoute> { inclusive = true } }
+                navController.navigate(ProfileRoute) {
+                    popUpTo<SignInRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
             },
         )
     }
@@ -291,7 +307,7 @@ private fun NavGraphBuilder.accountGraph(navController: NavHostController) {
             // Diagnóstico es una herramienta de desarrollo: en release no hay forma de llegar a ella.
             onOpenDiagnostics =
                 if (BuildConfig.DEBUG) {
-                    { navController.navigate(DiagnosticsRoute) }
+                    { navController.navigate(DiagnosticsRoute) { launchSingleTop = true } }
                 } else {
                     null
                 },
@@ -371,9 +387,7 @@ private fun NavGraphBuilder.ordersGraph(navController: NavHostController) {
             onBack = { navController.popBackStack() },
             // «Volver al menú» de un pedido cancelado: la portada siempre está debajo.
             onBackToMenu = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
-            onOpenOrders = {
-                navController.navigate(OrdersRoute) { popUpTo<OrderDetailRoute> { inclusive = true } }
-            },
+            onOpenOrders = navController::openOrdersFromDetail,
             onSignIn = {
                 navController.navigate(SignInRoute) { popUpTo<OrderDetailRoute> { inclusive = true } }
             },
@@ -435,28 +449,25 @@ private fun OrderDetailWithReview(
 }
 
 /**
- * Cambia de pestaña con la pila de Inicio por debajo (atrás sale de la app desde cualquier pestaña) y sin duplicar
- * destinos. Entregas y Pedidos recuperan la subpila en la que se dejaron (por ejemplo, el detalle de un pedido);
- * Inicio y Cuenta siempre abren su raíz. Sin sesión, «Pedidos» y «Cuenta» abren la entrada.
+ * Cambia de pestaña con la pila de Inicio por debajo y sin duplicar destinos. Cada pestaña abre SIEMPRE su raíz: lo
+ * que hubiera encima (el detalle de un pedido, Cuenta abierta desde él) se descarta y no se restaura, así «Pedidos»
+ * nunca muestra otra pantalla. «Atrás» desde Pedidos o Cuenta vuelve a Inicio y, de ahí, sale de la app. Sin sesión,
+ * «Pedidos» y «Cuenta» abren la entrada.
  */
 internal fun NavHostController.openTab(
     tab: RootTab,
     signedIn: Boolean,
 ) {
-    val needsSignIn = tabNeedsSignIn(tab, signedIn)
     val destination: Any =
         when {
-            needsSignIn -> SignInRoute
+            tabNeedsSignIn(tab, signedIn) -> SignInRoute
             tab == RootTab.Home -> CatalogHomeRoute
             tab == RootTab.Courier -> CourierHomeRoute()
             tab == RootTab.Orders -> OrdersRoute
             else -> AccountRoute
         }
     navigate(destination) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
+        popUpTo(graph.findStartDestination().id)
         launchSingleTop = true
-        // Inicio nunca restaura: el `popUpTo` hacia él guarda lo que quitó (Entregas, si se llegó por su tarjeta) y
-        // `restoreState` lo devolvía enseguida, así que la pestaña Inicio no volvía al Inicio.
-        restoreState = tab != RootTab.Account && tab != RootTab.Home && !needsSignIn
     }
 }

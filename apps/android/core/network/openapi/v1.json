@@ -10871,6 +10871,49 @@
                             "max"
                           ],
                           "additionalProperties": false
+                        },
+                        "currentWait": {
+                          "description": "El plazo que corre sobre el pedido ahora mismo; null si ninguno (o si timers trae un valor que la base no lee). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática",
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "x-known-values": [
+                                "validation",
+                                "acceptance",
+                                "payment",
+                                "proof_review"
+                              ],
+                              "description": "Qué plazo corre: validation (el negocio valida al cliente nuevo), acceptance (el negocio acepta), payment (el cliente paga y sube la captura) o proof_review (el negocio revisa la captura). Valores conocidos: validation, acceptance, payment, proof_review. Puede llegar uno nuevo; trátalo como desconocido."
+                            },
+                            "startedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "deadlineAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "description": "Momento en que vence el plazo (UTC); si el pedido sigue en ese estado, el servidor lo cancela"
+                            },
+                            "totalMinutes": {
+                              "type": "integer",
+                              "description": "Duración completa del plazo, de app_settings.timers (nunca escrita en la app)"
+                            },
+                            "remainingSeconds": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Segundos que quedaban al responder; 0 si ya venció. Se ancla con un reloj monótono, no con la hora del aparato"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "startedAt",
+                            "deadlineAt",
+                            "totalMinutes",
+                            "remainingSeconds"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [

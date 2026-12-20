@@ -8,12 +8,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
+import com.tindivo.customer.support.openAppSettings
 
 /**
  * La hoja que sale al confirmar un pedido a domicilio que se paga al recibir cuando no hay ubicación (sin permiso o
@@ -26,6 +28,7 @@ internal fun GpsBlockSheet(
     sheet: CheckoutSheet.GpsBlock,
     actions: CheckoutSheetActions,
 ) {
+    val context = LocalContext.current
     SheetFrame(title = stringResource(R.string.checkout_gps_title), onClose = actions.onClose) {
         ScrollingBody {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -42,10 +45,22 @@ internal fun GpsBlockSheet(
                 }
                 Column(modifier = Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Cada botón lleva su alto (56 dp) y la separación va en el Column, no en un padding que se lo coma.
-                    TindivoPrimaryButton(
-                        text = stringResource(R.string.checkout_gps_retry),
-                        onClick = actions.onGpsRetry,
-                    )
+                    if (sheet.noPermission) {
+                        // Negado: lo que de verdad lo arregla es Ajustes; «Intentar de nuevo» baja a secundario.
+                        TindivoPrimaryButton(
+                            text = stringResource(R.string.checkout_gps_open_settings),
+                            onClick = { openAppSettings(context) },
+                        )
+                        TindivoSecondaryButton(
+                            text = stringResource(R.string.checkout_gps_retry),
+                            onClick = actions.onGpsRetry,
+                        )
+                    } else {
+                        TindivoPrimaryButton(
+                            text = stringResource(R.string.checkout_gps_retry),
+                            onClick = actions.onGpsRetry,
+                        )
+                    }
                     TindivoSecondaryButton(
                         text = stringResource(R.string.checkout_gps_prepay),
                         onClick = actions.onGpsPrepay,

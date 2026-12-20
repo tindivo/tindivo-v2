@@ -76,6 +76,7 @@ internal fun CheckoutBottomBar(
                 )
             }
             val onClick = { onCta(cta, state.selectedAddressId, confirm.onClick, form, openSheet, goToPayment) }
+            if (confirm.showReason && cta.canConfirm) ConfirmLocationReason()
             if (cta is Cta.Ready) {
                 ConfirmPill(label = cta.label(), total = cta.total.soles(), onClick = onClick)
             } else {
@@ -86,7 +87,6 @@ internal fun CheckoutBottomBar(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (confirm.showReason && cta.canConfirm) ConfirmLocationReason()
             supportLine(state)?.let {
                 Text(
                     text = it,

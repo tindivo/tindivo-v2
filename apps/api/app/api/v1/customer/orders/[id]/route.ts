@@ -1,4 +1,4 @@
-import { readTravelMinutes } from '@tindivo/backend/ordering'
+import { currentWaitOf, readTimers, travelMinutesFrom } from '@tindivo/backend/ordering'
 import { UuidSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
@@ -10,6 +10,7 @@ import {
   ORDER_DETAIL_COLUMNS,
   type OrderDetailRow,
   toOrderDetailDto,
+  waitOrderOf,
 } from '@/lib/mappers/customer-orders'
 import { createServiceClient } from '@/lib/supabase/service'
 import { createUserClient } from '@/lib/supabase/user'
@@ -50,16 +51,22 @@ export async function GET(
     const row = data as unknown as OrderDetailRow
 
     const service = createServiceClient()
-    const [{ data: biz }, { data: drv }, travel] = await Promise.all([
+    const [{ data: biz }, { data: drv }, timers] = await Promise.all([
       service.from('businesses').select('name').eq('id', row.business_id).maybeSingle(),
       row.driver_id
         ? service.from('drivers').select('full_name').eq('id', row.driver_id).maybeSingle()
         : Promise.resolve({ data: null }),
-      readTravelMinutes(service),
+      readTimers(service),
     ])
 
     return ok(
-      toOrderDetailDto(row, biz?.name ?? null, drv ? { name: drv.full_name } : null, travel),
+      toOrderDetailDto(
+        row,
+        biz?.name ?? null,
+        drv ? { name: drv.full_name } : null,
+        travelMinutesFrom(timers),
+        currentWaitOf(waitOrderOf(row), timers, new Date()),
+      ),
       { headers: privateHeaders(req) },
     )
   } catch (err) {

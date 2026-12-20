@@ -1,5 +1,7 @@
 package com.tindivo.customer.feature.catalog.home
 
+import com.tindivo.customer.config.COURIER_IN_LAUNCH
+
 /** Las tarjetas de servicio que acompañan a la lista de restaurantes en el Inicio. */
 internal enum class ServiceCard { Courier, Store }
 
@@ -9,8 +11,11 @@ internal enum class ServiceCard { Courier, Store }
  */
 internal const val STORE_IN_LAUNCH = false
 
-internal fun serviceCards(storeInLaunch: Boolean = STORE_IN_LAUNCH): List<ServiceCard> =
+internal fun serviceCards(
+    storeInLaunch: Boolean = STORE_IN_LAUNCH,
+    courierInLaunch: Boolean = COURIER_IN_LAUNCH,
+): List<ServiceCard> =
     buildList {
-        add(ServiceCard.Courier)
+        if (courierInLaunch) add(ServiceCard.Courier)
         if (storeInLaunch) add(ServiceCard.Store)
     }

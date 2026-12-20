@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.orders
 
+import com.tindivo.core.common.LIMA
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -7,12 +8,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import java.util.Locale
-
-/** La hora operativa de Tindivo (AGENTS.md 10): las fechas de un pedido se muestran en hora de Lima, no la del aparato. */
-internal val LIMA: ZoneId = ZoneId.of("America/Lima")
 
 /** Los cuatro pasos del seguimiento, en orden. En recojo el tercero se llama «Listo». */
 internal enum class TrackingStep { Received, Preparing, OnTheWay, Delivered }

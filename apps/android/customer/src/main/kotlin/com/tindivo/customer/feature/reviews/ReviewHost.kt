@@ -7,7 +7,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * Las hojas de la reseña con su ViewModel; es lo único de la feature que conoce Hilt. [autoPrompt] = `true` (el
+ * El diálogo de la reseña con su ViewModel; es lo único de la feature que conoce Hilt. [autoPrompt] = `true` (el
  * inicio) hace que salga la pregunta sola si hay un pendiente; `false` (el detalle de un pedido) solo la deja lista
  * para [ReviewController.openForm].
  */
@@ -26,6 +26,7 @@ internal fun rememberReviewController(
                 onComment = viewModel::onComment,
                 onSubmit = viewModel::submit,
                 onDismiss = viewModel::dismiss,
+                onCloseThanks = viewModel::closeThanks,
             )
         }
     return ReviewController(
@@ -46,8 +47,8 @@ internal class ReviewController(
     val disableAutoPrompt: () -> Unit = {},
 )
 
-/** Dibuja las hojas del [ReviewController]. */
+/** Dibuja el diálogo del [ReviewController]. */
 @Composable
 internal fun ReviewHost(controller: ReviewController) {
-    ReviewSheets(state = controller.state, actions = controller.actions)
+    ReviewDialog(state = controller.state, actions = controller.actions)
 }

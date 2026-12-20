@@ -33,10 +33,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tindivo.customer.R
-
-/** Los dos permisos de ubicación en tiempo de uso: la persona puede dar solo el aproximado y también sirve. */
-private val LOCATION_PERMISSIONS =
-    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+import com.tindivo.customer.support.LOCATION_PERMISSIONS
+import com.tindivo.customer.support.LocationPermission
+import com.tindivo.customer.support.LocationTap
+import com.tindivo.customer.support.hasLocationPermission
+import com.tindivo.customer.support.locationTap
+import com.tindivo.customer.support.permissionAnswer
 
 /**
  * Lo que la pantalla necesita para pedir la ubicación: [request] pide el permiso si falta y, con él, lanza UNA lectura;
@@ -51,26 +53,6 @@ internal class LocationRequester(
     /** ¿El permiso está concedido ahora? Con él, un aviso de «sin permiso» ya no corresponde. */
     val permissionGranted: () -> Boolean = { false },
 )
-
-/** Qué hace un toque en «Usar mi ubicación» (la decisión pura de [LocationRequester.request]). */
-internal enum class LocationTap { ReadNow, AskNow, StayDeniedForever }
-
-/**
- * Esto solo se evalúa ante un TOQUE explícito de la persona ([shouldReadWithoutTap] prohíbe cualquier otro disparo).
- * [answer] es lo último que contestó EN ESTA pantalla (`null` si aún no se le pidió). Con el permiso concedido se lee
- * sin preguntar. Tras negar UNA vez, un toque nuevo vuelve a abrir el diálogo (Android lo corta solo tras la segunda
- * negativa, y entonces es [LocationTap.StayDeniedForever]). Un «Concedido» anterior con el permiso ya perdido es
- * «solo esta vez»: un toque nuevo también puede volver a pedirlo.
- */
-internal fun locationTap(
-    granted: Boolean,
-    answer: LocationPermission?,
-): LocationTap =
-    when {
-        granted -> LocationTap.ReadNow
-        answer == LocationPermission.DeniedForever -> LocationTap.StayDeniedForever
-        else -> LocationTap.AskNow
-    }
 
 /**
  * Sin un toque de la persona NUNCA se pide ni se relanza el diálogo: lo único que se hace solo es leer, y solo con el
@@ -184,40 +166,3 @@ internal fun LocateNotice.messageRes(): Int =
         LocateNotice.NoFix -> R.string.address_form_locate_no_fix
         LocateNotice.Unavailable -> R.string.address_form_locate_unavailable
     }
-
-internal fun hasLocationPermission(context: Context): Boolean =
-    LOCATION_PERMISSIONS.any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-
-/**
- * Basta con uno de los dos (el aproximado también sirve). Negado y sin «explicar por qué» del sistema, Android ya no
- * vuelve a mostrar el diálogo: queda negado para siempre y solo se arregla en Ajustes.
- */
-private fun permissionAnswer(
-    grants: Map<String, Boolean>,
-    activity: Activity?,
-): LocationPermission =
-    when {
-        grants.values.any { it } -> {
-            LocationPermission.Granted
-        }
-
-        activity != null &&
-            LOCATION_PERMISSIONS.none { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) } -> {
-            LocationPermission.DeniedForever
-        }
-
-        else -> {
-            LocationPermission.Denied
-        }
-    }
-
-internal fun openAppSettings(context: Context) {
-    val intent =
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        context.startActivity(intent)
-    } catch (ignored: ActivityNotFoundException) {
-        // Un teléfono sin esa pantalla de Ajustes: el mensaje ya dice que se puede seguir a mano.
-    }
-}

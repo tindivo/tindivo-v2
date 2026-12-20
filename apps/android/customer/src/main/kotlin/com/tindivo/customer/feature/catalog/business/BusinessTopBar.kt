@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,6 +53,7 @@ import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
+import com.tindivo.customer.navigation.CONTENT_MAX_WIDTH
 
 /** Etiqueta de pruebas de la barra superior. */
 internal const val TOP_BAR_TAG = "business_top_bar"
@@ -162,33 +164,43 @@ internal fun RoundBarButton(
 private fun TopBarOverBannerPreview() {
     TindivoTheme {
         Box {
-            BannerPlaceholder(name = "Pizza Priamo", modifier = Modifier.height(BANNER_HEIGHT))
+            BannerPlaceholder(modifier = Modifier.height(BANNER_HEIGHT))
             BusinessTopBar(business = null, progress = { 0f }, onSearch = {}, onBack = {})
         }
     }
 }
 
 /**
+ * ¿La ventana es más ancha que la columna de contenido? Entonces la portada solo ocupa el centro y los lados son fondo
+ * claro: ahí ni los iconos claros de la barra de estado ni su velo oscuro tienen nada que contrastar.
+ */
+internal fun isWiderThanContent(screenWidthDp: Int): Boolean = screenWidthDp.dp > CONTENT_MAX_WIDTH
+
+/**
  * Iconos de la barra de estado claros mientras [overBanner] (la portada, con su velo oscuro, está debajo) y oscuros
- * con la barra sólida. Al salir devuelve el estilo que tenía la ventana, para no afectar a las demás pantallas.
+ * con la barra sólida, o siempre oscuros en una pantalla más ancha que la columna (tablet): la portada no llega a los
+ * lados y la hora y la batería quedarían claras sobre fondo claro. Al salir devuelve el estilo que tenía la ventana,
+ * para no afectar a las demás pantallas.
  */
 @Composable
 internal fun StatusBarIconsOverBanner(overBanner: () -> Boolean) {
     val view = LocalView.current
     val window = view.context.findWindow() ?: return
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }
+    val wide = isWiderThanContent(LocalConfiguration.current.screenWidthDp)
+    val lightIcons = { !wide && overBanner() }
     // Al salir se vuelve al valor fijo de la app (iconos oscuros, `MainActivity`) y no a uno capturado: con dos
     // pantallas solapadas en una transición, la que sale pisaría el valor de la que entra.
     DisposableEffect(controller) {
         onDispose { controller.isAppearanceLightStatusBars = APP_LIGHT_STATUS_BAR }
     }
     // Cada vez que la pantalla vuelve a primer plano manda ella, no la que se está yendo.
-    LifecycleResumeEffect(controller) {
-        controller.isAppearanceLightStatusBars = !overBanner()
+    LifecycleResumeEffect(controller, wide) {
+        controller.isAppearanceLightStatusBars = !lightIcons()
         onPauseOrDispose { }
     }
-    LaunchedEffect(controller) {
-        snapshotFlow(overBanner).collect { controller.isAppearanceLightStatusBars = !it }
+    LaunchedEffect(controller, wide) {
+        snapshotFlow(lightIcons).collect { controller.isAppearanceLightStatusBars = !it }
     }
 }
 

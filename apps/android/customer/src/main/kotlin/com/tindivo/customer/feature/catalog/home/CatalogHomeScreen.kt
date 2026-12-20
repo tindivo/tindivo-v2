@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -37,6 +40,8 @@ import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.R
+import com.tindivo.customer.config.COURIER_IN_LAUNCH
+import kotlinx.coroutines.launch
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
 @Composable
@@ -47,6 +52,7 @@ fun CatalogHomeDestination(
     onOpenStore: () -> Unit,
     onOpenAddresses: () -> Unit,
     onSignIn: () -> Unit,
+    onReviewMoment: (Boolean) -> Unit = {},
     viewModel: CatalogHomeViewModel = hiltViewModel(),
     bag: HomeBagViewModel = hiltViewModel(),
     addressViewModel: HomeAddressViewModel = hiltViewModel(),
@@ -59,6 +65,9 @@ fun CatalogHomeDestination(
         addressViewModel.refresh()
         onPauseOrDispose {}
     }
+    // La pregunta de la nota espera a que la lista ya esté a la vista: no sale apenas se abre la app.
+    val loaded = state is CatalogHomeUiState.Loaded
+    LaunchedEffect(loaded) { onReviewMoment(loaded) }
     CatalogHomeScreen(
         state = state,
         onRefresh = viewModel::refresh,
@@ -85,6 +94,7 @@ fun CatalogHomeScreen(
     onOpenStore: () -> Unit = {},
     chip: HomeChip? = HomeChip.Pick,
     onOpenAddress: () -> Unit = {},
+    courierInLaunch: Boolean = COURIER_IN_LAUNCH,
 ) {
     Scaffold(
         topBar = {
@@ -112,6 +122,7 @@ fun CatalogHomeScreen(
                             onOpenBusiness = onOpenBusiness,
                             onOpenCourier = onOpenCourier,
                             onOpenStore = onOpenStore,
+                            courierInLaunch = courierInLaunch,
                         )
                     }
                 }
@@ -126,8 +137,16 @@ private fun BusinessList(
     onOpenBusiness: (id: String) -> Unit,
     onOpenCourier: () -> Unit,
     onOpenStore: () -> Unit,
+    courierInLaunch: Boolean,
 ) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Los elementos que van antes del encabezado «Restaurantes»: el título, la tarjeta de servicios o el banner.
+    val cards = serviceCards(courierInLaunch = courierInLaunch)
+    val showFoodBanner = !courierInLaunch
+    val restaurantsHeaderIndex = 1 + (if (cards.isNotEmpty()) 1 else 0) + (if (showFoodBanner) 1 else 0)
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -141,7 +160,19 @@ private fun BusinessList(
         }
         // Primero qué se quiere hacer (llevar algo de un lugar a otro), después dónde comer (como la web).
         // La tarjeta de Store no está mientras Store esté fuera del lanzamiento (CUS-CAT-032).
-        item { ServiceGrid(cards = serviceCards(), onOpenCourier = onOpenCourier, onOpenStore = onOpenStore) }
+        // Sin Entregas en el lanzamiento, el banner de comida ocupa su lugar; tocarlo baja a «Restaurantes», que está
+        // justo debajo. Sin tarjetas de servicio no se emite nada más: ni un hueco.
+        if (showFoodBanner) {
+            item {
+                FoodBanner(
+                    onClick = { scope.launch { listState.animateScrollToItem(restaurantsHeaderIndex) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        if (cards.isNotEmpty()) {
+            item { ServiceGrid(cards = cards, onOpenCourier = onOpenCourier, onOpenStore = onOpenStore) }
+        }
         item {
             // Como el tablero: 22 dp sobre el encabezado y el conteo de abiertos alineado a la derecha.
             Row(
@@ -190,6 +221,8 @@ private fun BusinessList(
                 BusinessCard(business = business, whatsapp = true, onClick = { onOpenBusiness(business.id) })
             }
         }
+        // Entregas viene después del lanzamiento: abajo del todo, sin competir con pedir comida.
+        if (!courierInLaunch) item { ComingSoonCard() }
     }
 }
 

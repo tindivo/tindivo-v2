@@ -67,16 +67,41 @@ class NotificationsViewModelTest {
     private fun viewModel(sdk: Int = 34) = NotificationsViewModel(prefs, access, push, sdk)
 
     @Test
-    fun `CA-NOT-01 la hoja sale con el pedido confirmado, no mientras se valida ni con el pedido terminado`() {
-        val vm = viewModel()
-        listOf("validando", "pending_acceptance", "awaiting_payment", "delivered", "cancelled").forEach {
+    fun `CA-NOT-01 la hoja sale al abrir el primer pedido vivo, en cualquier estado vivo, no terminado`() {
+        listOf("delivered", "cancelled", "").forEach {
+            val vm = viewModel()
             vm.onOrderStatus(it)
             assertFalse(it, vm.state.value.sheetVisible)
         }
 
+        listOf(
+            "validando",
+            "pending_acceptance",
+            "awaiting_payment",
+            "confirmed",
+            "preparing",
+            "picked_up",
+            "ready_for_pickup",
+        ).forEach {
+            // Cada estado es el primer pedido de una instalación nueva.
+            prefs.flow.value = NotificationPrefs()
+            val vm = viewModel()
+            vm.onOrderStatus(it)
+            assertTrue(it, vm.state.value.sheetVisible)
+        }
+    }
+
+    @Test
+    fun `CA-NOT-01 abriendo el primer pedido en validando la hoja sale una sola vez`() {
+        val vm = viewModel()
+        vm.onOrderStatus("validando")
+        assertTrue(vm.state.value.sheetVisible)
+
+        vm.decline()
+        vm.onOrderStatus("pending_acceptance")
         vm.onOrderStatus("confirmed")
 
-        assertTrue(vm.state.value.sheetVisible)
+        assertFalse(vm.state.value.sheetVisible)
     }
 
     @Test

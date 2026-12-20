@@ -64,6 +64,11 @@ internal abstract class DeleteAccountHarness {
     protected lateinit var configService: ConfigService
     protected val journal = MemoryPendingCleanupJournal()
 
+    /** La marca de «ya respondí la reseña»: también está «en disco», la comparten todas las limpiezas. */
+    protected val reviewPrompt =
+        com.tindivo.customer.feature.reviews
+            .InMemoryReviewPromptStore()
+
     /** Las cuentas con las que se llamó al borrado, en orden. */
     protected val calls = mutableListOf<String>()
     private val answers = ArrayDeque<CompletableDeferred<ApiResult<Unit>>>()
@@ -138,6 +143,7 @@ internal abstract class DeleteAccountHarness {
         DeletedAccountCleanup(
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
+            reviewPrompt,
             store,
             journal,
             backgroundScope,

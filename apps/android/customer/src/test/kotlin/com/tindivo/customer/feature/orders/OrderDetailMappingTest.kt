@@ -93,7 +93,8 @@ class OrderDetailMappingTest {
         assertEquals(OrderHeadline.Progress(OrderHero.AwaitingAvailability), hero("pending_acceptance", "prepaid"))
         assertEquals(OrderHeadline.Progress(OrderHero.PayNow), hero("awaiting_payment", "prepaid"))
         assertEquals(OrderHeadline.Progress(OrderHero.PaymentVerified), hero("confirmed", "prepaid"))
-        assertEquals(OrderHeadline.Progress(OrderHero.Received), hero("confirmed"))
+        // CA-T2-6: el restaurante ya aceptó un pedido de pago al recibir: ya no se «está confirmando».
+        assertEquals(OrderHeadline.Progress(OrderHero.Accepted), hero("confirmed"))
         assertEquals(OrderHeadline.Progress(OrderHero.Preparing), hero("preparing"))
         assertEquals(OrderHeadline.Progress(OrderHero.OnTheWay), hero("picked_up"))
         assertEquals(OrderHeadline.Progress(OrderHero.ReadyForPickup), hero("ready_for_pickup", method = "pickup"))

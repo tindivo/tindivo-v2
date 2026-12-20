@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.common.displayPePhone
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoIcons
@@ -130,7 +131,14 @@ private fun PhoneLine(profile: AccountProfileUi) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text = profile.phone, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            val shown = displayPePhone(profile.phone)
+            Text(
+                text = shown,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                // Con los grupos separados, TalkBack lee el número por tríos y no como una cifra gigante.
+                modifier = Modifier.semantics { contentDescription = shown },
+            )
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.tertiaryContainer,

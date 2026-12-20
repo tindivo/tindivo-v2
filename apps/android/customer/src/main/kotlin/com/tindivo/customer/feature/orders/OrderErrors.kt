@@ -1,13 +1,6 @@
 package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.AppError
-import com.tindivo.customer.error.isUnauthorized as sharedIsUnauthorized
-
-/**
- * Delegado temporal: existe solo porque [PrepayViewModel] (carril aparte, prohibido en N3) lo resuelve por estar en este
- * paquete. El resto usa `com.tindivo.customer.error.isUnauthorized`. Se borra cuando Prepay migre.
- */
-internal fun AppError.isUnauthorized(): Boolean = sharedIsUnauthorized()
 
 /**
  * Un fallo que no dice nada de los pedidos ya mostrados (sin conexión, o un error del contrato que el servidor

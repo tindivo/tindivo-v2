@@ -44,7 +44,6 @@ import com.tindivo.customer.R
 import com.tindivo.customer.feature.addresses.AddressListUiState
 import com.tindivo.customer.feature.addresses.AddressListViewModel
 import com.tindivo.customer.push.NotificationsEffects
-import com.tindivo.customer.push.NotificationsToggleRow
 import com.tindivo.customer.push.NotificationsViewModel
 import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
 import com.tindivo.customer.support.SupportViewModel
@@ -119,14 +118,11 @@ fun AccountDestination(
         nameEdit = nameEdit,
         onSaveName = viewModel::saveName,
         onDismissNameEdit = viewModel::dismissNameEdit,
-        notificationsToggle = {
-            push.status?.let {
-                TindivoCard(modifier = Modifier.fillMaxWidth()) {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        NotificationsToggleRow(on = it.on, onToggle = notifications::toggle)
-                    }
-                }
-            }
+        permissions = {
+            PermissionsCard(
+                notifications = push.status,
+                onToggleNotifications = notifications::toggle,
+            )
         },
         addresses = addresses,
         onAddAddress = onAddAddress,
@@ -156,7 +152,7 @@ internal fun AccountScreen(
     nameEdit: NameEditState = NameEditState.Idle,
     onSaveName: (String) -> Unit = {},
     onDismissNameEdit: () -> Unit = {},
-    notificationsToggle: @Composable () -> Unit = {},
+    permissions: @Composable () -> Unit = {},
     addresses: AddressListUiState = AddressListUiState.Loading,
     onAddAddress: () -> Unit = {},
     onEditAddress: (UUID) -> Unit = {},
@@ -197,7 +193,7 @@ internal fun AccountScreen(
                         onDeleteAccount = onDeleteAccount,
                         onOpenDiagnostics = onOpenDiagnostics,
                         supportNumber = supportNumber,
-                        notificationsToggle = notificationsToggle,
+                        permissions = permissions,
                     )
                 }
 
@@ -213,7 +209,7 @@ internal fun AccountScreen(
                         nameEdit = nameEdit,
                         onSaveName = onSaveName,
                         onDismissNameEdit = onDismissNameEdit,
-                        notificationsToggle = notificationsToggle,
+                        permissions = permissions,
                     )
                 }
             }
@@ -281,7 +277,7 @@ private fun ColumnScope.ProfileMissing(
     onDeleteAccount: () -> Unit,
     onOpenDiagnostics: (() -> Unit)?,
     supportNumber: String,
-    notificationsToggle: @Composable () -> Unit = {},
+    permissions: @Composable () -> Unit = {},
 ) {
     AccountColumn {
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
@@ -307,7 +303,7 @@ private fun ColumnScope.ProfileMissing(
         }
         AddressesCard(addresses)
         SettingsCard(supportNumber = supportNumber)
-        notificationsToggle()
+        permissions()
         SignOutCard(onSignOut = onSignOut)
         // También sin perfil: Google Play exige poder borrar la cuenta desde la app, haya o no un nombre guardado.
         AccountFooter(onDeleteAccount = onDeleteAccount, onOpenDiagnostics = onOpenDiagnostics)
@@ -326,7 +322,7 @@ private fun ColumnScope.Profile(
     nameEdit: NameEditState,
     onSaveName: (String) -> Unit,
     onDismissNameEdit: () -> Unit,
-    notificationsToggle: @Composable () -> Unit = {},
+    permissions: @Composable () -> Unit = {},
 ) {
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(nameEdit) {
@@ -350,7 +346,7 @@ private fun ColumnScope.Profile(
         ProfileCard(profile = profile, onEditName = { editing = true }, onVerifyPhone = onVerifyPhone)
         AddressesCard(addresses)
         SettingsCard(supportNumber = supportNumber)
-        notificationsToggle()
+        permissions()
         SignOutCard(onSignOut = onSignOut)
         AccountFooter(onDeleteAccount = onDeleteAccount, onOpenDiagnostics = onOpenDiagnostics)
     }

@@ -79,7 +79,7 @@ internal class PickupTextsTest(
                     "validando",
                     "validando",
                     title = RECIBIDO,
-                    subtitle = "Te llamaremos para confirmar tu pedido",
+                    subtitle = "El restaurante está revisando tu pedido",
                     art = OrderArt.Waiting,
                 ),
                 PickupRow(
@@ -123,7 +123,13 @@ internal class PickupTextsTest(
                     subtitle = "Pago verificado. En preparación",
                     art = OrderArt.Preparing,
                 ),
-                PickupRow("confirmado", "confirmed", title = RECIBIDO, subtitle = CONFIRMANDO, art = OrderArt.Waiting),
+                PickupRow(
+                    "confirmado",
+                    "confirmed",
+                    title = "El restaurante aceptó tu pedido",
+                    subtitle = "Pronto empieza a prepararlo",
+                    art = OrderArt.Waiting,
+                ),
                 PickupRow(
                     "preparando",
                     "preparing",

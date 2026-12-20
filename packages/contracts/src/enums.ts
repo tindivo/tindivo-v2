@@ -119,6 +119,11 @@ export const PAYMENT_PROOF_STATUSES = ['pending', 'verified', 'rejected'] as con
 export const PaymentProofStatusSchema = z.enum(PAYMENT_PROOF_STATUSES)
 export type PaymentProofStatus = z.infer<typeof PaymentProofStatusSchema>
 
+// --- Plazo que corre sobre un pedido del cliente (los cuatro de `cancel_expired_prepay_orders`) ---
+// Los minutos de cada uno viven en `app_settings.timers`; aquí solo los nombres.
+export const WAIT_KINDS = ['validation', 'acceptance', 'payment', 'proof_review'] as const
+export type WaitKind = (typeof WAIT_KINDS)[number]
+
 // --- Pago: estado real al entregar ---
 export const PAYMENT_REALS = [
   'paid_prepaid',

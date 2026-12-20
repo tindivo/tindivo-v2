@@ -12,6 +12,7 @@ import com.tindivo.customer.config.ConfigState
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.support.ReviewPromptStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -35,10 +36,14 @@ import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -49,6 +54,7 @@ import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReviewViewModelTest {
+    private val userId = "user-1"
     private val server = MockWebServer()
     private val dispatcher = UnconfinedTestDispatcher()
     private val store = FakeSessionStore()
@@ -96,10 +102,23 @@ class ReviewViewModelTest {
             auth = BearerAuthInterceptor(server.url("/"), tokens),
         )
 
+    /** Un día después de la entrega del [PENDING] (2026-10-26T15:00Z): dentro de los 3 días de la pregunta. */
+    private val now: Instant = Instant.parse("2026-10-27T15:00:00Z")
+    private val promptStore = InMemoryReviewPromptStore()
+
     private fun viewModel(
         io: CoroutineDispatcher = dispatcher,
         memory: ReviewPromptMemory = ReviewPromptMemory(),
-    ) = ReviewViewModel(ReviewRepository(baseUrl, client(), io), store, configService, memory)
+        marks: ReviewPromptStore = promptStore,
+        at: Instant = now,
+    ) = ReviewViewModel(
+        ReviewRepository(baseUrl, client(), io),
+        store,
+        configService,
+        memory,
+        marks,
+        Clock.fixed(at, ZoneOffset.UTC),
+    )
 
     private fun ok(
         body: String,
@@ -309,7 +328,7 @@ class ReviewViewModelTest {
 
             viewModel.submit()
 
-            assertEquals(ReviewUiState(), viewModel.state.value)
+            assertEquals(ReviewStep.Thanks, viewModel.state.value.step)
             server.takeRequest()
             val request = server.takeRequest()
             assertEquals("POST", request.method)
@@ -378,7 +397,8 @@ class ReviewViewModelTest {
             server.enqueue(ok(CREATED))
             viewModel.submit()
 
-            assertEquals(ReviewUiState(), viewModel.state.value)
+            assertEquals(ReviewStep.Thanks, viewModel.state.value.step)
+            assertNull(viewModel.state.value.error)
         }
 
     @Test
@@ -392,7 +412,7 @@ class ReviewViewModelTest {
             viewModel.state.first { !it.submitting }
 
             assertEquals(2, server.requestCount)
-            assertNull(viewModel.state.value.pending)
+            assertEquals(ReviewStep.Thanks, viewModel.state.value.step)
         }
 
     @Test
@@ -785,6 +805,170 @@ class ReviewViewModelTest {
 
             assertNull(seen.toString(), seen.first().pending)
             assertTrue(seen.toString(), seen.drop(1).none { it.pending?.orderId == ORDER_ID })
+        }
+
+    // ---- Una pregunta por sesión, solo el pedido más reciente y no uno viejo (CA2.1 a CA2.7) ----
+
+    private fun pendingDeliveredAt(deliveredAt: String) = PENDING.replace("2026-10-26T15:00:00.000Z", deliveredAt)
+
+    @Test
+    fun `CA2_1 dos pantallas con la misma compuerta no preguntan dos pedidos distintos`() =
+        runTest {
+            val memory = ReviewPromptMemory()
+            server.enqueue(ok(PENDING))
+            val home = viewModel(memory = memory)
+            home.state.first { it.pending != null }
+            home.enableAutoPrompt()
+            server.enqueue(ok(PENDING_B))
+            val history = viewModel(memory = memory)
+            history.state.first { it.pending != null }
+            history.enableAutoPrompt()
+
+            assertEquals(ReviewStep.Prompt, home.state.value.step)
+            assertEquals(ReviewStep.Hidden, history.state.value.step)
+        }
+
+    @Test
+    fun `CA2_2 tras Ahora no una pantalla creada despues no vuelve a preguntar`() =
+        runTest {
+            val memory = ReviewPromptMemory()
+            server.enqueue(ok(PENDING))
+            val home = viewModel(memory = memory)
+            home.state.first { it.pending != null }
+            home.enableAutoPrompt()
+            server.enqueue(noContent())
+            home.dismiss()
+
+            server.enqueue(ok(PENDING_B))
+            val third = viewModel(memory = memory)
+            third.state.first { it.pending != null }
+            third.enableAutoPrompt()
+
+            assertEquals(ReviewStep.Hidden, third.state.value.step)
+        }
+
+    @Test
+    fun `CA2_3 una entrega de hace 4 dias no pregunta sola y de hace 2 si`() =
+        runTest {
+            server.enqueue(ok(PENDING))
+            val old = viewModel(at = Instant.parse("2026-10-30T15:00:00Z"))
+            old.state.first { it.pending != null }
+            old.enableAutoPrompt()
+            assertEquals(ReviewStep.Hidden, old.state.value.step)
+            assertNotNull(old.state.value.pending)
+            old.openForm()
+            assertEquals(ReviewStep.Form, old.state.value.step)
+
+            server.enqueue(ok(PENDING))
+            val recent = viewModel(at = Instant.parse("2026-10-28T15:00:00Z"))
+            recent.state.first { it.pending != null }
+            recent.enableAutoPrompt()
+            assertEquals(ReviewStep.Prompt, recent.state.value.step)
+        }
+
+    @Test
+    fun `CA2_4 solo pregunta por un pedido entregado despues de la ultima respuesta de esa cuenta`() =
+        runTest {
+            val mark = Instant.parse("2026-12-01T10:00:00Z")
+            val at = Instant.parse("2026-12-02T10:00:00Z")
+
+            server.enqueue(ok(pendingDeliveredAt("2026-11-30T15:00:00.000Z")))
+            val older = viewModel(marks = InMemoryReviewPromptStore(userId, mark), at = at)
+            older.state.first { it.pending != null }
+            older.enableAutoPrompt()
+            assertEquals(ReviewStep.Hidden, older.state.value.step)
+
+            server.enqueue(ok(pendingDeliveredAt("2026-12-01T15:00:00.000Z")))
+            val newer = viewModel(marks = InMemoryReviewPromptStore(userId, mark), at = at)
+            newer.state.first { it.pending != null }
+            newer.enableAutoPrompt()
+            assertEquals(ReviewStep.Prompt, newer.state.value.step)
+
+            server.enqueue(ok(pendingDeliveredAt("2026-11-30T15:00:00.000Z")))
+            val otherAccount = viewModel(marks = InMemoryReviewPromptStore("otra-cuenta", mark), at = at)
+            otherAccount.state.first { it.pending != null }
+            otherAccount.enableAutoPrompt()
+            assertEquals(ReviewStep.Prompt, otherAccount.state.value.step)
+        }
+
+    @Test
+    fun `CA2_5 Ahora no tras la pregunta avisa al servidor una vez y anota la marca una vez`() =
+        runTest {
+            val viewModel = pendingViewModel()
+            viewModel.enableAutoPrompt()
+            server.enqueue(noContent())
+
+            viewModel.dismiss()
+
+            assertEquals(1, promptStore.marks)
+            assertEquals(Instant.parse("2026-10-26T15:00:00Z"), promptStore.lastAnswered(userId))
+            server.takeRequest()
+            assertEquals(
+                "/api/v1/customer/orders/$ORDER_ID/review/dismiss",
+                server.takeRequest().url.encodedPath,
+            )
+            assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun `CA2_6 enviar bien muestra el gracias con el pedido y cerrarlo deja todo limpio`() =
+        runTest {
+            val viewModel = readyToSend()
+
+            viewModel.submit()
+
+            assertEquals(ReviewStep.Thanks, viewModel.state.value.step)
+            assertNotNull(viewModel.state.value.pending)
+            assertEquals(1, promptStore.marks)
+            viewModel.closeThanks()
+            assertEquals(ReviewUiState(), viewModel.state.value)
+        }
+
+    @Test
+    fun `CA2_6 si falla el envio sigue el detalle con el error y sin marca`() =
+        runTest {
+            val viewModel = pendingViewModel()
+            viewModel.openForm()
+            viewModel.onRating(3)
+            server.enqueue(problem(500, "internal_error"))
+
+            viewModel.submit()
+
+            assertEquals(ReviewStep.Form, viewModel.state.value.step)
+            assertNotNull(viewModel.state.value.error)
+            assertEquals(0, promptStore.marks)
+        }
+
+    @Test
+    fun `CA2_7 retirar la pregunta sin que la persona haga nada devuelve la compuerta`() =
+        runTest {
+            val memory = ReviewPromptMemory()
+            server.enqueue(ok(PENDING))
+            val viewModel = viewModel(memory = memory)
+            viewModel.state.first { it.pending != null }
+            viewModel.enableAutoPrompt()
+            assertEquals(ReviewStep.Prompt, viewModel.state.value.step)
+
+            viewModel.disableAutoPrompt()
+
+            assertEquals(ReviewStep.Hidden, viewModel.state.value.step)
+            assertTrue(memory.tryClaim())
+        }
+
+    @Test
+    fun `CA2_5 cerrar un detalle abierto con Calificar no avisa al servidor ni anota la marca`() =
+        runTest {
+            val viewModel = pendingViewModel()
+            viewModel.openForm()
+            viewModel.onRating(3)
+
+            viewModel.dismiss()
+
+            assertEquals(ReviewStep.Hidden, viewModel.state.value.step)
+            // El pedido sigue pendiente: el botón «Calificar» no se quema por un cierre accidental.
+            assertNotNull(viewModel.state.value.pending)
+            assertEquals(0, promptStore.marks)
+            assertEquals(1, server.requestCount)
         }
 
     private companion object {

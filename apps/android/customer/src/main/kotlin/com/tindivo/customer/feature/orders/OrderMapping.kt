@@ -62,7 +62,7 @@ private fun ListCustomerOrders200ResponseDataItemsInner.toCardUi(now: Instant): 
 }
 
 /** El detalle de un pedido; `null` si algún importe o alguna fecha no se pudo leer. */
-internal fun GetCustomerOrder200ResponseData.toDetailUi(): OrderDetailUi? {
+internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long = monotonicNanos()): OrderDetailUi? {
     val feeText = apiMoneyTextOrNull(deliveryFee) ?: return null
     val totalText = apiMoneyTextOrNull(total) ?: return null
     val lineUis = items.mapAllOrNull { it.toLineUi() } ?: return null
@@ -112,6 +112,9 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(): OrderDetailUi? {
         pendingAcceptanceAt = pendingAcceptanceAt?.let(::apiInstantOrNull),
         estimatedReadyAt = estimatedReadyAt?.let(::apiInstantOrNull),
         travel = travelMinutes?.let { TravelRange(it.min, it.max) },
+        currentWait = currentWait?.toWait(anchorNanos),
+        prepaid = payment.prepaid,
+        proofSent = payment.proofSent,
     )
 }
 

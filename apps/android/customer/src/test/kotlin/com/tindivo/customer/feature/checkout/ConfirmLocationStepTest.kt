@@ -46,3 +46,18 @@ class ConfirmLocationReasonTest {
         assertEquals(false, confirmReasonVisible(needsLocation = false, asked = false, granted = false))
     }
 }
+
+/** La tarjeta de ubicación solo sale en delivery con pago al recibir: ni prepago ni recojo la necesitan. */
+class NeedsLocationTest {
+    @Test
+    fun `solo la entrega a domicilio con pago al recibir lee la ubicacion`() {
+        val delivery = CheckoutUiState(method = DeliveryChoice.Delivery)
+        assertEquals(true, delivery.copy(pay = PayMethod.Cash).needsLocation())
+        assertEquals(true, delivery.copy(pay = PayMethod.Yape).needsLocation())
+        PayMethod.entries.filter { it != PayMethod.Cash && it != PayMethod.Yape }.forEach {
+            assertEquals(false, delivery.copy(pay = it).needsLocation())
+        }
+        assertEquals(false, delivery.copy(pay = null).needsLocation())
+        assertEquals(false, CheckoutUiState(method = DeliveryChoice.Pickup, pay = PayMethod.Cash).needsLocation())
+    }
+}

@@ -46,6 +46,7 @@ private fun receivedHeroOf(
 ): OrderHero =
     when {
         !payment.prepaid && status == "validando" -> OrderHero.CallToConfirm
+        !payment.prepaid && status == "confirmed" -> OrderHero.Accepted
         !payment.prepaid -> OrderHero.Received
         status == "pending_acceptance" -> OrderHero.AwaitingAvailability
         status == "validando" && !payment.proofSent -> OrderHero.AwaitingAvailability

@@ -1,8 +1,8 @@
 package com.tindivo.customer.feature.catalog.business
 
+import com.tindivo.core.common.LIMA
 import java.net.URLEncoder
 import java.time.Instant
-import java.time.ZoneId
 
 /** Cómo recibe sus pedidos el negocio (según `accepts_web_delivery` y `accepts_web_pickup`). */
 internal enum class Modality { Delivery, Pickup }
@@ -103,6 +103,5 @@ internal fun webMapsUri(
 
 private val DAY_LABELS = listOf("Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo")
 private val HHMM = Regex("""^(\d{2}):(\d{2})(?::\d{2})?$""")
-private val LIMA: ZoneId = ZoneId.of("America/Lima")
 private const val MAX_LAT = 90.0
 private const val MAX_LNG = 180.0

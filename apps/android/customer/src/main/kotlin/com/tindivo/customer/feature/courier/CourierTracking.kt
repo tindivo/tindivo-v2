@@ -21,18 +21,17 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import com.tindivo.core.common.LIMA
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** La hora de Lima del plazo, «10:45 pm», para quien no tiene reloj del servidor (AGENTS.md 10). */
-private val LIMA: ZoneId = ZoneId.of("America/Lima")
 private val DEADLINE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.forLanguageTag("es-PE"))
 
 /** El seguimiento de una entrega cargada: titular, pasos, nota de la fase, resumen y la acción que toque. */

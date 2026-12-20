@@ -1,8 +1,5 @@
 package com.tindivo.customer.feature.addresses
 
-/** Qué contestó la persona al pedirle el permiso de ubicación (o que ya lo tenía). */
-internal enum class LocationPermission { Granted, Denied, DeniedForever }
-
 /** Por qué «Usar mi ubicación» no movió el pin. En todos los casos la persona sigue marcando a mano. */
 internal enum class LocateNotice { Denied, DeniedForever, Off, NoFix, Unavailable }
 

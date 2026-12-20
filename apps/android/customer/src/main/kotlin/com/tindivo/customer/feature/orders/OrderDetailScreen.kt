@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +49,7 @@ import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
 import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.orderHelpLink
 import com.tindivo.customer.support.rememberLinkOpener
+import java.time.Instant
 import java.util.UUID
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -71,7 +73,7 @@ internal fun OrderDetailDestination(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val push = notifications.state.collectAsStateWithLifecycle().value
     NotificationsEffects(notifications)
-    // El primer pedido confirmado ofrece los avisos, una sola vez (CUS-NOT-001).
+    // El primer pedido vivo que se abre, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001).
     LaunchedEffect((state as? OrderDetailUiState.Loaded)?.order?.status) {
         (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
     }
@@ -81,6 +83,7 @@ internal fun OrderDetailDestination(
     val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
+    val customerPhone = nameViewModel.phone.collectAsStateWithLifecycle().value
     val openLink = rememberLinkOpener()
     // «Entrar con otra cuenta»: al cerrarse la sesión se va a entrar; en cualquier otro cierre, se vuelve atrás.
     var switching by rememberSaveable { mutableStateOf(false) }
@@ -100,7 +103,8 @@ internal fun OrderDetailDestination(
     OrderDetailScreen(
         state = state,
         onRetry = viewModel::retry,
-        // El enlace lleva el teléfono del motorizado: no se registra en ningún log. Si el aparato no puede abrirlo, no pasa nada.
+        // El enlace es el de soporte (sin el teléfono del motorizado): no se registra en ningún log. Si el aparato no
+        // puede abrirlo, no pasa nada.
         onOpenLink = openLink,
         onBack = onBack,
         canRate = canRate,
@@ -127,6 +131,7 @@ internal fun OrderDetailDestination(
         customerName = customerName,
         onBackToMenu = onBackToMenu,
         acceptanceMinutes = acceptanceMinutes,
+        customerPhone = customerPhone,
         onOpenOrders = onOpenOrders,
         onSwitchAccount = {
             switching = true
@@ -157,6 +162,8 @@ internal fun OrderDetailScreen(
     customerName: String? = null,
     onBackToMenu: () -> Unit = {},
     acceptanceMinutes: Int? = null,
+    customerPhone: String? = null,
+    nanoClock: () -> Long = ::monotonicNanos,
     onOpenOrders: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
     notificationsBanner: @Composable () -> Unit = {},
@@ -203,7 +210,7 @@ internal fun OrderDetailScreen(
                             prepay = PrepayParts(prepay, prepayActions),
                             cancel = cancel,
                             supportLink = supportLink,
-                            acceptanceMinutes = acceptanceMinutes,
+                            waitEnv = WaitEnv(acceptanceMinutes, customerPhone, nanoClock),
                         )
                     }
                 }
@@ -220,7 +227,7 @@ private fun OrderBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    acceptanceMinutes: Int?,
+    waitEnv: WaitEnv,
 ) {
     KeepScreenOn(keepOn = !order.phase.isTerminal())
     LaunchedEffect(order.awaitingPrepayment) {
@@ -241,7 +248,7 @@ private fun OrderBody(
             prepay = prepay,
             cancel = cancel,
             supportLink = supportLink,
-            acceptanceMinutes = acceptanceMinutes,
+            waitEnv = waitEnv,
             modifier = Modifier.weight(1f),
         )
     }
@@ -255,7 +262,7 @@ private fun OrderScrollBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    acceptanceMinutes: Int?,
+    waitEnv: WaitEnv,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -265,11 +272,20 @@ private fun OrderScrollBody(
         OrderTitle(order = order)
         // La tarjeta héroe del tablero «Seguimiento»: el estado, los pasos y la hora estimada juntos.
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
-            val art = orderArtOf(order.headline, order.waitingForBusiness, driverAtDoor = order.driver?.atDoor == true)
+            // El plazo que se enseña: el del servidor, o el de hoy con `prepayTimers` si la API no lo manda.
+            val wait =
+                remember(order) { waitToShow(order, waitEnv.acceptanceMinutes, Instant.now(), waitEnv.nanoClock()) }
+            val block = wait.takeIf { it.showsBlock() }
+            val art = orderArtOf(order.headline, block != null, driverAtDoor = order.driver?.atDoor == true)
             art?.let { OrderArtPanel(it) }
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (order.waitingForBusiness) {
-                    AcceptanceWaitBlock(start = order.pendingAcceptanceAt, acceptanceMinutes = acceptanceMinutes)
+                if (block != null) {
+                    WaitBlock(
+                        wait = block,
+                        copy = waitCopyOf(block.kind, order.prepaid, order.proofSent),
+                        customerPhone = waitEnv.customerPhone,
+                        nanoClock = waitEnv.nanoClock,
+                    )
                 } else {
                     OrderHeadlineBlock(headline = order.headline, driver = order.driver)
                 }
@@ -328,6 +344,13 @@ private fun NotYourOrder(
         }
     }
 }
+
+/** Lo que el bloque de espera necesita de fuera: el plazo de respaldo, el celular de la llamada y el reloj monótono. */
+private data class WaitEnv(
+    val acceptanceMinutes: Int?,
+    val customerPhone: String?,
+    val nanoClock: () -> Long,
+)
 
 /** La sección de pago del detalle: lo que se ve y qué hace. */
 private data class PrepayParts(

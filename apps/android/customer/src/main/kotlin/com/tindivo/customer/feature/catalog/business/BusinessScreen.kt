@@ -127,6 +127,7 @@ internal fun BusinessScreen(
                             spy = spy,
                             barProgress = barProgress,
                             closed = ordering is OrderingMode.Closed,
+                            closedMode = ordering as? OrderingMode.Closed,
                         ),
                     query = query,
                     onQueryChange = { query = it },
@@ -155,6 +156,7 @@ private class BodyState(
     val spy: SectionSpy,
     val barProgress: () -> Float,
     val closed: Boolean,
+    val closedMode: OrderingMode.Closed? = null,
 )
 
 /** Lo que el cuerpo de la pantalla puede pedirle a quien lo usa. */
@@ -193,6 +195,7 @@ private fun BusinessBody(
                 spy = body.spy,
                 onDishClick = actions.onDishClick,
                 closed = body.closed,
+                closedMode = body.closedMode,
                 onInfo = actions.onInfo,
                 topBar = {
                     BusinessTopBar(
@@ -268,7 +271,7 @@ private fun PendingContent(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            BusinessBanner(url = null, name = "")
+            BusinessBanner(url = null)
             Box(modifier = Modifier.weight(1f)) {
                 when (state) {
                     is BusinessUiState.Failed -> ErrorContent(error = state.error, onRetry = onRefresh)

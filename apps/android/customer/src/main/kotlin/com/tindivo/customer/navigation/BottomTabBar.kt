@@ -58,7 +58,7 @@ private fun RootTab.icon(): ImageVector =
     }
 
 /**
- * La barra inferior fija de las cuatro pestañas raíz. La activa va en naranja de texto (`#C2410C`) sobre la píldora
+ * La barra inferior fija de las pestañas raíz. La activa va en naranja de texto (`#C2410C`) sobre la píldora
  * `primaryContainer` (`#FFF7ED`); cada pestaña es un toque de 48 dp como mínimo y TalkBack la lee como pestaña
  * seleccionada o no. El punto de «pedido en curso» sobre Pedidos queda fuera: la app no tiene todavía un dato local
  * que diga si hay uno (habría que consultarlo a la API).
@@ -68,6 +68,7 @@ internal fun BottomTabBar(
     selected: RootTab,
     onSelect: (RootTab) -> Unit,
     modifier: Modifier = Modifier,
+    tabs: List<RootTab> = visibleTabs(),
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -75,7 +76,7 @@ internal fun BottomTabBar(
         shadowElevation = 8.dp,
     ) {
         Row(
-            // `selectableGroup`: TalkBack anuncia las cuatro pestañas como un grupo («pestaña 2 de 4»).
+            // `selectableGroup`: TalkBack anuncia las pestañas como un grupo («pestaña 2 de 3»).
             modifier =
                 Modifier
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -84,7 +85,7 @@ internal fun BottomTabBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RootTab.entries.forEach { tab ->
+            tabs.forEach { tab ->
                 TabItem(
                     tab = tab,
                     selected = tab == selected,

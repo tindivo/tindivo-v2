@@ -7,9 +7,12 @@ import java.util.UUID
 internal enum class OrderHero {
     Received,
 
-    /** Paga al recibir y la cajera tiene que llamar antes (`validando`): «Te llamaremos» (CUS-CHK-027). */
+    /** Paga al recibir y el negocio todavía valida (`validando`); sin plazo del servidor se dice «revisando tu pedido». */
     CallToConfirm,
     AwaitingAvailability,
+
+    /** El restaurante ya aceptó un pedido de pago al recibir (`confirmed`): ya no se «está confirmando». */
+    Accepted,
     PayNow,
     VerifyingProof,
     PaymentVerified,
@@ -191,6 +194,12 @@ internal data class OrderDetailUi(
     val travel: TravelRange? = null,
     /** El `status` tal cual: decide cuándo se ofrecen los avisos (`pushOfferMoment`). */
     val status: String = "",
+    /** El plazo que corre ahora, como lo manda el servidor (`currentWait`); `null` si ninguno o una API anterior. */
+    val currentWait: CurrentWait? = null,
+    /** Pedido de prepago: nunca se le dice «no pagas nada». */
+    val prepaid: Boolean = false,
+    /** Ya mandó un comprobante: decide si la revisión es «de tu pago» o «de tu pedido». */
+    val proofSent: Boolean = false,
 )
 
 /**

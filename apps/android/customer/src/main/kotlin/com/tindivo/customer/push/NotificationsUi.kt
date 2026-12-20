@@ -154,8 +154,29 @@ fun NotificationsOffBanner(
 fun NotificationsToggleRow(
     on: Boolean,
     onToggle: () -> Unit,
+    hint: String? = null,
 ) {
     val state = stringResource(if (on) R.string.push_toggle_on else R.string.push_toggle_off)
+    Column {
+        NotificationsSwitchRow(on = on, state = state, onToggle = onToggle)
+        // Solo cuando el interruptor lleva a Ajustes del teléfono: sin la pista, tocarlo parece no hacer nada.
+        if (hint != null) {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NotificationsSwitchRow(
+    on: Boolean,
+    state: String,
+    onToggle: () -> Unit,
+) {
     Row(
         modifier =
             Modifier

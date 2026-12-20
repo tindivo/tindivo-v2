@@ -85,6 +85,19 @@ class PePhoneTest {
         assertTrue(isLocalPePhone(phone))
         assertEquals(phone, localPePhone(phone))
     }
+
+    @Test
+    fun `CA5_1 displayPePhone da el celular en grupos de tres con +51`() {
+        assertEquals("+51 923 642 122", displayPePhone("+51923642122"))
+        assertEquals("+51 923 642 122", displayPePhone("923642122"))
+        assertEquals("+51 923 642 122", displayPePhone("923 642 122"))
+    }
+
+    @Test
+    fun `CA5_1 displayPePhone no inventa formato para lo que no es un celular peruano`() {
+        assertEquals("+14155550100", displayPePhone("+14155550100"))
+        assertEquals("", displayPePhone(""))
+    }
 }
 
 /** El vector compartido, leído del original en `packages/contracts/fixtures/vectores/` (ver build.gradle.kts). */

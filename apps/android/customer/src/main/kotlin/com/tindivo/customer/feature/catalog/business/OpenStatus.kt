@@ -1,7 +1,7 @@
 package com.tindivo.customer.feature.catalog.business
 
+import com.tindivo.core.common.LIMA
 import java.time.Instant
-import java.time.ZoneId
 
 /** Una fila de `business_schedule` tal como la manda la carta: `dayOfWeek` 0 = lunes … 6 = domingo. */
 data class ScheduleDayUi(
@@ -30,6 +30,8 @@ internal sealed interface OpenStatus {
         val opensAt: String?,
         val daysAhead: Int,
         val notConfirmed: Boolean = false,
+        /** Con [notConfirmed]: hasta qué hora suele atender hoy el turno en curso (`HH:MM`). */
+        val usualClose: String? = null,
     ) : OpenStatus
 
     val allowsOrders: Boolean get() = this !is Closed
@@ -84,7 +86,12 @@ private fun nextOpening(
 private fun confirmed(
     status: OpenStatus.Open,
     openingConfirmed: Boolean?,
-): OpenStatus = if (openingConfirmed == false) OpenStatus.Closed(null, 0, notConfirmed = true) else status
+): OpenStatus =
+    if (openingConfirmed == false) {
+        OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = status.closesAt.takeUnless(::coversWholeDay))
+    } else {
+        status
+    }
 
 private class Shift(
     val start: Int,
@@ -113,9 +120,11 @@ private fun minutesOf(value: String?): Int? {
     return if (hour > MAX_HOUR || minute > MAX_MINUTE) null else hour * HOUR_MIN + minute
 }
 
-private val LIMA: ZoneId = ZoneId.of("America/Lima")
 private const val WEEK_DAYS = 7
 private const val HOUR_MIN = 60
 private const val DAY_MIN = 24 * HOUR_MIN
 private const val MAX_HOUR = 23
 private const val MAX_MINUTE = 59
+
+/** Un turno que acaba a las 23:59 (o a medianoche) cubre todo el día: «hasta las 23:59» no informa nada. */
+private fun coversWholeDay(closesAt: String): Boolean = closesAt == "23:59" || closesAt == "00:00"

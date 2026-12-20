@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,12 +44,11 @@ internal val TOP_BAR_HEIGHT = 56.dp
 @Composable
 internal fun BusinessBanner(
     url: String?,
-    name: String,
     modifier: Modifier = Modifier,
 ) {
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     Box(modifier = modifier.fillMaxWidth().height(BANNER_HEIGHT + statusBar)) {
-        BannerPlaceholder(name = name)
+        BannerPlaceholder()
         if (url != null) {
             AsyncImage(
                 model = url,
@@ -57,32 +57,26 @@ internal fun BusinessBanner(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // Velo oscuro bajo la barra de estado: sus iconos son claros mientras la portada está a la vista.
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(statusBar + 24.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
-        )
+        // Velo oscuro bajo la barra de estado: sus iconos son claros mientras la portada está a la vista. En una pantalla
+        // más ancha que la columna los iconos son oscuros (ver [StatusBarIconsOverBanner]) y el velo sobra.
+        if (!isWiderThanContent(LocalConfiguration.current.screenWidthDp)) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(statusBar + 24.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
+            )
+        }
     }
 }
 
 /**
- * Portada sin foto: degradado de marca con dos círculos concéntricos muy tenues y la inicial del negocio. Sin
- * imágenes: todo sale de [TindivoColors] y de un `Canvas`.
+ * Portada sin foto: degradado de marca con dos círculos concéntricos muy tenues, sin letra suelta (el negocio ya
+ * tiene su monograma en la cabecera). Sin imágenes: todo sale de [TindivoColors] y de un `Canvas`.
  */
 @Composable
-internal fun BannerPlaceholder(
-    name: String,
-    modifier: Modifier = Modifier,
-) {
-    val initial =
-        name
-            .firstOrNull { it.isLetterOrDigit() }
-            ?.uppercaseChar()
-            ?.toString()
-            .orEmpty()
+internal fun BannerPlaceholder(modifier: Modifier = Modifier) {
     Box(
         modifier =
             modifier
@@ -97,15 +91,5 @@ internal fun BannerPlaceholder(
                 },
         contentAlignment = Alignment.Center,
     ) {
-        if (initial.isNotEmpty()) {
-            // Decorativa: el nombre se lee en la cabecera.
-            Text(
-                text = initial,
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.28f),
-                modifier = Modifier.clearAndSetSemantics { },
-            )
-        }
     }
 }

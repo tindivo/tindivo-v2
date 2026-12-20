@@ -1,3 +1,4 @@
+export * from './domain/current-wait'
 export * from './domain/delivery-fee'
 export * from './domain/order-rejection'
 export * from './domain/quote-payment'

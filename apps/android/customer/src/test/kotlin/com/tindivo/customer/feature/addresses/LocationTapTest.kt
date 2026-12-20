@@ -1,5 +1,8 @@
 package com.tindivo.customer.feature.addresses
 
+import com.tindivo.customer.support.LocationPermission
+import com.tindivo.customer.support.LocationTap
+import com.tindivo.customer.support.locationTap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

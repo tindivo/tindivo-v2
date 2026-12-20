@@ -38,6 +38,12 @@
     <string name="home_courier_title">Entregas</string>
     <string name="home_courier_cta">Pedir una entrega</string>
     <string name="home_store_title">Store</string>
+    <string name="home_food_title">Tu comida, a tu puerta</string>
+    <string name="home_food_tagline">Elige, pide y sigue tu pedido desde aquí</string>
+    <string name="home_food_cta">Ver restaurantes</string>
+    <string name="home_soon_badge">Próximamente</string>
+    <string name="home_soon_courier_title">Tindivo Entregas</string>
+    <string name="home_soon_courier_body">Muy pronto podrás mandar tus encargos de un lugar a otro con nuestros motorizados.</string>
     <string name="catalog_open_now">Abierto</string>
     <string name="catalog_home_title">¿Qué pedimos hoy?</string>
     <string name="catalog_home_restaurants">Restaurantes</string>
@@ -62,7 +68,11 @@
     <string name="business_opens_today">Abre hoy a las %1$s</string>
     <string name="business_opens_tomorrow">Abre mañana a las %1$s</string>
     <string name="business_opens_day">Abre el %1$s a las %2$s</string>
-    <string name="business_closed_unconfirmed">Hoy este restaurante no ha confirmado que atiende</string>
+    <string name="business_closed_unconfirmed">Hoy todavía no abre. Suele atender hasta las %1$s: vuelve a revisar en un rato.</string>
+    <string name="business_closed_unconfirmed_plain">Hoy todavía no abre. Vuelve a revisar en un rato.</string>
+    <string name="business_pill_opens_today">Cerrado · abre hoy a las %1$s</string>
+    <string name="business_pill_opens_tomorrow">Cerrado · abre mañana a las %1$s</string>
+    <string name="business_pill_opens_day">Cerrado · abre el %1$s a las %2$s</string>
     <string name="business_closed_no_next">Consulta su horario más tarde</string>
     <string name="business_order_whatsapp">Pedir por WhatsApp</string>
     <string name="business_call">Llamar</string>
@@ -92,7 +102,6 @@
     <string name="dish_note_label">Nota (opcional)</string>
     <string name="dish_note_placeholder">Ej. sin cebolla, bien cocido, tocar timbre 2 veces…</string>
     <string name="dish_note_counter">%1$d/%2$d</string>
-    <string name="dish_quantity_label">Cantidad</string>
     <string name="dish_quantity_less">Una menos</string>
     <string name="dish_quantity_more">Una más</string>
     <string name="dish_add_cta">Agregar · %1$s</string>
@@ -180,8 +189,12 @@
     <string name="signin_error">No se pudo entrar. Inténtalo otra vez.</string>
     <string name="signin_unavailable">El inicio de sesión aún no está disponible en esta versión.</string>
 
-    <string name="account_back">Volver</string>
     <string name="account_title">Cuenta</string>
+    <string name="account_permissions_title">Permisos</string>
+    <string name="account_location_label">Ubicación</string>
+    <string name="account_location_on">Activada. Solo se usa mientras tienes la app abierta.</string>
+    <string name="account_location_off">Desactivada. La usamos para ubicar tu puerta en el mapa y para saber si puedes pagar al recibir.</string>
+    <string name="account_location_enable">Activar</string>
     <string name="account_loading">Cargando</string>
     <string name="account_retry">Reintentar</string>
     <string name="account_phone_missing">Falta verificar tu teléfono para pedir</string>
@@ -261,7 +274,6 @@
     <string name="address_map_type_map">Mapa</string>
     <string name="address_map_type_satellite">Satélite</string>
     <string name="address_summary_confirmed">Ubicación confirmada</string>
-    <string name="address_summary_map_description">Mapa con la ubicación que marcaste.</string>
     <string name="address_street_searching">Buscando tu calle…</string>
     <string name="address_street_suggested">Sugerida desde el mapa · edítala</string>
     <string name="address_street_locality">Solo encontramos «%1$s». Escribe tu calle.</string>
@@ -275,7 +287,6 @@
     <string name="address_form_delete_confirm">Sí, eliminar</string>
     <string name="address_form_save">Guardar dirección</string>
     <string name="address_form_save_changes">Guardar cambios</string>
-    <string name="address_form_saving">Guardando…</string>
     <string name="address_form_deleting">Eliminando…</string>
     <string name="address_form_not_found">Esa dirección ya no existe.</string>
     <!-- «Usar mi ubicación»: los textos de la web (apps/customer/lib/geolocation.ts), con «permiso» en vez de «navegador». -->
@@ -320,7 +331,9 @@
 
     <string name="order_hero_received">Pedido recibido</string>
     <string name="order_hero_received_sub">Estamos confirmándolo con el restaurante</string>
-    <string name="order_hero_call_to_confirm_sub">Te llamaremos para confirmar tu pedido</string>
+    <string name="order_hero_call_to_confirm_sub">El restaurante está revisando tu pedido</string>
+    <string name="order_hero_accepted">El restaurante aceptó tu pedido</string>
+    <string name="order_hero_accepted_sub">Pronto empieza a prepararlo</string>
     <string name="order_hero_awaiting_availability_sub">Esperando confirmación de disponibilidad</string>
     <string name="order_hero_pay_now_sub">Restaurante confirmó. Paga ahora</string>
     <string name="order_hero_verifying_proof_sub">Verificando tu comprobante de pago</string>
@@ -410,9 +423,19 @@
     <string name="order_payment_case">Ver caso de pago</string>
 
     <string name="order_driver_label">Tu motorizado</string>
-    <string name="order_wait_title">Esperando que el negocio acepte</string>
-    <string name="order_wait_status">El negocio está revisando tu pedido</string>
+    <string name="order_wait_title">Esperando que el restaurante acepte</string>
+    <string name="order_wait_title_validation">El restaurante está revisando tu pedido</string>
+    <string name="order_wait_title_proof">El restaurante está revisando tu pago</string>
     <string name="order_wait_respond">Responde en hasta %1$d min</string>
+    <string name="order_wait_left">Quedan %1$s</string>
+    <string name="order_wait_note_call">Como es tu primer pedido por aquí, puede que te llamen al %1$s para confirmarlo.</string>
+    <string name="order_wait_note_call_no_phone">Como es tu primer pedido por aquí, puede que te llamen para confirmarlo.</string>
+    <string name="order_wait_note_cancel_free">Si no responde a tiempo, el pedido se cancela solo y no pagas nada.</string>
+    <string name="order_wait_note_cancel">Si no responde a tiempo, el pedido se cancela solo.</string>
+    <string name="order_wait_note_pay_later">Todavía no pagues: el número te aparece aquí cuando acepte.</string>
+    <string name="order_wait_note_help">Si necesitas ayuda, escríbenos por «Ayuda con este pedido».</string>
+    <string name="order_wait_announce_urgent">%1$s. Queda poco tiempo</string>
+    <string name="order_wait_announce_overdue">%1$s. Confirmando el resultado</string>
     <string name="order_wait_confirming">Confirmando…</string>
     <string name="order_eta_range">Llega en %1$d–%2$d min</string>
     <string name="order_eta_single">Llega en %1$d min</string>
@@ -445,13 +468,22 @@
     <string name="os_notice_message">Puedes seguir usando Tindivo, pero algunas funciones podrían no ir bien en esta versión de Android.</string>
     <string name="os_notice_dismiss">Entendido</string>
     <string name="review_prompt_title">¿Cómo estuvo tu pedido?</string>
-    <string name="review_prompt_subtitle">%1$s · tu nota le llega directo al negocio</string>
+    <string name="review_prompt_when_today">%1$s · llegó hoy</string>
+    <string name="review_prompt_when_yesterday">%1$s · llegó ayer</string>
+    <plurals name="review_prompt_when_days">
+        <item quantity="one">%1$s · llegó hace %2$d día</item>
+        <item quantity="many">%1$s · llegó hace %2$d días</item>
+        <item quantity="other">%1$s · llegó hace %2$d días</item>
+    </plurals>
+    <string name="review_prompt_hint">Toca una estrella para calificar</string>
     <string name="review_not_now">Ahora no</string>
-    <string name="review_form_title">¿Cómo estuvo tu pedido de %1$s?</string>
+    <string name="review_close">Cerrar</string>
+    <string name="review_form_title">Tu nota para %1$s</string>
     <string name="review_privacy">Tu nota la ve %1$s. Lo que escribas lo lee solo el equipo de Tindivo.</string>
-    <string name="review_tags_title">¿Algo que destacar?</string>
-    <string name="review_comment_label">¿Quieres contarnos algo más? (opcional)</string>
-    <string name="review_comment_placeholder">Lo que quieras que sepan</string>
+    <string name="review_tags_title">¿Qué destacarías?</string>
+    <string name="review_comment_add">Agregar un comentario</string>
+    <string name="review_comment_label">Tu comentario (opcional)</string>
+    <string name="review_comment_placeholder">Cuéntanos cómo te fue</string>
     <string name="review_comment_count">%1$d/%2$d</string>
     <string name="review_send">Enviar</string>
     <string name="review_sending">Enviando…</string>
@@ -461,7 +493,9 @@
     <string name="review_rating_2">Mal</string>
     <string name="review_rating_3">Regular</string>
     <string name="review_rating_4">Bien</string>
-    <string name="review_rating_5">Muy bien</string>
+    <string name="review_rating_5">Excelente</string>
+    <string name="review_thanks_title">¡Gracias!</string>
+    <string name="review_thanks_body">Tu opinión ayuda a %1$s a mejorar.</string>
     <plurals name="review_star_description">
         <item quantity="one">%d estrella</item>
         <item quantity="other">%d estrellas</item>
@@ -491,7 +525,6 @@
     <string name="checkout_method_delivery">Delivery</string>
     <string name="checkout_method_pickup">Recojo</string>
     <string name="checkout_pickup_policy">Te lo guardamos hasta el cierre. Si no pasas a recogerlo, no se devuelve.</string>
-    <string name="checkout_pickup_point">Punto de recojo</string>
     <string name="checkout_pickup_closes">Cierra a las %1$s</string>
     <string name="checkout_pickup_at">Recoges tu pedido en el local</string>
     <string name="checkout_address_title">Entregar en</string>
@@ -529,7 +562,7 @@
     <string name="checkout_pay_reason_other">Por ahora no puedes elegir esta opción en este pedido.</string>
     <string name="checkout_prepay_how">¿Cómo funciona el pago adelantado?</string>
     <string name="checkout_prepay_step1">El local confirma tu pedido.</string>
-    <string name="checkout_prepay_step2">Te avisamos: suena tu celu.</string>
+    <string name="checkout_prepay_step2">Te avisamos aquí y, si activaste los avisos, en tu celular.</string>
     <string name="checkout_prepay_step3">Ahí pagas y subes tu captura.</string>
     <string name="checkout_prepay_direct">Le transfieres directo a %1$s. El número te llega en el seguimiento del pedido.</string>
 
@@ -608,7 +641,6 @@
     <string name="phone_resend">Reenviar código</string>
     <string name="phone_resend_in">Reenviar en %1$s</string>
     <string name="phone_verified_toast">Celular verificado</string>
-    <string name="phone_resend_wait">Podrás reenviar el código en %1$d s</string>
     <string name="phone_change_number">Cambiar número</string>
     <string name="phone_sending">Enviando</string>
     <string name="phone_done_title">Número verificado</string>
@@ -654,7 +686,9 @@
     <string name="checkout_sheet_close">Cerrar</string>
     <!-- Sin ubicación al pedir a domicilio y pagar al recibir (como GeoBlockSheet de la web). -->
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
-    <string name="checkout_gps_body_permission">Activa el permiso de ubicación en los ajustes del teléfono y vuelve a intentar.</string>
+    <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos confirmar que estás en la zona de reparto para que pagues al recibir. Actívalo en Ajustes y vuelve a intentar.</string>
+    <string name="checkout_gps_open_settings">Abrir Ajustes</string>
+    <string name="checkout_location_reason">Al confirmar, vemos tu ubicación una sola vez para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>
@@ -725,7 +759,6 @@
     <string name="prepay_close">Cerrar</string>
     <string name="prepay_upload">Ya pagué · Subir captura</string>
     <string name="prepay_upload_hint">Que se vea tu nombre y la hora del pago.</string>
-    <string name="prepay_preview_title">Tu captura</string>
     <string name="prepay_preview_description">Vista previa de tu captura de pago</string>
     <string name="prepay_change">Cambiar</string>
     <string name="prepay_send">Enviar comprobante</string>
@@ -743,9 +776,10 @@
     <!-- Avisos del pedido (push nativo, spec de notificaciones). El canal se ve en los ajustes de la app. -->
     <string name="push_channel_orders">Avisos de tus pedidos</string>
     <string name="push_channel_orders_description">Te avisamos cuando tu pedido cambia de estado.</string>
-    <string name="push_offer_title">¿Activar notificaciones?</string>
-    <string name="push_offer_body">Te avisamos de tus pedidos.</string>
-    <string name="push_offer_accept">Sí, activar</string>
+    <string name="push_offer_title">¿Te avisamos cómo va tu pedido?</string>
+    <string name="push_offer_body">Te llega un aviso cada vez que tu pedido avanza, aunque tengas la app cerrada. Solo avisos de tus pedidos, sin publicidad.</string>
+    <string name="push_toggle_hint_settings">Están apagados en los ajustes del teléfono. Toca el interruptor para abrirlos.</string>
+    <string name="push_offer_accept">Sí, avisarme</string>
     <string name="push_offer_decline">Ahora no</string>
     <string name="push_banner_off">Notificaciones desactivadas</string>
     <string name="push_banner_open_settings">Abrir Ajustes</string>
@@ -776,9 +810,7 @@
     <string name="courier_retry">Reintentar</string>
     <string name="courier_route">%1$s → %2$s</string>
     <string name="courier_card_meta_short">%1$s · %2$s</string>
-    <string name="courier_card_meta">#%1$s · %2$s · %3$s</string>
     <string name="courier_free">Sin cobro</string>
-    <string name="courier_loading">Cargando…</string>
 
     <string name="courier_label_requested">Buscando motorizado</string>
     <string name="courier_label_confirmed">Confirmado</string>
@@ -819,7 +851,6 @@
     <string name="courier_allowed_check_weight">Lo que envío está permitido, cabe en la mochila del motorizado y pesa hasta %1$s kg.</string>
     <string name="courier_prohibited_info">No se puede enviar: alcohol, tabaco y vapeadores; joyas, metales y piedras preciosas; efectivo, billetes y moneda; armas, municiones y armas blancas; explosivos, pólvora, fuegos artificiales y venenos; drogas; material obsceno; animales vivos; objetos robados ni artículos de venta restringida. Los documentos sí. El motorizado puede rechazar la entrega si al recoger no cumple esto.</string>
     <string name="courier_submit">Pedir entrega · %1$s</string>
-    <string name="courier_sending">Enviando…</string>
     <string name="courier_missing_origin_place">Falta elegir dónde recogemos</string>
     <string name="courier_missing_destination_place">Falta elegir dónde entregamos</string>
     <string name="courier_missing_origin_reference">Falta cómo llegar a donde recogemos</string>
@@ -870,7 +901,6 @@
     <string name="courier_cancel_question">¿Cancelar esta solicitud? Los motorizados dejarán de verla.</string>
     <string name="courier_cancel_keep">No, esperar</string>
     <string name="courier_cancel_confirm">Sí, cancelar</string>
-    <string name="courier_cancelling">Cancelando…</string>
     <string name="courier_cancel_error_network">No pudimos cancelar: revisa tu conexión.</string>
     <string name="courier_cancel_error_generic">No se pudo cancelar.</string>
     <string name="courier_reason_no_driver">No hubo motorizado disponible.</string>
@@ -884,7 +914,6 @@
     <string name="courier_delivered_text">Tu entrega llegó.</string>
 
     <!-- Pantallas de Entregas: portada, solicitud y seguimiento (textos de la web cuando los hay). -->
-    <string name="courier_entry_card_cta">Llevar algo de un lugar a otro</string>
     <string name="courier_active_title">Entrega en curso</string>
     <string name="courier_loading_list">Cargando tus entregas</string>
     <string name="courier_loading_request">Preparando tu solicitud</string>
@@ -908,8 +937,6 @@
     <string name="courier_step_done">%1$s: hecho</string>
     <string name="courier_step_pending">%1$s: pendiente</string>
     <!-- Tindivo Store: lista -->
-    <string name="store_entry_title">Tindivo Store</string>
-    <string name="store_entry_card_cta">Piezas únicas de segunda mano en San Jacinto. Las pides por WhatsApp →</string>
     <string name="store_title">Tindivo Store</string>
     <string name="store_subtitle">Piezas únicas de segunda mano. Las pides por WhatsApp y pagas al recibir.</string>
     <string name="store_back">Volver</string>

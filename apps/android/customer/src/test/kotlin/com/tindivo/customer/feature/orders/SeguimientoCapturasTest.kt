@@ -9,6 +9,9 @@ import org.junit.Test
 import org.robolectric.annotation.Config
 import java.util.UUID
 
+/** El reloj monótono fijo de las capturas: el plazo no avanza y la imagen no depende de la hora. */
+internal const val ANCLA = 1_000_000_000L
+
 /**
  * Seguimiento (tableros 6a–6g): los seis estados con ilustración y el cancelado (SEG-01, SEG-02, SEG-03, SEG-05). Sin
  * relojes: `pendingAcceptanceAt`, `estimatedReadyAt` y el plazo van en `null`, así la captura no depende de la hora.
@@ -54,7 +57,18 @@ internal abstract class SeguimientoCapturasBase(
 
     private val estados: Map<String, OrderDetailUi> =
         mapOf(
-            "esperando" to base.copy(waitingForBusiness = true, cancel = CancelOffer.PayOnDelivery),
+            "esperando" to
+                base.copy(
+                    waitingForBusiness = true,
+                    cancel = CancelOffer.PayOnDelivery,
+                    currentWait =
+                        CurrentWait(
+                            WaitKind.Acceptance,
+                            totalMinutes = 8,
+                            remainingSeconds = 480,
+                            anchorNanos = ANCLA,
+                        ),
+                ),
             "preparando" to
                 base.copy(
                     phase = OrderPhase.Active(TrackingStep.Preparing),
@@ -123,6 +137,7 @@ internal abstract class SeguimientoCapturasBase(
             onRetry = {},
             onOpenLink = {},
             onBack = {},
+            nanoClock = { ANCLA },
         )
     }
 
