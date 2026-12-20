@@ -3,6 +3,7 @@ import { GeistSans } from 'geist/font/sans'
 import type { Metadata, Viewport } from 'next'
 import localFont from 'next/font/local'
 import type { CSSProperties, ReactNode } from 'react'
+import { DiscardedDeliveriesNotice } from '@/components/discarded-deliveries-notice'
 import { OfflineBanner } from '@/components/offline-banner'
 import { InstallBanner } from '@/components/pwa/install-banner'
 import { RegisterSW } from '@/components/pwa/register-sw'
@@ -89,6 +90,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <div className="contents">
           <EnvBanner />
           <OfflineBanner />
+          <DiscardedDeliveriesNotice />
           <TransferWatcher />
         </div>
         {children}

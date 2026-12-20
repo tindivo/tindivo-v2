@@ -119,7 +119,7 @@ export function MineSheets({
     setBusy(true)
     setError(null)
     try {
-      await postTransition(orderId, action, params)
+      await postTransition(orderId, action, params, { shortId: detail.order.shortId })
       invalidateOrderDetail(orderId)
       if (action === 'deliver') {
         trigger?.()

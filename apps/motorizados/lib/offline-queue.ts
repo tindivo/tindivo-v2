@@ -13,6 +13,8 @@ export interface QueuedTransition {
   action: string
   params: Record<string, unknown>
   ts: number
+  /** Número visible del pedido, para el aviso si el servidor lo niega. Opcional: los items viejos no lo traen. */
+  shortId?: string
 }
 
 const OUTBOX_KEY = 'tindivo.drv.outbox.v1'

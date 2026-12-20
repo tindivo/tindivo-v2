@@ -147,7 +147,9 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
     setActionError(null)
     setBusy(true)
     try {
-      const result = await postTransition(id, action, params)
+      const result = await postTransition(id, action, params, {
+        shortId: detail?.order.shortId,
+      })
       if (action === 'take') {
         triggerTakenSound?.()
       }

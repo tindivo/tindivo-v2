@@ -34,7 +34,11 @@ const { doorPayment, paymentRealForConfirmed, submitDecision } = await import(
   '../orders/door-payment'
 )
 
+const { listDiscardedDeliveries } = await import('../discarded-deliveries')
+
 const ORDER = 'order-1'
+const SHORT = 'ABCD2345'
+const DETALLE_0303 = 'El restaurante ya confirmó el pago por Yape o Plin: entrega sin cobrar'
 
 function rechazoDeGuardia() {
   return new ApiError({
@@ -42,7 +46,9 @@ function rechazoDeGuardia() {
     title: 'invalid_state_transition',
     status: 409,
     code: 'invalid_state_transition',
-    detail: 'El restaurante ya confirmó el pago por Yape o Plin: registra la entrega como Yape.',
+    // El texto que manda de verdad el servidor: el `RAISE` de la 0303 viaja como `detail` (order-transition.ts →
+    // DomainError → problem.ts). Si la 0303 cambia la frase, este mock tiene que cambiar con ella.
+    detail: DETALLE_0303,
   })
 }
 
@@ -55,7 +61,9 @@ describe('RIESGO-001 · entrega vieja enviada sin conexión con el pago ya confi
   it('se envía una vez al reconectar, el servidor la niega, se descarta y el pedido vuelve a su estado real', async () => {
     // 1. Sin señal: la entrega con efectivo se encola y la UI avanza optimista.
     post.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    expect(await postTransition(ORDER, 'deliver', { paymentReal: 'paid_cash' })).toBe('queued')
+    expect(
+      await postTransition(ORDER, 'deliver', { paymentReal: 'paid_cash' }, { shortId: SHORT }),
+    ).toBe('queued')
     expect(peekAll()).toHaveLength(1)
     expect(getOptimistic()[ORDER]).toBe('delivered')
 
@@ -71,6 +79,11 @@ describe('RIESGO-001 · entrega vieja enviada sin conexión con el pago ya confi
     expect(key).toBe(post.mock.calls[0]?.[2])
     expect(peekAll()).toHaveLength(0)
     expect(getOptimistic()[ORDER]).toBeUndefined()
+
+    // Ya no en silencio: la entrega descartada queda guardada, con el texto del servidor, para avisar al motorizado.
+    expect(listDiscardedDeliveries()).toEqual([
+      expect.objectContaining({ orderId: ORDER, shortId: SHORT, detail: DETALLE_0303 }),
+    ])
 
     // Un segundo flush (otro 'online') no vuelve a mandar nada.
     await flushQueue()

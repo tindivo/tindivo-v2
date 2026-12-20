@@ -2,6 +2,7 @@
 
 import { ApiError } from '@tindivo/api-client'
 import { api } from './api'
+import { recordDiscardedDelivery } from './discarded-deliveries'
 import {
   clearOptimistic,
   enqueue,
@@ -38,11 +39,14 @@ const NEVER_QUEUED = new Set(['take'])
  * la encola con su Idempotency-Key y devuelve 'queued' — la UI avanza optimista.
  * Los ApiError (4xx/5xx) se relanzan: son errores reales del dominio, y las
  * acciones de `NEVER_QUEUED` relanzan también los fallos de red.
+ *
+ * `meta.shortId` viaja con el item encolado para poder nombrar el pedido si al reconectar el servidor lo niega.
  */
 export async function postTransition(
   orderId: string,
   action: string,
   params: Record<string, unknown> = {},
+  meta: { shortId?: string } = {},
 ): Promise<'ok' | 'queued'> {
   const key = crypto.randomUUID()
   try {
@@ -52,7 +56,14 @@ export async function postTransition(
   } catch (err) {
     if (err instanceof ApiError) throw err
     if (NEVER_QUEUED.has(action)) throw err
-    enqueue({ key, orderId, action, params, ts: Date.now() })
+    enqueue({
+      key,
+      orderId,
+      action,
+      params,
+      ts: Date.now(),
+      ...(meta.shortId ? { shortId: meta.shortId } : {}),
+    })
     const next = NEXT_STATUS[action]
     if (next) setOptimistic(orderId, next)
     return 'queued'
@@ -64,6 +75,10 @@ let flushing = false
 /**
  * Reintenta la cola en orden FIFO. Un 4xx/5xx descarta el item (ya aplicado o
  * inválido); otro fallo de red detiene el flush hasta el próximo 'online'.
+ *
+ * Una ENTREGA descartada no se pierde en silencio: queda apuntada con el texto
+ * del servidor (`discarded-deliveries.ts`) y el motorizado ve un aviso hasta que
+ * lo cierra. El pedido sigue abierto en el servidor y alguien tiene que saberlo.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
@@ -83,6 +98,15 @@ export async function flushQueue(): Promise<void> {
           // El servidor lo rechazó (o ya se aplicó en un intento previo): descartar.
           remove(item.key)
           clearOptimistic(item.orderId)
+          if (item.action === 'deliver') {
+            recordDiscardedDelivery({
+              key: item.key,
+              orderId: item.orderId,
+              shortId: item.shortId ?? null,
+              detail: err.problem.detail ?? err.message,
+              at: Date.now(),
+            })
+          }
           continue
         }
         break // sigue sin red: reintentar en el próximo intento
