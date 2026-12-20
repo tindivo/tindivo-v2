@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from 'react'
 import { type OrderVM, withConfirmedPayment } from '@/lib/orders/view-model'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 
 /**
  * Lo que respondió «Sí, me llegó» para cada pedido, mientras el tablero no lo
  * refleje. Vive fuera de la tarjeta: cerrar y reabrir el pedido, o pasar a otro
- * y volver, no lo borra (CAX-006). Dura lo que dura la pestaña.
+ * y volver, no lo borra (CAX-006). Dura lo que dura la SESIÓN en la pestaña:
+ * al cambiar de cuenta o cerrar sesión se vacía, y la respuesta de una sesión
+ * anterior que llegue después no se apunta (D-005, `lib/session-scope.ts`).
  *
  * - `confirmed`: el servidor respondió verificado; manda aunque el tablero siga viejo.
  * - `uncertain`: no sabemos si se guardó; la tarjeta no da instrucción de cobro
@@ -21,6 +24,13 @@ const listeners = new Set<() => void>()
 function emit() {
   for (const l of listeners) l()
 }
+
+// Otra sesión (otra cuenta, o la misma tras salir): lo respondido a la anterior no vale.
+subscribeSessionScope(() => {
+  if (outcomes.size === 0) return
+  outcomes.clear()
+  emit()
+})
 
 function subscribe(listener: () => void) {
   listeners.add(listener)
@@ -40,6 +50,18 @@ export function rememberConfirmation(
   if (prev?.outcome === outcome && prev.attempt === attempt) return
   outcomes.set(orderId, { outcome, attempt })
   emit()
+}
+
+/**
+ * Empieza un «Sí, me llegó»: devuelve con qué apuntar la respuesta cuando llegue.
+ * Si entretanto cambió la sesión, la respuesta es de la anterior y se descarta.
+ */
+export function beginConfirmation(orderId: string, attempt: number) {
+  const epoch = sessionEpoch()
+  return (outcome: ConfirmationOutcome) => {
+    if (sessionEpoch() !== epoch) return
+    rememberConfirmation(orderId, outcome, attempt)
+  }
 }
 
 /** El tablero ya trae el pago confirmado: la memoria sobra. */

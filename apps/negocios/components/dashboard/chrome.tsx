@@ -42,6 +42,7 @@ import {
   paymentChangeAlert,
   toOrderVM,
 } from '@/lib/orders/view-model'
+import { bindSessionOwner } from '@/lib/session-scope'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import {
@@ -1650,12 +1651,22 @@ export function DashboardChrome({ children }: { children: ReactNode }) {
     // los datos del sitio.
     //
     // Un fallo al recuperar la sesión ES no tener sesión: se muestra el login.
+    //
+    // De paso le dice a `session-scope` de quién es la sesión: el estado local
+    // de una cuenta no pasa a la siguiente (D-005).
     supabase.auth
       .getSession()
-      .then(({ data }) => setAuthed(!!data.session))
-      .catch(() => setAuthed(false))
+      .then(({ data }) => {
+        bindSessionOwner(data.session?.user.id ?? null)
+        setAuthed(!!data.session)
+      })
+      .catch(() => {
+        bindSessionOwner(null)
+        setAuthed(false)
+      })
       .finally(() => setReady(true))
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
+      bindSessionOwner(session?.user.id ?? null)
       setAuthed(!!session)
     })
     return () => sub.subscription.unsubscribe()

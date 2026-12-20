@@ -2,6 +2,7 @@ import { signOutLocal } from '@tindivo/supabase'
 import { unsubscribeFromPush } from '@tindivo/ui'
 import { olvidarApagado } from '@/hooks/use-push-status'
 import { api } from './api'
+import { endSession } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -17,6 +18,10 @@ import { getSupabaseBrowser } from './supabase/client'
  * (el chrome y el editor de ítems) y los dos tienen que hacer exactamente esto.
  */
 export async function signOutDevice(): Promise<void> {
+  // Lo de esta sesión (la memoria de «Sí, me llegó») se suelta YA, antes de
+  // esperar a la red: lo que responda el servidor a partir de aquí es de una
+  // sesión que se está cerrando y no se le apunta a la siguiente (D-005).
+  endSession()
   const baja = await unsubscribeFromPush((endpoint) =>
     api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
   )
