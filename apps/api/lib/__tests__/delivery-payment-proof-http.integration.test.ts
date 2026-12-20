@@ -116,6 +116,7 @@ async function pedido(estado: 'pending_acceptance' | 'preparing' | 'picked_up' =
   const seed = await seedPrepaidOrder({
     paymentIntent: 'pending_yape',
     status: 'pending_acceptance',
+    source: 'customer_pwa',
   })
   sembrados.push(seed)
   const { error } = await db

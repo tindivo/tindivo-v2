@@ -48,7 +48,8 @@
 --
 -- ERRORES (la API los distingue por `hint`)
 --   P0002 · no existe, o no es de este cliente / de este negocio
---   P0001 / order_not_pending_yape      · no es un pedido con entrega de pago único
+--   P0001 / order_not_pending_yape      · no es un pedido con entrega de pago único (o, al
+--                                         confirmar, es un pedido manual)
 --   P0001 / order_closed                · ya está entregado o cancelado
 --   P0001 / order_not_accepted          · el negocio todavía no lo acepta
 --   P0001 / payment_already_confirmed   · el ingreso ya está confirmado
@@ -214,6 +215,14 @@ BEGIN
   IF v_order.delivery_method IS DISTINCT FROM 'delivery'
      OR v_order.payment_intent IS DISTINCT FROM 'pending_yape' THEN
     RAISE EXCEPTION 'El pedido no es un pago único con entrega'
+      USING ERRCODE = 'P0001', HINT = 'order_not_pending_yape';
+  END IF;
+
+  -- El pedido manual no tiene app del cliente: ni captura ni confirmación del pago único. Se
+  -- cobra en la puerta como siempre (la hoja del motorizado y la tarjeta del negocio ya lo
+  -- excluyen). Mismo `hint` que cualquier otro pedido que no es de pago único.
+  IF v_order.is_manual THEN
+    RAISE EXCEPTION 'Un pedido manual no tiene pago único que confirmar'
       USING ERRCODE = 'P0001', HINT = 'order_not_pending_yape';
   END IF;
 

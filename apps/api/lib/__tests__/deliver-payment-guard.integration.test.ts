@@ -54,6 +54,7 @@ async function pedido(opts: { confirmado?: boolean; intent?: string } = {}) {
   const seed = await seedPrepaidOrder({
     paymentIntent: (opts.intent ?? 'pending_yape') as 'pending_yape',
     status: 'pending_acceptance',
+    source: 'customer_pwa',
   })
   sembrados.push(seed)
   await db.from('orders').update({ customer_user_id: CUSTOMER }).eq('id', seed.orderId)

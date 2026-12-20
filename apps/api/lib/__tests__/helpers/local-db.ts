@@ -153,6 +153,11 @@ export interface SeedOrderOptions {
   paymentProofStatus?: 'pending'
   validationContext?: 'antifraud' | 'proof'
   proofAttempt?: number
+  /**
+   * Sin valor, la columna cae en su default de la base (`business_manual`). El pago único del cliente de confianza
+   * (0302) solo atiende a `customer_pwa`: quien lo pruebe tiene que pedirlo.
+   */
+  source?: 'customer_pwa' | 'business_manual'
 }
 
 export async function seedPrepaidOrder(opts: SeedOrderOptions = {}): Promise<SeededOrder> {
@@ -162,6 +167,7 @@ export async function seedPrepaidOrder(opts: SeedOrderOptions = {}): Promise<See
     proofAttempt = 0,
     paymentIntent = 'prepaid',
     paymentProofStatus,
+    source,
   } = opts
 
   const { data: authUser, error: authErr } = await localClient.auth.admin.createUser({
@@ -198,6 +204,7 @@ export async function seedPrepaidOrder(opts: SeedOrderOptions = {}): Promise<See
       validation_context: validationContext,
       proof_attempt: proofAttempt,
       ...(paymentProofStatus ? { payment_proof_status: paymentProofStatus } : {}),
+      ...(source ? { source } : {}),
     })
     .select('id')
     .single()

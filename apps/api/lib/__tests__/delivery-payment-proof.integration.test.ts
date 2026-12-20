@@ -128,6 +128,8 @@ async function pedido(estado: Estado | 'pending_acceptance' = 'preparing') {
   const seed = await seedPrepaidOrder({
     paymentIntent: 'pending_yape',
     status: 'pending_acceptance',
+    // El pago único es del pedido que el cliente hizo en la app; el manual queda fuera (0302).
+    source: 'customer_pwa',
   })
   sembrados.push(seed)
   await db.from('orders').update({ customer_user_id: CUSTOMER }).eq('id', seed.orderId)
@@ -507,6 +509,31 @@ describe('confirm_delivery_payment', () => {
     sembrados.push(seed)
     const { error } = await confirmar(seed.orderId, seed.userId)
     expect(error?.hint).toBe('order_not_pending_yape')
+  })
+
+  it('un pedido manual no se confirma por aquí, aunque sea Yape con entrega (order_not_pending_yape)', async () => {
+    // El manual no tiene app del cliente: ni captura ni confirmación del pago único (como en la hoja del
+    // motorizado y en la tarjeta del negocio, que ya lo excluyen).
+    const seed = await seedPrepaidOrder({
+      paymentIntent: 'pending_yape',
+      status: 'pending_acceptance',
+      source: 'business_manual',
+    })
+    sembrados.push(seed)
+    await setOrderStatus(seed.orderId, 'confirmed')
+    await setOrderStatus(seed.orderId, 'preparing')
+
+    const { data, error } = await confirmar(seed.orderId, seed.userId)
+    expect(data).toBeNull()
+    expect(error?.code).toBe('P0001')
+    expect(error?.hint).toBe('order_not_pending_yape')
+    expect(error?.message).toBe('Un pedido manual no tiene pago único que confirmar')
+
+    const o = await leer(seed.orderId)
+    expect(o?.payment_verified_at).toBeNull()
+    expect(o?.payment_proof_status).toBeNull()
+    expect(await eventos(seed.orderId, 'OrderPaymentConfirmed')).toHaveLength(0)
+    expect(await rastro(seed.orderId, 'order.delivery_payment_confirmed')).toHaveLength(0)
   })
 })
 
