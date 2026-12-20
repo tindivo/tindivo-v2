@@ -10,8 +10,9 @@
 -- QUÉ CAMBIA
 --
 --   1 · `handle_prepaid_refund_on_cancel` (DA-28, «igual que el prepago»). Un pedido de pago
---       único (`pending_yape`) cuyo ingreso el negocio ya confirmó (`payment_verified_at`, que
---       solo escribe `confirm_delivery_payment` de la 0302) y que después se cancela por
+--       único (`pending_yape`) cuyo ingreso el negocio ya confirmó (en un `pending_yape`,
+--       `payment_verified_at` y `payment_proof_status = 'verified'` los escribe
+--       `confirm_delivery_payment` de la 0302) y que después se cancela por
 --       `business_cancelled`, `admin_cancelled` o `pending_acceptance_timeout` genera el mismo
 --       `refund_charge` que el prepago verificado: pedido + envío, en `business_charges`
 --       (invariante 9), y si el asiento falla, un reporte `prepay_refund_review`. El `no_show`
@@ -23,7 +24,15 @@
 --       (`payment_verified_at IS NULL`): la misma pregunta que ya hace el recojo desde la 0224.
 --       Cubre el pago único confirmado y también el prepago verificado (Jesús eligió «a todo
 --       pago confirmado»). El evento `CustomerNoShow` sale siempre y ahora dice `paid` y
---       `strike`, como el del recojo. Todo lo demás de la función es byte a byte la 0303.
+--       `strike`, como el del recojo. Fuera de esta rama y de la guardia del punto 2 bis, la
+--       función es byte a byte la 0303.
+--
+--   2 bis · `advance_order`, rama de validación de `cancel` (Jesús, 2026-12-20). El negocio
+--       solo cancela como `business_cancelled` y el admin como `admin_cancelled`; cualquier otro
+--       motivo se rechaza con P0001. Sin esto, el negocio podía confirmar el pago y cancelar con
+--       un motivo armado a mano (`no_show`, `customer_cancelled`, `proof_rejected_final`) para
+--       que el trigger no registrara la devolución; el hueco ya existía en el prepago. Ninguna
+--       app manda hoy otro motivo (negocios: `business_cancelled`; admin: `admin_cancelled`).
 --
 --   3 · `delivery_payment_proof_next_attempt` (DA-30). El segundo intento de captura solo se da
 --       si el primero está rechazado: con una captura todavía en revisión responde
@@ -57,8 +66,9 @@ DECLARE
   v_reason text;
   v_single boolean;
 BEGIN
-  -- El pago único cuenta solo si el negocio confirmó el ingreso (0302). Sin esa confirmación
-  -- nadie dio por recibido el dinero y no hay nada que devolver desde el ledger.
+  -- El pago único cuenta solo si el negocio confirmó el ingreso (`confirm_delivery_payment`,
+  -- 0302, escribe las dos marcas). Sin esa confirmación nadie dio por recibido el dinero y no
+  -- hay nada que devolver desde el ledger.
   v_single := new.payment_intent = 'pending_yape' AND new.payment_verified_at IS NOT NULL;
 
   IF new.payment_intent <> 'prepaid' AND NOT v_single THEN
@@ -654,6 +664,19 @@ BEGIN
       IF p_actor_role NOT IN ('business', 'admin') THEN RAISE EXCEPTION 'No autorizado para cancelar' USING errcode = 'P0001'; END IF;
       IF v_order.status IN ('delivered', 'cancelled') THEN RAISE EXCEPTION 'El pedido ya esta cerrado' USING errcode = 'P0001'; END IF;
       v_new_status := 'cancelled';
+
+      -- EL MOTIVO LO FIJA EL ROL (0306; Jesus, 2026-12-20). El negocio solo
+      -- cancela como `business_cancelled` y el admin como `admin_cancelled`:
+      -- son los unicos que mandan sus apps. Sin esto, un negocio que ya habia
+      -- confirmado el pago podia armar la peticion con `no_show`,
+      -- `customer_cancelled` o `proof_rejected_final` y el trigger de
+      -- devolucion no registraba nada. Se compara el texto (con el mismo
+      -- default de la rama de escritura) para que un valor fuera del enum
+      -- tambien caiga aqui con P0001.
+      IF COALESCE(p_params ->> 'reason', 'business_cancelled')
+           IS DISTINCT FROM (CASE WHEN p_actor_role = 'admin' THEN 'admin_cancelled' ELSE 'business_cancelled' END) THEN
+        RAISE EXCEPTION 'Motivo de cancelacion no valido para quien cancela' USING errcode = 'P0001';
+      END IF;
 
     ELSE
       RAISE EXCEPTION 'Accion desconocida: %', p_action USING errcode = 'P0001';

@@ -739,7 +739,7 @@ const avanzar = (
 async function devoluciones(id: string) {
   const { data } = await db
     .from('business_charges')
-    .select('charge_type,amount,status')
+    .select('charge_type,amount,status,description')
     .eq('order_id', id)
     .eq('charge_type', 'refund_charge')
   return data ?? []
@@ -834,6 +834,79 @@ describe('DA-28 · pago único confirmado y pedido cancelado: devolución igual 
     await enLaPuerta(seed.orderId)
     expect((await noSePresento(seed.orderId)).error).toBeNull()
     expect(await devoluciones(seed.orderId)).toHaveLength(0)
+  })
+
+  it('el asiento del pago único dice que fue un pago único', async () => {
+    const seed = await pedido('preparing')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    await avanzar(seed.orderId, seed.userId, 'business', 'cancel', {
+      reason: 'business_cancelled',
+      cancelReasonDetail: 'out_of_stock',
+    })
+    const [d] = await devoluciones(seed.orderId)
+    expect(d?.description).toBe('Pago único confirmado y cancelado — devolución al cliente')
+  })
+})
+
+describe('regresión: el prepago verificado y cancelado sigue devolviendo como antes', () => {
+  it('un refund_charge por el total, con la descripción del prepago', async () => {
+    const seed = await seedPrepaidOrder({
+      paymentIntent: 'prepaid',
+      status: 'pending_acceptance',
+      source: 'customer_pwa',
+    })
+    sembrados.push(seed)
+    await db
+      .from('orders')
+      .update({ payment_proof_status: 'verified', payment_verified_at: new Date().toISOString() })
+      .eq('id', seed.orderId)
+    await setOrderStatus(seed.orderId, 'confirmed')
+    const { error } = await avanzar(seed.orderId, seed.userId, 'business', 'cancel', {
+      reason: 'business_cancelled',
+      cancelReasonDetail: 'closed',
+    })
+    expect(error).toBeNull()
+    const d = await devoluciones(seed.orderId)
+    expect(d).toHaveLength(1)
+    expect(Number(d[0]?.amount)).toBe(53)
+    expect(d[0]?.description).toBe(
+      'Prepago verificado cancelado por el restaurante — devolución al cliente',
+    )
+  })
+})
+
+describe('el motivo de la cancelación lo fija el rol (Jesús, 2026-12-20)', () => {
+  // Sin esto, el negocio que ya confirmó el Yape podía cancelar con otro motivo armado a mano
+  // (`no_show`, `customer_cancelled`…) y el trigger no registraba la devolución.
+  it.each([
+    'customer_cancelled',
+    'no_show',
+    'proof_rejected_final',
+    'admin_cancelled',
+  ])('el negocio no cancela con %s y el pedido queda igual', async (motivo) => {
+    const seed = await pedido('preparing')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    const { error } = await avanzar(seed.orderId, seed.userId, 'business', 'cancel', {
+      reason: motivo,
+      cancelReasonDetail: 'other',
+    })
+    expect(error?.code).toBe('P0001')
+    expect((await leer(seed.orderId))?.status).toBe('preparing')
+    expect(await cargos(seed.orderId)).toHaveLength(0)
+  })
+
+  it.each([
+    'business_cancelled',
+    'customer_cancelled',
+    'no_show',
+  ])('el admin no cancela con %s', async (motivo) => {
+    const seed = await pedido('preparing')
+    const { error } = await avanzar(seed.orderId, seed.userId, 'admin', 'cancel', {
+      reason: motivo,
+      cancelReasonDetail: 'other',
+    })
+    expect(error?.code).toBe('P0001')
+    expect((await leer(seed.orderId))?.status).toBe('preparing')
   })
 })
 
