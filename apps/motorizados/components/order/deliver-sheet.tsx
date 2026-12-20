@@ -352,8 +352,13 @@ export function DeliverSheet({
             </Button>
           ) : (
             <div>
+              {/* Con el pago ya confirmado (prepago o pago único que el negocio
+                  confirmó) `advance_order` no pone falta (0306): prometerla aquí
+                  sería falso. */}
               <p className="text-caption text-ink-muted">
-                Espera 5 min e intenta contactar. Reportar genera un strike al cliente.
+                {nothingToCollect
+                  ? 'Espera 5 min e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.'
+                  : 'Espera 5 min e intenta contactar. Reportar genera un strike al cliente.'}
               </p>
               <div className="mt-2 flex gap-2">
                 <Button variant="danger" className="flex-1" disabled={busy} onClick={onNoShow}>

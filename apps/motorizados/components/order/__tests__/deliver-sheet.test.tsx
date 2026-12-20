@@ -228,3 +228,30 @@ describe('DeliverSheet (cobro en la puerta)', () => {
     expect(onConfirm).toHaveBeenCalledWith({ paymentReal: 'paid_yape' })
   })
 })
+
+describe('DeliverSheet (el cliente no apareció)', () => {
+  const armar = () =>
+    fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
+
+  it('con el pago confirmado no promete una falta que el servidor ya no pone (0306)', async () => {
+    hoja(confirmada())
+    await flush()
+    armar()
+    expect(screen.queryByText(/genera un strike/)).toBeNull()
+    expect(screen.getByText(/ya está pagado, así que no le queda ninguna falta/)).toBeTruthy()
+  })
+
+  it('un prepago (ya verificado al salir a reparto) tampoco', async () => {
+    hoja(orden({ paymentIntent: 'prepaid' }))
+    await flush()
+    armar()
+    expect(screen.queryByText(/genera un strike/)).toBeNull()
+  })
+
+  it('sin pago confirmado sigue avisando la falta', async () => {
+    hoja(orden())
+    await flush()
+    armar()
+    expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+  })
+})
