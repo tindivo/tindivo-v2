@@ -49,6 +49,9 @@ private fun AppError.Known.known(): AttemptOutcome =
     when {
         code == ApiErrorCode.IdempotencyConflict -> AttemptOutcome.KeyConflict
 
+        // PB-1 (0304): el servidor ya decidió no crear el pedido; no es una petición en vuelo.
+        reason == "payment_blocked" -> AttemptOutcome.Rejected
+
         // 409 `conflict`: la misma petición con esa clave sigue en proceso (idempotency.ts); 429 y 408: el servidor
         // no llegó a decidir. En los tres el pedido puede existir o estar creándose.
         code == ApiErrorCode.Conflict -> AttemptOutcome.Unknown

@@ -91,6 +91,12 @@ class OrderAttemptLedgerTest : LedgerTestBase() {
         }
 
     @Test
+    fun `un 409 payment_blocked es un rechazo definitivo, no un intento en vuelo`() {
+        val blocked = AppError.Known(ApiErrorCode.Conflict, 409, null, reason = "payment_blocked", blockingShortId = "ABCDEFGH")
+        assertEquals(AttemptOutcome.Rejected, ApiResult.Failure(blocked).toAttemptOutcome())
+    }
+
+    @Test
     fun `un 426 cuenta como rechazo`() {
         assertEquals(AttemptOutcome.Rejected, ApiResult.Failure(AppError.UpgradeRequired("1.2.0")).toAttemptOutcome())
     }
