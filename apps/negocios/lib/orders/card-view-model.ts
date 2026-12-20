@@ -8,6 +8,7 @@ import {
   cobroEnCaja,
   formatReadyDelta,
   type OrderVM,
+  pagoUnicoView,
   type UiPayment,
   type UiSource,
   type UiState,
@@ -441,6 +442,35 @@ function buildMoney(order: OrderVM): MoneyInfo {
           paysWithText: null,
           cashChangeText: null,
         }
+  }
+
+  // Pago único con entrega: el detalle ya lo sabía; la tarjeta seguía en «Cobrar».
+  const pagoUnico = pagoUnicoView(order)?.stage
+  if (pagoUnico === 'confirmado') {
+    return {
+      totalHeadline,
+      showTotal: false,
+      status: 'paid',
+      paymentLabel: 'Pagado · no cobrar',
+      paymentIcon: 'verified',
+      paymentClassName: 'bg-emerald-50 text-emerald-900 border border-emerald-200 font-bold',
+      breakdown: null,
+      paysWithText: null,
+      cashChangeText: null,
+    }
+  }
+  if (pagoUnico === 'captura_por_revisar') {
+    return {
+      totalHeadline,
+      showTotal: true,
+      status: 'unverified',
+      paymentLabel: 'Captura por revisar',
+      paymentIcon: 'hourglass_top',
+      paymentClassName: 'bg-amber-100 text-amber-900 border border-amber-300 font-bold',
+      breakdown: null,
+      paysWithText: null,
+      cashChangeText: null,
+    }
   }
 
   return {

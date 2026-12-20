@@ -314,6 +314,11 @@ export function DetailScreen({
     order.method === 'delivery' && order.paymentReal != null && order.paymentReal !== order.payment
   const isOnline = order.source === 'web'
   const pagoUnico = pagoUnicoView(order)
+  // Misma condición que el trigger de devolución (0306): un pago verificado cancelado genera deuda.
+  const refundWarning =
+    order.proofStatus === 'verified' && (order.payment === 'prepaid' || pagoUnico != null)
+      ? `Ya confirmaste este pago: al cancelar se registra la devolución de ${soles(order.total)} en tu cuenta con Tindivo, y se la devuelves al cliente.`
+      : null
   const acceptDisabled = busy || isLoadingActions
   const isPrepaidAwaitingProof =
     isPrepaid && !proofUrl && !isLoadingActions && order.status === 'pending_acceptance'
@@ -362,6 +367,7 @@ export function DetailScreen({
           reasons={CANCEL_REASONS}
           confirmLabel="Confirmar cancelación"
           cancelLabel="Cancelar acción"
+          warning={refundWarning}
           order={order}
           onClose={() => setModal(null)}
           onConfirm={(code, text) => {

@@ -14,6 +14,7 @@ export function ReasonModal({
   reasons,
   confirmLabel,
   cancelLabel,
+  warning,
   order,
   onClose,
   onConfirm,
@@ -23,6 +24,7 @@ export function ReasonModal({
   reasons: RejectReason[]
   confirmLabel: string
   cancelLabel: string
+  warning?: string | null
   order: OrderVM
   onClose: () => void
   onConfirm: (code: string, text: string) => void
@@ -50,6 +52,11 @@ export function ReasonModal({
           </button>
         </div>
 
+        {warning && (
+          <div className="mb-3 rounded-xl border border-amber-300 bg-amber-100 px-3 py-2.5 text-[13px] font-semibold text-amber-900">
+            {warning}
+          </div>
+        )}
         <div className="mb-2.5 text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">
           {subtitle}
         </div>

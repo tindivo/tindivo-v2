@@ -609,6 +609,38 @@ describe('buildNegociosCardVM', () => {
     expect(cardVm.money.cashChangeText).toBe('Vuelto a entregar: S/ 20')
   })
 
+  describe('pago único con entrega en la tarjeta del tablero', () => {
+    const pagoUnico = (o: Partial<OrderRow>) =>
+      buildNegociosCardVM(
+        toOrderVM(
+          mockOrderRow({ payment_intent: 'pending_yape', status: 'preparing', ...o }),
+          baseNow,
+        ),
+      ).money
+
+    it('con el ingreso confirmado ya no pide cobrar ni enseña el total', () => {
+      const money = pagoUnico({ payment_verified_at: '2026-08-05T15:00:00Z' })
+      expect(money.status).toBe('paid')
+      expect(money.paymentLabel).toBe('Pagado · no cobrar')
+      expect(money.showTotal).toBe(false)
+    })
+
+    it('con una captura sin revisar avisa a la cajera', () => {
+      const money = pagoUnico({
+        payment_proof_status: 'pending',
+        comprobante_prepago_url: 'orders/x/proof-1.jpg',
+        proof_attempt: 1,
+      })
+      expect(money.status).toBe('unverified')
+      expect(money.paymentLabel).toBe('Captura por revisar')
+      expect(money.showTotal).toBe(true)
+    })
+
+    it('sin captura sigue pidiendo cobrar con Yape/Plin', () => {
+      expect(pagoUnico({}).status).toBe('collect')
+    })
+  })
+
   it('sin vuelto pero con "paga con", avisa que paga justo', () => {
     const row = mockOrderRow({
       payment_intent: 'pending_cash',

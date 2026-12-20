@@ -202,3 +202,29 @@ describe('DetailScreen · pago único: nunca «cobra» y «confirmado» a la vez
     expect(screen.queryByText(/cobrar/i)).toBeNull()
   })
 })
+
+describe('DetailScreen · cancelar un pago ya confirmado avisa de la devolución (DA-28)', () => {
+  const abrirCancelar = (order: OrderVM) => {
+    render(
+      <DetailScreen
+        order={order}
+        items={[]}
+        proofUrl={null}
+        paymentQrs={[]}
+        busy={false}
+        actions={actions}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar este pedido/ }))
+  }
+
+  it('pago único confirmado: el modal dice cuánto se devuelve', () => {
+    abrirCancelar({ ...pedidoViejo(), yaCobrado: true, proofStatus: 'verified', proofAttempt: 1 })
+    expect(screen.getByText(/se registra la devolución de S\/ 25/)).toBeTruthy()
+  })
+
+  it('pago único sin confirmar: no hay aviso de devolución', () => {
+    abrirCancelar({ ...pedidoViejo(), proofStatus: null, proofAttempt: 0 })
+    expect(screen.queryByText(/devolución/)).toBeNull()
+  })
+})
