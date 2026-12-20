@@ -200,6 +200,10 @@ afterEach(async () => {
   while (sembrados.length) {
     const s = sembrados.pop()
     if (s) {
+      // Sus FK son `SET NULL`: sin esto, una falta del `no_show` quedaría huérfana sobre el
+      // teléfono compartido del seed y bloquearía la contraentrega de otras pruebas.
+      await db.from('customer_strikes').delete().eq('order_id', s.orderId)
+      await db.from('reports').delete().eq('order_id', s.orderId)
       await db.from('order_event_log').delete().eq('order_id', s.orderId)
       await removeProofObjects(CUSTOMER, s.orderId)
       await cleanup(s)
@@ -239,9 +243,11 @@ describe('register_delivery_payment_proof', () => {
     expect(await eventos(id, 'OrderPaymentProofUploaded')).toHaveLength(1)
   })
 
-  it('permite un segundo intento y niega el tercero (proof_attempts_exhausted)', async () => {
-    const { orderId: id } = await pedido('preparing')
+  it('permite un segundo intento tras el rechazo y niega el tercero (proof_attempts_exhausted)', async () => {
+    const seed = await pedido('preparing')
+    const id = seed.orderId
     expect((await registrar(id, await subir(id, 1))).error).toBeNull()
+    expect((await rechazar(id, seed.userId, 1)).error).toBeNull()
     expect((await registrar(id, await subir(id, 2))).error).toBeNull()
     expect((await leer(id))?.proof_attempt).toBe(2)
 
@@ -332,6 +338,8 @@ describe('register_delivery_payment_proof', () => {
   })
 
   it('register del intento 2 y reject del intento 1 a la vez: nunca queda rejected sobre el 2', async () => {
+    // DA-30: el intento 2 solo entra si el 1 ya está rechazado. Gane quien gane la fila, el
+    // resultado es uno de dos estados coherentes y nunca un 2 marcado como rechazado.
     const seed = await pedido('preparing')
     const id = seed.orderId
     expect((await registrar(id, await subir(id, 1))).error).toBeNull()
@@ -340,19 +348,31 @@ describe('register_delivery_payment_proof', () => {
       () => registrar(id, segunda),
       () => rechazar(id, seed.userId, 1),
     ])
-    expect(reg?.error).toBeNull()
-    if (rej?.error) expect(rej.error.hint).toBe('proof_attempt_mismatch')
-    expect(await leer(id)).toMatchObject({
-      status: 'preparing',
-      proof_attempt: 2,
-      payment_proof_status: 'pending',
-    })
+    expect(rej?.error).toBeNull()
+    const o = await leer(id)
+    if (reg?.error) {
+      // Entró primero el register: el 1 seguía en revisión.
+      expect(reg.error.hint).toBe('proof_in_review')
+      expect(o).toMatchObject({
+        status: 'preparing',
+        proof_attempt: 1,
+        payment_proof_status: 'rejected',
+      })
+    } else {
+      expect(o).toMatchObject({
+        status: 'preparing',
+        proof_attempt: 2,
+        payment_proof_status: 'pending',
+      })
+    }
     expect(await cargos(id)).toHaveLength(0)
   })
 
   it('dos register del intento 3 a la vez: los dos fallan y el contador sigue en 2', async () => {
-    const { orderId: id } = await pedido('preparing')
+    const seed = await pedido('preparing')
+    const id = seed.orderId
     expect((await registrar(id, await subir(id, 1))).error).toBeNull()
+    expect((await rechazar(id, seed.userId, 1)).error).toBeNull()
     expect((await registrar(id, await subir(id, 2))).error).toBeNull()
     const [a, b] = await Promise.all([
       registrar(id, await subir(id, 3)),
@@ -696,5 +716,168 @@ describe('permisos de las RPC del pago único', () => {
       { encoding: 'utf8' },
     ).trim()
     expect(acl).toBe('0')
+  })
+})
+
+// ── Decisiones de Jesús del 2026-12-20 (DA-28, DA-28 bis y DA-30), migración 0306 ──────────
+
+const avanzar = (
+  id: string,
+  actor: string,
+  rol: 'business' | 'admin' | 'driver',
+  accion: string,
+  params: Record<string, unknown> = {},
+) =>
+  db.rpc('advance_order', {
+    p_order_id: id,
+    p_actor_user_id: actor,
+    p_actor_role: rol,
+    p_action: accion,
+    p_params: params,
+  })
+
+async function devoluciones(id: string) {
+  const { data } = await db
+    .from('business_charges')
+    .select('charge_type,amount,status')
+    .eq('order_id', id)
+    .eq('charge_type', 'refund_charge')
+  return data ?? []
+}
+
+async function faltas(id: string) {
+  const { data } = await db.from('customer_strikes').select('id,reason').eq('order_id', id)
+  return data ?? []
+}
+
+/** Deja el pedido en reparto con el motorizado del seed llegado hace 10 min (pasado el plazo del no-show). */
+async function enLaPuerta(id: string) {
+  await db.from('orders').update({ driver_id: E2E.DRIVER_ID }).eq('id', id)
+  await setOrderStatus(id, 'picked_up')
+  const { error } = await db
+    .from('orders')
+    .update({ arrived_at_customer_at: new Date(Date.now() - 10 * 60_000).toISOString() })
+    .eq('id', id)
+  if (error) throw new Error(`enLaPuerta: ${error.message}`)
+}
+
+const noSePresento = (id: string) => avanzar(id, E2E.DRIVER_USER_ID, 'driver', 'no_show')
+
+describe('DA-30 · el segundo intento exige que el primero esté rechazado', () => {
+  it('con la captura 1 en revisión no da el intento 2 (proof_in_review) y no escribe nada', async () => {
+    const { orderId: id } = await pedido('preparing')
+    expect((await registrar(id, await subir(id, 1))).error).toBeNull()
+
+    const sonda = await db.rpc('delivery_payment_proof_next_attempt', {
+      p_order_id: id,
+      p_customer_user_id: CUSTOMER,
+    })
+    expect(sonda.error?.code).toBe('P0001')
+    expect(sonda.error?.hint).toBe('proof_in_review')
+
+    const segunda = await registrar(id, await subir(id, 2))
+    expect(segunda.error?.code).toBe('P0001')
+    expect(segunda.error?.hint).toBe('proof_in_review')
+    expect(await leer(id)).toMatchObject({ proof_attempt: 1, payment_proof_status: 'pending' })
+    expect(await eventos(id, 'OrderPaymentProofUploaded')).toHaveLength(1)
+  })
+
+  it('reconfirmar la captura 1 en revisión sigue siendo idempotente', async () => {
+    const { orderId: id } = await pedido('preparing')
+    const path = await subir(id, 1)
+    await registrar(id, path)
+    const { data, error } = await registrar(id, path)
+    expect(error).toBeNull()
+    expect(data).toMatchObject({ replayed: true, attempt: 1 })
+  })
+})
+
+describe('DA-28 · pago único confirmado y pedido cancelado: devolución igual que el prepago', () => {
+  it('cancelado por el negocio: un refund_charge por el total (pedido + envío)', async () => {
+    const seed = await pedido('preparing')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    const { error } = await avanzar(seed.orderId, seed.userId, 'business', 'cancel', {
+      reason: 'business_cancelled',
+      cancelReasonDetail: 'out_of_stock',
+    })
+    expect(error).toBeNull()
+    const d = await devoluciones(seed.orderId)
+    expect(d).toHaveLength(1)
+    expect(Number(d[0]?.amount)).toBe(53)
+    expect(d[0]?.status).toBe('pending')
+  })
+
+  it('cancelado por el admin: también devuelve', async () => {
+    const seed = await pedido('waiting_driver')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    const { error } = await avanzar(seed.orderId, seed.userId, 'admin', 'cancel', {
+      reason: 'admin_cancelled',
+    })
+    expect(error).toBeNull()
+    expect(await devoluciones(seed.orderId)).toHaveLength(1)
+  })
+
+  it('sin la confirmación del negocio no hay nada que devolver', async () => {
+    const seed = await pedido('preparing')
+    await registrar(seed.orderId, await subir(seed.orderId, 1))
+    const { error } = await avanzar(seed.orderId, seed.userId, 'business', 'cancel', {
+      reason: 'business_cancelled',
+      cancelReasonDetail: 'closed',
+    })
+    expect(error).toBeNull()
+    expect(await cargos(seed.orderId)).toHaveLength(0)
+  })
+
+  it('no se presentó con el pago confirmado: sin devolución automática', async () => {
+    const seed = await pedido('preparing')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    await enLaPuerta(seed.orderId)
+    expect((await noSePresento(seed.orderId)).error).toBeNull()
+    expect(await devoluciones(seed.orderId)).toHaveLength(0)
+  })
+})
+
+describe('DA-28 bis · el no-show con entrega no pone falta si el pago estaba confirmado', () => {
+  it('pago único confirmado: sin falta, y el evento dice paid y sin strike', async () => {
+    const seed = await pedido('preparing')
+    expect((await confirmar(seed.orderId, seed.userId)).error).toBeNull()
+    await enLaPuerta(seed.orderId)
+    expect((await noSePresento(seed.orderId)).error).toBeNull()
+
+    expect((await leer(seed.orderId))?.status).toBe('cancelled')
+    expect(await faltas(seed.orderId)).toHaveLength(0)
+    const [ev] = await eventos(seed.orderId, 'CustomerNoShow')
+    expect(ev?.payload).toMatchObject({ paid: true, strike: false, blocked: false })
+  })
+
+  it('prepago verificado con entrega: tampoco hay falta', async () => {
+    const seed = await seedPrepaidOrder({
+      paymentIntent: 'prepaid',
+      status: 'pending_acceptance',
+      source: 'customer_pwa',
+    })
+    sembrados.push(seed)
+    await db
+      .from('orders')
+      .update({
+        customer_user_id: CUSTOMER,
+        payment_proof_status: 'verified',
+        payment_verified_at: new Date().toISOString(),
+      })
+      .eq('id', seed.orderId)
+    await setOrderStatus(seed.orderId, 'confirmed')
+    await enLaPuerta(seed.orderId)
+    expect((await noSePresento(seed.orderId)).error).toBeNull()
+    expect(await faltas(seed.orderId)).toHaveLength(0)
+  })
+
+  it('pago único sin confirmar: la falta se pone como siempre', async () => {
+    const seed = await pedido('preparing')
+    await enLaPuerta(seed.orderId)
+    expect((await noSePresento(seed.orderId)).error).toBeNull()
+
+    expect(await faltas(seed.orderId)).toHaveLength(1)
+    const [ev] = await eventos(seed.orderId, 'CustomerNoShow')
+    expect(ev?.payload).toMatchObject({ paid: false, strike: true })
   })
 })

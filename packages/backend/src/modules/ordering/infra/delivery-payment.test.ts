@@ -93,6 +93,7 @@ describe('deliveryPaymentDomainError', () => {
     ['P0001', 'proof_attempts_exhausted', 'forbidden'],
     ['P0001', 'order_closed', 'invalid_state_transition'],
     ['P0001', 'payment_already_confirmed', 'invalid_state_transition'],
+    ['P0001', 'proof_in_review', 'invalid_state_transition'],
     ['P0001', 'invalid_proof_path', 'validation_error'],
     ['P0001', 'proof_file_missing', 'validation_error'],
   ])('%s/%s -> %s', (code, hint, expected) => {
@@ -157,11 +158,18 @@ describe('prepayProofState: qué puede hacer el cliente con la captura', () => {
   ]
 
   it.each(aceptados)('pago único en %s sin ingreso: admite captura y es opcional', (status) => {
-    for (const proof_attempt of [0, 1]) {
-      const r = prepayProofState({ ...base, status, proof_attempt })
+    for (const [proof_attempt, payment_proof_status] of [
+      [0, null],
+      [1, 'rejected'],
+    ] as const) {
+      const r = prepayProofState({ ...base, status, proof_attempt, payment_proof_status })
       expect(r.canUploadProof).toBe(true)
       expect(r.proofOptional).toBe(true)
     }
+  })
+  it('con la captura 1 todavía en revisión no admite la segunda (DA-30)', () => {
+    const r = prepayProofState({ ...base, proof_attempt: 1, payment_proof_status: 'pending' })
+    expect(r.canUploadProof).toBe(false)
   })
   it.each(['pending', 'delivered', 'cancelled'])('pago único en %s no admite captura', (status) => {
     const r = prepayProofState({ ...base, status })

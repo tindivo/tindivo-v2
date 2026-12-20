@@ -12,6 +12,8 @@ const CONFLICT_HINTS = new Set([
   'order_closed',
   'order_not_accepted',
   'payment_already_confirmed',
+  // DA-30 (0306): la captura anterior sigue en revisión; el segundo intento espera al rechazo.
+  'proof_in_review',
   'no_proof_to_reject',
   'proof_attempt_mismatch',
 ])
@@ -138,7 +140,8 @@ export function prepayTotalText(orderAmount: unknown, deliveryFee: unknown): str
  * Qué puede hacer el cliente con la captura. La regla del servidor, no la de la app: en el prepago
  * la captura es obligatoria y solo se sube esperando el pago; en el pago único del cliente de
  * confianza es opcional y se admite con el pedido aceptado, mientras el negocio no confirme el
- * ingreso. En los dos casos, dos intentos.
+ * ingreso. En los dos casos, dos intentos; en el pago único, el segundo solo después de que el
+ * negocio rechace el primero (DA-30, 0306).
  */
 export function prepayProofState(order: {
   status: string
@@ -150,8 +153,14 @@ export function prepayProofState(order: {
 }) {
   const attemptsLeft = (order.proof_attempt ?? 0) < 2
   const single = order.payment_intent === 'pending_yape' && order.delivery_method === 'delivery'
+  // DA-30 (0306): el segundo intento del pago único solo tras el rechazo del primero.
+  const previousInReview =
+    (order.proof_attempt ?? 0) >= 1 && order.payment_proof_status !== 'rejected'
   const canUploadProof = single
-    ? ACCEPTED.includes(order.status) && order.payment_verified_at === null && attemptsLeft
+    ? ACCEPTED.includes(order.status) &&
+      order.payment_verified_at === null &&
+      attemptsLeft &&
+      !previousInReview
     : order.payment_intent === 'prepaid' && order.status === 'awaiting_payment' && attemptsLeft
   return {
     proofOptional: single,
