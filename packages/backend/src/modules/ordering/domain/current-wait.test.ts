@@ -170,68 +170,191 @@ describe('CA-T1-2 sin plazo que corra', () => {
 })
 
 /**
- * Espejo de los `coalesce((timers ->> clave)::int, respaldo)` de la 0287: lo que el cron hará cumplir es lo que se
- * muestra. Una clave ausente o `null` cae al respaldo del SQL (DECISIONS §10); un entero positivo, aunque llegue como
- * texto, vale; lo que `::int` no lee, o no es un plazo (0, negativo), no corre ninguno.
+ * Espejo de `cancel_expired_prepay_orders` (0287, líneas 44–47): al empezar, el cron convierte las CUATRO claves con
+ * `coalesce((v_timers ->> clave)::int, respaldo)`. Una clave ausente o `null` cae al respaldo (DECISIONS §10). Si
+ * cualquiera de las cuatro no la lee `::int` (texto, decimal, fuera de `int`), la función entera falla y no cancela
+ * nada: no hay plazo que enseñar. Con 0 o un negativo el cron sí cancela (`inicio <= now() - n minutos`): vence desde
+ * el inicio, y eso es lo que se enseña.
  */
 describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', () => {
-  const fallbackOf = (kind: string) =>
-    ({ acceptance: 5, payment: 15, validation: 5, proof_review: 10 })[kind] as number
-
   const orders = {
     acceptance: order({ status: 'pending_acceptance' }),
     payment: order({ status: 'awaiting_payment', paymentIntent: 'prepaid', awaitingPaymentAt: T0 }),
     validation: order({ status: 'validando', paymentIntent: 'pending_cash', validatingAt: T0 }),
     proof_review: order({ status: 'validando', paymentIntent: 'prepaid', validatingAt: T0 }),
   } as const
-
-  for (const [kind, o] of Object.entries(orders)) {
-    for (const timers of [undefined, null, {}, [], { otraClave: 3 }]) {
-      it(`${kind}: timers = ${JSON.stringify(timers)} → respaldo ${fallbackOf(kind)}`, () => {
-        expect(currentWaitOf(o, timers, at(T0, 1))?.totalMinutes).toBe(fallbackOf(kind))
-      })
-    }
+  type Kind = keyof typeof orders
+  const KINDS = Object.keys(orders) as Kind[]
+  const KEY: Record<Kind, string> = {
+    acceptance: 'acceptanceMinutes',
+    payment: 'paymentMinutes',
+    validation: 'validationMinutes',
+    proof_review: 'prepayVerificationMinutes',
   }
+  const FALLBACK: Record<Kind, number> = {
+    acceptance: 5,
+    payment: 15,
+    validation: 5,
+    proof_review: 10,
+  }
+  const NOW = at(T0, 1)
+  const label = (v: unknown) => (typeof v === 'string' ? JSON.stringify(v) : String(v))
 
-  it('la clave en null cae al respaldo, como el coalesce', () => {
-    expect(
-      currentWaitOf(orders.acceptance, { acceptanceMinutes: null }, at(T0, 1))?.totalMinutes,
-    ).toBe(5)
-  })
+  for (const kind of KINDS) {
+    describe(`reloj ${kind} (${KEY[kind]})`, () => {
+      const o = orders[kind]
+      const key = KEY[kind]
+      const waitWith = (value: unknown) => currentWaitOf(o, { ...TIMERS, [key]: value }, NOW)
+      const expected = (minutes: number) => ({
+        kind,
+        startedAt: T0,
+        deadlineAt: at(T0, minutes * 60).toISOString(),
+        totalMinutes: minutes,
+        remainingSeconds: Math.max(0, minutes * 60 - 1),
+      })
 
-  it('un entero positivo como texto vale, igual que `::int`', () => {
-    expect(
-      currentWaitOf(orders.acceptance, { acceptanceMinutes: '8' }, at(T0, 1))?.totalMinutes,
-    ).toBe(8)
-    expect(
-      currentWaitOf(orders.validation, { validationMinutes: ' 12 ' }, at(T0, 1))?.totalMinutes,
-    ).toBe(12)
-  })
+      for (const timers of [undefined, null, {}, [], 'texto', { otraClave: 3 }]) {
+        it(`timers = ${JSON.stringify(timers)} → respaldo ${FALLBACK[kind]}`, () => {
+          expect(currentWaitOf(o, timers, NOW)?.totalMinutes).toBe(FALLBACK[kind])
+        })
+      }
 
-  const unreadable: unknown[] = [
-    'x',
-    '',
-    '7.5',
-    '0',
-    '-3',
-    0,
-    -3,
-    7.5,
-    true,
-    {},
-    [],
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-  ]
-  for (const value of unreadable) {
-    it(`acceptanceMinutes = ${JSON.stringify(value)} → sin plazo (no se muestra uno que el SQL no aplicaría)`, () => {
-      expect(currentWaitOf(orders.acceptance, { acceptanceMinutes: value }, at(T0, 1))).toBeNull()
+      it(`nulo → respaldo ${FALLBACK[kind]}, como el coalesce`, () => {
+        expect(waitWith(null)).toEqual(expected(FALLBACK[kind]))
+      })
+
+      it(`ausente, con las otras tres legibles → respaldo ${FALLBACK[kind]}`, () => {
+        const timers: Record<string, unknown> = { ...TIMERS }
+        delete timers[key]
+        expect(currentWaitOf(o, timers, NOW)).toEqual(expected(FALLBACK[kind]))
+      })
+
+      for (const other of KINDS.filter((k) => k !== kind)) {
+        for (const bad of ['x', '7.5', 7.5, '2147483648', 2147483648, true]) {
+          it(`otra clave inválida: ${KEY[other]} = ${label(bad)} → sin plazo (el cron falla antes de cancelar)`, () => {
+            expect(currentWaitOf(o, { ...TIMERS, [KEY[other]]: bad }, NOW)).toBeNull()
+          })
+        }
+      }
+
+      for (const zero of [0, '0', '-0', ' +0 ']) {
+        it(`cero (${label(zero)}) → vence desde el inicio: queda 0`, () => {
+          expect(waitWith(zero)).toEqual({
+            kind,
+            startedAt: T0,
+            deadlineAt: T0,
+            totalMinutes: 0,
+            remainingSeconds: 0,
+          })
+        })
+      }
+
+      for (const negative of [-3, '-3']) {
+        it(`negativo (${label(negative)}) → el fin cae antes del inicio y queda 0`, () => {
+          expect(waitWith(negative)).toEqual({
+            kind,
+            startedAt: T0,
+            deadlineAt: at(T0, -180).toISOString(),
+            totalMinutes: -3,
+            remainingSeconds: 0,
+          })
+        })
+      }
+
+      for (const [text, minutes] of [
+        ['+8', 8],
+        [' -2 ', -2],
+        ['\t+12\n', 12],
+        ['08', 8],
+      ] as const) {
+        it(`texto con signo o espacios (${label(text)}) → ${minutes}, igual que \`::int\``, () => {
+          expect(waitWith(text)).toEqual(expected(minutes))
+        })
+      }
+
+      for (const overflow of [
+        '2147483648',
+        2147483648,
+        '-2147483649',
+        -2147483649,
+        '99999999999',
+      ]) {
+        it(`desbordamiento (${label(overflow)}) → sin plazo`, () => {
+          expect(waitWith(overflow)).toBeNull()
+        })
+      }
+
+      for (const [edge, minutes] of [
+        ['2147483647', 2147483647],
+        [-2147483648, -2147483648],
+      ] as const) {
+        it(`límite del int (${label(edge)}) → ${minutes}`, () => {
+          expect(waitWith(edge)?.totalMinutes).toBe(minutes)
+        })
+      }
+
+      for (const bad of [
+        'x',
+        '',
+        '  ',
+        '7.5',
+        '8.0',
+        '1e2',
+        7.5,
+        true,
+        {},
+        [],
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+      ]) {
+        it(`su clave ilegible (${label(bad)}) → sin plazo`, () => {
+          expect(waitWith(bad)).toBeNull()
+        })
+      }
     })
   }
 
-  it('las demás claves no importan', () => {
+  /**
+   * `::int` de PostgreSQL 17 (`supabase/config.toml`, `major_version = 17`; `pg_strtoint32_safe`): espacios ASCII
+   * alrededor, signo opcional, decimal con `_` entre dígitos y prefijos `0x`, `0o`, `0b`. Lo demás es un error.
+   */
+  const PG17: readonly (readonly [string, number | null])[] = [
+    ['0x10', 16],
+    ['0X1f', 31],
+    ['-0x10', -16],
+    ['0o17', 15],
+    ['0b101', 5],
+    ['0x_1', 1],
+    ['1_000', 1000],
+    ['0x', null],
+    ['0x1_', null],
+    ['0x__1', null],
+    ['_1', null],
+    ['1_', null],
+    ['1__0', null],
+    ['0b2', null],
+    ['0o8', null],
+    ['+-1', null],
+    ['- 1', null],
+    ['1 2', null],
+    ['\u00a08', null],
+    ['\u0668', null],
+    ['\v\f8\r', 8],
+    ['0x7FFFFFFF', 2147483647],
+    ['0x80000000', null],
+    ['-0x80000000', -2147483648],
+  ]
+  for (const [text, minutes] of PG17) {
+    it(`acceptanceMinutes = ${JSON.stringify(text)} → ${minutes ?? 'sin plazo'}`, () => {
+      const w = currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: text }, NOW)
+      expect(w === null ? null : w.totalMinutes).toBe(minutes)
+    })
+  }
+
+  it('las demás claves legibles no cambian el plazo del reloj que corre', () => {
     expect(
-      currentWaitOf(orders.acceptance, { acceptanceMinutes: 8 }, at(T0, 10))?.totalMinutes,
+      currentWaitOf(orders.acceptance, { ...TIMERS, paymentMinutes: '-4' }, at(T0, 10))
+        ?.totalMinutes,
     ).toBe(8)
   })
 })

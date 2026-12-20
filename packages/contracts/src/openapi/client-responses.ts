@@ -480,7 +480,7 @@ export const CustomerOrderDetailSchema = z.object({
       }),
       totalMinutes: z.number().int().meta({
         description:
-          'Duración completa del plazo, de app_settings.timers (nunca escrita en la app)',
+          'Duración completa del plazo, de app_settings.timers (nunca escrita en la app). Puede ser 0 o negativa si así está configurada: el servidor la aplica y el plazo vence desde su inicio',
       }),
       remainingSeconds: z.number().int().min(0).meta({
         description:
@@ -491,7 +491,7 @@ export const CustomerOrderDetailSchema = z.object({
     .optional()
     .meta({
       description:
-        'El plazo que corre sobre el pedido ahora mismo; null si ninguno (o si timers trae un valor que la base no lee). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática',
+        'El plazo que corre sobre el pedido ahora mismo; null si ninguno o si cualquiera de las cuatro claves de app_settings.timers trae un valor que la base no lee como entero (entonces la cancelación automática no corre). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática',
     }),
 })
 

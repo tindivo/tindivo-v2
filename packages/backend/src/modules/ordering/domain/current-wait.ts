@@ -5,7 +5,8 @@
  * el plazo tras el cual ese cron cancela el pedido, con el mismo estado, el mismo filtro y el
  * mismo instante de inicio. Así la app nunca promete más (ni menos) tiempo que la base.
  * Los minutos salen de `app_settings.timers` como los lee el SQL: con la clave ausente, los mismos respaldos del
- * `coalesce`; con un valor que `::int` no lee, ningún plazo.
+ * `coalesce`; si `::int` no lee cualquiera de las cuatro claves, el cron no cancela nada y no hay plazo; con 0 o un
+ * negativo, vence desde el inicio.
  */
 
 import type { WaitKind } from '@tindivo/contracts'
@@ -85,25 +86,96 @@ const FALLBACK_MINUTES: Record<WaitKind, number> = {
   proof_review: 10,
 }
 
+const INT4_MIN = -2_147_483_648
+const INT4_MAX = 2_147_483_647
+
+/** `isspace` de C en el servidor: solo los seis espacios ASCII (un espacio Unicode no cuenta). */
+const isPgSpace = (c: string | undefined) =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\v' || c === '\f' || c === '\r'
+
 /**
- * Espejo de `coalesce((timers ->> clave)::int, respaldo)`: la clave ausente o `null` usa el respaldo; un entero
- * positivo vale aunque llegue como texto (`'8'`); lo que `::int` no lee, o no es un plazo (0, negativo), devuelve
- * `null` y no se enseña ninguno.
+ * `texto::int` de PostgreSQL 17 (`pg_strtoint32_safe`, `supabase/config.toml` fija `major_version = 17`): espacios
+ * ASCII alrededor, `+` o `-`, y dígitos decimales o con prefijo `0x`, `0o` o `0b`; un `_` solo entre dígitos (tras el
+ * prefijo, también delante del primero). Fuera de `int` o con otra forma, la base lanza un error: aquí, `null`.
+ */
+function pgTextToInt4(text: string): number | null {
+  let i = 0
+  while (isPgSpace(text[i])) i++
+  let negative = false
+  if (text[i] === '-') {
+    negative = true
+    i++
+  } else if (text[i] === '+') {
+    i++
+  }
+  let base = 10
+  const prefix = text.slice(i, i + 2).toLowerCase()
+  if (prefix === '0x') base = 16
+  else if (prefix === '0o') base = 8
+  else if (prefix === '0b') base = 2
+  if (base !== 10) i += 2
+  const digitOf = (c: string | undefined): number => {
+    if (c === undefined) return -1
+    // Solo dígitos ASCII (`isdigit`, `isxdigit`): un dígito de otra escritura no cuenta.
+    const lower = '0123456789abcdef'.indexOf(c)
+    const d = lower >= 0 ? lower : '0123456789ABCDEF'.indexOf(c)
+    return d >= 0 && d < base ? d : -1
+  }
+  const firstDigit = i
+  let magnitude = 0
+  for (;;) {
+    const d = digitOf(text[i])
+    if (d >= 0) {
+      magnitude = magnitude * base + d
+      if (magnitude > -INT4_MIN) return null
+      i++
+    } else if (text[i] === '_') {
+      if (base === 10 && i === firstDigit) return null
+      i++
+      if (digitOf(text[i]) < 0) return null
+    } else {
+      break
+    }
+  }
+  if (i === firstDigit) return null
+  while (isPgSpace(text[i])) i++
+  if (i !== text.length) return null
+  const n = negative ? -magnitude : magnitude
+  // `-0` es 0, como en la base.
+  return n < INT4_MIN || n > INT4_MAX ? null : n + 0
+}
+
+/**
+ * `(timers ->> clave)::int`. `->>` da SQL `NULL` con la clave ausente, con un JSON `null` o si `timers` no es un
+ * objeto; un número JSON llega como su texto y un booleano, un objeto o una lista, como el suyo, que `::int` no lee.
+ * `undefined`: SQL `NULL` (vale el respaldo). `null`: la base lanza un error.
+ */
+function pgTimerInt(timers: unknown, key: string): number | undefined | null {
+  if (typeof timers !== 'object' || timers === null || Array.isArray(timers)) return undefined
+  const value = (timers as Record<string, unknown>)[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string') return pgTextToInt4(value)
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= INT4_MIN && value <= INT4_MAX ? value + 0 : null
+  }
+  return null
+}
+
+/**
+ * Espejo de las cuatro asignaciones con que empieza el cron (0287, líneas 44–47):
+ * `coalesce((v_timers ->> clave)::int, respaldo)` para las CUATRO claves, antes del primer bloque. Si `::int` falla
+ * en cualquiera, la función entera aborta y no cancela ningún pedido: no hay plazo que enseñar (`null`). La clave
+ * ausente o `null` usa su respaldo. Un 0 o un negativo sí se aplica (el pedido vence desde el inicio), así que se
+ * devuelve tal cual.
  */
 function minutesOf(timers: unknown, kind: WaitKind): number | null {
-  const bag =
-    typeof timers === 'object' && timers !== null && !Array.isArray(timers)
-      ? (timers as Record<string, unknown>)
-      : {}
-  const value = bag[TIMER_KEY[kind]]
-  if (value === undefined || value === null) return FALLBACK_MINUTES[kind]
-  const n =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && /^\s*\d+\s*$/.test(value)
-        ? Number(value.trim())
-        : Number.NaN
-  return Number.isInteger(n) && n > 0 ? n : null
+  let minutes: number | null = null
+  for (const k of Object.keys(TIMER_KEY) as WaitKind[]) {
+    const n = pgTimerInt(timers, TIMER_KEY[k])
+    if (n === null) return null
+    if (k === kind) minutes = n ?? FALLBACK_MINUTES[k]
+  }
+  return minutes
 }
 
 export function currentWaitOf(order: WaitOrder, timers: unknown, now: Date): CurrentWait | null {
