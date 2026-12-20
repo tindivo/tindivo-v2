@@ -241,8 +241,15 @@ describe('DeliverSheet (el cliente no apareció)', () => {
     expect(screen.getByText(/ya está pagado, así que no le queda ninguna falta/)).toBeTruthy()
   })
 
-  it('un prepago (ya verificado al salir a reparto) tampoco', async () => {
-    hoja(orden({ paymentIntent: 'prepaid' }))
+  it('un prepago manual que nadie verificó sí avisa la falta: el servidor la pone', async () => {
+    hoja(orden({ paymentIntent: 'prepaid', isManual: true }))
+    await flush()
+    armar()
+    expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+  })
+
+  it('un prepago verificado tampoco', async () => {
+    hoja(orden({ paymentIntent: 'prepaid', paymentVerifiedAt: '2026-11-27T20:00:00Z' }))
     await flush()
     armar()
     expect(screen.queryByText(/genera un strike/)).toBeNull()

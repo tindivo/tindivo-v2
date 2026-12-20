@@ -352,11 +352,10 @@ export function DeliverSheet({
             </Button>
           ) : (
             <div>
-              {/* Con el pago ya confirmado (prepago o pago único que el negocio
-                  confirmó) `advance_order` no pone falta (0306): prometerla aquí
-                  sería falso. */}
+              {/* Misma regla que `advance_order` (0306): sin falta solo con
+                  `payment_verified_at`; un prepago manual no lo tiene. */}
               <p className="text-caption text-ink-muted">
-                {nothingToCollect
+                {order.paymentVerifiedAt
                   ? 'Espera 5 min e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.'
                   : 'Espera 5 min e intenta contactar. Reportar genera un strike al cliente.'}
               </p>
