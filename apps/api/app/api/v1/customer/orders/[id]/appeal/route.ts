@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { CreateOrderAppealRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
@@ -10,6 +11,8 @@ import { toCustomerAppealDto } from '@/lib/mappers/appeal'
 import { processPendingOutboxEvents } from '@/lib/outbox/processor'
 import { createServiceClient } from '@/lib/supabase/service'
 import { createUserClient } from '@/lib/supabase/user'
+
+const log = createLogger({ module: 'customer-appeal' })
 
 export const dynamic = 'force-dynamic'
 
@@ -93,7 +96,7 @@ export async function POST(
 
     // Intentar despachar el outbox sin bloquear ni hacer fallar la respuesta HTTP del cliente
     processPendingOutboxEvents().catch((err: unknown) =>
-      console.warn('Outbox dispatch warning:', err),
+      log.warn('outbox_dispatch_failed', { requestId, error: err }),
     )
 
     return ok(data, { headers: privateHeaders(req) })

@@ -21,7 +21,7 @@ describe('CA-AUT-12 · el tope de envíos de código sale de app_settings', () =
   })
 
   it('un valor sobre el techo se acota a 20 y se registra', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     expect(parsePhoneCodeMax(21)).toBe(20)
     expect(parsePhoneCodeMax(1000)).toBe(20)
     expect(warn).toHaveBeenCalledTimes(2)
@@ -47,7 +47,7 @@ describe('CA-AUT-12 · el tope de envíos de código sale de app_settings', () =
   })
 
   it('si la lectura falla, cae al tope de siempre y no ofrece el traslado', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const error = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     const settings = await loadPhoneSettings(dbWith({ data: null, error: { message: 'caído' } }))
     expect(settings).toEqual({ maxCodesPer24h: 3, transferEnabled: false })
     expect(error).toHaveBeenCalledTimes(1)

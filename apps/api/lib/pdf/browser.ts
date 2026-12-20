@@ -1,8 +1,11 @@
 import { existsSync } from 'node:fs'
+import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import type { Browser } from 'puppeteer-core'
 import puppeteer from 'puppeteer-core'
 import { serverEnv } from '../env'
+
+const log = createLogger({ module: 'pdf-browser' })
 
 /**
  * Rutas típicas de Chrome/Edge instalados localmente, para dev sin depender de
@@ -78,7 +81,10 @@ export async function launchBrowser(): Promise<Browser> {
       // conserva la causa: los dos modos de romperse (el `bin/` que no viaja en
       // la traza, el binario que no arranca) dan mensajes muy distintos y hay
       // que poder distinguirlos sin volver a instrumentar nada.
-      console.error('[api][pdf] no se pudo arrancar chromium serverless:', err)
+      log.error('chromium_start_failed', {
+        error: err,
+        binMissing: err instanceof Error && /does not exist/.test(err.message),
+      })
       throw new DomainError(
         'No se pudo generar el PDF: el motor de reportes no arrancó. Ya estamos avisados.',
         'internal_error',

@@ -1,13 +1,10 @@
+import { requireOwnBusiness } from '@/lib/business/own-business'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { renderRendimientoPdf } from '@/lib/pdf/rendimiento-report'
-import {
-  fetchPerformance,
-  parsePerformanceRange,
-  requireOwnBusiness,
-} from '@/lib/reports/performance'
+import { fetchPerformance, parsePerformanceRange } from '@/lib/reports/performance'
 
 export const dynamic = 'force-dynamic'
 // Puppeteer necesita runtime Node.js completo (no Edge).
@@ -31,7 +28,7 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const { user } = await requireRole(req, 'business')
     const { start, end, label } = parsePerformanceRange(new URL(req.url))
-    const biz = await requireOwnBusiness(user.id)
+    const { biz } = await requireOwnBusiness(user.id)
     const data = await fetchPerformance(biz.id, start, end)
 
     const pdf = await renderRendimientoPdf({

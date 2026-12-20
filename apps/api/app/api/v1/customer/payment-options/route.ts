@@ -1,9 +1,12 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { requireRole } from '@/lib/http/auth'
 import { handleOptions } from '@/lib/http/cors'
 import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createUserClient } from '@/lib/supabase/user'
+
+const log = createLogger({ module: 'payment-options' })
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +33,7 @@ export async function GET(req: Request): Promise<Response> {
     const { data: trusted, error } = await createUserClient(token).rpc(
       'current_customer_trusted_for_contraentrega',
     )
-    if (error) console.error('[payment-options] historial de entregas:', error.message)
+    if (error) log.error('delivery_history_failed', { error })
     const contraentregaAllowed = trusted === true
 
     return ok(

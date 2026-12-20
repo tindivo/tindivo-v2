@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import {
   areaPath,
   bandBars,
@@ -24,6 +25,8 @@ import {
 } from '@tindivo/core'
 import { GEIST_WOFF2, JETBRAINS_MONO_WOFF2, TINDIVO_MARK_PNG } from './brand-assets'
 import { launchBrowser } from './browser'
+
+const log = createLogger({ module: 'pdf-report' })
 
 /**
  * Los MISMOS valores validados que usa el panel
@@ -96,9 +99,9 @@ function esc(s: string): string {
       salida += ARROW_RIGHT_SVG
       continue
     }
-    console.warn(
-      `[api][pdf] carácter sin glifo en la fuente embebida: ${ch} (U+${cp.toString(16).toUpperCase().padStart(4, '0')}). Saldrá como un cuadrado en producción.`,
-    )
+    log.warn('glyph_missing_in_font', {
+      codePoint: `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`,
+    })
     salida += ch
   }
   return salida

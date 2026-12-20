@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import type { Database } from '@tindivo/supabase'
 import {
   OrderAppealCreatedSchema,
@@ -6,6 +7,8 @@ import {
   sendOrderProofRejectedFinal,
 } from '../inngest/client'
 import { createServiceClient } from '../supabase/service'
+
+const log = createLogger({ module: 'outbox' })
 
 /**
  * Fila devuelta por `claim_outbox_events`. Se deriva de los tipos generados en
@@ -27,7 +30,7 @@ export async function processPendingOutboxEvents(): Promise<number> {
   })
 
   if (error || !data) {
-    if (error) console.error('Error al reclamar eventos de outbox_events:', error.message)
+    if (error) log.error('claim_failed', { error })
     return 0
   }
 
@@ -57,10 +60,11 @@ export async function processPendingOutboxEvents(): Promise<number> {
       processedCount++
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      console.warn(
-        `Fallo al despachar evento de outbox ${eventRow.out_id} a Inngest (Intento ${eventRow.out_attempts}). Error:`,
-        message,
-      )
+      log.warn('dispatch_failed', {
+        eventId: eventRow.out_id,
+        attempt: eventRow.out_attempts,
+        error: err,
+      })
       await svc
         .from('outbox_events')
         .update({

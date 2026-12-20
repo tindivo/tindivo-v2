@@ -199,7 +199,7 @@ describe('quoteDelivery', () => {
     })
 
     it('fallo de la banda en la guardia: sigue con la cercana y NO es fiable', async () => {
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
       const r = await quote(
         { bandError: true, band: 'far' },
         { businessDeliveryFee: 3, onBandError: 'unreliable' },

@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { CreateCourierOrderRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { listCustomerCourierOrders } from '@/lib/customer/courier-history'
@@ -10,6 +11,8 @@ import { handleError, ok, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { sendCourierOrderCreated } from '@/lib/inngest/client'
 import { createServiceClient } from '@/lib/supabase/service'
+
+const log = createLogger({ module: 'customer-courier-orders' })
 
 export const dynamic = 'force-dynamic'
 
@@ -167,8 +170,9 @@ export async function POST(req: Request): Promise<Response> {
       if (created?.id) {
         try {
           await sendCourierOrderCreated({ courierOrderId: created.id })
-        } catch {
+        } catch (err) {
           // Solo queda el failsafe del cron (`expire_courier_orders`).
+          log.warn('timer_schedule_failed', { requestId, error: err })
         }
       }
     }

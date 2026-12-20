@@ -27,7 +27,7 @@ process.env.UPSTASH_REDIS_REST_TOKEN = 'token-falso'
 process.env.OTP_PHONE_HMAC_SECRET = 'secreto-de-la-prueba'
 
 const { create } = vi.hoisted(() => ({ create: vi.fn() }))
-vi.mock('../twilio/client', () => ({
+vi.mock('@tindivo/backend/identity/twilio', () => ({
   DEV_OTP_CODE: '000000',
   OTP_DEV_SIMULATION: false,
   VERIFY_SERVICE_SID: 'VA00000000000000000000000000000000',

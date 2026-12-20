@@ -8,6 +8,7 @@ import {
 import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
+import { UUID_RE } from '@/lib/http/uuid'
 import { createServiceClient } from '@/lib/supabase/service'
 
 export const dynamic = 'force-dynamic'
@@ -15,8 +16,6 @@ export const dynamic = 'force-dynamic'
 export function OPTIONS(req: Request): Response {
   return handleOptions(req)
 }
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /**
  * Reconcilia un intento de creación: ¿esta `Idempotency-Key` ya creó un pedido

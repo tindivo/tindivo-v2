@@ -1,4 +1,7 @@
 import twilio from 'twilio'
+import { createLogger } from '../../../shared/logger'
+
+const log = createLogger({ module: 'twilio' })
 
 /**
  * `.trim()` EN LAS TRES, Y NO ES PARANOIA.
@@ -27,7 +30,7 @@ const missing = [
 ].filter(Boolean)
 
 if (missing.length > 0) {
-  console.warn(`[twilio] faltan variables (${missing.join(', ')}) — verificación de teléfono OFF`)
+  log.warn('missing_variables', { missing, effect: 'phone_verification_off' })
 }
 
 /**
@@ -43,13 +46,11 @@ if (missing.length > 0) {
  * falta para reconocer el error sin filtrar un secreto.
  */
 if (verifySid && !VERIFY_SID_SHAPE.test(verifySid)) {
-  const pista = ACCOUNT_SID_SHAPE.test(verifySid)
-    ? ' — parece el Account SID (AC…), no el del servicio Verify'
-    : ''
-  console.error(
-    `[twilio] TWILIO_VERIFY_SERVICE_SID con forma inválida: empieza por "${verifySid.slice(0, 2)}" ` +
-      `y mide ${verifySid.length} (se espera "VA" y 34)${pista}`,
-  )
+  log.error('verify_sid_invalid_shape', {
+    prefix: verifySid.slice(0, 2),
+    length: verifySid.length,
+    looksLikeAccountSid: ACCOUNT_SID_SHAPE.test(verifySid),
+  })
 }
 
 /**
@@ -105,5 +106,5 @@ export const OTP_DEV_SIMULATION: boolean =
   twilioClient === null && process.env.NODE_ENV !== 'production'
 
 if (OTP_DEV_SIMULATION) {
-  console.warn('[twilio] SIMULACRO LOCAL de OTP activo')
+  log.warn('otp_dev_simulation_active')
 }

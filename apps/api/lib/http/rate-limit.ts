@@ -1,7 +1,10 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { z } from 'zod'
 import { createServiceClient } from '../supabase/service'
 import { corsHeaders } from './cors'
 import { problem } from './problem'
+
+const log = createLogger({ module: 'rate-limit' })
 
 /**
  * Límite de tasa de las rutas PÚBLICAS (SEC-03 / R-08). Se aplica una sola vez,
@@ -166,7 +169,7 @@ export async function checkRateLimit(req: Request, deps: RateLimitDeps): Promise
       headers: { ...corsHeaders(req), 'retry-after': String(retryAfter) },
     })
   } catch (err) {
-    console.error('[rate-limit] almacén no disponible, se deja pasar:', err)
+    log.error('store_unavailable_fail_open', { error: err })
     return null
   }
 }
@@ -302,7 +305,7 @@ export async function rateLimitRequest(req: Request): Promise<Response | null> {
     if (!store) return null
     return await checkRateLimit(req, { store, limits: await loadLimits() })
   } catch (err) {
-    console.error('[rate-limit] fallo al preparar el límite, se deja pasar:', err)
+    log.error('limit_setup_failed_fail_open', { error: err })
     return null
   }
 }

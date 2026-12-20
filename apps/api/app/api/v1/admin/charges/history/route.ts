@@ -17,8 +17,7 @@ export async function GET(req: Request): Promise<Response> {
     await requireRole(req, 'admin')
     const service = createServiceClient()
 
-    // biome-ignore lint/suspicious/noExplicitAny: restaurant_payments table added in migration
-    const { data: payments, error } = await (service as any)
+    const { data: payments, error } = await service
       .from('restaurant_payments')
       .select(
         'id, business_id, amount, payment_method, paid_at, note, businesses(name), business_charges(id, order_id)',

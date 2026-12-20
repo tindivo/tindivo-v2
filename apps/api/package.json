@@ -29,7 +29,6 @@
     "puppeteer-core": "^25.10.0",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "twilio": "^6.0.2",
     "zod": "catalog:"
   },
   "devDependencies": {

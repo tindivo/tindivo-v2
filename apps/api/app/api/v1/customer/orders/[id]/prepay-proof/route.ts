@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import { PrepayProofRequestSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
@@ -6,6 +7,8 @@ import { privateHeaders } from '@/lib/http/private-response'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
+
+const log = createLogger({ module: 'customer-prepay-proof' })
 
 export const dynamic = 'force-dynamic'
 
@@ -63,7 +66,9 @@ export async function POST(
       )
       await sendOrderPrepayProofUploaded({ orderId: id })
       await sendOrderValidation({ orderId: id })
-    } catch {}
+    } catch (err) {
+      log.warn('timer_schedule_failed', { requestId, error: err })
+    }
 
     return ok({ ok: true }, { headers: privateHeaders(req) })
   } catch (err) {

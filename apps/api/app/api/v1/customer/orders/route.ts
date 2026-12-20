@@ -4,6 +4,7 @@ import {
   orderRejectionReason,
   quoteDelivery,
 } from '@tindivo/backend/ordering'
+import { createLogger } from '@tindivo/backend/shared'
 import { CreateOrderRequestSchema, getOpenStatus, parseClientContext } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { listCustomerOrders } from '@/lib/customer/history'
@@ -18,6 +19,8 @@ import { sendOrderCreated, sendOrderValidation } from '@/lib/inngest/client'
 import { hasConfirmedOpening } from '@/lib/opening/service-day'
 import { createServiceClient } from '@/lib/supabase/service'
 import { createUserClient } from '@/lib/supabase/user'
+
+const log = createLogger({ module: 'customer-orders' })
 
 export const dynamic = 'force-dynamic'
 
@@ -471,13 +474,14 @@ export async function POST(req: Request): Promise<Response> {
           else await sendOrderCreated({ orderId: created.id })
           // El aviso al negocio NO se manda desde aquí. Salía por Inngest
           // (`order/notify-business`), o sea por un segundo camino de push con
-          // su propia pareja VAPID y este mismo `catch {}` tragándose los
+          // su propia pareja VAPID y este mismo `catch` tragándose los
           // fallos: si no llegaba, no quedaba rastro en ningún sitio. Desde la
           // 0136 lo emite send-push al recibir `OrderCreated` del outbox, que es
           // transaccional con el pedido y deja fila en `push_delivery_log`.
-        } catch {
+        } catch (err) {
           // Solo quedan los temporizadores. El pedido ya está creado y el
           // negocio lo ve igual.
+          log.warn('timer_schedule_failed', { requestId, error: err })
         }
       }
     }

@@ -6,6 +6,7 @@ import {
   planQuotePayment,
   quoteDelivery,
 } from '@tindivo/backend/ordering'
+import { createLogger } from '@tindivo/backend/shared'
 import {
   CheckoutQuoteRequestSchema,
   checkModifierSelection,
@@ -20,6 +21,8 @@ import { getRequestId } from '@/lib/http/request-id'
 import { toMoneyText } from '@/lib/mappers/money-text'
 import { createServiceClient } from '@/lib/supabase/service'
 import { createUserClient } from '@/lib/supabase/user'
+
+const log = createLogger({ module: 'checkout-quote' })
 
 export const dynamic = 'force-dynamic'
 
@@ -204,7 +207,7 @@ export async function POST(req: Request): Promise<Response> {
       .in('key', ['prepay_threshold', 'max_change', 'max_cash_bill'])
     // Lectura fallida ≠ clave ausente: con la lectura rota los respaldos (80 / 100)
     // podrían ofrecer más que los ajustes reales, así que `payment` va al lado seguro.
-    if (settingsErr) console.error('[checkout/quote] ajustes:', settingsErr.message)
+    if (settingsErr) log.error('settings_read_failed', { error: settingsErr })
     const setting = (key: string): unknown => settings?.find((s) => s.key === key)?.value
     const rawThreshold = setting('prepay_threshold')
     // El texto crudo (`value::text`) conserva todos los dígitos que `JSON.parse` redondea (CAX-012).
@@ -231,7 +234,7 @@ export async function POST(req: Request): Promise<Response> {
     const { data: change, error: changeErr } = await asUser.rpc('effective_max_change', {
       p_business_id: body.businessId,
     })
-    if (changeErr) console.error('[checkout/quote] vuelto máximo:', changeErr.message)
+    if (changeErr) log.error('max_change_failed', { error: changeErr })
     const changeValue = Number(changeErr ? setting('max_change') : change)
 
     // ── Métodos de pago ──────────────────────────────────────────────────────
@@ -244,8 +247,7 @@ export async function POST(req: Request): Promise<Response> {
       'customer_contraentrega_decision',
       { p_customer_user_id: user.id },
     )
-    if (decisionErr)
-      console.error('[checkout/quote] decisión de contraentrega:', decisionErr.message)
+    if (decisionErr) log.error('cod_decision_failed', { error: decisionErr })
     const maxChangeText = toMoneyText(Number.isFinite(changeValue) ? changeValue : 0) ?? '0.00'
     const payment = planQuotePayment({
       deliveryMethod: body.deliveryMethod,

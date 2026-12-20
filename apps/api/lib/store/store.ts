@@ -7,6 +7,7 @@
  * la única capa que hay que apretar.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@tindivo/backend/shared'
 import {
   STORE_REFS,
   type StoreAudience,
@@ -18,6 +19,8 @@ import {
 } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { createServiceClient } from '../supabase/service'
+
+const log = createLogger({ module: 'store' })
 
 export function storeDb(): SupabaseClient {
   return createServiceClient() as unknown as SupabaseClient
@@ -248,5 +251,5 @@ export async function storageDeleteUrls(db: SupabaseClient, urls: string[]): Pro
   const paths = urls.map(storagePathFromUrl).filter((p): p is string => !!p)
   if (paths.length === 0) return
   const { error } = await db.storage.from('store-products').remove(paths)
-  if (error) console.error('[store] no se pudieron borrar fotos del bucket:', error.message)
+  if (error) log.error('bucket_photos_delete_failed', { error })
 }

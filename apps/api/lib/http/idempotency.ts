@@ -2,6 +2,7 @@ import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import type { TypedSupabaseClient } from '@tindivo/supabase'
 import { ZodError } from 'zod'
+import { UUID_RE } from './uuid'
 
 const logger = createLogger({ module: 'idempotency' })
 
@@ -10,8 +11,6 @@ export interface IdempotentResult {
   body: unknown
   replayed: boolean
 }
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Las claves de creación son UUID (la columna lo es): se rechaza antes de tocar la base. */
 export function isIdempotencyKey(value: string): boolean {

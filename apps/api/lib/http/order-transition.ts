@@ -1,3 +1,4 @@
+import { createLogger } from '@tindivo/backend/shared'
 import {
   CANCEL_REASON_DETAILS,
   type CancelReasonDetail,
@@ -13,6 +14,8 @@ import { requireRole } from './auth'
 import { corsHeaders } from './cors'
 import { handleError, ok } from './problem'
 import { getRequestId } from './request-id'
+
+const log = createLogger({ module: 'order-transition' })
 
 const REJECTION_CODES = [
   'out_of_stock',
@@ -126,7 +129,9 @@ export async function handleOrderTransition(
       try {
         const { sendOrderPaymentTimeout } = await import('../inngest/client')
         await sendOrderPaymentTimeout({ orderId })
-      } catch {}
+      } catch (err) {
+        log.warn('timer_schedule_failed', { requestId, error: err })
+      }
     }
 
     return ok(data, { headers: corsHeaders(req) })
