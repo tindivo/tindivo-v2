@@ -7,7 +7,11 @@ import { localClient as db } from './helpers/local-db'
 
 describe('app_settings.timers.validationMinutes', () => {
   it('vale 8 y conserva el resto de los relojes', async () => {
-    const { data, error } = await db.from('app_settings').select('value').eq('key', 'timers').single()
+    const { data, error } = await db
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'timers')
+      .single()
     expect(error).toBeNull()
     const timers = data?.value as Record<string, unknown>
     expect(timers.validationMinutes).toBe(8)
