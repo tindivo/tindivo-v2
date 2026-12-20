@@ -123,7 +123,8 @@ data class CheckoutUiState(
             "previousPurchase=$previousPurchase, note=***, " +
             "lines=${lines.size}, pay=$pay, cash=$cash, quote=$quote, quoteStatus=$quoteStatus, sending=$sending, " +
             "locating=$locating, " +
-            "message=$message, blockedDetail=$blockedDetail, blockedShortId=$blockedShortId, reconcileSeen=$reconcileSeen, " +
+            "message=$message, blockedDetail=$blockedDetail, blockedShortId=$blockedShortId, " +
+            "reconcileSeen=$reconcileSeen, " +
             "createdOrderId=$createdOrderId, sheet=$sheet)"
 }
 
