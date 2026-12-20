@@ -14,16 +14,17 @@
 -- Reutilizan las columnas de `orders` que ya usa el prepago (`comprobante_prepago_url`,
 -- `proof_attempt`, `payment_proof_status`, `payment_verified_at`, `payment_verified_by`):
 -- ni tabla, ni intent, ni estado nuevos. Diseño aprobado por Jesús el 2026-11-23
--- (decisiones 1 a 5 en A; el trigger de devolución y el guard de `advance_order` van en otra
--- migración, PR 2).
+-- (decisiones 1 a 5 en A). El guard de `advance_order` es la 0303; el trigger de devolución no
+-- existe todavía (ver «LO QUE NO HACEN»).
 --
 -- LO QUE NO HACEN (a propósito)
 --   · No cambian `orders.status`: el pedido avanza igual con o sin captura, y la captura no es
 --     una puerta (CA-PAY-P3). Por eso no pasan por `validate_order` ni por `advance_order`.
 --   · No escriben en `business_charges` ni en `businesses.balance_due`: confirmar un ingreso no
---     es un cargo (invariante 9). Un pedido `pending_yape` confirmado y luego cancelado sigue sin
---     generar devolución; ese hueco (`handle_prepaid_refund_on_cancel`, 0124, exige `prepaid`) lo
---     cierra el PR 2.
+--     es un cargo (invariante 9). Un pedido `pending_yape` confirmado y luego cancelado (o caído en
+--     `no_show`) sigue sin generar devolución ni reporte: `handle_prepaid_refund_on_cancel` (0124)
+--     exige `prepaid`. Ese hueco queda ABIERTO: la 0303 solo trae la guardia de `deliver`, y cómo
+--     cerrarlo está pendiente de decisión de Jesús (`Docs/trabajo/decisiones-abiertas.md`).
 --   · No tocan `delivered` ni `cancelled`: sobre un pedido cerrado fallan con `order_closed`.
 --   · Rechazar una captura NO cancela el pedido, NO pone strike y NO deshace un ingreso ya
 --     confirmado (decisión 2): deja `payment_proof_status = 'rejected'` y el cliente puede enviar

@@ -12,7 +12,10 @@ enum class PayMethod(
     /** Efectivo al motorizado, en la puerta. */
     Cash("pending_cash"),
 
-    /** Yape o Plin al motorizado, en la puerta. */
+    /**
+     * «Yape o Plin» sin adelanto (pago único del cliente de confianza): el número se ve cuando el negocio acepta y se le
+     * paga a él, con captura opcional, o se le paga al motorizado al llegar.
+     */
     Yape("pending_yape"),
 
     /** Yape o Plin al negocio, apenas confirme. */
