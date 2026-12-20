@@ -2,8 +2,9 @@
 -- 0306 · El pago confirmado se devuelve si el pedido se cancela, y no castiga al que pagó
 -- =============================================================================
 --
--- Decisiones de Jesús del 2026-12-20 (DA-28, DA-28 bis y DA-30 de
--- `Docs/trabajo/decisiones-abiertas.md`; respuestas literales en el expediente
+-- Decisiones de Jesús del 2026-12-20 (DA-28, DA-28 bis y DA-30; ya cerradas y fuera de
+-- `Docs/trabajo/decisiones-abiertas.md`, la regla vive en `Docs/producto/pagos/capacidad.md`;
+-- respuestas literales en el expediente
 -- `tindivo-auditorias/2026-12-19-version-final/decisiones-jesus.txt`). Toca dinero:
 -- invariante 9, pasa por Codex.
 --

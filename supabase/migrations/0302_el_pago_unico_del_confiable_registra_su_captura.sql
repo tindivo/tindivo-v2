@@ -22,9 +22,8 @@
 --     una puerta (CA-PAY-P3). Por eso no pasan por `validate_order` ni por `advance_order`.
 --   · No escriben en `business_charges` ni en `businesses.balance_due`: confirmar un ingreso no
 --     es un cargo (invariante 9). Un pedido `pending_yape` confirmado y luego cancelado (o caído en
---     `no_show`) sigue sin generar devolución ni reporte: `handle_prepaid_refund_on_cancel` (0124)
---     exige `prepaid`. Ese hueco queda ABIERTO: la 0303 solo trae la guardia de `deliver`, y cómo
---     cerrarlo está pendiente de decisión de Jesús (`Docs/trabajo/decisiones-abiertas.md`).
+--     `no_show`) no genera devolución ni reporte con esta migración: `handle_prepaid_refund_on_cancel`
+--     (0124) exige `prepaid`. Lo cierra la 0306 (decisión de Jesús del 2026-12-20).
 --   · No tocan `delivered` ni `cancelled`: sobre un pedido cerrado fallan con `order_closed`.
 --   · Rechazar una captura NO cancela el pedido, NO pone strike y NO deshace un ingreso ya
 --     confirmado (decisión 2): deja `payment_proof_status = 'rejected'` y el cliente puede enviar
