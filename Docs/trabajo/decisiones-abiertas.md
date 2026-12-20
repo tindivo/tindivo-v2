@@ -98,6 +98,7 @@ Los números DA-01 a DA-14 se conservan aunque falten entradas.
 - **Contexto**: `Docs/negocio/antifraude.md` dice que el motorizado espera 5 minutos y reporta, con falta al instante; la decisión del 2026-11-17 dice que el motorizado se va y la falta nace de noche, con confirmación de Jesús en el admin. Sin decidir: si la falta cuenta antes de confirmarse, qué pasa con el dinero de un pedido prepagado que termina en `no_show` y si el admin tiene hoy la pantalla de confirmar o anular. Todo ajuste de dinero se escribe solo en `business_charges`.
 - **Alternativas**: (a) la falta nace «en revisión» y sin efecto hasta que Jesús la confirme; (b) cuenta al instante y se anula si Jesús lo decide.
 - **Recomendación**: (a), y actualizar `antifraude.md` con la aprobación de Jesús. El destino del dinero prepagado, sin recomendación hasta tener la política.
+- **Decidido en parte (Jesús, 2026-12-20, `0306`)**: con el pago ya confirmado (prepago verificado o pago único confirmado), el no-show con entrega no pone falta y no hay devolución automática. Sigue abierto lo demás: si la falta del cliente que no pagó nace «en revisión» o cuenta al instante.
 
 ### DA-25 · Espera del negocio: ¿el plazo completo o lo que queda?
 
@@ -132,24 +133,3 @@ Los números DA-01 a DA-14 se conservan aunque falten entradas.
 - **Contexto**: `kotlin.md` no dice si un `ViewModel` puede importar los DTO que genera OpenAPI (`com.tindivo.core.network.generated.model.*`). Medido el 2026-12-02: 11 de las 34 clases `ViewModel` de `:customer` los importan (`AccountViewModel.kt:10`, `AddressFormViewModel.kt:10-14`, `AddressListViewModel.kt:9`, `CatalogHomeViewModel.kt:8`, `CheckoutViewModel.kt:8-10`, `OrderDetailViewModel.kt:10`, `OrdersViewModel.kt:9`, `ReorderViewModel.kt:8`, `PhoneVerifyViewModel.kt:11-13`, `StoreDetailViewModel.kt:8`, `StoreListViewModel.kt:8`). El patrón en sentido contrario existe en cuatro interfaces, en las que el ViewModel habla con una interfaz propia: `courier/CourierGateway.kt:24`, `orders/PrepayGateway.kt:33`, `profile/ProfileGateway.kt:13` y `store/StoreGateway.kt:50`, enlazadas en `di/CourierModule.kt`, `PrepayModule.kt`, `ProfileModule.kt` y `StoreModule.kt`. Ni siquiera ahí es completo: `StoreDetailViewModel` y `StoreListViewModel` siguen importando `TrackStoreEventRequest.Type`.
 - **Alternativas**: (a) regla OBLIGATORIA nueva en `kotlin.md`: el ViewModel no importa `generated.*`, lo envuelve un Gateway, con comprobación en la CI, y lo existente va a `excepciones.md`; (b) regla de GUÍA, sin bloqueo; (c) no hay regla: cada pantalla decide.
 - **Recomendación**: (b) ahora y (a) cuando se migren las pantallas que se tocan de todos modos; así el Gateway aísla la UI de los cambios del contrato (CLI-1, CLI-2) sin abrir 11 excepciones de golpe. La decide Jesús.
-
-### DA-28 · Pago único ya confirmado y pedido que se cancela o cae en «no se presentó»
-
-- 2026-12-20 · Bloquea: integrar el pago único (`0302`, `0303`) en producción sin un hueco de dinero conocido · Detectó: revisión independiente del candidato `integ/version-final` · **Dinero, ALTO** (invariante 9): requiere la revisión explícita de Jesús y de Codex.
-- **Contexto**: un pedido `pending_yape` cuyo ingreso el negocio ya confirmó (`payment_verified_at` no nulo, `confirm_delivery_payment` de la `0302`) y que después se cancela (negocio o admin) o termina en `no_show` no genera `refund_charge` ni reporte: el cliente pagó y nadie se entera. El prepago verificado sí lo tiene, pero `handle_prepaid_refund_on_cancel` (`0124_balance_due_is_derived_and_settlements_are_gone.sql:184`) sale de inmediato si `payment_intent <> 'prepaid'`. Las reglas del prepago son: con la captura `verified` y un monto mayor que cero, `business_cancelled`, `admin_cancelled` y `pending_acceptance_timeout` crean un `refund_charge` en `business_charges` (y, si falla, un reporte); `no_show` y `proof_rejected_final` no generan devolución automática. Aparte del dinero: el `no_show` le pone una falta a un cliente que ya pagó.
-- **Alternativas**: (a) extender el trigger al pago único confirmado con las mismas reglas del prepago (el `refund_charge` sale de `business_charges`, como manda el invariante 9); (b) no tocar el ledger y solo crear un reporte de revisión para soporte; (c) aceptar el hueco en esta versión y resolverlo a mano.
-- **Recomendación**: (a). Decidir además si un `no_show` sobre un pago único confirmado pone la falta al cliente.
-
-### DA-29 · Efectivo ya cobrado en la puerta mientras el negocio confirma el Yape
-
-- 2026-12-20 · No bloquea la guardia de la entrega (`0303`), que ya impide registrar los dos cobros · Detectó: Claude (expediente `2026-11-27-c11-guardias-pago`, punto 5 de `para-jesus-dinero.md`) · **Dinero** (invariante 9): requiere la revisión explícita de Jesús.
-- **Contexto**: el motorizado cobra efectivo en la puerta y, a la vez, el negocio confirma el Yape o Plin del mismo pedido. Desde la `0303` el servidor solo le deja registrar la entrega como Yape (y la app del motorizado le avisa que su entrega no se registró), así que ese efectivo no queda anotado en ningún lado y el cliente pagó dos veces.
-- **Alternativas**: (a) lo resuelve soporte por WhatsApp, sin registro nuevo; (b) un registro de devolución nuevo (otro cambio, también de dinero).
-- **Recomendación**: (a) hasta que existan los avisos push del pago, como ya se propuso el 2026-11-27.
-
-### DA-30 · ¿El segundo intento de captura del pago único exige que el primero esté rechazado?
-
-- 2026-12-20 · No bloquea · Detectó: revisión independiente del candidato `integ/version-final`
-- **Contexto**: `delivery_payment_proof_next_attempt` (`0302`, líneas 107-117) da un intento nuevo aunque el anterior siga `pending` (sin que el negocio lo haya rechazado); el único tope es 2 intentos. La prueba `apps/api/lib/__tests__/delivery-payment-proof.integration.test.ts:242` («permite un segundo intento y niega el tercero») lo fija como comportamiento esperado. El cliente puede gastar su segundo intento sobre una captura que el negocio todavía no miró.
-- **Alternativas**: (a) exigir `payment_proof_status = 'rejected'` para dar el segundo intento; (b) dejarlo como está.
-- **Recomendación**: ninguna sin la regla de producto: el cambio no se hace hasta que Jesús decida.

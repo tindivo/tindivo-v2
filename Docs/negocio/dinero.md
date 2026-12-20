@@ -89,7 +89,7 @@ ninguna devolución.
 
 | Caso | Qué registra el sistema | Función |
 |---|---|---|
-| El negocio, Jesús o el plazo de aceptación cancela un **prepago ya verificado** | Un cargo por el total (comida + envío). No aplica a no-show ni a comprobante rechazado en firme. Si el cargo falla, abre un reporte `prepay_refund_review` | `handle_prepaid_refund_on_cancel` |
+| El negocio, Jesús o el plazo de aceptación cancela un **prepago ya verificado** o un **pago único que el negocio ya confirmó** (este último desde la `0306`; Jesús, 2026-12-20) | Un cargo por el total (comida + envío). No aplica a no-show ni a comprobante rechazado en firme. Si el cargo falla, abre un reporte `prepay_refund_review` | `handle_prepaid_refund_on_cancel` |
 | **Apelación aprobada** (el negocio rechazó por error un comprobante) | Exige la captura del Yape o Plin enviado al cliente; carga el total al negocio | `register_appeal_refund` |
 | **Reclamación de fraude** aprobada | Carga el monto reclamado al negocio | `resolve_fraud_claim` |
 

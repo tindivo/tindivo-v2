@@ -76,7 +76,8 @@ que cobre al final, y el cliente puede no venir. Hasta la `0283`, el recojo «ah
 ## Strikes: de dónde salen
 
 - **No-show en la puerta:** el motorizado espera **5 minutos** desde que marcó que llegó (`noShowWaitMinutes`) y lo
-  reporta: strike, reporte para Jesús y aviso al cliente.
+  reporta: strike, reporte para Jesús y aviso al cliente. **Si el pago ya estaba confirmado** (prepago verificado o
+  pago único que el negocio confirmó), **no hay strike** (`0306`; Jesús, 2026-12-20): la misma regla que el recojo.
 - **No-show en el mostrador** (`pickup_no_show`, `0220`): mismo plazo desde que el pedido quedó listo. Se ancla solo al
   teléfono (en un recojo no hay dirección). **Si el pedido ya estaba pagado, no hay strike** (`0224`): el negocio no
   perdió nada.
