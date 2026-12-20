@@ -91,6 +91,7 @@ class CheckoutPayRowsUiTest {
                                 onSeeBusinesses = {},
                             ),
                         form = noForm,
+                        sessionSignedIn = { true },
                     )
                 }
             }
