@@ -295,17 +295,23 @@ class PurchaseFlowTest {
         compose.waitForText("Mi bolsa")
         compose.onNodeWithText("Continuar", useUnmergedTree = true).performClick()
 
-        // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma.
-        compose.waitForText("Yape o Plin adelantado")
-        // Mientras llega la cotización las opciones aún no responden: se toca hasta que quede elegida.
-        val prepaid = hasText("Yape o Plin adelantado") and hasClickAction()
-        compose.waitUntil(WAIT_MS) {
-            compose.onNode(prepaid).performScrollTo().performClick()
+        // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma. Con dos
+        // filas (CUS-CHK-024) la de Yape o Plin solo es «por adelantado» cuando el servidor no deja pagar al recibir.
+        compose.waitForText("Yape o Plin por adelantado")
+        // Mientras llega la cotización las opciones aún no responden: se toca hasta que quede elegida. Si es la única
+        // disponible ya viene elegida (D-50) y no se toca: un toque de más puede caer en la barra fija y confirmar antes
+        // de tiempo.
+        val prepaid = hasText("Yape o Plin por adelantado") and hasClickAction()
+        val prepaidSelected = {
             compose
                 .onNode(prepaid)
                 .fetchSemanticsNode()
                 .config
                 .getOrNull(SemanticsProperties.Selected) == true
+        }
+        compose.waitUntil(WAIT_MS) {
+            if (!prepaidSelected()) compose.onNode(prepaid).performScrollTo().performClick()
+            prepaidSelected()
         }
         confirmWithServerTotal(promo)
     }
@@ -490,15 +496,19 @@ private const val MENU_JSON = """
  * cotización con subtotal, total y subtotal + nominal distintos; se usan dos: envío completo (total 17.50) y promo de
  * lanzamiento (total 12.50), con subtotal 12.50 y nominal 5.00 en ambas. Un botón que muestre el subtotal cae en la
  * primera, y uno que muestre subtotal + nominal, en la segunda.
+ *
+ * Las dos pasan del umbral del prepago (S/ 10.00): el servidor apaga Efectivo y Yape o Plin al recibir
+ * (`exceeds_threshold`) y la fila digital es «Yape o Plin por adelantado», la única forma de elegir el prepago desde que
+ * «¿Cómo pagas?» tiene dos filas (CUS-CHK-024).
  */
 private const val QUOTE_TEMPLATE = """
     {"data":{"businessId":"$BUSINESS_ID","deliveryMethod":"delivery","items":[{"menuItemId":"$ITEM_ID",
      "name":"1/4 de pollo","quantity":1,"unitPrice":"12.50","lineTotal":"12.50"}],"subtotal":"12.50",
      "deliveryBand":"near","nominalDeliveryFee":"5.00","deliveryFee":"@FEE@",
      "freeDelivery":{"applies":@FREE@,"reason":@REASON@},"total":"@TOTAL@","maxChange":"50.00",
-     "prepayThreshold":"80.00","exceedsPrepayThreshold":false,
-     "payment":{"options":[{"intent":"pending_cash","available":true,"unavailableReason":null},
-     {"intent":"pending_yape","available":true,"unavailableReason":null},
+     "prepayThreshold":"10.00","exceedsPrepayThreshold":true,
+     "payment":{"options":[{"intent":"pending_cash","available":false,"unavailableReason":"exceeds_threshold"},
+     {"intent":"pending_yape","available":false,"unavailableReason":"exceeds_threshold"},
      {"intent":"prepaid","available":true,"unavailableReason":null}],
      "cash":{"maxBill":"100.00","maxChange":"50.00","step":"0.50"}}}}
 """
