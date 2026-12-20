@@ -1,7 +1,7 @@
--- 0297 · LA ENTREGA RESPETA EL PAGO ÚNICO QUE EL NEGOCIO YA CONFIRMÓ
+-- 0303 · LA ENTREGA RESPETA EL PAGO ÚNICO QUE EL NEGOCIO YA CONFIRMÓ
 --
 -- QUÉ: en `advance_order`, rama `deliver`, un pedido `pending_yape` cuyo ingreso el negocio ya confirmó
--- (`payment_verified_at` puesto por `confirm_delivery_payment`, 0296) solo admite `paid_yape`: sin
+-- (`payment_verified_at` puesto por `confirm_delivery_payment`, 0302) solo admite `paid_yape`: sin
 -- `paymentReal` se registra `paid_yape`; con `paid_yape` se acepta; con cualquier otro método se niega con
 -- `payment_already_confirmed` (P0001) y no se escribe nada.
 --
@@ -245,7 +245,7 @@ BEGIN
         v_payment_real := 'paid_prepaid';
       END IF;
 
-      -- Un pago único que el negocio ya confirmó no se cobra otra vez (0297): sin método se registra
+      -- Un pago único que el negocio ya confirmó no se cobra otra vez (0303): sin método se registra
       -- Yape y cualquier otro método se niega, para que el cliente no pague dos veces.
       IF v_order.payment_intent = 'pending_yape' AND v_order.payment_verified_at IS NOT NULL THEN
         IF (p_params ->> 'paymentReal') IS NULL THEN

@@ -1,5 +1,5 @@
 /**
- * La entrega respeta el pago único que el negocio ya confirmó (0297, RIESGO-001).
+ * La entrega respeta el pago único que el negocio ya confirmó (0303, RIESGO-001).
  *
  * QUÉ AMARRA
  *  · Con `payment_intent = 'pending_yape'` y `payment_verified_at` puesto, `advance_order('deliver')`

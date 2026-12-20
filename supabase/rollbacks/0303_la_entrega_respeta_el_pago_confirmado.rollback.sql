@@ -1,4 +1,4 @@
--- Rollback de 0297: vuelve a `advance_order` de la 0224 (sin la guardia del pago único ya confirmado).
+-- Rollback de 0303: vuelve a `advance_order` de la 0224 (sin la guardia del pago único ya confirmado).
 -- Reabre: un motorizado puede registrar efectivo sobre un pedido que el negocio ya confirmó por Yape (doble cobro).
 -- No hay datos que migrar; misma firma y mismos permisos.
 
