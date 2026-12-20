@@ -1030,7 +1030,7 @@
     <string name="store_gallery_photo">%1$s, foto %2$d de %3$d</string>
     <string name="store_gallery_open">Ampliar foto %1$d de %2$d</string>
     <string name="store_viewer_close">Cerrar</string>
-    <string name="checkout_sub_pay_prepaid">Yape o Plin adelantado: todavía no pagas nada</string>
+    <string name="checkout_sub_pay_prepaid">Yape o Plin por adelantado: todavía no pagas nada</string>
     <string name="checkout_sub_pay_cash">Efectivo al recibir</string>
     <string name="checkout_sub_pay_yape">Yape o Plin al recibir</string>
     <string name="checkout_sub_shipping">Incluye %1$s de envío</string>

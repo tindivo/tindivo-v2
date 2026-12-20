@@ -312,6 +312,32 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `CA-T4-3 el 422 de prepago obligatorio a un pending_yape pasa a prepago sin perder el formulario`() =
+        runTest(dispatcher) {
+            handlers["POST /customer/orders"] = {
+                reply(422, problem(422, "validation_error", "Pago adelantado requerido.", "prepay_required"))
+            }
+            val vm = ready()
+            vm.selectPay(PayMethod.Yape)
+            vm.setNote("Portón azul")
+            val before = vm.state.value
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals("pending_yape", json(orders().single()).getValue("paymentIntent").jsonPrimitive.content)
+            val after = vm.state.value
+            assertEquals(PayMethod.Prepaid, after.pay)
+            assertEquals(CheckoutMessage.PrepayRequired, after.message)
+            assertEquals(CheckoutPhase.Form, after.phase)
+            assertEquals(before.note, after.note)
+            assertEquals(before.selectedAddressId, after.selectedAddressId)
+            assertEquals(before.name, after.name)
+            assertEquals(before.lines, after.lines)
+            assertEquals(false, after.sending)
+        }
+
+    @Test
     fun `la reason account_blocked con el texto real del servidor muestra Cuenta en pausa`() =
         runTest(dispatcher) {
             val detail =
