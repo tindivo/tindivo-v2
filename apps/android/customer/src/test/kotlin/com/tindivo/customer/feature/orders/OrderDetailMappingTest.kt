@@ -242,6 +242,49 @@ class OrderDetailMappingTest {
     }
 
     @Test
+    fun `DA-28 un pago unico con entrega cancelado nunca dice que no se cobro nada`() {
+        val verified = "2026-12-20T15:10:00Z"
+
+        // Confirmado por el negocio: ya pagó. Se le pide coordinar la devolución y el total dice «pagado».
+        val pagado =
+            detail(
+                status = "cancelled",
+                cancelReason = "business_cancelled",
+                paymentIntent = "pending_yape",
+                paymentVerifiedAt = verified,
+            ).toDetailUi()
+        assertEquals(
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, prepaid = true),
+            pagado?.headline,
+        )
+        assertEquals(true, pagado?.totalPaid)
+        val h = pagado?.headline as OrderHeadline.Cancelled
+        assertEquals(false, h.copy.nothingCharged(h.prepaid))
+        assertEquals(R.string.order_cancel_business_paid_body, h.copy.bodyRes(h.alreadyPaid, h.prepaid))
+
+        // Captura enviada sin revisar: pudo haber pagado.
+        assertEquals(
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, prepaid = true),
+            detail(
+                status = "cancelled",
+                cancelReason = "business_cancelled",
+                paymentIntent = "pending_yape",
+                proofAttempt = 1,
+            ).toDetailUi()?.headline,
+        )
+
+        // Sin captura ni confirmación: el Yape va directo al negocio y Tindivo no lo ve; no se afirma nada.
+        val sinDatos =
+            detail(status = "cancelled", cancelReason = "business_cancelled", paymentIntent = "pending_yape")
+                .toDetailUi()
+        assertEquals(
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = false, prepaid = true),
+            sinDatos?.headline,
+        )
+        assertEquals(false, sinDatos?.totalPaid)
+    }
+
+    @Test
     fun `prepay_timeout elige el texto segun el estado del comprobante`() {
         fun copy(
             proofStatus: String?,

@@ -72,9 +72,18 @@ internal data class PaymentFacts(
      * un valor que esta versión no conoce llega como `null`, nunca rompe.
      */
     val proofStatus: ProofStatus? = null,
+    /**
+     * Pago único con entrega (`pending_yape`, servidor 0302): el cliente paga por Yape o Plin directo al negocio después
+     * de que este acepta. Como en el prepago, Tindivo no ve ese dinero, así que no se afirma que no se cobró nada; y si
+     * mandó captura o el negocio confirmó, ya pagó (DA-28: la cancelación registra su devolución, 0306).
+     */
+    val singlePay: Boolean = false,
 ) {
-    /** Lo que la web llama `yaPago` en `cancelledCopy`. */
-    val alreadyPaid: Boolean get() = prepaid && (proofSent || verified)
+    /** El dinero pudo salir por Yape o Plin hacia el negocio: prepago o pago único. */
+    val digital: Boolean get() = prepaid || singlePay
+
+    /** Lo que la web llama `yaPago` en `cancelledCopy`, extendido al pago único. */
+    val alreadyPaid: Boolean get() = digital && (proofSent || verified)
 }
 
 internal sealed interface OrderHeadline {
@@ -89,7 +98,10 @@ internal sealed interface OrderHeadline {
     data class Cancelled(
         val copy: CancelCopy,
         val alreadyPaid: Boolean = false,
-        /** El pedido era prepago: Tindivo no ve el dinero que pudo salir por fuera, así que nunca se dice «no se cobró». */
+        /**
+         * El pedido era prepago o pago único con entrega: Tindivo no ve el dinero que pudo salir por fuera, así que nunca
+         * se dice «no se cobró».
+         */
         val prepaid: Boolean = false,
     ) : OrderHeadline
 }

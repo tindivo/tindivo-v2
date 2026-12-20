@@ -10,7 +10,7 @@ internal fun headlineOf(
     when (phase) {
         is OrderPhase.Cancelled -> {
             val copy = cancelCopyOf(phase.reason, isPickup, payment)
-            OrderHeadline.Cancelled(copy, alreadyPaid = payment.alreadyPaid, prepaid = payment.prepaid)
+            OrderHeadline.Cancelled(copy, alreadyPaid = payment.alreadyPaid, prepaid = payment.digital)
         }
 
         OrderPhase.Delivered -> {

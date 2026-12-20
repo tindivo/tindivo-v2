@@ -91,6 +91,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long = mono
             proofSent = proofAttempt >= 1,
             verified = paymentVerifiedAt != null,
             proofStatus = ProofStatus.fromApi(paymentProofStatus),
+            singlePay = paymentIntent == PENDING_YAPE && !pickup,
         )
     return OrderDetailUi(
         id = id,
@@ -103,7 +104,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long = mono
         lines = lineUis,
         deliveryFee = feeText,
         total = totalText,
-        totalPaid = payment.prepaid && payment.verified,
+        totalPaid = payment.digital && payment.verified,
         cash = cashPaymentOf(),
         address = if (pickup) null else deliveryAddress,
         reference = if (pickup) null else deliveryReference,
