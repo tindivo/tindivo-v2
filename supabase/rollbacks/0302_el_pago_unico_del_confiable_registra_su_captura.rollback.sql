@@ -1,4 +1,4 @@
--- Rollback de 0296: borra las cuatro funciones del pago único del cliente de confianza (captura, confirmación y rechazo).
+-- Rollback de 0302: borra las cuatro funciones del pago único del cliente de confianza (captura, confirmación y rechazo).
 -- No hay datos que migrar: las columnas de orders que usan son del prepago y se quedan, y las capturas ya subidas en payment-proofs no se borran.
 -- Reabre: un pending_yape vuelve a no admitir captura. Sin CASCADE.
 

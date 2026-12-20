@@ -1,5 +1,5 @@
 /**
- * Pago único del cliente de confianza (0296) por la capa HTTP real: handler + JWT de usuarios del
+ * Pago único del cliente de confianza (0302) por la capa HTTP real: handler + JWT de usuarios del
  * seed e2e + base local. Las RPC tienen su propia suite (`delivery-payment-proof.integration.test.ts`);
  * aquí se amarra lo que solo se ve de punta a punta: quién entra, con qué código sale cada negativa
  * y que el prepago sigue por su camino.
