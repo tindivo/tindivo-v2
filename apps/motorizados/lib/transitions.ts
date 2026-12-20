@@ -11,6 +11,7 @@ import {
   remove,
   setOptimistic,
 } from './offline-queue'
+import { sessionOwner } from './session-scope'
 
 /** Estado destino optimista por acción (para pintar la UI sin red). */
 const NEXT_STATUS: Record<string, string> = {
@@ -56,6 +57,8 @@ export async function postTransition(
   } catch (err) {
     if (err instanceof ApiError) throw err
     if (NEVER_QUEUED.has(action)) throw err
+    // De quién es: si al reconectar el servidor la niega, el aviso es suyo (D-005).
+    const owner = sessionOwner()
     enqueue({
       key,
       orderId,
@@ -63,6 +66,7 @@ export async function postTransition(
       params,
       ts: Date.now(),
       ...(meta.shortId ? { shortId: meta.shortId } : {}),
+      ...(owner ? { ownerId: owner } : {}),
     })
     const next = NEXT_STATUS[action]
     if (next) setOptimistic(orderId, next)
@@ -85,6 +89,8 @@ export async function flushQueue(): Promise<void> {
   flushing = true
   try {
     for (const item of peekAll()) {
+      // Los items viejos no traen dueño: se toma el de la sesión que los reenvía.
+      const owner = sessionOwner()
       try {
         await api.post(
           `/driver/orders/${item.orderId}/transition`,
@@ -96,8 +102,9 @@ export async function flushQueue(): Promise<void> {
       } catch (err) {
         if (err instanceof ApiError) {
           // El servidor lo rechazó (o ya se aplicó en un intento previo): descartar.
-          remove(item.key)
-          clearOptimistic(item.orderId)
+          // El aviso de una entrega va ANTES de retirarla de la cola, y queda en
+          // memoria aunque no se pueda guardar (D-004). Es de quien la encoló, no
+          // de quien tenga la sesión cuando llega la respuesta (D-005).
           if (item.action === 'deliver') {
             recordDiscardedDelivery({
               key: item.key,
@@ -105,8 +112,11 @@ export async function flushQueue(): Promise<void> {
               shortId: item.shortId ?? null,
               detail: err.problem.detail ?? err.message,
               at: Date.now(),
+              ownerId: item.ownerId ?? owner,
             })
           }
+          remove(item.key)
+          clearOptimistic(item.orderId)
           continue
         }
         break // sigue sin red: reintentar en el próximo intento

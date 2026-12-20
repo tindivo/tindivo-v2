@@ -34,7 +34,10 @@ const { doorPayment, paymentRealForConfirmed, submitDecision } = await import(
   '../orders/door-payment'
 )
 
-const { listDiscardedDeliveries } = await import('../discarded-deliveries')
+const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
+  '../discarded-deliveries'
+)
+const { bindSessionOwner } = await import('../session-scope')
 
 const ORDER = 'order-1'
 const SHORT = 'ABCD2345'
@@ -55,6 +58,9 @@ function rechazoDeGuardia() {
 beforeEach(() => {
   store.clear()
   post.mockReset()
+  resetDiscardedDeliveriesMemoryForTests()
+  // El aviso es de la cuenta con sesión (D-005): aquí, la del motorizado que encoló la entrega.
+  bindSessionOwner('driver-a')
 })
 
 describe('RIESGO-001 · entrega vieja enviada sin conexión con el pago ya confirmado', () => {

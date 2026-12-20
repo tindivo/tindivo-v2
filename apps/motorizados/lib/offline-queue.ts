@@ -15,6 +15,8 @@ export interface QueuedTransition {
   ts: number
   /** Número visible del pedido, para el aviso si el servidor lo niega. Opcional: los items viejos no lo traen. */
   shortId?: string
+  /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
+  ownerId?: string
 }
 
 const OUTBOX_KEY = 'tindivo.drv.outbox.v1'

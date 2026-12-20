@@ -14,7 +14,10 @@ const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknow
 vi.mock('@/lib/api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
 
 const { flushQueue, postTransition } = await import('@/lib/transitions')
-const { listDiscardedDeliveries } = await import('@/lib/discarded-deliveries')
+const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
+  '@/lib/discarded-deliveries'
+)
+const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/session-scope')
 const { DiscardedDeliveriesNotice } = await import('../discarded-deliveries-notice')
 
 /** El `RAISE` de la 0303 tal cual: el API lo manda como `detail` del Problem Details. */
@@ -40,8 +43,14 @@ async function entregaNegadaAlReconectar(orderId: string, shortId: string) {
 beforeEach(() => {
   localStorage.clear()
   post.mockReset()
+  // El aviso es de la cuenta con sesión (D-005): aquí, la del motorizado que encoló la entrega.
+  bindSessionOwner('driver-a')
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  resetDiscardedDeliveriesMemoryForTests()
+  resetSessionScopeForTests()
+})
 
 describe('aviso de entregas que el servidor no registró', () => {
   it('al recibir el 4xx aparece el aviso con el número del pedido y el texto real del servidor', async () => {
@@ -52,6 +61,8 @@ describe('aviso de entregas que el servidor no registró', () => {
 
     const aviso = screen.getByRole('alert')
     expect(aviso.textContent).toContain(`Tu entrega de #ABCD2345 no se registró: ${DETALLE_0303}`)
+    // Guardado en el teléfono: no hace falta advertir que se borra al cerrar la app.
+    expect(screen.queryByText(/se borra si cierras la app/)).toBeNull()
   })
 
   it('no se va solo: sigue tras volver a montar (recarga) y solo se quita al cerrarlo', async () => {
