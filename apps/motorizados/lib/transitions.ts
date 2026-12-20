@@ -83,14 +83,30 @@ let flushing = false
  * Una ENTREGA descartada no se pierde en silencio: queda apuntada con el texto
  * del servidor (`discarded-deliveries.ts`) y el motorizado ve un aviso hasta que
  * lo cierra. El pedido sigue abierto en el servidor y alguien tiene que saberlo.
+ *
+ * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. `api` firma con el JWT de la sesión
+ * vigente: lo que encoló A, enviado con B dentro, saldría a nombre de B.
+ *
+ * - Sin sesión no se envía nada.
+ * - Lo de otra cuenta se queda en la cola, sin enviarse ni borrarse, hasta que
+ *   esa cuenta vuelva a entrar.
+ * - Lo encolado por la versión anterior (sin `ownerId`) no se envía con ninguna
+ *   sesión y TAMPOCO se descarta: el aviso de una entrega descartada solo lo ve
+ *   su dueño, y uno sin dueño no lo vería nadie, así que descartarlo «con aviso»
+ *   sería perderlo en silencio. Se queda, y sin retener su optimista
+ *   (`reconcileOptimistic`): el pedido se ve como está en el servidor y quien lo
+ *   llevaba puede volver a registrar la acción.
+ * - Si la sesión cambia a media cola, se para: lo que falta no sale con la nueva.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
+  const owner = sessionOwner()
+  if (owner == null) return
   flushing = true
   try {
     for (const item of peekAll()) {
-      // Los items viejos no traen dueño: se toma el de la sesión que los reenvía.
-      const owner = sessionOwner()
+      if (item.ownerId !== owner) continue
+      if (sessionOwner() !== owner) break
       try {
         await api.post(
           `/driver/orders/${item.orderId}/transition`,
@@ -112,7 +128,7 @@ export async function flushQueue(): Promise<void> {
               shortId: item.shortId ?? null,
               detail: err.problem.detail ?? err.message,
               at: Date.now(),
-              ownerId: item.ownerId ?? owner,
+              ownerId: item.ownerId,
             })
           }
           remove(item.key)

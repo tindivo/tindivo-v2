@@ -20,6 +20,8 @@ const queued = (orderId: string, key: string) => ({
   action: 'take',
   params: {},
   ts: Date.now(),
+  // Encolado por esta versión: con dueño. Lo sin dueño (versión anterior) no retiene su optimista.
+  ownerId: 'driver-a',
 })
 
 describe('reconcileOptimistic', () => {

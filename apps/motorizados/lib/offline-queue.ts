@@ -4,7 +4,12 @@
  * Cola offline "lite" (sin service worker sync): las transiciones que fallan
  * por RED se encolan en localStorage y se reintentan en orden al volver la
  * conexión. El estado optimista por pedido permite que la UI avance.
+ *
+ * Cada item es de quien lo encoló (`ownerId`): `flushQueue` solo reenvía los del
+ * dueño de la sesión, y el contador solo cuenta esos.
  */
+
+import { sessionOwner } from './session-scope'
 
 export interface QueuedTransition {
   /** Idempotency-Key: el reintento reusa la misma para no duplicar. */
@@ -56,8 +61,11 @@ export function remove(key: string) {
   )
 }
 
+/** Lo que esta sesión tiene pendiente de enviar: lo de otra cuenta no se cuenta (ni se le enseña). */
 export function queueSize(): number {
-  return peekAll().length
+  const owner = sessionOwner()
+  if (owner == null) return 0
+  return peekAll().filter((i) => i.ownerId === owner).length
 }
 
 export function setOptimistic(orderId: string, status: string) {
@@ -84,11 +92,15 @@ export function getOptimistic(): Record<string, string> {
  * la base sigue sin motorizado, tampoco entra en "mis pedidos". Desaparece de
  * las tres listas y nadie lo puede tomar, con la comida enfriándose.
  *
+ * Un item sin dueño (versión anterior) no cuenta como transición detrás: nunca
+ * se va a enviar (ver `flushQueue`), así que su optimista sería una mentira
+ * permanente.
+ *
  * Devuelve cuántos limpió.
  */
 export function reconcileOptimistic(): number {
   const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
-  const pending = new Set(peekAll().map((i) => i.orderId))
+  const pending = new Set(peekAll().flatMap((i) => (i.ownerId ? [i.orderId] : [])))
   let cleaned = 0
   for (const orderId of Object.keys(map)) {
     if (!pending.has(orderId)) {
