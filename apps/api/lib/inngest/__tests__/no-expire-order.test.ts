@@ -47,7 +47,11 @@ const isCommentOnly = (line: string) => /^(\/\/|\/\*|\*)/.test(line)
 /** Números de línea (desde 1) que nombran la función fuera de un comentario y de `ALLOWED`. */
 function offendingLines(text: string, allowed: readonly string[] = []): number[] {
   return text.split(/\r?\n/).flatMap((raw, i) => {
-    const line = raw.trim()
+    // Un `/* … */` cerrado en la misma línea no esconde el código que le sigue.
+    const line = raw
+      .trim()
+      .replace(/\/\*.*?\*\//g, '')
+      .trim()
     if (!NEEDLE.test(line) || isCommentOnly(line) || allowed.includes(line)) return []
     return [i + 1]
   })
@@ -72,6 +76,7 @@ describe('nadie invoca la RPC expire_order', () => {
     ['plantilla', 'await db.rpc(`expire_order`)'],
     ['fetch a PostgREST', 'await fetch(base + "/rest/v1/rpc/expire_order", { method: "POST" })'],
     ['código con comentario al final', "db.rpc(name) // name = 'expire_order'"],
+    ['código tras un comentario de bloque', "/* x */ await db.rpc('expire_order')"],
   ])('detecta la forma «%s»', (_forma, line) => {
     expect(offendingLines(`const a = 1\n${line}\n`)).toEqual([2])
   })
