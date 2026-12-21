@@ -35,10 +35,10 @@ vi.mock('../pedido-detail/comanda-ticket', async (importOriginal) => {
 })
 
 /**
- * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale». No cuenta la negación («no cobrar», «el motorizado
+ * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale», «cobrarle», «cobre», «cobrando». No cuenta la negación («no cobrar», «el motorizado
  * no cobra»), que es justo lo contrario.
  */
-const MANDA_COBRAR = /(?<!\bno )\bc[oó]bra(?:r|le|s)?\b/i
+const MANDA_COBRAR = /(?<!\bno )\bc[oó]br(?:a|ar|ale|arle|as|e|ando)\b/i
 
 afterEach(() => {
   cleanup()
@@ -111,6 +111,7 @@ describe('D-001 · respuesta perdida con el tablero viejo', () => {
     expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/Ingreso confirmado/)).toBeNull()
     expect(screen.queryByText(/ya pagó/i)).toBeNull()
+    expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
   })
 
   it('la vista previa de la comanda (cocina y motorizado) no manda cobrar', async () => {
@@ -125,6 +126,7 @@ describe('D-001 · respuesta perdida con el tablero viejo', () => {
     const modal = screen.getByRole('dialog', { name: 'Comanda de pedido' })
     fireEvent.click(within(modal).getByRole('button', { name: /Vista Motorizado/ }))
     expect(within(modal).queryAllByText(MANDA_COBRAR)).toHaveLength(0)
+    expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
   })
 
   it('lo que se imprime (desde el detalle) no manda cobrar ni dice que ya pagó', async () => {
@@ -142,6 +144,8 @@ describe('D-001 · respuesta perdida con el tablero viejo', () => {
     const html = buildComandaHtml(impreso as Parameters<typeof buildComandaHtml>[0])
     expect(html).not.toContain('COBRAR')
     expect(html).not.toContain('YA PAGÓ')
+    expect(html).not.toMatch(/paga en la puerta/i)
+    expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
   })
 })
 
@@ -173,5 +177,6 @@ describe('D-001 · respuesta confirmada con el refresco fallido', () => {
     render(<CocinaCard order={{ ...viejo }} />)
     expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/Pagado/)).toBeNull()
+    expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
   })
 })

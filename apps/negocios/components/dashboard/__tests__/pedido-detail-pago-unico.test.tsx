@@ -12,10 +12,10 @@ vi.mock('@/lib/supabase/client', () => ({ getSupabaseBrowser: () => ({}) }))
 vi.mock('@/features/pedidos/lib/proof-url', () => ({ getProofUrl: async () => null }))
 
 /**
- * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale». No cuenta la negación («no cobrar», «el motorizado
+ * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale», «cobrarle», «cobre», «cobrando». No cuenta la negación («no cobrar», «el motorizado
  * no cobra»), que es justo lo contrario.
  */
-const MANDA_COBRAR = /(?<!\bno )\bc[oó]bra(?:r|le|s)?\b/i
+const MANDA_COBRAR = /(?<!\bno )\bc[oó]br(?:a|ar|ale|arle|as|e|ando)\b/i
 
 afterEach(() => {
   cleanup()

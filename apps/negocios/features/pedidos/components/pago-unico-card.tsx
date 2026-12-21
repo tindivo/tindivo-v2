@@ -157,7 +157,7 @@ export function PagoUnicoCard({
         {stage === 'confirmacion_incierta' && (
           <p className="text-[13px] font-semibold text-ink">
             No sabemos si se guardó tu confirmación. Revisa tu Yape o Plin y vuelve a confirmar.
-            Mientras tanto, no le digas al motorizado que cobre ni que no cobre.
+            Mientras tanto, no le des instrucciones de pago al motorizado: su app le dice qué hacer.
           </p>
         )}
 
