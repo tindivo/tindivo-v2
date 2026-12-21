@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentWaitOf, type WaitOrder } from './current-wait'
+import { currentWaitOf, prepayTimersFrom, type WaitOrder } from './current-wait'
 
 /**
  * Capacidad `seguimiento` (CUS-TRK-005): el servidor dice qué plazo corre y cuándo vence.
@@ -7,11 +7,12 @@ import { currentWaitOf, type WaitOrder } from './current-wait'
  * es exactamente lo que el cron cancela.
  */
 
+/** Como los da `value->>clave` desde PostgREST: el texto exacto que lee el cron, nunca el JSON ya parseado. */
 const TIMERS = {
-  acceptanceMinutes: 8,
-  paymentMinutes: 15,
-  validationMinutes: 8,
-  prepayVerificationMinutes: 10,
+  acceptanceMinutes: '8',
+  paymentMinutes: '15',
+  validationMinutes: '8',
+  prepayVerificationMinutes: '10',
 }
 const T0 = '2026-12-08T15:00:00.000Z'
 const at = (isoStart: string, seconds: number): Date =>
@@ -230,14 +231,16 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
       })
 
       for (const other of KINDS.filter((k) => k !== kind)) {
-        for (const bad of ['x', '7.5', 7.5, '2147483648', 2147483648, true]) {
+        // `'5.0'` y `'0.0'`: el texto que da `->>` de un número jsonb con escala (`5.0`); `::int` no lo lee.
+        // `5`: un número ya parseado no es el texto de `->>` y no se adivina su forma.
+        for (const bad of ['x', '7.5', '5.0', '0.0', '2147483648', 'true', 5]) {
           it(`otra clave inválida: ${KEY[other]} = ${label(bad)} → sin plazo (el cron falla antes de cancelar)`, () => {
             expect(currentWaitOf(o, { ...TIMERS, [KEY[other]]: bad }, NOW)).toBeNull()
           })
         }
       }
 
-      for (const zero of [0, '0', '-0', ' +0 ']) {
+      for (const zero of ['0', '-0', ' +0 ', '00']) {
         it(`cero (${label(zero)}) → vence desde el inicio: queda 0`, () => {
           expect(waitWith(zero)).toEqual({
             kind,
@@ -249,7 +252,7 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
         })
       }
 
-      for (const negative of [-3, '-3']) {
+      for (const negative of ['-3', ' -3']) {
         it(`negativo (${label(negative)}) → el fin cae antes del inicio y queda 0`, () => {
           expect(waitWith(negative)).toEqual({
             kind,
@@ -272,13 +275,7 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
         })
       }
 
-      for (const overflow of [
-        '2147483648',
-        2147483648,
-        '-2147483649',
-        -2147483649,
-        '99999999999',
-      ]) {
+      for (const overflow of ['2147483648', '-2147483649', '99999999999']) {
         it(`desbordamiento (${label(overflow)}) → sin plazo`, () => {
           expect(waitWith(overflow)).toBeNull()
         })
@@ -286,7 +283,7 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
 
       for (const [edge, minutes] of [
         ['2147483647', 2147483647],
-        [-2147483648, -2147483648],
+        ['-2147483648', -2147483648],
       ] as const) {
         it(`límite del int (${label(edge)}) → ${minutes}`, () => {
           expect(waitWith(edge)?.totalMinutes).toBe(minutes)
@@ -299,15 +296,17 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
         '  ',
         '7.5',
         '8.0',
+        '0.0',
         '1e2',
+        'true',
+        '{}',
+        8,
         7.5,
         true,
         {},
         [],
-        Number.NaN,
-        Number.POSITIVE_INFINITY,
       ]) {
-        it(`su clave ilegible (${label(bad)}) → sin plazo`, () => {
+        it(`su clave ilegible o que no es el texto de \`->>\` (${label(bad)}) → sin plazo`, () => {
           expect(waitWith(bad)).toBeNull()
         })
       }
@@ -351,10 +350,73 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
     })
   }
 
+  /**
+   * Revisión ajena de CAX-B-001: `{"acceptanceMinutes": 8.0}` en jsonb da `'8.0'` con `->>` y el cron aborta, pero
+   * `JSON.parse` lo deja en `8`. Por eso se lee el texto de `->>` y un número ya parseado no vale.
+   */
+  it('`8.0` en jsonb (texto `8.0`) en la clave propia → sin plazo; el número `8` parseado, tampoco', () => {
+    expect(
+      currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: '8.0' }, NOW),
+    ).toBeNull()
+    expect(currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: 8 }, NOW)).toBeNull()
+  })
+
+  it('`5.0` en otra clave → sin plazo en los cuatro relojes', () => {
+    for (const kind of KINDS) {
+      expect(currentWaitOf(orders[kind], { ...TIMERS, paymentMinutes: '5.0' }, NOW)).toBeNull()
+    }
+  })
+
+  it('`0.0` → sin plazo (no es un cero que el cron aplique: `::int` no lo lee)', () => {
+    expect(
+      currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: '0.0' }, NOW),
+    ).toBeNull()
+  })
+
   it('las demás claves legibles no cambian el plazo del reloj que corre', () => {
     expect(
       currentWaitOf(orders.acceptance, { ...TIMERS, paymentMinutes: '-4' }, at(T0, 10))
         ?.totalMinutes,
     ).toBe(8)
+  })
+})
+
+/**
+ * `prepayTimers` de `GET /public/config`: el respaldo de las apps instaladas. Lee las cuatro claves como el cron: si
+ * él abortaría, `null` (la app no enseña ningún plazo); sin la clave, su respaldo. Solo salen plazos enteros
+ * positivos, como hasta ahora.
+ */
+describe('prepayTimersFrom: los plazos del prepago para /public/config, como los lee el cron', () => {
+  it('con las cuatro claves legibles, aceptación y pago', () => {
+    expect(prepayTimersFrom(TIMERS)).toEqual({ acceptanceMinutes: 8, paymentMinutes: 15 })
+  })
+  it('sin fila o sin las claves, los respaldos del cron (5 y 15)', () => {
+    expect(prepayTimersFrom(null)).toEqual({ acceptanceMinutes: 5, paymentMinutes: 15 })
+    expect(prepayTimersFrom({ ...TIMERS, acceptanceMinutes: null })).toEqual({
+      acceptanceMinutes: 5,
+      paymentMinutes: 15,
+    })
+  })
+  for (const [key, value] of [
+    ['validationMinutes', 'x'],
+    ['prepayVerificationMinutes', '5.0'],
+    ['acceptanceMinutes', '8.0'],
+    ['paymentMinutes', '2147483648'],
+    ['acceptanceMinutes', 8],
+  ] as const) {
+    it(`${key} = ${JSON.stringify(value)}: el cron abortaría → null`, () => {
+      expect(prepayTimersFrom({ ...TIMERS, [key]: value })).toBeNull()
+    })
+  }
+  for (const value of ['0', '-3']) {
+    it(`aceptación ${value}: no es un plazo que la app pueda contar → null`, () => {
+      expect(prepayTimersFrom({ ...TIMERS, acceptanceMinutes: value })).toBeNull()
+    })
+  }
+  it('el texto con signo se lee como `::int`', () => {
+    expect(prepayTimersFrom({ ...TIMERS, paymentMinutes: ' +20 ' })).toEqual({
+      acceptanceMinutes: 8,
+      paymentMinutes: 20,
+    })
   })
 })

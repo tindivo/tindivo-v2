@@ -1,4 +1,4 @@
-import { currentWaitOf, readTimers, travelMinutesFrom } from '@tindivo/backend/ordering'
+import { currentWaitOf, readTimerSettings, travelMinutesFrom } from '@tindivo/backend/ordering'
 import { UuidSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { requireRole } from '@/lib/http/auth'
@@ -56,7 +56,7 @@ export async function GET(
       row.driver_id
         ? service.from('drivers').select('full_name').eq('id', row.driver_id).maybeSingle()
         : Promise.resolve({ data: null }),
-      readTimers(service),
+      readTimerSettings(service),
     ])
 
     return ok(
@@ -64,9 +64,12 @@ export async function GET(
         row,
         biz?.name ?? null,
         drv ? { name: drv.full_name } : null,
-        travelMinutesFrom(timers),
-        // `undefined`: no se pudo leer `timers`; el contrato pide `null`, no el respaldo.
-        timers === undefined ? null : currentWaitOf(waitOrderOf(row), timers, new Date()),
+        travelMinutesFrom(timers?.value),
+        // `undefined`: no se pudo leer `timers`; el contrato pide `null`, no el respaldo. Sin fila (`null`), los
+        // respaldos del cron. Los plazos van como el texto de `->>` que lee el cron (CAX-B-001).
+        timers === undefined
+          ? null
+          : currentWaitOf(waitOrderOf(row), timers?.waitTexts ?? null, new Date()),
       ),
       { headers: privateHeaders(req) },
     )

@@ -146,42 +146,57 @@ function pgTextToInt4(text: string): number | null {
 }
 
 /**
- * `(timers ->> clave)::int`. `->>` da SQL `NULL` con la clave ausente, con un JSON `null` o si `timers` no es un
- * objeto; un número JSON llega como su texto y un booleano, un objeto o una lista, como el suyo, que `::int` no lee.
- * `undefined`: SQL `NULL` (vale el respaldo). `null`: la base lanza un error.
+ * Los cuatro plazos como los da `value->>clave` desde PostgREST (`readTimerSettings`): el TEXTO exacto que lee el
+ * cron, o `null` si la clave falta, es un JSON `null` o `timers` no es un objeto. Nunca el JSON ya parseado:
+ * `JSON.parse` convierte `8.0` en `8` y borra la forma que hace abortar al cron.
+ */
+export type WaitTimerTexts = Partial<Record<string, unknown>>
+
+/**
+ * `(timers ->> clave)::int` sobre el texto de `->>`. `undefined`: SQL `NULL` (vale el respaldo). `null`: la base
+ * lanza un error. Un valor que no es texto no es lo que da `->>`: no se adivina su forma y se trata como un error.
  */
 function pgTimerInt(timers: unknown, key: string): number | undefined | null {
   if (typeof timers !== 'object' || timers === null || Array.isArray(timers)) return undefined
-  const value = (timers as Record<string, unknown>)[key]
+  const value = (timers as WaitTimerTexts)[key]
   if (value === undefined || value === null) return undefined
-  if (typeof value === 'string') return pgTextToInt4(value)
-  if (typeof value === 'number') {
-    return Number.isInteger(value) && value >= INT4_MIN && value <= INT4_MAX ? value + 0 : null
-  }
-  return null
+  return typeof value === 'string' ? pgTextToInt4(value) : null
 }
 
 /**
  * Espejo de las cuatro asignaciones con que empieza el cron (0287, líneas 44–47):
  * `coalesce((v_timers ->> clave)::int, respaldo)` para las CUATRO claves, antes del primer bloque. Si `::int` falla
- * en cualquiera, la función entera aborta y no cancela ningún pedido: no hay plazo que enseñar (`null`). La clave
- * ausente o `null` usa su respaldo. Un 0 o un negativo sí se aplica (el pedido vence desde el inicio), así que se
- * devuelve tal cual.
+ * en cualquiera, la función entera aborta y no cancela ningún pedido: `null`. La clave ausente o `null` usa su
+ * respaldo. Un 0 o un negativo sí se aplica (el pedido vence desde el inicio), así que se devuelve tal cual.
  */
-function minutesOf(timers: unknown, kind: WaitKind): number | null {
-  let minutes: number | null = null
+export function waitMinutesOf(timers: unknown): Record<WaitKind, number> | null {
+  const out = { ...FALLBACK_MINUTES }
   for (const k of Object.keys(TIMER_KEY) as WaitKind[]) {
     const n = pgTimerInt(timers, TIMER_KEY[k])
     if (n === null) return null
-    if (k === kind) minutes = n ?? FALLBACK_MINUTES[k]
+    if (n !== undefined) out[k] = n
   }
-  return minutes
+  return out
 }
 
+/**
+ * `prepayTimers` de `GET /public/config`, el respaldo de las apps instaladas: los plazos de aceptación y de pago tal
+ * como los aplica el cron. `null` si el cron abortaría (no cancela nada: no hay plazo que contar) o si alguno no es
+ * un entero positivo (la app no sabe contar un plazo de 0 o negativo).
+ */
+export function prepayTimersFrom(
+  timers: unknown,
+): { acceptanceMinutes: number; paymentMinutes: number } | null {
+  const minutes = waitMinutesOf(timers)
+  if (minutes === null || minutes.acceptance <= 0 || minutes.payment <= 0) return null
+  return { acceptanceMinutes: minutes.acceptance, paymentMinutes: minutes.payment }
+}
+
+/** `timers`: los textos de `->>` de las cuatro claves (`WaitTimerTexts`), o `null` si no hay fila. */
 export function currentWaitOf(order: WaitOrder, timers: unknown, now: Date): CurrentWait | null {
   const kind = kindOf(order)
   if (kind === null) return null
-  const totalMinutes = minutesOf(timers, kind)
+  const totalMinutes = waitMinutesOf(timers)?.[kind] ?? null
   if (totalMinutes === null) return null
   const start = startOf(order, kind)
   if (start === null) return null
