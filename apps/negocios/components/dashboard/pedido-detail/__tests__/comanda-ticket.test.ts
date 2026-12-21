@@ -221,7 +221,8 @@ describe('buildComandaHtml', () => {
 
     expect(html).not.toContain('COBRAR')
     expect(html).not.toContain('YA PAGÓ')
-    expect(html).toContain('PAGO POR CONFIRMAR')
+    expect(html).toContain('PAGO POR CONFIRMAR: SIGUE LO QUE DIGA TU APP')
+    expect(html).not.toContain('CONSULTA AL NEGOCIO')
   })
 
   it('pago único confirmado en el servidor: el total del pie tampoco dice «A COBRAR»', () => {

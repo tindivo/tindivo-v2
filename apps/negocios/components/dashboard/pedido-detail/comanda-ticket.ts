@@ -95,9 +95,11 @@ export function buildComandaHtml({
       paymentDetails = `<div class="bold text-center" style="margin-top: 3px; font-size: 13px;">*** [ ✓ ${yaPago} ] ***</div>`
     } else if (order.confirmacionIncierta) {
       // Se perdió la respuesta de «Sí, me llegó» (D-001): quizá ya entró. Ni se
-      // manda cobrar ni se afirma que pagó; quien la lleve pregunta al negocio.
+      // manda cobrar ni se afirma que pagó. Tampoco se le manda a preguntar al
+      // negocio: la tarjeta le pide a la cajera que no le diga ni que cobre ni que
+      // no cobre. Manda la app del motorizado, que relee el pago en la puerta.
       paymentDetails =
-        '<div class="bold text-center" style="margin-top: 3px; font-size: 13px;">*** [ PAGO POR CONFIRMAR: CONSULTA AL NEGOCIO ] ***</div>'
+        '<div class="bold text-center" style="margin-top: 3px; font-size: 13px;">*** [ PAGO POR CONFIRMAR: SIGUE LO QUE DIGA TU APP ] ***</div>'
     } else {
       paymentDetails = `<div class="bold text-center" style="margin-top: 3px; font-size: 14px;">*** COBRAR AL ENTREGAR: ${fmtMoney(order.total)} ***</div>`
     }

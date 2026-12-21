@@ -34,6 +34,12 @@ vi.mock('../pedido-detail/comanda-ticket', async (importOriginal) => {
   return { ...real, printComanda: vi.fn() }
 })
 
+/**
+ * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale». No cuenta la negación («no cobrar», «el motorizado
+ * no cobra»), que es justo lo contrario.
+ */
+const MANDA_COBRAR = /(?<!\bno )\bc[oó]bra(?:r|le|s)?\b/i
+
 afterEach(() => {
   cleanup()
   resetConfirmationMemoryForTests()
@@ -102,7 +108,7 @@ describe('D-001 · respuesta perdida con el tablero viejo', () => {
     )
     rerender(detalle({ ...viejo }, acts))
 
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/Ingreso confirmado/)).toBeNull()
     expect(screen.queryByText(/ya pagó/i)).toBeNull()
   })
@@ -118,7 +124,7 @@ describe('D-001 · respuesta perdida con el tablero viejo', () => {
     fireEvent.click(screen.getByTitle('Ver comanda en grande'))
     const modal = screen.getByRole('dialog', { name: 'Comanda de pedido' })
     fireEvent.click(within(modal).getByRole('button', { name: /Vista Motorizado/ }))
-    expect(within(modal).queryByText(/cobrar/i)).toBeNull()
+    expect(within(modal).queryAllByText(MANDA_COBRAR)).toHaveLength(0)
   })
 
   it('lo que se imprime (desde el detalle) no manda cobrar ni dice que ya pagó', async () => {
@@ -150,7 +156,7 @@ describe('D-001 · respuesta confirmada con el refresco fallido', () => {
 
     // El tablero no se refrescó: la tarjeta recibe el mismo pedido crudo.
     render(<CocinaCard order={{ ...viejo }} />)
-    expect(screen.queryByText(/cobrar con/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.getByText('Pagado · no cobrar')).toBeTruthy()
   })
 
@@ -165,7 +171,7 @@ describe('D-001 · respuesta confirmada con el refresco fallido', () => {
     abierto.unmount()
 
     render(<CocinaCard order={{ ...viejo }} />)
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/Pagado/)).toBeNull()
   })
 })
