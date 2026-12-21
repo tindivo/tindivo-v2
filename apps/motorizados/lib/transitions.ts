@@ -43,10 +43,15 @@ async function readSigner(): Promise<Signer | null> {
  *
  * - `ok`: el servidor la registró.
  * - `queued`: falló por red y quedó en la cola, a nombre de quien tocó.
- * - `stale`: la sesión cambió mientras tanto (otra época). Lo que se envió o encoló sigue siendo de quien tocó, pero
- *   quien llama NO pinta nada: ni el aviso de éxito, ni el error, ni nada del pedido. Lo vería la cuenta que entró
- *   después (revisión ajena del lote D, punto 2). También si la lectura de la sesión ya devuelve otra cuenta al tocar:
- *   entonces no se envía nada.
+ * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
+ *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
+ *   - la lectura de la sesión ya devolvía otra cuenta al tocar: no se envió nada;
+ *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
+ *   - la sesión cambió y falló por red: encolada a nombre de quien tocó, que la reenvía al volver;
+ *   - la sesión cambió y el servidor la RECHAZÓ (4xx/5xx), o falló por red una acción que no se encola (`take`) o sin
+ *     dueño: no quedó hecha ni encolada. Si era una entrega rechazada y hay dueño, queda el aviso de D-004 a nombre de
+ *     quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como lo tiene
+ *     el servidor.
  */
 export type TransitionResult = 'ok' | 'queued' | 'stale'
 
@@ -114,8 +119,20 @@ export async function postTransition(
   } catch (err) {
     // Tampoco el error: su texto puede llevar importes del pedido de quien tocó.
     if (err instanceof ApiError) {
-      if (stale()) return 'stale'
-      throw err
+      if (!stale()) throw err
+      // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
+      // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
+      if (action === 'deliver' && owner) {
+        recordDiscardedDelivery({
+          key,
+          orderId,
+          shortId: meta.shortId ?? null,
+          detail: err.problem.detail ?? err.message,
+          at: Date.now(),
+          ownerId: owner,
+        })
+      }
+      return 'stale'
     }
     if (NEVER_QUEUED.has(action) || !owner) {
       if (stale()) return 'stale'
