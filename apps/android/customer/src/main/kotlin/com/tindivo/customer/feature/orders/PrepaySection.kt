@@ -103,27 +103,49 @@ private fun ReadyContent(
     }
 }
 
-/** El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. */
+/**
+ * El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. Con el pago ya
+ * confirmado por el negocio, o con la captura enviada y sin revisar, no se ordena pagar: «Pago confirmado» o «Captura
+ * enviada», sin la línea de las billeteras.
+ */
 @Composable
 private fun PrepayTitle(state: PrepayUiState) {
     val details = (state.info as? PrepayInfoState.Ready)?.details?.takeIf { it.optional }
-    if (details == null) {
-        Text(
-            text = stringResource(R.string.prepay_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
-        return
+    when {
+        details == null -> {
+            PrepayHeading(stringResource(R.string.prepay_title))
+        }
+
+        details.paymentConfirmed -> {
+            PrepayHeading(stringResource(R.string.prepay_title_verified))
+        }
+
+        details.proofInReview || state.send is SendState.Sent -> {
+            PrepayHeading(stringResource(R.string.prepay_title_in_review))
+        }
+
+        else -> {
+            PayToTitle(details)
+        }
     }
+}
+
+@Composable
+private fun PrepayHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+/** «Paga a <negocio>» con «Con Yape o Plin» debajo: el pago único que todavía se puede hacer desde aquí. */
+@Composable
+private fun PayToTitle(details: PrepayDetails) {
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Column {
-        Text(
-            text = stringResource(R.string.prepay_title_business, business),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
+        PrepayHeading(stringResource(R.string.prepay_title_business, business))
         Text(
             text = stringResource(R.string.prepay_with_wallets),
             style = MaterialTheme.typography.bodyMedium,

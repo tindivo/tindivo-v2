@@ -731,6 +731,8 @@
     <!-- Pago adelantado: «Paga tu pedido» en el detalle (textos de la web, apps/customer/components/prepay-proof-section.tsx). -->
     <string name="prepay_title">Paga tu pedido</string>
     <string name="prepay_title_business">Paga a %1$s</string>
+    <string name="prepay_title_verified">Pago confirmado</string>
+    <string name="prepay_title_in_review">Captura enviada</string>
     <string name="prepay_with_wallets">Con Yape o Plin</string>
     <string name="prepay_pay_at_door">Pagaré al motorizado al llegar</string>
     <string name="prepay_pay_at_door_chosen">Listo: le pagas al motorizado cuando llegue.</string>
