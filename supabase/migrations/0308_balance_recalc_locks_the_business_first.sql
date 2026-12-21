@@ -68,6 +68,9 @@ DO $reconcile$
 DECLARE
   v_n int;
 BEGIN
+  -- Sin cargos nuevos mientras se recalcula: un asiento que entrara a mitad podría quedar fuera de
+  -- la suma de esta sentencia. SHARE ROW EXCLUSIVE deja leer y espera a las escrituras en curso.
+  LOCK TABLE public.business_charges IN SHARE ROW EXCLUSIVE MODE;
   WITH fixed AS (
     UPDATE public.businesses b
        SET balance_due = COALESCE((
