@@ -12,6 +12,8 @@
  *    reporte `prepay_refund_review` (0306).
  *  · Reabrir un pedido cancelado y cancelarlo otra vez no duplica el `refund_charge` (guarda de
  *    idempotencia de la 0306).
+ *  · Si el pedido ya tiene un `refund_charge` que no escribió el trigger (por ejemplo, uno de
+ *    `resolve_fraud_claim`), no hay devolución automática ni silencio: sale un `prepay_refund_review`.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -278,5 +280,34 @@ describe('la devolución del pago confirmado', () => {
     expect(await reportesDeRevision(seed.orderId)).toHaveLength(0)
     const s = await saldo(seed.businessId)
     expect(s.balance).toBe(s.suma)
+  })
+
+  it('D2. con un refund_charge que no escribió el trigger, no devuelve dos veces y abre un prepay_refund_review', async () => {
+    const seed = await pagoUnicoConfirmado()
+    // Un cargo ajeno (como el de `resolve_fraud_claim`, sin reporte), con el MISMO texto que escribe el
+    // trigger: la guarda no puede reconocer los suyos por `description`.
+    const { data: ajeno, error } = await db
+      .from('business_charges')
+      .insert({
+        business_id: seed.businessId,
+        order_id: seed.orderId,
+        charge_type: 'refund_charge',
+        amount: 20,
+        description: 'Pago único confirmado y cancelado — devolución al cliente',
+      })
+      .select('id')
+      .single()
+    expect(error).toBeNull()
+
+    expect((await cancelar(seed.orderId, seed.userId)).error).toBeNull()
+
+    const cargos = await refunds(seed.orderId)
+    expect(cargos.map((c) => c.id)).toEqual([ajeno?.id])
+    expect(await reportesDeRevision(seed.orderId)).toHaveLength(1)
+    const { data: o } = await db.from('orders').select('status').eq('id', seed.orderId).single()
+    expect(o?.status).toBe('cancelled')
+    const s = await saldo(seed.businessId)
+    expect(s.suma).toBe(20)
+    expect(s.balance).toBe(20)
   })
 })

@@ -7,7 +7,8 @@
  *    existe o ya no está a tu cargo». Antes, P0001 «No autorizado sobre este pedido» frente a P0002
  *    «Pedido no existe» revelaba que el pedido existía.
  *  · Lo mismo para el motorizado: `deliver` de un pedido que no tiene asignado y `take` en un negocio
- *    donde no está autorizado (`driver_restaurants`).
+ *    donde no está autorizado (`driver_restaurants`). Y un usuario sin fila de motorizado: «Motorizado
+ *    no encontrado» sale antes de leer el pedido, así que tampoco dice si el pedido existe.
  *  · Ninguna de esas llamadas escribe: el pedido no cambia (`updated_at`) y no hay eventos nuevos.
  *  · Por HTTP, las dos rutas de transición dan 404 con el mismo cuerpo, salvo `requestId` e `instance`.
  *  · `advance_order` sigue siendo una sola función (supabase/AGENTS.md: reemplaza, no duplica).
@@ -206,6 +207,23 @@ describe('por RPC: ajeno e inexistente son indistinguibles', () => {
           { ignoreDuplicates: true },
         )
     }
+  })
+
+  it('C2. un usuario sin fila de motorizado recibe lo mismo con un pedido real que con uno inexistente', async () => {
+    const real = await pedidoRecogido()
+    const antes = await huella(real)
+
+    // El dueño del negocio no es motorizado: no tiene fila en `drivers`.
+    const r1 = await avanzar(real, E2E.BUSINESS_USER_ID, 'driver', 'deliver', {
+      paymentReal: 'paid_cash',
+    })
+    const r2 = await avanzar(crypto.randomUUID(), E2E.BUSINESS_USER_ID, 'driver', 'deliver', {
+      paymentReal: 'paid_cash',
+    })
+
+    expect(r1.error).not.toBeNull()
+    expect(negativa(r1.error)).toEqual(negativa(r2.error))
+    expect(await huella(real)).toEqual(antes)
   })
 
   it('D. sin regresión: el dueño y el motorizado asignado siguen pudiendo avanzar', async () => {

@@ -21,11 +21,17 @@
 --       El prepago no cambia en nada más: su rama es la de la 0124 con la guarda de idempotencia
 --       del punto 1 bis.
 --
---   1 bis · Idempotencia de la devolución (CAX-002, Codex lote A R1). Antes del asiento, si el
---       pedido ya tiene un `refund_charge` sin `report_id`, no se escribe otro: reabrir un pedido
---       cancelado y volver a cancelarlo no duplica la deuda. Vale para el prepago y el pago único.
---       No es un índice único porque `resolve_fraud_claim` escribe la misma forma y un índice que
---       choque con datos de producción bloquearía el push.
+--   1 bis · Idempotencia de la devolución (CAX-002, Codex lote A R1). La devolución automática se
+--       escribe con un id que sale del pedido (`md5('handle_prepaid_refund_on_cancel:' || id)`), y
+--       así el trigger reconoce la suya sin fiarse del texto de `description`. Antes del asiento:
+--       si ya está la suya (un pedido reabierto y cancelado otra vez), no escribe otra; si el pedido
+--       tiene otro `refund_charge` que no escribió él (`resolve_fraud_claim`, una apelación, uno a
+--       mano), no devuelve automáticamente (para no devolver dos veces) y abre un
+--       `prepay_refund_review`, uno solo mientras siga abierto. Vale para el prepago y el pago único.
+--       No es un índice único sobre `(order_id, charge_type)` porque `resolve_fraud_claim` escribe
+--       la misma forma y un índice que choque con datos de producción bloquearía el push. Las
+--       devoluciones automáticas anteriores a la 0306 tienen un id al azar: si uno de esos pedidos se
+--       reabre y se cancela otra vez, cuenta como ajena y va a revisión, no se duplica.
 --
 --   2 · `advance_order`, rama de escritura de `no_show` (DA-28 bis). Con entrega, la falta
 --       (`customer_strikes`) solo se pone si nadie confirmó que el dinero entró
@@ -73,6 +79,7 @@ DECLARE
   v_amount numeric;
   v_reason text;
   v_single boolean;
+  v_own_id uuid;
 BEGIN
   -- El pago único cuenta solo si el negocio confirmó el ingreso (`confirm_delivery_payment`,
   -- 0302, escribe las dos marcas). Sin esa confirmación nadie dio por recibido el dinero y no
@@ -94,12 +101,37 @@ BEGIN
   IF new.payment_proof_status = 'verified'
      AND v_amount > 0
      AND v_reason IN ('business_cancelled', 'admin_cancelled', 'pending_acceptance_timeout') THEN
-    -- CAX-002 (Codex, lote A R1): idempotencia. Si este pedido ya tiene su devolución automática
-    -- (`refund_charge` sin reporte), no se escribe otra: un pedido reabierto y cancelado de nuevo
-    -- no duplica la deuda. La serializa el bloqueo de la fila del pedido que tiene quien cancela.
-    -- `resolve_fraud_claim` escribe la misma forma; por eso es una guarda y no un índice único.
+    -- CAX-002 (Codex, lote A R1): idempotencia. La devolución automática de un pedido lleva un id
+    -- que sale del pedido (`v_own_id`): así este trigger reconoce la suya sin fiarse del texto de
+    -- `description`. La serializa el bloqueo de la fila del pedido que tiene quien cancela.
+    --   · Ya está la suya (el pedido se reabrió y se cancela otra vez): no se escribe otra.
+    --   · Hay otro `refund_charge` del pedido que no escribió este trigger (`resolve_fraud_claim`,
+    --     una apelación, uno a mano): no se devuelve automáticamente, para no devolver dos veces,
+    --     y se abre un `prepay_refund_review` para que una persona decida.
+    v_own_id := md5('handle_prepaid_refund_on_cancel:' || new.id::text)::uuid;
+    IF EXISTS (SELECT 1 FROM public.business_charges bc WHERE bc.id = v_own_id) THEN
+      RETURN new;
+    END IF;
     IF EXISTS (SELECT 1 FROM public.business_charges bc
-                WHERE bc.order_id = new.id AND bc.charge_type = 'refund_charge' AND bc.report_id IS NULL) THEN
+                WHERE bc.order_id = new.id AND bc.charge_type = 'refund_charge') THEN
+      IF NOT EXISTS (SELECT 1 FROM public.reports r
+                      WHERE r.order_id = new.id AND r.type = 'prepay_refund_review' AND r.status = 'open') THEN
+        BEGIN
+          INSERT INTO public.reports (
+            type, status, order_id, business_id, customer_user_id, customer_phone, description, created_by
+          ) VALUES (
+            'prepay_refund_review', 'open', new.id, new.business_id, new.customer_user_id,
+            new.customer_phone,
+            CASE WHEN v_single THEN 'Pago único confirmado cancelado' ELSE 'Prepago verificado cancelado' END ||
+              ': el pedido ya tiene otra devolución registrada, así que no se escribió la automática. ' ||
+              'Revisar si falta devolver algo.',
+            new.cancelled_by
+          );
+        EXCEPTION WHEN unique_violation THEN
+          -- `uidx_reports_order_fallback`: ya hubo un reporte de este tipo sin autor para el pedido.
+          NULL;
+        END;
+      END IF;
       RETURN new;
     END IF;
 
@@ -107,8 +139,9 @@ BEGIN
       -- Insertar cargo por devolución en business_charges (Ledger).
       -- `balance_due` lo mantiene ahora el trigger de recálculo.
       INSERT INTO public.business_charges (
-        business_id, order_id, charge_type, amount, description
+        id, business_id, order_id, charge_type, amount, description
       ) VALUES (
+        v_own_id,
         new.business_id,
         new.id,
         'refund_charge',
@@ -241,12 +274,18 @@ DECLARE
   -- 0220: desde cuándo la comida lleva esperando en el mostrador.
   v_waiting_since timestamptz;
 BEGIN
-  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   -- CAX-003 (Codex, lote A R1): un pedido ajeno y uno inexistente responden igual (P0002, mismo
   -- texto), para el negocio y para el motorizado. Antes, P0001 frente a P0002 revelaba que el
   -- pedido existía. `IS DISTINCT FROM` cierra además el caso de `businesses.user_id` NULL, que con
   -- `<>` dejaba pasar a cualquier negocio. Las guardas de cada acción ('No autorizado', 'No estas
-  -- autorizado para este negocio') se quedan como defensa redundante.
+  -- autorizado para este negocio') se quedan como defensa redundante. «Motorizado no encontrado»
+  -- sale ANTES de leer el pedido: depende solo de quién llama, así que no dice si el pedido existe.
+  IF p_actor_role = 'driver' THEN
+    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
+    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
+  END IF;
+
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002'; END IF;
 
   SELECT * INTO v_business FROM public.businesses WHERE id = v_order.business_id;
@@ -256,8 +295,6 @@ BEGIN
       RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
     END IF;
   ELSIF p_actor_role = 'driver' THEN
-    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
-    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
     IF p_action = 'take' THEN
       IF NOT EXISTS (SELECT 1 FROM public.driver_restaurants dr
                       WHERE dr.driver_id = v_driver_id AND dr.business_id = v_order.business_id) THEN
