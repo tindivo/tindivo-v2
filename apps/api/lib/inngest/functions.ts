@@ -1,4 +1,5 @@
 import { getDeps } from '@tindivo/backend/composition'
+import { readTimerSettings, runExpirySweep, wakeDelayMs } from '@tindivo/backend/ordering'
 import { applyRetentionPolicy, purgeDeletedAccountProofs } from '@tindivo/backend/retention'
 import type { InngestFunction } from 'inngest'
 import { ensureBackendConfigured } from '../../src/next-adapter'
@@ -24,12 +25,17 @@ import {
 } from './client'
 
 /**
- * Timeout de aceptación: si el negocio no acepta el pedido dentro de la ventana
- * (`app_settings.timers.acceptanceMinutes`), se auto-cancela. El deadline real
- * lo decide la BD (tuneable sin deploy). `expire_order` re-chequea el estado
- * bajo FOR UPDATE → idempotente y a prueba de carreras (si el negocio aceptó
- * justo al saltar el timer, no cancela). `sleepMs` solo lo usan los tests.
+ * Despertadores de los plazos del pedido (decisión de Fable, 2026-12-20). Inngest ya no cancela por su cuenta: duerme
+ * el plazo que aplica el cron, leído como `currentWait` (`wakeDelayMs`), y al despertar llama al MISMO barrido del
+ * pg_cron (`runExpirySweep` → `cancel_expired_prepay_orders`). Un solo escritor de cancelaciones por tiempo: lo que se
+ * cancela y lo que anuncia la API coinciden por construcción. El barrido re-chequea estado y plazo, así que despertar
+ * antes de tiempo (el admin alargó el plazo) no toca el pedido: lo cancela el cron cuando toca.
+ * Si el cron abortaría (una clave de `timers` que `::int` no lee), el despertador termina sin dormir; si la lectura
+ * falla, el paso lanza y Inngest reintenta. `sleepMs` solo lo usan los tests.
  */
+const TIMERS_UNREADABLE = { expired: false, reason: 'timers_unreadable' } as const
+
+/** Timeout de aceptación: `timers.acceptanceMinutes` (respaldo del cron: 5). */
 export const orderAcceptanceTimeout: InngestFunction.Any = inngest.createFunction(
   {
     id: 'order-acceptance-timeout',
@@ -41,27 +47,19 @@ export const orderAcceptanceTimeout: InngestFunction.Any = inngest.createFunctio
     ],
   },
   async ({ event, step }) => {
-    const { orderId, sleepMs: override } = event.data as OrderCreatedData
+    const { sleepMs: override } = event.data as OrderCreatedData
 
     const sleepMs = await step.run('resolve-deadline', async () => {
       if (typeof override === 'number') return override
-      const svc = createServiceClient()
-      const { data } = await svc.from('app_settings').select('value').eq('key', 'timers').single()
-      const minutes = (data?.value as { acceptanceMinutes?: number } | null)?.acceptanceMinutes ?? 8
-      return minutes * 60_000
+      return wakeDelayMs(await readTimerSettings(createServiceClient()), 'acceptance')
     })
+    if (sleepMs === null) return TIMERS_UNREADABLE
 
     await step.sleep('acceptance-window', sleepMs)
 
-    return await step.run('expire-if-still-pending', async () => {
-      const svc = createServiceClient()
-      const { data, error } = await svc.rpc('expire_order', {
-        p_order_id: orderId,
-        p_reason: 'pending_acceptance_timeout',
-      })
-      if (error) throw new Error(error.message)
-      return data
-    })
+    return await step.run('expire-if-still-pending', async () =>
+      runExpirySweep(createServiceClient()),
+    )
   },
 )
 
@@ -77,49 +75,45 @@ export const orderValidationTimeout: InngestFunction.Any = inngest.createFunctio
   },
   async ({ event, step }) => {
     const { orderId, sleepMs: override } = event.data as OrderValidationData
-    const { sleepMs, reason } = await step.run('resolve-deadline', async () => {
-      if (typeof override === 'number')
-        return { sleepMs: override, reason: 'validation_timeout' as const }
+    const { sleepMs, isProof } = await step.run('resolve-deadline', async () => {
+      if (typeof override === 'number') return { sleepMs: override, isProof: false }
       const svc = createServiceClient()
-      const [orderRes, settingsRes] = await Promise.all([
+      const [orderRes, settings] = await Promise.all([
         svc
           .from('orders')
           .select('payment_intent,validation_context')
           .eq('id', orderId)
           .maybeSingle(),
-        svc.from('app_settings').select('value').eq('key', 'timers').single(),
+        readTimerSettings(svc),
       ])
+      // Bloques 3 y 4 de la 0287: comprobante (contexto `proof` o cualquier prepago) o validación humana.
       const isProof =
         orderRes.data?.validation_context === 'proof' || orderRes.data?.payment_intent === 'prepaid'
-      const timers = settingsRes.data?.value as {
-        validationMinutes?: number
-        prepayVerificationMinutes?: number
-      } | null
-      const minutes = isProof
-        ? (timers?.prepayVerificationMinutes ?? 10)
-        : (timers?.validationMinutes ?? 5)
-      return {
-        sleepMs: minutes * 60_000,
-        reason: isProof ? ('prepay_timeout' as const) : ('validation_timeout' as const),
-      }
+      return { sleepMs: wakeDelayMs(settings, isProof ? 'proof_review' : 'validation'), isProof }
     })
+    if (sleepMs === null) return TIMERS_UNREADABLE
     await step.sleep('validation-window', sleepMs)
     return await step.run('expire-if-still-validando', async () => {
       const svc = createServiceClient()
-      const { data, error } = await svc.rpc('expire_order', {
-        p_order_id: orderId,
-        p_reason: reason,
-      })
-      if (error) throw new Error(error.message)
-      return data
+      if (isProof) {
+        // La revisión del comprobante sigue como estaba: `expire_order` con `prepay_timeout`, que en `validando`
+        // no hace nada. Pasa al barrido en su propio commit.
+        const { data, error } = await svc.rpc('expire_order', {
+          p_order_id: orderId,
+          p_reason: 'prepay_timeout',
+        })
+        if (error) throw new Error(error.message)
+        return data
+      }
+      return runExpirySweep(svc)
     })
   },
 )
 
 /**
- * Timeout de pago: si el cliente no sube su comprobante en `awaiting_payment` dentro de
- * `timers.paymentMinutes` (15 min), se auto-cancela con `prepay_timeout`.
- * `cancelOn` cancela ejecuciones anteriores si se reemite el evento o se sube comprobante.
+ * Timeout de pago: `timers.paymentMinutes` (respaldo del cron: 15) en `awaiting_payment`; el barrido cancela con
+ * `prepay_timeout`. `cancelOn` cancela ejecuciones anteriores si se reemite el evento o se sube comprobante.
+ * Sigue sin registrarse en el `serve` (deuda aparte).
  */
 export const orderPaymentTimeout: InngestFunction.Any = inngest.createFunction(
   {
@@ -132,24 +126,16 @@ export const orderPaymentTimeout: InngestFunction.Any = inngest.createFunction(
     ],
   },
   async ({ event, step }) => {
-    const { orderId, sleepMs: override } = event.data as OrderPaymentTimeoutData
+    const { sleepMs: override } = event.data as OrderPaymentTimeoutData
     const sleepMs = await step.run('resolve-deadline', async () => {
       if (typeof override === 'number') return override
-      const svc = createServiceClient()
-      const { data } = await svc.from('app_settings').select('value').eq('key', 'timers').single()
-      const minutes = (data?.value as { paymentMinutes?: number } | null)?.paymentMinutes ?? 15
-      return minutes * 60_000
+      return wakeDelayMs(await readTimerSettings(createServiceClient()), 'payment')
     })
+    if (sleepMs === null) return TIMERS_UNREADABLE
     await step.sleep('payment-window', sleepMs)
-    return await step.run('expire-if-still-awaiting-payment', async () => {
-      const svc = createServiceClient()
-      const { data, error } = await svc.rpc('expire_order', {
-        p_order_id: orderId,
-        p_reason: 'prepay_timeout',
-      })
-      if (error) throw new Error(error.message)
-      return data
-    })
+    return await step.run('expire-if-still-awaiting-payment', async () =>
+      runExpirySweep(createServiceClient()),
+    )
   },
 )
 
@@ -166,13 +152,9 @@ export const orderPrepayTimeout: InngestFunction.Any = inngest.createFunction(
     const { orderId, sleepMs: override } = event.data as OrderPrepayData
     const sleepMs = await step.run('resolve-deadline', async () => {
       if (typeof override === 'number') return override
-      const svc = createServiceClient()
-      const { data } = await svc.from('app_settings').select('value').eq('key', 'timers').single()
-      const minutes =
-        (data?.value as { prepayVerificationMinutes?: number } | null)?.prepayVerificationMinutes ??
-        10
-      return minutes * 60_000
+      return wakeDelayMs(await readTimerSettings(createServiceClient()), 'proof_review')
     })
+    if (sleepMs === null) return TIMERS_UNREADABLE
     await step.sleep('prepay-window', sleepMs)
     return await step.run('expire-if-still-validando', async () => {
       const svc = createServiceClient()
