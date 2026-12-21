@@ -27,11 +27,12 @@ class PrepayTitleTest {
     private fun details(
         proofInReview: Boolean = false,
         paymentConfirmed: Boolean = false,
+        optional: Boolean = true,
     ) = PrepayDetails(
         businessName = "Pollería Rosa",
         payee = PrepayPayee(PayWallet.Yape, "987654321", "Rosa P.", null),
         lastTry = false,
-        optional = true,
+        optional = optional,
         canUpload = !proofInReview && !paymentConfirmed,
         proofInReview = proofInReview,
         paymentConfirmed = paymentConfirmed,
@@ -40,11 +41,12 @@ class PrepayTitleTest {
     private fun show(
         details: PrepayDetails,
         send: SendState = SendState.Idle,
+        countdown: PrepayCountdown? = null,
     ) {
         composeRule.setContent {
             TindivoTheme {
                 PrepaySection(
-                    state = PrepayUiState(info = PrepayInfoState.Ready(details), send = send),
+                    state = PrepayUiState(info = PrepayInfoState.Ready(details), send = send, countdown = countdown),
                     amount = "S/ 43.50",
                     actions = PrepayActions(),
                 )
@@ -84,6 +86,33 @@ class PrepayTitleTest {
         show(details(), send = SendState.Sent)
         assertNoPayInstruction()
         count("Captura enviada").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1-004 en el prepago normal con la captura enviada el titulo dice Captura enviada`() {
+        show(details(optional = false), send = SendState.Sent)
+        count("Paga tu pedido").assertCountEquals(0)
+        count("Captura enviada").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1-004 en el prepago normal con la captura enviada la seccion no ordena pagar`() {
+        // Aunque la cuenta diga vencido: con la captura ya enviada, el plazo de subirla no es lo que importa.
+        show(details(optional = false), send = SendState.Sent, countdown = PrepayCountdown.Expired)
+        count("Paga", substring = true).assertCountEquals(0)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(0)
+        count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        count("Transfiere exacto").assertCountEquals(0)
+        count("S/ 43.50", substring = true).assertCountEquals(0)
+        count("Recibimos tu comprobante. El negocio lo está revisando.").assertCountEquals(1)
+    }
+
+    @Test
+    fun `el prepago normal sin enviar sigue diciendo Paga tu pedido con el importe`() {
+        show(details(optional = false))
+        count("Paga tu pedido").assertCountEquals(1)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(1)
+        count("Transfiere exacto").assertCountEquals(1)
     }
 
     @Test
