@@ -13,6 +13,9 @@ vi.stubGlobal('localStorage', {
 const { enqueue, getOptimistic, reconcileOptimistic, remove, setOptimistic } = await import(
   '../offline-queue'
 )
+const { bindSessionOwner } = await import('../session-scope')
+// El optimista se aplica al dueño de su transición: aquí, el que encoló.
+bindSessionOwner('driver-a')
 
 const queued = (orderId: string, key: string) => ({
   key,

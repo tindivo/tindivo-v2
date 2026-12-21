@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { queueSize, reconcileOptimistic } from '@/lib/offline-queue'
+import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 import { flushQueue } from '@/lib/transitions'
 
 /** Estado online/offline del dispositivo + flush de la cola al reconectar. */
@@ -17,6 +18,15 @@ export function useOnline(): { online: boolean; justRestored: boolean } {
     // reintentar, y solo se arreglaba borrando el localStorage a mano.
     reconcileOptimistic()
     if (navigator.onLine && queueSize() > 0) void flushQueue()
+    // Al arrancar, el dueño de la sesión aún no se sabe (lo resuelve
+    // `SessionScopeBinder`) y la cola solo envía lo del dueño: se vuelve a
+    // intentar en cuanto haya uno, sin esperar al siguiente sondeo.
+    let hadOwner = sessionOwner() != null
+    const offSession = subscribeSessionScope(() => {
+      const hasOwner = sessionOwner() != null
+      if (hasOwner && !hadOwner && navigator.onLine && queueSize() > 0) void flushQueue()
+      hadOwner = hasOwner
+    })
 
     let hideTimer: ReturnType<typeof setTimeout> | undefined
     const onOnline = () => {
@@ -36,6 +46,7 @@ export function useOnline(): { online: boolean; justRestored: boolean } {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       clearTimeout(hideTimer)
+      offSession()
     }
   }, [])
 

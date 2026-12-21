@@ -80,8 +80,17 @@ export function clearOptimistic(orderId: string) {
   write(OPTIMISTIC_KEY, map)
 }
 
+/**
+ * Los estados optimistas QUE SE APLICAN: solo los de pedidos con una transición
+ * pendiente del dueño de la sesión. Lo que encoló A no pinta el board de B (ni
+ * nada sin sesión); se guarda y vuelve a aplicarse cuando A entra.
+ */
 export function getOptimistic(): Record<string, string> {
-  return read<Record<string, string>>(OPTIMISTIC_KEY, {})
+  const owner = sessionOwner()
+  if (owner == null) return {}
+  const mine = new Set(peekAll().flatMap((i) => (i.ownerId === owner ? [i.orderId] : [])))
+  const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
+  return Object.fromEntries(Object.entries(map).filter(([orderId]) => mine.has(orderId)))
 }
 
 /**
@@ -95,6 +104,11 @@ export function getOptimistic(): Record<string, string> {
  * Un item sin dueño (versión anterior) no cuenta como transición detrás: nunca
  * se va a enviar (ver `flushQueue`), así que su optimista sería una mentira
  * permanente.
+ *
+ * El de OTRA cuenta sí se conserva (no se aplica: ver `getOptimistic`). Borrarlo
+ * con B dentro, o al arrancar antes de saber el dueño, haría que A volviera a ver
+ * su entrega pendiente como no hecha mientras la cola aún va a enviarla, y la
+ * repitiera.
  *
  * Devuelve cuántos limpió.
  */

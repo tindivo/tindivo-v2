@@ -12,6 +12,22 @@ import {
   setOptimistic,
 } from './offline-queue'
 import { sessionOwner } from './session-scope'
+import { getSupabaseBrowser } from './supabase/client'
+
+/**
+ * De quién es lo que se encola: el dueño ya resuelto o, si aún no lo está, el
+ * `user.id` de la sesión de Supabase en este momento. `null`: no hay sesión.
+ */
+async function queueOwner(): Promise<string | null> {
+  const known = sessionOwner()
+  if (known) return known
+  try {
+    const { data } = await getSupabaseBrowser().auth.getSession()
+    return data.session?.user.id ?? null
+  } catch {
+    return null
+  }
+}
 
 /** Estado destino optimista por acción (para pintar la UI sin red). */
 const NEXT_STATUS: Record<string, string> = {
@@ -57,8 +73,11 @@ export async function postTransition(
   } catch (err) {
     if (err instanceof ApiError) throw err
     if (NEVER_QUEUED.has(action)) throw err
-    // De quién es: si al reconectar el servidor la niega, el aviso es suyo (D-005).
-    const owner = sessionOwner()
+    // De quién es: solo se reenvía con su sesión y, si el servidor la niega, el
+    // aviso es suyo (D-005). Sin dueño no se encola: sin sesión no hay a nombre
+    // de quién reenviarla, y se dice como cualquier fallo de red.
+    const owner = await queueOwner()
+    if (!owner) throw err
     enqueue({
       key,
       orderId,
@@ -66,7 +85,7 @@ export async function postTransition(
       params,
       ts: Date.now(),
       ...(meta.shortId ? { shortId: meta.shortId } : {}),
-      ...(owner ? { ownerId: owner } : {}),
+      ownerId: owner,
     })
     const next = NEXT_STATUS[action]
     if (next) setOptimistic(orderId, next)
