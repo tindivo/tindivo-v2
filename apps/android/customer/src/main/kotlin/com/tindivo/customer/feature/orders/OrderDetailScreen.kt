@@ -70,10 +70,10 @@ internal fun OrderDetailDestination(
     val state = viewModel.state.collectAsStateWithLifecycle().value
     val push = notifications.state.collectAsStateWithLifecycle().value
     NotificationsEffects(notifications)
-    // El primer pedido vivo que se abre, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001).
-    LaunchedEffect((state as? OrderDetailUiState.Loaded)?.order?.status) {
-        (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
-    }
+    // El primer pedido vivo que se abre, en cualquier estado vivo, ofrece los avisos, una sola vez (CUS-NOT-001). Sin
+    // un pedido vivo a la vista (terminado, desconocido, ajeno o sin sesión) la hoja se retira.
+    val orderStatus = (state as? OrderDetailUiState.Loaded)?.order?.status.orEmpty()
+    LaunchedEffect(orderStatus) { notifications.onOrderStatus(orderStatus) }
     PushOfferSheet(visible = push.sheetVisible, onAccept = notifications::accept, onDecline = notifications::decline)
     // El plazo de pago lo manda el detalle (`currentWait`) y se refresca con cada lectura; sin él, no hay cuenta.
     val currentWait = (state as? OrderDetailUiState.Loaded)?.order?.currentWait

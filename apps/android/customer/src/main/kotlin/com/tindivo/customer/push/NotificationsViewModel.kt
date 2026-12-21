@@ -49,6 +49,9 @@ class NotificationsViewModel
     ) : ViewModel() {
         private val system = MutableStateFlow(readSystem())
         private val sheet = MutableStateFlow(false)
+
+        /** Sube con cada estado del pedido: una decisión de mostrar la hoja tomada con un número anterior ya no vale. */
+        private var offerTurn = 0
         private val events = Channel<NotificationsEvent>(Channel.BUFFERED)
 
         val event: Flow<NotificationsEvent> = events.receiveAsFlow()
@@ -62,12 +65,24 @@ class NotificationsViewModel
             system.value = readSystem()
         }
 
-        /** El detalle mostró un pedido con [status]: si es el momento y nunca se ofreció, sale la hoja (una sola vez). */
+        /**
+         * El detalle mostró un pedido con [status] (vacío si ya no hay un pedido que mostrar): si es el momento y nunca
+         * se ofreció, sale la hoja (una sola vez). Si el pedido deja de estar vivo (cancelado, entregado o un estado que
+         * esta versión no conoce), la hoja se retira sin contar como respuesta, y una decisión pendiente de mostrarla
+         * (la lectura de preferencias aún en vuelo) ya no la muestra.
+         */
         fun onOrderStatus(status: String) {
-            if (!pushOfferMoment(status) || sheet.value) return
+            if (!pushOfferMoment(status)) {
+                offerTurn++
+                sheet.value = false
+                return
+            }
+            if (sheet.value) return
+            val turn = ++offerTurn
             viewModelScope.launch {
                 val prefs = prefsStore.current()
-                if (prefs.offered) return@launch
+                // Mientras se leía, el pedido cambió: decide la lectura del estado nuevo, no esta.
+                if (turn != offerTurn || prefs.offered) return@launch
                 if (NotificationStatus.of(prefs, system.value).on) {
                     // Ya llegan (Android anterior a 13, o el permiso ya estaba): no se pregunta, pero el momento pasó.
                     prefsStore.update { it.copy(offered = true) }
