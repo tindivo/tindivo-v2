@@ -19,6 +19,7 @@ import com.tindivo.customer.feature.checkout.FakeAttemptLookup
 import com.tindivo.customer.feature.checkout.Ledger
 import com.tindivo.customer.feature.checkout.MemoryLedgerStore
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
+import com.tindivo.customer.feature.courier.CourierAttempts
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -57,6 +58,10 @@ internal abstract class DeleteAccountHarness {
 
     /** El libro tal como lo ve la limpieza: [ledgerStore] con fallos de disco a pedido. */
     protected val flakyLedger = FlakyLedgerStore(ledgerStore)
+
+    /** El registro de Entregas (`tindivo_courier_ledger.json`), con A y B; [flakyCourier] le hace fallar el disco. */
+    protected val courierStore = MemoryLedgerStore()
+    protected val flakyCourier = FlakyLedgerStore(courierStore)
 
     /** La bolsa en disco, con fallos a pedido; [cartStore] escribe aquí. */
     protected lateinit var cartData: FlakyDataStore<CartSnapshot?>
@@ -102,6 +107,11 @@ internal abstract class DeleteAccountHarness {
                 attempts = mapOf(A to attempt("00000000-0000-0000-0000-00000000000a"), B to attempt(B_KEY)),
                 acknowledged = setOf(A, B),
             )
+        courierStore.ledger =
+            Ledger(
+                attempts = mapOf(A to courierAttempt(A_COURIER_KEY), B to courierAttempt(B_COURIER_KEY)),
+                acknowledged = setOf(A, B),
+            )
     }
 
     @After
@@ -139,11 +149,15 @@ internal abstract class DeleteAccountHarness {
      * Una limpieza nueva, como la de un proceso recién arrancado: comparte con las demás solo lo que está «en disco»
      * (la bolsa, el libro y [journal]).
      */
-    protected fun TestScope.cleanup(store: SessionStore = session): DeletedAccountCleanup =
+    protected fun TestScope.cleanup(
+        store: SessionStore = session,
+        courier: CourierAttempts = CourierAttempts(flakyCourier),
+    ): DeletedAccountCleanup =
         DeletedAccountCleanup(
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
             reviewPrompt,
+            courier,
             store,
             journal,
             backgroundScope,
@@ -170,6 +184,10 @@ internal abstract class DeleteAccountHarness {
     private fun attempt(key: String) =
         Attempt(key, "huella", AttemptPhase.Uncertain, sentAtEpochMs = 1L, lastResponseDefinitive = false)
 
+    /** Un intento de Entregas como lo guarda `CourierAttempts`: sin huella (no escribe nada de la entrega). */
+    private fun courierAttempt(key: String) =
+        Attempt(key, "", AttemptPhase.Uncertain, sentAtEpochMs = 1L, lastResponseDefinitive = false)
+
     protected val deleted: ApiResult<Unit> = ApiResult.Success(Unit)
     protected val unauthorized: ApiResult<Unit> = known(ApiErrorCode.Unauthorized, 401, null)
     protected val offline: ApiResult<Unit> = ApiResult.Failure(AppError.Network(IOException("sin red")))
@@ -184,6 +202,8 @@ internal abstract class DeleteAccountHarness {
         const val A = "cuenta-a"
         const val B = "cuenta-b"
         const val B_KEY = "00000000-0000-0000-0000-00000000000b"
+        const val A_COURIER_KEY = "00000000-0000-0000-0000-0000000000ca"
+        const val B_COURIER_KEY = "00000000-0000-0000-0000-0000000000cb"
         const val MOTIVO = "Tienes un pedido en curso. Cuando termine o lo canceles, podrás borrar tu cuenta."
     }
 }
