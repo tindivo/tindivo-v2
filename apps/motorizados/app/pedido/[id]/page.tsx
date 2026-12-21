@@ -25,6 +25,7 @@ import { quickPosition } from '@/lib/geo'
 import { getOptimistic } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
+import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { postTransition } from '@/lib/transitions'
@@ -66,12 +67,18 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   } | null>(null)
 
   const load = useCallback(async () => {
+    // Una lectura que sale con una sesión y responde en otra no se pinta, ni su error (revisión ajena del lote D,
+    // punto 3): la nueva sesión ya pidió la suya.
+    const epoch = sessionEpoch()
     try {
       const res = await api.get<{ data: OrderDetailResponse }>(`/driver/orders/${id}`)
+      if (sessionEpoch() !== epoch) return
+      markReadEpoch(res.data.order, epoch)
       setDetail(res.data)
       setGone(false)
       setLoadError(null)
     } catch (err) {
+      if (sessionEpoch() !== epoch) return
       if (err instanceof ApiError && err.status === 404) {
         // Transferido a otro driver, cancelado o inexistente: ya no es nuestro.
         setGone(true)
@@ -115,6 +122,21 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
     }
   }, [id, load])
 
+  // OTRA CUENTA, OTRA FICHA (revisión ajena del lote D, punto 2). Al cambiar la sesión se olvida el pedido de la
+  // anterior —número, cliente, importe, la hoja abierta— y se vuelve a pedir con la nueva, que verá el suyo o «ya no
+  // está disponible».
+  useEffect(
+    () =>
+      subscribeSessionScope(() => {
+        setDetail(null)
+        setSheet(null)
+        setWaToast(null)
+        setActionError(null)
+        void load()
+      }),
+    [load],
+  )
+
   // Estado efectivo (cola offline puede ir adelantada al servidor).
   const optimisticStatus = detail ? getOptimistic()[detail.order.id] : undefined
   const status = optimisticStatus ?? detail?.order.status
@@ -150,6 +172,8 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       const result = await postTransition(id, action, params, {
         shortId: detail?.order.shortId,
       })
+      // La sesión cambió mientras se enviaba: ni sonido, ni «entregado · Cobraste S/ …», ni nada del pedido.
+      if (result === 'stale') return false
       if (action === 'take') {
         triggerTakenSound?.()
       }

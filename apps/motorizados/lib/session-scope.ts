@@ -34,6 +34,23 @@ export function sessionEpoch(): number {
   return epoch
 }
 
+/**
+ * Con qué `epoch` salió la lectura que trajo un objeto (el `order` de un detalle). Lo usa quien apunta en un almacén
+ * compartido lo que ese objeto dice (`door-confirmations`): se apunta con la época de la lectura, no con la vigente,
+ * para que un detalle leído con A que llega a una vista montada con B no cuente como visto por B.
+ */
+const readEpochs = new WeakMap<object, number>()
+
+export function markReadEpoch<T extends object>(value: T, atEpoch: number): T {
+  // Una respuesta sin el objeto esperado no rompe la lectura: simplemente no queda apuntada.
+  if (typeof value === 'object' && value !== null) readEpochs.set(value, atEpoch)
+  return value
+}
+
+export function readEpochOf(value: object): number | undefined {
+  return readEpochs.get(value)
+}
+
 export function subscribeSessionScope(listener: () => void): () => void {
   listeners.add(listener)
   return () => {

@@ -11,7 +11,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  */
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
-vi.mock('@/lib/api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
+vi.mock('@/lib/api', () => ({
+  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+}))
+// La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
+// con una lectura de sesión cuyo dueño coincide con el del elemento (D-005).
+vi.mock('@/lib/supabase/client', async () => {
+  const { sessionOwner } = await import('@/lib/session-scope')
+  return {
+    getSupabaseBrowser: () => ({
+      auth: {
+        getSession: async () => {
+          const id = sessionOwner()
+          return { data: { session: id ? { user: { id }, access_token: id } : null } }
+        },
+      },
+    }),
+  }
+})
 
 const { flushQueue, postTransition } = await import('@/lib/transitions')
 const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(

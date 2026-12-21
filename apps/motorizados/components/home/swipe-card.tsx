@@ -83,8 +83,12 @@ export interface RightAction {
   /**
    * Lo que hace el gesto. En `optimistic` debe PINTAR el paso nuevo antes de su
    * primer `await`: se llama al soltar y la tarjeta ya no espera.
+   *
+   * Devuelve `false` cuando no hay nada que celebrar porque la sesión cambió mientras se enviaba (la transición dijo
+   * `'stale'`): la tarjeta vuelve a su sitio sin visto, sin «hecho» y sin `onDone`. Cualquier otro valor, o una
+   * promesa que lo resuelva, cuenta como hecho; un rechazo es un fallo (`failure`).
    */
-  commit: () => Promise<void> | void
+  commit: () => unknown
   /** Texto mientras el servidor contesta (`confirm`). */
   doing?: string
   /** Texto del visto final (`confirm`). */
@@ -171,6 +175,8 @@ export function SwipeCard({
   const armed = useRef(false)
   const width = useRef(1)
   const timers = useRef<number[]>([])
+  /** Cada visto lleva su número: uno cancelado no reaparece con sus temporizadores. */
+  const popGen = useRef(0)
 
   function later(fn: () => void, ms: number) {
     timers.current.push(window.setTimeout(fn, ms))
@@ -211,9 +217,18 @@ export function SwipeCard({
   }
 
   function celebrate(ring: string) {
-    setPop({ step: 1, ring })
-    later(() => setPop({ step: 2, ring }), 30)
-    later(() => setPop({ step: 0, ring }), 900)
+    const gen = ++popGen.current
+    const set = (step: 0 | 1 | 2) => {
+      if (popGen.current === gen) setPop({ step, ring })
+    }
+    set(1)
+    later(() => set(2), 30)
+    later(() => set(0), 900)
+  }
+
+  function cancelCelebration() {
+    popGen.current++
+    setPop((p) => ({ ...p, step: 0 }))
   }
 
   async function commitRight(action: RightAction) {
@@ -234,7 +249,7 @@ export function SwipeCard({
       setX(0)
       celebrate(TONE[action.tone].ring)
       try {
-        await action.commit()
+        if ((await action.commit()) === false) cancelCelebration()
       } catch (err) {
         const custom = action.failure?.(err)
         const f = custom ?? genericFailure(err)
@@ -247,7 +262,11 @@ export function SwipeCard({
     setPhase('busy')
     setX(COMMIT_X)
     try {
-      await action.commit()
+      if ((await action.commit()) === false) {
+        setPhase('idle')
+        setX(0)
+        return
+      }
       sound?.()
       buzz([12, 40, 12])
       setPhase('done')

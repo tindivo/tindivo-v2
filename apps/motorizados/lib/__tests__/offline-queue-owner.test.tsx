@@ -13,14 +13,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  */
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
-vi.mock('../api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
-
-let sesion: { user: { id: string } } | null = null
-vi.mock('../supabase/client', () => ({
-  getSupabaseBrowser: () => ({
-    auth: { getSession: async () => ({ data: { session: sesion } }) },
-  }),
+vi.mock('../api', () => ({
+  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
 }))
+
+/** La sesión de Supabase: la fijada a mano o, si no, la de `session-scope` en ese momento. */
+let sesion: { user: { id: string } } | null = null
+vi.mock('../supabase/client', async () => {
+  const { sessionOwner } = await import('../session-scope')
+  return {
+    getSupabaseBrowser: () => ({
+      auth: {
+        getSession: async () => {
+          const id = sessionOwner()
+          return { data: { session: sesion ?? (id ? { user: { id } } : null) } }
+        },
+      },
+    }),
+  }
+})
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
 const { postTransition } = await import('../transitions')

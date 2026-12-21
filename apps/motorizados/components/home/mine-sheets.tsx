@@ -6,6 +6,7 @@ import { notifyDriverSuccess } from '@/components/driver-toast'
 import { type OrderSheet, OrderSheets } from '@/components/order/order-sheets'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { fetchOrderDetail, invalidateOrderDetail } from '@/lib/orders/detail-cache'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { postTransition } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
@@ -80,9 +81,12 @@ export function MineSheets({
       return
     }
     let cancelled = false
+    // Una lectura que sale con una sesión y responde en otra no se pinta (revisión ajena del lote D, punto 3).
+    const epoch = sessionEpoch()
+    const stale = () => cancelled || sessionEpoch() !== epoch
     fetchOrderDetail(orderId)
       .then((d) => {
-        if (cancelled) return
+        if (stale()) return
         const next = sheetFor(intent, d)
         if (!next) {
           onClose()
@@ -92,7 +96,7 @@ export function MineSheets({
         setSheet(next)
       })
       .catch((err) => {
-        if (cancelled) return
+        if (stale()) return
         setError(
           err instanceof ApiError
             ? (err.problem.detail ?? err.message)
@@ -104,6 +108,19 @@ export function MineSheets({
       cancelled = true
     }
   }, [orderId, intent, onClose])
+
+  // OTRA CUENTA, OTRA BANDEJA (revisión ajena del lote D, punto 2). Al cambiar la sesión, la hoja abierta con el pedido
+  // de la anterior se cierra y se olvida: quien entra no ve su número, su cliente ni su importe.
+  useEffect(
+    () =>
+      subscribeSessionScope(() => {
+        setDetail(null)
+        setSheet(null)
+        setError(null)
+        onClose()
+      }),
+    [onClose],
+  )
 
   // El aviso de error no debe quedarse para siempre: se lee y se va.
   useEffect(() => {
@@ -119,7 +136,11 @@ export function MineSheets({
     setBusy(true)
     setError(null)
     try {
-      await postTransition(orderId, action, params, { shortId: detail.order.shortId })
+      const result = await postTransition(orderId, action, params, {
+        shortId: detail.order.shortId,
+      })
+      // La sesión cambió mientras se enviaba: ni «entregado · Cobraste S/ …» ni nada del pedido de quien tocó.
+      if (result === 'stale') return false
       invalidateOrderDetail(orderId)
       if (action === 'deliver') {
         trigger?.()
@@ -160,7 +181,9 @@ export function MineSheets({
           busy={busy}
           onAct={act}
           onReload={async () => {
-            setDetail(await fetchOrderDetail(orderId, { fresh: true }))
+            const epoch = sessionEpoch()
+            const fresh = await fetchOrderDetail(orderId, { fresh: true })
+            if (sessionEpoch() === epoch) setDetail(fresh)
           }}
           onError={setError}
         />

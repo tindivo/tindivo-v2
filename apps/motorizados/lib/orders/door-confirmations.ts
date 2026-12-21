@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useSyncExternalStore } from 'react'
-import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { readEpochOf, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 import { type DoorPayment, doorPayment } from './door-payment'
 
@@ -51,10 +51,24 @@ export function isDoorConfirmed(orderId: string): boolean {
 
 /** `atEpoch`: el de la sesión en que salió la lectura que lo confirmó. */
 export function markDoorConfirmed(orderId: string, atEpoch: number): void {
+  markDoorConfirmedMany([orderId], atEpoch)
+}
+
+/**
+ * Varios a la vez, con un solo repintado: lo que trae una lectura del board (D-002, R2). La bandeja también ve
+ * `payment_verified_at`, y lo que vio no puede perderse con una respuesta vieja posterior ni dejar de llegar a la
+ * hoja de cobro. Quien llama decide qué filas cuentan (la misma regla que `doorPayment`: pago único, nunca manual).
+ */
+export function markDoorConfirmedMany(orderIds: Iterable<string>, atEpoch: number): void {
   sync()
-  if (atEpoch !== epochSeen || confirmed.has(orderId)) return
-  confirmed.add(orderId)
-  emit()
+  if (atEpoch !== epochSeen) return
+  let changed = false
+  for (const id of orderIds) {
+    if (confirmed.has(id)) continue
+    confirmed.add(id)
+    changed = true
+  }
+  if (changed) emit()
 }
 
 export function subscribeDoorConfirmations(listener: () => void): () => void {
@@ -98,9 +112,13 @@ export function useKnownDoorPayment(order: DoorOrder): DoorPayment {
   const known = useDoorConfirmed(order.id)
   const fromProps = doorPayment(order)
   const propsConfirmed = fromProps.mode === 'confirmed_by_business'
+  // La época de la lectura que trajo el detalle o, si no viene apuntada, la de la vista al montarse; nunca la vigente
+  // (revisión ajena del lote D, punto 3).
+  const viewEpoch = useRef(sessionEpoch())
+  const atEpoch = readEpochOf(order) ?? viewEpoch.current
   useEffect(() => {
-    if (propsConfirmed) markDoorConfirmed(order.id, sessionEpoch())
-  }, [propsConfirmed, order.id])
+    if (propsConfirmed) markDoorConfirmed(order.id, atEpoch)
+  }, [propsConfirmed, order.id, atEpoch])
   if (fromProps.mode === 'collect' && known && !order.isManual) {
     return { mode: 'confirmed_by_business', proof: fromProps.proof }
   }

@@ -7,6 +7,10 @@
  *
  * Cada item es de quien lo encoló (`ownerId`): `flushQueue` solo reenvía los del
  * dueño de la sesión, y el contador solo cuenta esos.
+ *
+ * Los que dejó la versión anterior no traen `ownerId` (D-006): no se reenvían bajo
+ * ninguna cuenta hasta que el servidor confirma de quién son (`transitions.ts`,
+ * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
 import { sessionOwner } from './session-scope'
@@ -22,6 +26,8 @@ export interface QueuedTransition {
   shortId?: string
   /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
   ownerId?: string
+  /** Heredado de la versión anterior y adoptado tras confirmarlo el servidor (D-006): avisa hasta reenviarse. */
+  legacy?: true
 }
 
 const OUTBOX_KEY = 'tindivo.drv.outbox.v1'
@@ -51,10 +57,25 @@ function write(key: string, value: unknown) {
   }
 }
 
+const queueListeners = new Set<() => void>()
+
+function writeQueue(list: QueuedTransition[]) {
+  write(OUTBOX_KEY, list)
+  for (const l of queueListeners) l()
+}
+
+/** Avisa de cada cambio de la cola: el aviso de lo heredado se repinta al resolverse. */
+export function subscribeQueue(listener: () => void): () => void {
+  queueListeners.add(listener)
+  return () => {
+    queueListeners.delete(listener)
+  }
+}
+
 export function enqueue(item: QueuedTransition) {
   const list = read<QueuedTransition[]>(OUTBOX_KEY, [])
   list.push(item)
-  write(OUTBOX_KEY, list)
+  writeQueue(list)
 }
 
 export function peekAll(): QueuedTransition[] {
@@ -62,10 +83,78 @@ export function peekAll(): QueuedTransition[] {
 }
 
 export function remove(key: string) {
-  write(
-    OUTBOX_KEY,
-    peekAll().filter((i) => i.key !== key),
+  writeQueue(peekAll().filter((i) => i.key !== key))
+}
+
+/** Lo que encoló la versión anterior: sin dueño. */
+export function legacyQueued(): QueuedTransition[] {
+  return peekAll().filter((i) => i.ownerId == null)
+}
+
+/**
+ * Heredados por los que ya se le preguntó al servidor con esta cuenta y se quedan como están: o no son suyos (404 o
+ * vista previa), o son suyos con una acción que no se sabe reconciliar. Se conservan intactos, sin reenviarse ni
+ * avisar a esa cuenta. Solo en memoria de la pestaña: al recargar se vuelve a preguntar.
+ */
+const checked = new Set<string>()
+const checkedKey = (ownerId: string, key: string) => `${ownerId}\u0000${key}`
+
+export function markLegacyChecked(ownerId: string, key: string): void {
+  checked.add(checkedKey(ownerId, key))
+  for (const l of queueListeners) l()
+}
+
+/** Los heredados por los que aún hay que preguntarle al servidor con esta cuenta. */
+export function legacyToCheck(ownerId: string): QueuedTransition[] {
+  return legacyQueued().filter((i) => !checked.has(checkedKey(ownerId, i.key)))
+}
+
+/**
+ * ¿Toca avisar a esta cuenta de algo heredado (D-006)? Solo mientras falte preguntarle al servidor por alguno, o haya
+ * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa.
+ */
+export function legacyNeedsNotice(ownerId: string): boolean {
+  return peekAll().some(
+    (i) =>
+      (i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
+      (i.ownerId === ownerId && i.legacy === true),
   )
+}
+
+/**
+ * Le pone dueño a un heredado que el servidor confirmó como suyo: desde aquí cuenta como pendiente y sale por el
+ * camino normal, con su clave original. Toma el número del pedido si no lo traía, para nombrarlo en el aviso si el
+ * servidor lo niega (es suyo: ya no es un dato ajeno), y pinta su estado siguiente en el tablero (`nextStatus`), como
+ * cualquier transición encolada.
+ */
+export function adoptLegacy(
+  key: string,
+  ownerId: string,
+  opts: { shortId?: string; nextStatus?: string } = {},
+): void {
+  const item = peekAll().find((i) => i.key === key && i.ownerId == null)
+  if (!item) return
+  const adopted: QueuedTransition = {
+    ...item,
+    ownerId,
+    legacy: true,
+    ...(!item.shortId && opts.shortId ? { shortId: opts.shortId } : {}),
+  }
+  writeQueue(peekAll().map((i) => (i.key === key ? adopted : i)))
+  if (opts.nextStatus) setOptimistic(item.orderId, opts.nextStatus, ownerId)
+}
+
+/** ¿Hay algo que vaciar con esta sesión? Lo suyo, o un heredado por el que aún no se preguntó. */
+export function hasQueuedWork(): boolean {
+  const owner = sessionOwner()
+  if (owner == null) return false
+  return peekAll().some(
+    (i) => i.ownerId === owner || (i.ownerId == null && !checked.has(checkedKey(owner, i.key))),
+  )
+}
+
+export function resetLegacyChecksForTests(): void {
+  checked.clear()
 }
 
 /** Lo que esta sesión tiene pendiente de enviar: lo de otra cuenta no se cuenta (ni se le enseña). */
@@ -111,9 +200,9 @@ export function getOptimistic(): Record<string, string> {
  * la base sigue sin motorizado, tampoco entra en "mis pedidos". Desaparece de
  * las tres listas y nadie lo puede tomar, con la comida enfriándose.
  *
- * Un item sin dueño (versión anterior) no cuenta como transición detrás: nunca
- * se va a enviar (ver `flushQueue`), así que su optimista sería una mentira
- * permanente.
+ * Un item sin dueño (versión anterior) no cuenta como transición detrás: no se
+ * envía hasta que el servidor confirma de quién es (ver `flushQueue`), y su
+ * optimista podría ser de otra cuenta.
  *
  * El de OTRA cuenta sí se conserva (no se aplica: ver `getOptimistic`). Borrarlo
  * con B dentro, o al arrancar antes de saber el dueño, haría que A volviera a ver

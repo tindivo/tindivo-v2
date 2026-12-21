@@ -16,7 +16,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  */
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
-vi.mock('@/lib/api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
+vi.mock('@/lib/api', () => ({
+  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+}))
+// La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
+// con una lectura de sesión cuyo dueño coincide con el del elemento (D-005).
+vi.mock('@/lib/supabase/client', async () => {
+  const { sessionOwner } = await import('@/lib/session-scope')
+  return {
+    getSupabaseBrowser: () => ({
+      auth: {
+        getSession: async () => {
+          const id = sessionOwner()
+          return { data: { session: id ? { user: { id }, access_token: id } : null } }
+        },
+      },
+    }),
+  }
+})
 
 const { flushQueue, postTransition } = await import('@/lib/transitions')
 const { peekAll } = await import('@/lib/offline-queue')
@@ -133,6 +150,8 @@ describe('D-005 · el aviso es del motorizado que encoló la entrega', () => {
         }),
     )
     const enVuelo = flushQueue()
+    // La petición ya salió con la sesión de A (la cola lee la sesión antes de enviar).
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2))
     act(() => bindSessionOwner(null))
     act(() => bindSessionOwner('driver-b'))
     await act(async () => {
@@ -144,5 +163,66 @@ describe('D-005 · el aviso es del motorizado que encoló la entrega', () => {
     act(() => bindSessionOwner(null))
     act(() => bindSessionOwner('driver-a'))
     expect(screen.getByRole('alert').textContent).toContain('#ABCD2345')
+  })
+})
+
+describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A que el servidor niega con B dentro', () => {
+  /** A envía la entrega (sin cola), entra B y el servidor la rechaza. */
+  async function negadaConBDentro(action = 'deliver') {
+    let rechazar!: (e: unknown) => void
+    post.mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          rechazar = rej
+        }),
+    )
+    const enVuelo = postTransition(
+      'order-1',
+      action,
+      { paymentReal: 'paid_cash' },
+      { shortId: 'ABCD2345' },
+    )
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    act(() => bindSessionOwner(null))
+    act(() => bindSessionOwner('driver-b'))
+    let resultado: unknown
+    await act(async () => {
+      rechazar(rechazoDeGuardia())
+      resultado = await enVuelo
+    })
+    return resultado
+  }
+
+  it('devuelve «stale»; B no ve nada y A, al volver, ve el aviso de D-004', async () => {
+    render(<DiscardedDeliveriesNotice />)
+
+    expect(await negadaConBDentro()).toBe('stale')
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(listDiscardedDeliveries()).toEqual([])
+
+    act(() => bindSessionOwner(null))
+    act(() => bindSessionOwner('driver-a'))
+    expect(screen.getByRole('alert').textContent).toContain(
+      `Tu entrega de #ABCD2345 no se registró: ${DETALLE_0303}`,
+    )
+    expect(listDiscardedDeliveries()).toEqual([
+      expect.objectContaining({ orderId: 'order-1', shortId: 'ABCD2345', ownerId: 'driver-a' }),
+    ])
+  })
+
+  it('un rechazo de otra acción con B dentro no deja aviso de entrega', async () => {
+    expect(await negadaConBDentro('pickup')).toBe('stale')
+    act(() => bindSessionOwner(null))
+    act(() => bindSessionOwner('driver-a'))
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('el rechazo sin cambio de sesión se le dice a A en la hoja y no se duplica como aviso (control)', async () => {
+    post.mockRejectedValueOnce(rechazoDeGuardia())
+    await expect(
+      postTransition('order-1', 'deliver', { paymentReal: 'paid_cash' }, { shortId: 'ABCD2345' }),
+    ).rejects.toBeInstanceOf(ApiError)
+    expect(listDiscardedDeliveries()).toEqual([])
   })
 })

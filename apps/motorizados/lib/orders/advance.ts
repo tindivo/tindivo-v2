@@ -2,7 +2,7 @@
 
 import { holdOrderPatch, releaseOrderPatch } from '@/hooks/use-driver-orders'
 import { invalidateOrderDetail } from '@/lib/orders/detail-cache'
-import { postTransition } from '@/lib/transitions'
+import { postTransition, type TransitionResult } from '@/lib/transitions'
 import type { BoardOrder } from '@/lib/types'
 
 /**
@@ -15,6 +15,8 @@ import type { BoardOrder } from '@/lib/types'
  *   3. Con el POST bueno se pide la verdad y se suelta el parche; con un fallo se
  *      suelta sin esperar (la tarjeta vuelve al paso anterior) y se relanza para
  *      que el gesto lo diga.
+ *   4. Devuelve el resultado: con `'stale'` la sesión cambió mientras tanto, el
+ *      parche se suelta sin pedir la verdad y el gesto NO pasa a hecho.
  *
  * Solo para acciones del DUEÑO del pedido (`arrived`, `pickup`,
  * `arrived_customer`): no compiten con nadie, por eso pintar antes es honesto.
@@ -26,13 +28,14 @@ export async function advanceOrder(
   action: 'arrived' | 'pickup' | 'arrived_customer',
   patch: Partial<BoardOrder>,
   params: Record<string, unknown> | (() => Promise<Record<string, unknown>>) = {},
-): Promise<void> {
+): Promise<TransitionResult> {
   holdOrderPatch(orderId, patch)
   try {
     const resolved = typeof params === 'function' ? await params() : params
     const result = await postTransition(orderId, action, resolved)
     invalidateOrderDetail(orderId)
     await releaseOrderPatch(orderId, result === 'ok')
+    return result
   } catch (err) {
     await releaseOrderPatch(orderId, false)
     throw err

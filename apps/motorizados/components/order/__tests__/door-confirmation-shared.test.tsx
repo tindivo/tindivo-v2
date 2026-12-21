@@ -171,6 +171,44 @@ describe('D-002 · la confirmación de la tarjeta la hereda la hoja', () => {
   })
 })
 
+/**
+ * D-005 (R2, lote D): la comprobación de época solo protegía el almacén compartido; la respuesta de una lectura que
+ * salió con A se aplicaba al reducer de una vista aún montada con B, y la hoja continuaba la entrega.
+ */
+describe('D-005 · una lectura de otra sesión no se aplica ni continúa la entrega', () => {
+  it('tarjeta y hoja montadas durante A→B: las lecturas de A que responden después no cambian nada ni envían', async () => {
+    const { onConfirm } = hoja(orden())
+    const tarjeta = render(<CollectCard detail={detalle(orden())} />).container
+    // [0] la lectura de montaje de la hoja, [1] la de la tarjeta.
+    expect(lecturas).toHaveLength(2)
+    await act(async () => lecturas[0]?.resolve(detalle(orden())))
+    expect(screen.getByText('Tal cual lo planeado')).toBeTruthy()
+
+    // A pulsa «Confirmar entrega»: sale la relectura previa al envío [2].
+    fireEvent.click(confirmar())
+    await flush()
+    expect(lecturas).toHaveLength(3)
+
+    // Cambia la cuenta con las dos vistas montadas.
+    act(() => {
+      bindSessionOwner(null)
+      bindSessionOwner('driver-b')
+    })
+    // Las lecturas de A responden ahora, confirmadas.
+    await act(async () => {
+      lecturas[1]?.resolve(detalle(confirmada()))
+      lecturas[2]?.resolve(detalle(confirmada()))
+    })
+
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(tarjeta.textContent).not.toMatch(/No cobres nada/)
+    expect(screen.queryByText(/acaba de confirmar/)).toBeNull()
+    expect(screen.getByText('Tal cual lo planeado')).toBeTruthy()
+    // La hoja no se queda colgada en «Comprobando»: la respuesta descartada cierra su espera.
+    expect(confirmar().textContent).not.toMatch(/Comprobando/)
+  })
+})
+
 describe('D-003 · el aviso del no-show lee la confirmación de la relectura', () => {
   const armar = () =>
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
@@ -190,5 +228,32 @@ describe('D-003 · el aviso del no-show lee la confirmación de la relectura', (
     await flush()
     armar()
     expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+  })
+})
+
+/**
+ * Revisión ajena del lote D, punto 3: el efecto de props apuntaba la confirmación con la época VIGENTE. Un detalle
+ * confirmado leído con A que llega a una vista montada con B se apuntaba como visto por B.
+ */
+describe('punto 3 · la confirmación de las props se apunta con la época de la lectura', () => {
+  it('hoja y tarjeta montadas con B y un detalle confirmado leído con A: no lo apuntan como visto por B', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const { markReadEpoch, sessionEpoch } = await import('@/lib/session-scope')
+    const leidaConA = markReadEpoch(confirmada(), sessionEpoch())
+
+    bindSessionOwner('driver-b')
+    hoja(leidaConA)
+    render(<CollectCard detail={detalle(leidaConA)} />)
+    await flush()
+
+    expect(isDoorConfirmed('ord-1')).toBe(false)
+  })
+
+  it('un detalle confirmado leído en la sesión vigente sí se apunta (control)', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const { markReadEpoch, sessionEpoch } = await import('@/lib/session-scope')
+    hoja(markReadEpoch(confirmada(), sessionEpoch()))
+    await flush()
+    expect(isDoorConfirmed('ord-1')).toBe(true)
   })
 })

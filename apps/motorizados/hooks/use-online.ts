@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { queueSize, reconcileOptimistic } from '@/lib/offline-queue'
+import { hasQueuedWork, reconcileOptimistic } from '@/lib/offline-queue'
 import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 import { flushQueue } from '@/lib/transitions'
 
@@ -17,14 +17,16 @@ export function useOnline(): { online: boolean; justRestored: boolean } {
     // seguiría invisible aunque la cola esté vacía y no haya nada que
     // reintentar, y solo se arreglaba borrando el localStorage a mano.
     reconcileOptimistic()
-    if (navigator.onLine && queueSize() > 0) void flushQueue()
+    if (navigator.onLine && hasQueuedWork()) void flushQueue()
     // Al arrancar, el dueño de la sesión aún no se sabe (lo resuelve
     // `SessionScopeBinder`) y la cola solo envía lo del dueño: se vuelve a
-    // intentar en cuanto haya uno, sin esperar al siguiente sondeo.
+    // intentar en cuanto haya uno, sin esperar al siguiente sondeo. También si
+    // solo hay algo heredado de la versión anterior: hay que preguntar de quién
+    // es (D-006).
     let hadOwner = sessionOwner() != null
     const offSession = subscribeSessionScope(() => {
       const hasOwner = sessionOwner() != null
-      if (hasOwner && !hadOwner && navigator.onLine && queueSize() > 0) void flushQueue()
+      if (hasOwner && !hadOwner && navigator.onLine && hasQueuedWork()) void flushQueue()
       hadOwner = hasOwner
     })
 

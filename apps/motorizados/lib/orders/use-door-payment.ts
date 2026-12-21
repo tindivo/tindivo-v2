@@ -12,7 +12,7 @@ import {
   needsRecheck,
   recheckWithTimeout,
 } from '@/lib/orders/door-payment'
-import { sessionEpoch } from '@/lib/session-scope'
+import { readEpochOf, sessionEpoch } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 import {
   isDoorConfirmed,
@@ -39,7 +39,7 @@ export type RecheckResult = { door: DoorPayment; failed: boolean; aborted: boole
  *
  * - `recheckNow()` repite la relectura (la hoja la usa al pulsar confirmar) y
  *   devuelve la `door` que salió de ese mismo cálculo, más `aborted` si la hoja
- *   ya se desmontó (entonces no se envía nada).
+ *   ya se desmontó o la sesión cambió mientras se leía (entonces no se envía nada).
  * - `pollMs`: mientras haga falta releer y la pantalla esté visible, relee cada
  *   `pollMs` y al volver a verse (el QR no se queda desactualizado).
  *
@@ -74,6 +74,8 @@ export function useDoorPayment(
   orderRef.current = order
   const mounted = useRef(true)
   const orderId = order.id
+  /** La sesión en que se montó la vista: la época de sus props si la lectura no la trae apuntada. */
+  const viewEpoch = useRef(sessionEpoch())
 
   const send = useCallback((event: DoorEvent) => {
     stateRef.current = doorReducer(stateRef.current, event)
@@ -106,7 +108,11 @@ export function useDoorPayment(
   useEffect(() => {
     const door = doorPayment(order)
     send({ type: 'props', door })
-    if (door.mode === 'confirmed_by_business') markDoorConfirmed(order.id, sessionEpoch())
+    // Con la época de la LECTURA que trajo el detalle, no con la vigente (revisión ajena del lote D, punto 3): un
+    // detalle leído con A en una vista que sigue montada con B no cuenta como visto por B.
+    if (door.mode === 'confirmed_by_business') {
+      markDoorConfirmed(order.id, readEpochOf(order) ?? viewEpoch.current)
+    }
   }, [
     order.paymentIntent,
     order.paymentVerifiedAt,
@@ -130,6 +136,13 @@ export function useDoorPayment(
       () => fetchOrderDetail(orderId, { fresh: true }).then((d) => doorPayment(d.order)),
       RECHECK_TIMEOUT_MS,
     )
+    // UNA RESPUESTA DE OTRA SESIÓN NO SE MIRA (D-005, R2 de la versión final). Se rechaza ANTES de tocar el reducer o
+    // de devolverle algo a la hoja: con la vista montada durante A→B, la lectura que salió con A no puede pintar
+    // «No cobres nada» ni continuar la entrega. Solo se deja de esperar, y la hoja no envía (`aborted`).
+    if (sessionEpoch() !== epoch) {
+      send({ type: 'recheck_dropped', gen })
+      return { door: stateRef.current.door, failed: false, aborted: true }
+    }
     const done: DoorEvent = { type: 'recheck_done', gen, door: fresh, failed }
     const next = doorReducer(stateRef.current, done)
     send(done)

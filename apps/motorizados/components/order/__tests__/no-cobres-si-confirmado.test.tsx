@@ -178,3 +178,34 @@ describe('pago único confirmado: ninguna superficie del motorizado manda cobrar
     ).toBe('Cobrar')
   })
 })
+
+describe('punto 3 · useKnownDoorPayment apunta con la época de la lectura', () => {
+  it('el hero montado con B y un detalle confirmado leído con A: no lo apunta como visto por B', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const { markReadEpoch, sessionEpoch } = await import('@/lib/session-scope')
+    const leidaConA = markReadEpoch(
+      orden({ paymentVerifiedAt: '2026-12-20T00:15:00Z' }),
+      sessionEpoch(),
+    )
+
+    bindSessionOwner('driver-b')
+    render(<StatusHero detail={detalle(leidaConA)} />)
+    await act(async () => {})
+
+    expect(isDoorConfirmed('ord-1')).toBe(false)
+  })
+
+  it('el hero montado con A tras cambiar de sesión con el mismo detalle sin etiquetar: tampoco (época de la vista)', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const sinConfirmar = orden()
+    const hero = render(<StatusHero detail={detalle(sinConfirmar)} />)
+    bindSessionOwner('driver-b')
+    // Llegan props confirmadas (sin etiqueta de lectura) a la vista montada con A.
+    hero.rerender(
+      <StatusHero detail={detalle(orden({ paymentVerifiedAt: '2026-12-20T00:15:00Z' }))} />,
+    )
+    await act(async () => {})
+
+    expect(isDoorConfirmed('ord-1')).toBe(false)
+  })
+})

@@ -26,7 +26,24 @@ vi.stubGlobal('localStorage', {
 vi.stubGlobal('crypto', { randomUUID: () => `key-${Math.random().toString(16).slice(2)}` })
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
-vi.mock('../api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
+vi.mock('../api', () => ({
+  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+}))
+// La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
+// con una lectura de sesión cuyo dueño coincide con el del elemento (D-005).
+vi.mock('../supabase/client', async () => {
+  const { sessionOwner } = await import('../session-scope')
+  return {
+    getSupabaseBrowser: () => ({
+      auth: {
+        getSession: async () => {
+          const id = sessionOwner()
+          return { data: { session: id ? { user: { id }, access_token: id } : null } }
+        },
+      },
+    }),
+  }
+})
 
 const { flushQueue, postTransition } = await import('../transitions')
 const { getOptimistic, peekAll } = await import('../offline-queue')

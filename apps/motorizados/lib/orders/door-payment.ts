@@ -65,6 +65,8 @@ export type DoorEvent =
   | { type: 'props'; door: DoorPayment }
   | { type: 'recheck_start' }
   | { type: 'recheck_done'; gen: number; door: DoorPayment; failed: boolean }
+  /** La respuesta de esa lectura se descartó sin mirarla (otra sesión, D-005): solo se deja de esperar. */
+  | { type: 'recheck_dropped'; gen: number }
 
 export function initialDoorState(door: DoorPayment): DoorState {
   return { door, checking: false, checkFailed: false, gen: 0 }
@@ -102,6 +104,8 @@ export function doorReducer(state: DoorState, event: DoorEvent): DoorState {
         checkFailed: event.failed && door.mode === 'collect',
       }
     }
+    case 'recheck_dropped':
+      return event.gen === state.gen ? { ...state, checking: false } : state
   }
 }
 

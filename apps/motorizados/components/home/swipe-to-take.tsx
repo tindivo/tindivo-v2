@@ -38,9 +38,10 @@ export function SwipeToTake({
         icon: 'check_circle',
         tone: 'green',
         armSound: () => createDriverAudioTrigger('orderTaken'),
-        commit: async () => {
-          await postTransition(orderId, 'take')
-        },
+        // Con 'stale' la sesión cambió mientras se tomaba: no se dice «Es tuyo» ni se refresca la bandeja de
+        // otra cuenta.
+        commit: async () =>
+          (await postTransition(orderId, 'take')) === 'stale' ? false : undefined,
         onDone: onTaken,
         failure: (err) => {
           if (!(err instanceof ApiError)) {
