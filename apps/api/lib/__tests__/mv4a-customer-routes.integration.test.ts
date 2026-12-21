@@ -20,7 +20,7 @@ import { GET as getProfile } from '../../app/api/v1/customer/profile/route'
 import { GET as getPublicConfig } from '../../app/api/v1/public/config/route'
 import { GET as getDirectory } from '../../app/api/v1/public/courier/directory/route'
 import { GET as getLandmarks } from '../../app/api/v1/public/landmarks/route'
-import { localClient as db } from './helpers/local-db'
+import { localClient as db, patchAppSettingRaw, timersWithRaw } from './helpers/local-db'
 
 const LOCAL_URL = 'http://127.0.0.1:54321'
 const LOCAL_ANON_KEY =
@@ -260,6 +260,38 @@ describe('GET /public/config', () => {
     expect(data.coveragePolygon[0]).toEqual({ lat: expect.any(Number), lng: expect.any(Number) })
     // El WhatsApp de soporte, solo dígitos: la app arma `https://wa.me/<número>` sin limpiarlo.
     expect(data.supportWhatsapp).toMatch(/^\d{9,15}$/)
+  })
+
+  // CAX-B-001 (revisión ajena): `prepayTimers` se lee como el cron (0287). Una clave de plazo que `::int` no lee
+  // (texto o un número jsonb con escala, cuyo `->>` es '8.0') aborta el cron: no hay plazo y sale null.
+  it('prepayTimers es null cuando el cron abortaría por una clave de `timers` ilegible', async () => {
+    const { data: fila } = await db
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'timers')
+      .single()
+    const timers = fila?.value as Record<string, unknown>
+    try {
+      await db
+        .from('app_settings')
+        .update({ value: { ...timers, validationMinutes: 'x' } as never })
+        .eq('key', 'timers')
+      expect((await (await pedir(getPublicConfig)).json()).data.prepayTimers).toBeNull()
+
+      await patchAppSettingRaw('timers', timersWithRaw(timers, 'acceptanceMinutes', '8.0'))
+      const { data: texto } = await db
+        .from('app_settings')
+        .select('t:value->>acceptanceMinutes')
+        .eq('key', 'timers')
+        .single()
+      expect((texto as { t?: string } | null)?.t).toBe('8.0')
+      expect((await (await pedir(getPublicConfig)).json()).data.prepayTimers).toBeNull()
+    } finally {
+      await db
+        .from('app_settings')
+        .update({ value: timers as never })
+        .eq('key', 'timers')
+    }
   })
 
   it('el umbral sale de app_settings: cambiar la fila cambia la respuesta', async () => {
