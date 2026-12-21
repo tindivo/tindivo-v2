@@ -85,7 +85,8 @@ describe('D-005 · el dueño y el token se fijan al iniciar', () => {
 
     entra('driver-b')
     fallar()
-    expect(await resultado).toBe('queued')
+    // La sesión ya es otra: quien llama no pinta nada (`stale`), pero lo encolado es de A.
+    expect(await resultado).toBe('stale')
 
     expect(peekAll()).toEqual([
       expect.objectContaining({ orderId: 'order-a', ownerId: 'driver-a' }),
@@ -105,9 +106,43 @@ describe('D-005 · el dueño y el token se fijan al iniciar', () => {
     entra('driver-b')
     lectura.soltar()
 
-    await expect(resultado).rejects.toThrow()
+    // «stale»: la sesión ya es otra, quien llama no pinta nada.
+    expect(await resultado).toBe('stale')
     expect(enviadas).toEqual([])
     expect(peekAll()).toEqual([])
+  })
+
+  it('al iniciar, la sesión de Supabase ya es B aunque el dueño resuelto siga siendo A: no se firma nada por B', async () => {
+    entra('driver-a')
+    // Sin `bindSessionOwner`: solo la lectura de la sesión dice B.
+    sesionActual = { user: { id: 'driver-b' }, access_token: 'tok-driver-b' }
+
+    expect(await postTransition('order-a', 'pickup', {})).toBe('stale')
+    expect(enviadas).toEqual([])
+    expect(peekAll()).toEqual([])
+  })
+
+  it.each([
+    ['responde bien', async (): Promise<Response> => new Response('{"data":{}}')],
+    ['falla por red', (): Promise<Response> => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)('A envía, entra B directamente (sin pasar por «sin sesión») y la petición %s: postTransition lo señala y lo encolado sigue siendo de A', async (_caso, respuesta) => {
+    entra('driver-a')
+    let soltar: () => void = () => {}
+    responder = () =>
+      new Promise<Response>((res, rej) => {
+        soltar = () => {
+          respuesta().then(res, rej)
+        }
+      })
+
+    const resultado = postTransition('order-a', 'deliver', { paymentReal: 'paid_cash' })
+    await vi.waitFor(() => expect(enviadas).toHaveLength(1))
+    sesionActual = { user: { id: 'driver-b' }, access_token: 'tok-driver-b' }
+    bindSessionOwner('driver-b')
+    soltar()
+
+    expect(await resultado).toBe('stale')
+    expect(peekAll().every((i) => i.ownerId === 'driver-a')).toBe(true)
   })
 
   it('sin señal y sin sesión legible (token vencido): se encola a nombre de quien tocó, sin firmar por nadie más', async () => {
@@ -136,6 +171,21 @@ describe('D-005 · el dueño y el token se fijan al iniciar', () => {
     await vaciado
 
     expect(enviadas.filter((e) => e.auth === 'Bearer tok-driver-b')).toEqual([])
+    expect(enviadas).toEqual([])
+    expect(peekAll()).toEqual([expect.objectContaining({ ownerId: 'driver-a' })])
+  })
+
+  it('reenvío: la sesión de Supabase ya es B aunque el dueño resuelto siga siendo A: lo de A no sale con el token de B', async () => {
+    entra('driver-a')
+    responder = sinRed
+    await postTransition('order-a', 'pickup', {})
+    enviadas.length = 0
+    responder = async () => new Response('{"data":{}}')
+    // Sin `bindSessionOwner`: solo la lectura de la sesión dice B.
+    sesionActual = { user: { id: 'driver-b' }, access_token: 'tok-driver-b' }
+
+    await flushQueue()
+
     expect(enviadas).toEqual([])
     expect(peekAll()).toEqual([expect.objectContaining({ ownerId: 'driver-a' })])
   })

@@ -6,6 +6,7 @@ import { notifyDriverSuccess } from '@/components/driver-toast'
 import { type OrderSheet, OrderSheets } from '@/components/order/order-sheets'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { fetchOrderDetail, invalidateOrderDetail } from '@/lib/orders/detail-cache'
+import { subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { postTransition } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
@@ -105,6 +106,19 @@ export function MineSheets({
     }
   }, [orderId, intent, onClose])
 
+  // OTRA CUENTA, OTRA BANDEJA (revisión ajena del lote D, punto 2). Al cambiar la sesión, la hoja abierta con el pedido
+  // de la anterior se cierra y se olvida: quien entra no ve su número, su cliente ni su importe.
+  useEffect(
+    () =>
+      subscribeSessionScope(() => {
+        setDetail(null)
+        setSheet(null)
+        setError(null)
+        onClose()
+      }),
+    [onClose],
+  )
+
   // El aviso de error no debe quedarse para siempre: se lee y se va.
   useEffect(() => {
     if (!error) return
@@ -119,7 +133,11 @@ export function MineSheets({
     setBusy(true)
     setError(null)
     try {
-      await postTransition(orderId, action, params, { shortId: detail.order.shortId })
+      const result = await postTransition(orderId, action, params, {
+        shortId: detail.order.shortId,
+      })
+      // La sesión cambió mientras se enviaba: ni «entregado · Cobraste S/ …» ni nada del pedido de quien tocó.
+      if (result === 'stale') return false
       invalidateOrderDetail(orderId)
       if (action === 'deliver') {
         trigger?.()

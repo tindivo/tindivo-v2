@@ -38,13 +38,17 @@ async function readSigner(): Promise<Signer | null> {
   }
 }
 
-/** La cuenta cambió entre el toque y el envío: no se manda nada a nombre de la nueva. */
-export class SessionChangedError extends Error {
-  constructor() {
-    super('La sesión cambió antes de enviar. Vuelve a intentarlo.')
-    this.name = 'SessionChangedError'
-  }
-}
+/**
+ * Lo que devuelve una transición:
+ *
+ * - `ok`: el servidor la registró.
+ * - `queued`: falló por red y quedó en la cola, a nombre de quien tocó.
+ * - `stale`: la sesión cambió mientras tanto (otra época). Lo que se envió o encoló sigue siendo de quien tocó, pero
+ *   quien llama NO pinta nada: ni el aviso de éxito, ni el error, ni nada del pedido. Lo vería la cuenta que entró
+ *   después (revisión ajena del lote D, punto 2). También si la lectura de la sesión ya devuelve otra cuenta al tocar:
+ *   entonces no se envía nada.
+ */
+export type TransitionResult = 'ok' | 'queued' | 'stale'
 
 /** Estado destino optimista por acción (para pintar la UI sin red). */
 const NEXT_STATUS: Record<string, string> = {
@@ -72,7 +76,9 @@ const NEVER_QUEUED = new Set(['take'])
  * Postea una transición. Si falla por RED (no por validación del servidor),
  * la encola con su Idempotency-Key y devuelve 'queued' — la UI avanza optimista.
  * Los ApiError (4xx/5xx) se relanzan: son errores reales del dominio, y las
- * acciones de `NEVER_QUEUED` relanzan también los fallos de red.
+ * acciones de `NEVER_QUEUED` relanzan también los fallos de red. Si la sesión
+ * cambió entretanto, devuelve 'stale' en vez de resultado o error (ver
+ * `TransitionResult`).
  *
  * `meta.shortId` viaja con el item encolado para poder nombrar el pedido si al reconectar el servidor lo niega.
  */
@@ -81,18 +87,22 @@ export async function postTransition(
   action: string,
   params: Record<string, unknown> = {},
   meta: { shortId?: string } = {},
-): Promise<'ok' | 'queued'> {
+): Promise<TransitionResult> {
   const key = crypto.randomUUID()
-  // DE QUIÉN ES, FIJADO AL TOCAR (D-005). El dueño se toma ahora y no después del fallo: si A toca, entra B mientras
-  // la petición espera y falla por red, el elemento sigue siendo de A. El token sale de la misma lectura que el dueño
-  // y se usa en el envío, encolado y resolución sin volver a preguntar a la sesión.
+  // LO QUE SE FIJA AL TOCAR ES EL DUEÑO (D-005), y la época con que se tocó. El encolado y la resolución usan ese
+  // dueño, no el vigente: si A toca, entra B mientras la petición espera y falla por red, el elemento sigue siendo de
+  // A. Este envío firma con el token de la misma lectura de sesión que dio el dueño; el reenvío desde la cola vuelve a
+  // leer la sesión y solo envía si es la de ese dueño (`flushQueue`).
+  const epoch = sessionEpoch()
   const expected = sessionOwner()
   const signer = await readSigner()
-  // La lectura devolvió OTRA cuenta: no se firma a su nombre lo que tocó la anterior.
-  if (signer && expected != null && signer.ownerId !== expected) throw new SessionChangedError()
+  // La lectura devolvió OTRA cuenta: no se firma a su nombre lo que tocó la anterior, ni se le enseña nada.
+  if (signer && expected != null && signer.ownerId !== expected) return 'stale'
   // Sin lectura (sin señal y con el token vencido, p. ej.), el dueño es quien tocó: el que ya estaba resuelto. Sin
   // ninguno de los dos no hay a nombre de quién encolar.
   const owner = signer?.ownerId ?? expected
+  /** La sesión cambió mientras tanto: quien llama no pinta nada del pedido de quien tocó. */
+  const stale = () => sessionEpoch() !== epoch
   try {
     await apiWithToken(signer?.token ?? null).post(
       `/driver/orders/${orderId}/transition`,
@@ -100,12 +110,18 @@ export async function postTransition(
       key,
     )
     if (owner) clearOptimistic(orderId, owner)
-    return 'ok'
+    return stale() ? 'stale' : 'ok'
   } catch (err) {
-    if (err instanceof ApiError) throw err
-    if (NEVER_QUEUED.has(action)) throw err
-    // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
-    if (!owner) throw err
+    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó.
+    if (err instanceof ApiError) {
+      if (stale()) return 'stale'
+      throw err
+    }
+    if (NEVER_QUEUED.has(action) || !owner) {
+      if (stale()) return 'stale'
+      // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
+      throw err
+    }
     enqueue({
       key,
       orderId,
@@ -117,7 +133,7 @@ export async function postTransition(
     })
     const next = NEXT_STATUS[action]
     if (next) setOptimistic(orderId, next, owner)
-    return 'queued'
+    return stale() ? 'stale' : 'queued'
   }
 }
 
