@@ -100,23 +100,44 @@ async function tarjetaConfirmadaPorSondeo() {
 }
 
 describe('D-002 · la confirmación de la tarjeta la hereda la hoja', () => {
-  it.each([
-    'falla',
-    'atrasada',
-  ] as const)('tarjeta confirmada por sondeo; la hoja con props viejas y la lectura %s no ofrece cobro y envía paid_yape', async (lectura) => {
+  it('tarjeta confirmada por sondeo; la hoja que se abre después con props viejas nace confirmada, sin releer, y envía paid_yape', async () => {
     await tarjetaConfirmadaPorSondeo()
 
     const { onConfirm } = hoja(orden())
-    const ultima = lecturas.at(-1)
-    if (lectura === 'falla' && lecturas.length > 1) {
-      await act(async () => ultima?.reject(new Error('sin señal')))
-    }
     await flush()
 
+    // Ninguna lectura nueva: lo que ya vio la tarjeta basta (una lectura fallida no puede volver a «cobra»).
+    expect(lecturas).toHaveLength(1)
     expect(screen.queryByText('Tal cual lo planeado')).toBeNull()
     expect(screen.queryByText('Cambió el método')).toBeNull()
     expect(screen.queryByText(/cobra con el QR/)).toBeNull()
     expect(screen.getByText('El restaurante ya confirmó el pago. No cobres nada.')).toBeTruthy()
+
+    fireEvent.click(confirmar())
+    await flush()
+    expect(onConfirm).toHaveBeenCalledTimes(1)
+    expect(onConfirm).toHaveBeenCalledWith({ paymentReal: 'paid_yape' })
+  })
+
+  // `adopt`: la hoja ya está abierta, con su propia lectura en vuelo, cuando la tarjeta confirma por sondeo.
+  it.each([
+    'atrasada',
+    'falla',
+  ] as const)('la tarjeta confirma con la hoja ya abierta y la lectura de la hoja %s: la hoja deja de ofrecer cobro y envía paid_yape', async (lectura) => {
+    const { onConfirm } = hoja(orden())
+    render(<CollectCard detail={detalle(orden())} />)
+    // [0] la lectura de la hoja, [1] la de la tarjeta.
+    expect(lecturas).toHaveLength(2)
+    expect(screen.getByText('Tal cual lo planeado')).toBeTruthy()
+
+    await act(async () => lecturas[1]?.resolve(detalle(confirmada())))
+    if (lectura === 'falla') await act(async () => lecturas[0]?.reject(new Error('sin señal')))
+
+    expect(screen.queryByText('Tal cual lo planeado')).toBeNull()
+    expect(screen.queryByText('Cambió el método')).toBeNull()
+    expect(screen.queryByText(/cobra con el QR/)).toBeNull()
+    expect(screen.queryByText(/No pudimos comprobar/)).toBeNull()
+    expect(confirmar().hasAttribute('disabled')).toBe(false)
 
     fireEvent.click(confirmar())
     await flush()
