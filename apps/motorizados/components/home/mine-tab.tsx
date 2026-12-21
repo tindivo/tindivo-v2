@@ -11,6 +11,7 @@ import { fetchOrderDetail } from '@/lib/orders/detail-cache'
 import { isDoorConfirmed, useDoorConfirmationsRevision } from '@/lib/orders/door-confirmations'
 import { minePhase, prematureMinutes } from '@/lib/orders/phase'
 import { interleaveByTime } from '@/lib/orders/sort'
+import type { TransitionResult } from '@/lib/transitions'
 import type { BoardOrder } from '@/lib/types'
 import { CourierMineItem } from './courier-section'
 import { type MineSheetIntent, MineSheets, type MineSheetTarget } from './mine-sheets'
@@ -33,6 +34,14 @@ const STATUS_RANK: Record<string, number> = {
 }
 
 /** Mis pedidos activos (HU-D-037). */
+/**
+ * Un paso de «Míos» con la sesión cambiada a mitad (`'stale'`) no deja el visto de hecho: `advanceOrder` ya devolvió
+ * la tarjeta al paso anterior y aquí el gesto se entera de que no hubo nada que celebrar.
+ */
+async function unlessStale(run: Promise<TransitionResult>): Promise<false | undefined> {
+  return (await run) === 'stale' ? false : undefined
+}
+
 export function MineTab({
   mine,
   loading,
@@ -136,10 +145,12 @@ export function MineTab({
           icon: 'store',
           tone: 'sky',
           commit: () =>
-            advanceOrder(o.id, 'arrived', {
-              status: 'waiting_at_restaurant',
-              waiting_at_restaurant_at: stamp(),
-            }),
+            unlessStale(
+              advanceOrder(o.id, 'arrived', {
+                status: 'waiting_at_restaurant',
+                waiting_at_restaurant_at: stamp(),
+              }),
+            ),
         },
       }
     }
@@ -167,11 +178,13 @@ export function MineTab({
           icon: 'shopping_bag',
           tone: 'orange',
           commit: () =>
-            advanceOrder(
-              o.id,
-              'pickup',
-              { status: 'picked_up', picked_up_at: stamp() },
-              { slots: 1 },
+            unlessStale(
+              advanceOrder(
+                o.id,
+                'pickup',
+                { status: 'picked_up', picked_up_at: stamp() },
+                { slots: 1 },
+              ),
             ),
         },
       }
@@ -187,11 +200,13 @@ export function MineTab({
           // El fix se pide DESPUÉS de pintar el paso: la espera del GPS ya no
           // queda delante del dedo.
           commit: () =>
-            advanceOrder(
-              o.id,
-              'arrived_customer',
-              { arrived_at_customer_at: stamp() },
-              quickPosition,
+            unlessStale(
+              advanceOrder(
+                o.id,
+                'arrived_customer',
+                { arrived_at_customer_at: stamp() },
+                quickPosition,
+              ),
             ),
         },
       }
