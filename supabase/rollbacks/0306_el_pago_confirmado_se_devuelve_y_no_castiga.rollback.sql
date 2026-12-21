@@ -1,10 +1,43 @@
 -- Rollback de 0306: vuelve a las definiciones anteriores de las tres funciones.
 --   · handle_prepaid_refund_on_cancel  → 0124 (solo el prepago devuelve).
 --     Reabre DA-28: un pago único confirmado y cancelado no genera devolución ni reporte.
---   · advance_order                    → 0303 (el no-show con entrega pone falta aunque se haya pagado).
+--   · advance_order                    → 0303 (el no-show con entrega pone falta aunque se haya pagado;
+--                                        conserva la negativa uniforme de CAX-003, que también es de la 0303).
 --   · delivery_payment_proof_next_attempt → 0302 (segundo intento sin esperar el rechazo).
 -- No hay datos que migrar; mismas firmas y mismos permisos. Los refund_charge que la 0306
 -- haya escrito se quedan: son deuda real del negocio y se revisan a mano.
+--
+-- QUÉ PERMANECE: los `refund_charge` ya escritos (deuda real del negocio: siguen en `balance_due`), las
+-- capturas subidas a Storage y los pedidos cerrados con su `payment_verified_at`.
+-- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
+-- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
+
+-- ── GUARDA (CAX-004, Codex lote A R1) ─────────────────────────────────────────
+-- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
+-- (`pending_yape` con `payment_verified_at`, ni entregado ni cancelado). El LOCK impide que aparezca
+-- uno nuevo mientras corre el rollback, y quitar el EXECUTE de `confirm_delivery_payment` a
+-- `service_role` apaga al productor: sin eso la precondición valdría solo un instante. El predicado
+-- es un superconjunto (también cuenta un recojo `pending_yape` cobrado en mostrador y vivo); fuera
+-- del horario de pedidos da 0. El rollback corre entero en una sola transacción.
+DO $guard$
+DECLARE
+  v_n int;
+  v_ids text;
+BEGIN
+  LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+  SELECT count(*), string_agg(short_id, ', ') INTO v_n, v_ids
+    FROM public.orders
+   WHERE payment_intent = 'pending_yape' AND payment_verified_at IS NOT NULL
+     AND status NOT IN ('delivered', 'cancelled');
+  IF v_n > 0 THEN
+    RAISE EXCEPTION 'No se revierte: % pago(s) único(s) confirmado(s) siguen vivos (%). Ciérralos por la app (entrega o cancelación) y reintenta.', v_n, v_ids
+      USING errcode = 'P0001';
+  END IF;
+  IF to_regprocedure('public.confirm_delivery_payment(uuid,uuid)') IS NOT NULL THEN
+    EXECUTE 'REVOKE EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) FROM service_role';
+  END IF;
+END
+$guard$;
 
 CREATE OR REPLACE FUNCTION public.handle_prepaid_refund_on_cancel()
  RETURNS trigger
@@ -158,18 +191,35 @@ DECLARE
   -- 0220: desde cuándo la comida lleva esperando en el mostrador.
   v_waiting_since timestamptz;
 BEGIN
+  -- CAX-003 (Codex, lote A R1): un pedido ajeno y uno inexistente responden igual (P0002, mismo
+  -- texto), para el negocio y para el motorizado. Antes, P0001 frente a P0002 revelaba que el
+  -- pedido existía. `IS DISTINCT FROM` cierra además el caso de `businesses.user_id` NULL, que con
+  -- `<>` dejaba pasar a cualquier negocio. Las guardas de cada acción ('No autorizado', 'No estas
+  -- autorizado para este negocio') se quedan como defensa redundante. «Motorizado no encontrado»
+  -- sale ANTES de leer el pedido: depende solo de quién llama, así que no dice si el pedido existe.
+  IF p_actor_role = 'driver' THEN
+    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
+    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Pedido no existe' USING errcode = 'P0002'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002'; END IF;
 
   SELECT * INTO v_business FROM public.businesses WHERE id = v_order.business_id;
 
   IF p_actor_role = 'business' THEN
-    IF v_business.user_id <> p_actor_user_id THEN
-      RAISE EXCEPTION 'No autorizado sobre este pedido' USING errcode = 'P0001';
+    IF v_business.user_id IS DISTINCT FROM p_actor_user_id THEN
+      RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
     END IF;
   ELSIF p_actor_role = 'driver' THEN
-    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
-    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
+    IF p_action = 'take' THEN
+      IF NOT EXISTS (SELECT 1 FROM public.driver_restaurants dr
+                      WHERE dr.driver_id = v_driver_id AND dr.business_id = v_order.business_id) THEN
+        RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
+      END IF;
+    ELSIF v_order.driver_id IS DISTINCT FROM v_driver_id THEN
+      RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
+    END IF;
   END IF;
 
   CASE p_action

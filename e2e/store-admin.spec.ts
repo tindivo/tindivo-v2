@@ -8,6 +8,7 @@
  * Requiere: Supabase local, apps/api (:3001) y apps/admin (:3003) levantadas.
  */
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { createClient } from '@supabase/supabase-js'
 
 const SB = 'http://127.0.0.1:54321'
 const API = 'http://localhost:3001/api/v1'
@@ -15,7 +16,13 @@ const ADMIN = 'http://localhost:3003'
 const CUSTOMER = 'http://localhost:3000'
 const ANON =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0'
+const SERVICE_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
 const PREFIX = 'ZZ Test Store'
+
+const db = createClient(SB, SERVICE_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+})
 
 test.use({
   baseURL: ADMIN,
@@ -127,26 +134,32 @@ test.beforeAll(async ({ playwright }) => {
   await request.dispose()
 })
 
-test.afterAll(async ({ playwright }) => {
-  const request = await playwright.request.newContext()
+test.afterAll(async () => {
+  // Limpieza con service_role: desde la 0307 el JWT admin ya no escribe directo en
+  // las tablas. Una escritura que falla o que no toca ninguna fila rompe la suite:
+  // dejaría basura que tuerce otras specs (pasó: store.spec contaba 8 en vez de 2).
   // Lo que creó la propia UI no lleva el prefijo: se rastrea por el título vacío o el prefijo.
-  const all = await request.get(
-    `${SB}/rest/v1/store_products?select=id,title&or=(title.is.null,title.like.${encodeURIComponent('ZZ Test Store*')})`,
-    { headers: { apikey: ANON, ...auth() } },
-  )
-  const ids = new Set([...created, ...((await all.json()) as { id: string }[]).map((p) => p.id)])
+  const { data: all, error: errBuscar } = await db
+    .from('store_products')
+    .select('id')
+    .or(`title.is.null,title.like."${PREFIX}*"`)
+  if (errBuscar) throw new Error(`limpieza: buscar store_products falló: ${errBuscar.message}`)
+  const ids = new Set([...created, ...(all ?? []).map((p) => p.id as string)])
   for (const id of ids) {
-    await request.delete(`${SB}/rest/v1/store_products?id=eq.${id}`, {
-      headers: { apikey: ANON, ...auth() },
-    })
+    const { data, error } = await db.from('store_products').delete().eq('id', id).select('id')
+    if (error) throw new Error(`limpieza: borrar store_products ${id} falló: ${error.message}`)
+    if (!data?.length)
+      throw new Error(`limpieza: borrar store_products ${id} no borró ninguna fila`)
   }
   if (originalSettings) {
-    await request.post(`${SB}/rest/v1/app_settings?on_conflict=key`, {
-      headers: { apikey: ANON, ...auth(), prefer: 'resolution=merge-duplicates' },
-      data: { key: 'store', value: originalSettings },
-    })
+    const { data, error } = await db
+      .from('app_settings')
+      .upsert({ key: 'store', value: originalSettings }, { onConflict: 'key' })
+      .select('key')
+    if (error) throw new Error(`limpieza: restaurar app_settings.store falló: ${error.message}`)
+    if (!data?.length)
+      throw new Error('limpieza: restaurar app_settings.store no tocó ninguna fila')
   }
-  await request.dispose()
 })
 
 test.describe('lista /store', () => {

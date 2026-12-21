@@ -12,7 +12,14 @@
 --
 -- QUÉ NO CAMBIA: sin confirmación del negocio manda lo que declara el motorizado (sin `paymentReal` sigue
 -- cayendo en `paid_cash`; el servidor nunca infiere `paid_yape` por una captura ni por el `payment_intent`).
--- Todo lo demás de la función es byte a byte la 0224. Misma firma y mismos permisos (solo `service_role`).
+-- Todo lo demás de la función es byte a byte la 0224, salvo el bloque inicial de autorización (abajo).
+-- Misma firma y mismos permisos (solo `service_role`).
+--
+-- CAX-003 (Codex, lote A R1, 2026-12-20): el bloque inicial responde igual a un pedido ajeno que a uno
+-- inexistente: P0002 «Este pedido no existe o ya no está a tu cargo» (por HTTP, 404 `not_found`), para el
+-- negocio que no es dueño, para el motorizado que no lo tiene asignado y, en `take`, para el que no está
+-- autorizado en ese negocio (`driver_restaurants`). Antes, P0001 frente a P0002 revelaba que existía.
+-- «Motorizado no encontrado» (P0001) se responde antes de leer el pedido: solo depende de quién llama.
 
 
 
@@ -58,18 +65,35 @@ DECLARE
   -- 0220: desde cuándo la comida lleva esperando en el mostrador.
   v_waiting_since timestamptz;
 BEGIN
+  -- CAX-003 (Codex, lote A R1): un pedido ajeno y uno inexistente responden igual (P0002, mismo
+  -- texto), para el negocio y para el motorizado. Antes, P0001 frente a P0002 revelaba que el
+  -- pedido existía. `IS DISTINCT FROM` cierra además el caso de `businesses.user_id` NULL, que con
+  -- `<>` dejaba pasar a cualquier negocio. Las guardas de cada acción ('No autorizado', 'No estas
+  -- autorizado para este negocio') se quedan como defensa redundante. «Motorizado no encontrado»
+  -- sale ANTES de leer el pedido: depende solo de quién llama, así que no dice si el pedido existe.
+  IF p_actor_role = 'driver' THEN
+    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
+    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
+  END IF;
+
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Pedido no existe' USING errcode = 'P0002'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002'; END IF;
 
   SELECT * INTO v_business FROM public.businesses WHERE id = v_order.business_id;
 
   IF p_actor_role = 'business' THEN
-    IF v_business.user_id <> p_actor_user_id THEN
-      RAISE EXCEPTION 'No autorizado sobre este pedido' USING errcode = 'P0001';
+    IF v_business.user_id IS DISTINCT FROM p_actor_user_id THEN
+      RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
     END IF;
   ELSIF p_actor_role = 'driver' THEN
-    SELECT id INTO v_driver_id FROM public.drivers WHERE user_id = p_actor_user_id;
-    IF v_driver_id IS NULL THEN RAISE EXCEPTION 'Motorizado no encontrado' USING errcode = 'P0001'; END IF;
+    IF p_action = 'take' THEN
+      IF NOT EXISTS (SELECT 1 FROM public.driver_restaurants dr
+                      WHERE dr.driver_id = v_driver_id AND dr.business_id = v_order.business_id) THEN
+        RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
+      END IF;
+    ELSIF v_order.driver_id IS DISTINCT FROM v_driver_id THEN
+      RAISE EXCEPTION 'Este pedido no existe o ya no está a tu cargo' USING errcode = 'P0002';
+    END IF;
   END IF;
 
   CASE p_action

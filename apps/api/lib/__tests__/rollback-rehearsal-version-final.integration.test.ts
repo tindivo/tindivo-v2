@@ -1,0 +1,570 @@
+/**
+ * Ensayo de las migraciones 0302–0308 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1).
+ *
+ * CÓMO
+ *   Cada escenario es UNA sesión `psql` dentro de una transacción que termina en `ROLLBACK`: la base
+ *   compartida no cambia, pase lo que pase. El SQL de los archivos del repo entra por stdin en UTF-8 y con
+ *   `ON_ERROR_STOP`. Primero se revierte todo hasta la base anterior a la 0302 (los rollbacks en orden
+ *   inverso), se ponen los valores del escenario y se toma una instantánea: definiciones y permisos de las
+ *   funciones que tocan estas migraciones, permisos de todas las tablas de `public`, privilegios por
+ *   defecto y `app_settings`. Luego se aplica todo, se comprueba y se revierte otra vez.
+ *
+ * QUÉ AMARRA
+ *   S1 · Con valores propios (validación 6, ventana 48): aplicar deja 8 y 48; revertir deja 6 y 48 y la
+ *        instantánea coincide. Las cuatro RPC de la 0302 no existen y `migration_preimages` queda vacía.
+ *        La escritura directa de `anon` y `authenticated` vuelve exactamente a la de antes de la 0307.
+ *   S2 · Sin la clave de la ventana y sin `validationMinutes`: aplicar y revertir las deja ausentes.
+ *   S3 · Sin la fila `timers`: aplicar la crea y revertir la quita.
+ *   S4 · Con un pago único confirmado vivo, los rollbacks 0306 y 0303 se niegan con el mensaje de la
+ *        guarda y no cambian nada.
+ *   S5 · Con el pago confirmado ya cancelado bajo la 0306, los rollbacks pasan, el `refund_charge` se
+ *        queda, `balance_due` lo incluye y `service_role` pierde el EXECUTE de `confirm_delivery_payment`.
+ *   S6 · La base a la que se vuelve es la REAL, no la que dejan los propios rollbacks (S1–S3 solo prueban
+ *        que revertir∘aplicar∘revertir = revertir):
+ *        - Funciones: tras revertir, cada una tiene el md5 de `pg_get_functiondef` que da aplicar en la
+ *          misma transacción su definición de la migración predecesora (0224, 0283, 0124 y 0179; y la
+ *          0302 para `delivery_payment_proof_next_attempt` al revertir hasta la 0303). Su ACL es la que
+ *          da la historia: los privilegios por defecto con que nace una función de `postgres` en `public`
+ *          y después los REVOKE/GRANT de su última migración antes de la 0302 (0220, 0283, 0089, 0204 y
+ *          0302). Los REVOKE/GRANT anteriores solo tocan esos mismos roles, así que el último manda.
+ *        - Tablas: tras revertir, el ACL de cada relación de `public` y los privilegios por defecto son
+ *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
+ *          encima de la 0306), no una lista medida a mano.
+ *   S7 · El rollback de la 0307 se niega si falta su preimagen.
+ */
+import { spawn } from 'node:child_process'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  cleanup,
+  localClient as db,
+  type SeededOrder,
+  seedPrepaidOrder,
+  setOrderStatus,
+} from './helpers/local-db'
+
+const DB_CONTAINER = 'supabase_db_zpnipajgwfthxhdtzhly'
+const SUPABASE_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../supabase')
+const CUSTOMER = 'e2e00000-0000-4000-8000-000000000003'
+
+/** Las migraciones de la entrega, en el orden en que se aplican. */
+const MIGRACIONES = [
+  '0302_el_pago_unico_del_confiable_registra_su_captura',
+  '0303_la_entrega_respeta_el_pago_confirmado',
+  '0304_un_pago_rechazado_sin_resolver_no_deja_pedir_otro',
+  '0305_el_negocio_tiene_ocho_minutos_para_validar',
+  '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
+  '0307_client_roles_lose_direct_writes_on_server_owned_tables',
+  '0308_balance_recalc_locks_the_business_first',
+]
+
+const migracion = (n: string) => readFileSync(join(SUPABASE_DIR, 'migrations', `${n}.sql`), 'utf8')
+const rollback = (n: string) =>
+  readFileSync(join(SUPABASE_DIR, 'rollbacks', `${n}.rollback.sql`), 'utf8')
+
+const aplicarTodo = () => MIGRACIONES.map(migracion).join('\n;\n')
+
+/** Una migración del repo por su número (`0224` → su archivo). */
+function migracionPorNumero(numero: string) {
+  const archivo = readdirSync(join(SUPABASE_DIR, 'migrations')).find((f) =>
+    f.startsWith(`${numero}_`),
+  )
+  if (!archivo) throw new Error(`no existe la migración ${numero}`)
+  return readFileSync(join(SUPABASE_DIR, 'migrations', archivo), 'utf8')
+}
+
+/** La (última) sentencia `CREATE OR REPLACE FUNCTION public.<funcion>(` de una migración, entera. */
+function definicionEn(numero: string, funcion: string) {
+  const sql = migracionPorNumero(numero)
+  const inicio = sql.toLowerCase().lastIndexOf(`create or replace function public.${funcion}(`)
+  if (inicio < 0) throw new Error(`${numero} no define ${funcion}`)
+  const d1 = sql.indexOf('$', inicio)
+  const d2 = sql.indexOf('$', d1 + 1)
+  const etiqueta = sql.slice(d1, d2 + 1)
+  const cierre = sql.indexOf(etiqueta, d2 + 1)
+  if (d1 < 0 || d2 < 0 || cierre < 0) throw new Error(`no se pudo cortar ${funcion} de ${numero}`)
+  // Tras la etiqueta de cierre puede venir `;`, `LANGUAGE plpgsql;` o nada (fin del archivo, como en la
+  // 0224): se corta en el `;` solo si entre medias no empieza otra sentencia.
+  const finEtiqueta = cierre + etiqueta.length
+  const fin = sql.indexOf(';', finEtiqueta)
+  const otraSentencia = /^\s*(revoke|grant|create|comment|alter|do|drop|select|insert|update)\b/im
+  if (fin < 0 || otraSentencia.test(sql.slice(finEtiqueta, fin))) {
+    return `${sql.slice(inicio, finEtiqueta)};`
+  }
+  return sql.slice(inicio, fin + 1)
+}
+
+/** Los REVOKE y GRANT de una migración sobre `public.<funcion>(`, en orden. */
+function aclEn(numero: string, funcion: string) {
+  const sql = migracionPorNumero(numero)
+  const sentencias: string[] = []
+  let pos = 0
+  for (const linea of sql.split('\n')) {
+    const t = linea.trimStart().toLowerCase()
+    if (t.startsWith('revoke ') || t.startsWith('grant ')) {
+      const sentencia = sql.slice(pos, sql.indexOf(';', pos) + 1)
+      if (sentencia.toLowerCase().includes(`function public.${funcion}(`))
+        sentencias.push(sentencia)
+    }
+    pos += linea.length + 1
+  }
+  if (!sentencias.length) throw new Error(`${numero} no tiene REVOKE/GRANT sobre ${funcion}`)
+  return sentencias.join('\n')
+}
+
+/**
+ * Aplica la definición predecesora de `funcion` y le rehace la ACL como la dejó la historia: la de una
+ * función recién creada por `postgres` en `public` (EXECUTE para PUBLIC más los privilegios por defecto
+ * del esquema) y luego los REVOKE/GRANT de `numeroAcl`.
+ */
+function predecesora(numeroCuerpo: string, numeroAcl: string, funcion: string) {
+  return `
+${definicionEn(numeroCuerpo, funcion)}
+;
+do $acl$
+declare v_fn text; g record;
+begin
+  select p.oid::regprocedure::text into strict v_fn from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = '${funcion}';
+  execute format('revoke all on function %s from public, anon, authenticated, service_role', v_fn);
+  execute format('grant execute on function %s to public', v_fn);
+  for g in select a.grantee from pg_default_acl d, aclexplode(d.defaclacl) a
+            where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+              and d.defaclobjtype = 'f' and a.privilege_type = 'EXECUTE'
+              and a.grantee <> 'postgres'::regrole loop
+    execute format('grant execute on function %s to %I', v_fn, g.grantee::regrole::text);
+  end loop;
+end $acl$;
+${aclEn(numeroAcl, funcion)}
+`
+}
+
+/** ACL explotada y ordenada (grantee:privilegio): un REVOKE + GRANT puede reordenar el arreglo. */
+const aclTexto = (acl: string) => `coalesce((select string_agg(case when a.grantee = 0 then 'PUBLIC'
+    else a.grantee::regrole::text end || ':' || a.privilege_type, ',' order by 1)
+  from aclexplode(${acl}) a), '')`
+
+/** md5 del cuerpo y ACL de las funciones dadas. */
+const funciones = (nombres: string[]) => `
+select 'FN|' || p.proname || '|' || md5(pg_get_functiondef(p.oid)) || '|' ||
+       ${aclTexto("coalesce(p.proacl, acldefault('f', p.proowner))")}
+  from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in (${nombres.map((n) => `'${n}'`).join(', ')})
+ order by 1;
+`
+
+/** ACL de las relaciones de `public` y privilegios por defecto de `postgres` ahí, tal como están. */
+const TABLAS_VIVAS = `
+select 'TBL|' || c.relname || '|' || ${aclTexto("coalesce(c.relacl, acldefault('r', c.relowner))")}
+  from pg_class c
+ where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+   and c.relname <> 'migration_preimages'
+ order by 1;
+select 'DACL|' || coalesce((select ${aclTexto('d.defaclacl')} from pg_default_acl d
+   where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+     and d.defaclobjtype = 'r'), 'SIN_FILA');
+`
+
+/** Lo mismo, leído de la preimagen que guardó la 0307 al aplicarse. */
+const TABLAS_PREIMAGEN = `
+select 'TBL|' || c.relname || '|' || ${aclTexto(`coalesce((select array_agg(x)::aclitem[]
+    from jsonb_array_elements_text(p.value) x), acldefault('r', c.relowner))`)}
+  from public.migration_preimages p
+  join pg_class c on c.oid = to_regclass(substr(p.item, length('relacl:') + 1))
+ where p.migration = '0307' and p.item like 'relacl:%'
+   and c.relname <> 'migration_preimages'
+ order by 1;
+select 'DACL|' || coalesce((select case when p.existed then ${aclTexto(`(select array_agg(x)::aclitem[]
+    from jsonb_array_elements_text(p.value) x)`)} else 'SIN_FILA' end
+   from public.migration_preimages p
+  where p.migration = '0307' and p.item = 'default_acl:postgres:public:r'), 'SIN_PREIMAGEN');
+`
+/** Rollbacks en orden inverso; `hasta` (incluida) corta la cadena antes de llegar a la 0302. */
+const revertirTodo = (hasta = MIGRACIONES[0]) => {
+  const desde = MIGRACIONES.indexOf(hasta)
+  return MIGRACIONES.slice(desde).reverse().map(rollback).join('\n;\n')
+}
+
+/**
+ * Lo que debe volver a quedar igual. Los permisos se comparan explotados y ordenados (aclexplode): un
+ * REVOKE + GRANT puede reordenar el arreglo de `relacl` sin cambiar nada.
+ */
+const INSTANTANEA = `
+select 'SNAP|fn|' || p.proname || '|' || md5(pg_get_functiondef(p.oid)) || '|' ||
+       coalesce((select string_agg(a.grantee::regrole::text || ':' || a.privilege_type, ',' order by 1)
+                   from aclexplode(p.proacl) a), '')
+  from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in ('advance_order', 'create_customer_order', 'handle_prepaid_refund_on_cancel',
+                     'recalc_business_balance', 'delivery_payment_proof_next_attempt')
+union all
+select 'SNAP|tbl|' || c.relname || '|' ||
+       coalesce((select string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
+                                   || ':' || a.privilege_type, ',' order by 1)
+                   from aclexplode(c.relacl) a), '')
+  from pg_class c
+ where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+   -- La tabla de preimágenes la crea la 0304 y su rollback la deja (vacía): se mira aparte (VAL|preimages).
+   and c.relname <> 'migration_preimages'
+union all
+select 'SNAP|dacl|' || d.defaclobjtype::text || '|' ||
+       coalesce((select string_agg(a.grantee::regrole::text || ':' || a.privilege_type, ',' order by 1)
+                   from aclexplode(d.defaclacl) a), '')
+  from pg_default_acl d
+ where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+union all
+select 'SNAP|set|' || s.key || '|' || s.value::text from public.app_settings s
+order by 1;
+`
+
+/** Valores que lee cada escenario. */
+const VALORES = `
+select 'VAL|validation|' || coalesce((select value -> 'validationMinutes' from public.app_settings where key = 'timers')::text, 'AUSENTE');
+select 'VAL|timers|' || (select count(*) from public.app_settings where key = 'timers');
+select 'VAL|window|' || coalesce((select value from public.app_settings where key = 'payment_block_window_hours')::text, 'AUSENTE');
+select 'VAL|rpc0302|' || (select count(*) from pg_proc where pronamespace = 'public'::regnamespace
+   and proname in ('reject_delivery_payment_proof', 'confirm_delivery_payment',
+                   'register_delivery_payment_proof', 'delivery_payment_proof_next_attempt'));
+select 'VAL|anonFull|' || (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and has_table_privilege('anon', c.oid, 'INSERT') and has_table_privilege('anon', c.oid, 'UPDATE')
+     and has_table_privilege('anon', c.oid, 'DELETE') and has_table_privilege('anon', c.oid, 'TRUNCATE'));
+select 'VAL|anonAny|' || (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and (has_table_privilege('anon', c.oid, 'INSERT') or has_table_privilege('anon', c.oid, 'UPDATE')
+       or has_table_privilege('anon', c.oid, 'DELETE') or has_table_privilege('anon', c.oid, 'TRUNCATE')));
+select 'VAL|authOnly|' || coalesce((select string_agg(t.relname || ':' || t.privs, ';' order by t.relname) from (
+   select c.relname, string_agg(p.priv, ',' order by p.priv) as privs
+     from pg_class c cross join (values ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) as p(priv)
+    where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+      and has_table_privilege('authenticated', c.oid, p.priv)
+      and not has_table_privilege('anon', c.oid, p.priv)
+    group by c.relname) t), '');
+select 'VAL|preimages|' || case when to_regclass('public.migration_preimages') is null then 'SIN_TABLA'
+  else (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.migration_preimages', false, true, '')))[1]::text end;
+`
+
+type Salida = { code: number | null; lineas: string[]; stderr: string }
+
+/** Corre `sql` en una sesión psql dentro de BEGIN … ROLLBACK. Nunca confirma nada. */
+function sesion(sql: string): Promise<Salida> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      'docker',
+      [
+        'exec',
+        '-i',
+        DB_CONTAINER,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'postgres',
+        '-X',
+        '-q',
+        '-At',
+        '-v',
+        'ON_ERROR_STOP=1',
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+    let out = ''
+    let err = ''
+    proc.stdout.on('data', (d) => {
+      out += String(d)
+    })
+    proc.stderr.on('data', (d) => {
+      err += String(d)
+    })
+    proc.on('error', reject)
+    proc.on('close', (code) =>
+      resolve({ code, lineas: out.split(/\r?\n/).filter(Boolean), stderr: err }),
+    )
+    const guion = [
+      "SET client_encoding = 'UTF8';",
+      "SET lock_timeout = '15s';",
+      'BEGIN;',
+      sql,
+      ';',
+      'ROLLBACK;',
+      '',
+    ].join('\n')
+    proc.stdin.end(Buffer.from(guion, 'utf8'))
+  })
+}
+
+/** Las líneas con una etiqueta, sin la etiqueta. */
+const conEtiqueta = (lineas: string[], etiqueta: string) =>
+  lineas.filter((l) => l.startsWith(`${etiqueta}|`)).map((l) => l.slice(etiqueta.length + 1))
+
+/** Separa lo que imprimió cada marcador `MARK|<n>`. */
+function tramos(lineas: string[]) {
+  const out: Record<string, string[]> = {}
+  let actual = '_'
+  for (const l of lineas) {
+    if (l.startsWith('MARK|')) {
+      actual = l.slice(5)
+      out[actual] = []
+    } else {
+      out[actual] ??= []
+      out[actual].push(l)
+    }
+  }
+  return out
+}
+
+/**
+ * Escritura directa de los roles de cliente ANTES de la 0307 (preimagen medida el 2026-12-20 en la 0306): 42
+ * tablas con los cuatro privilegios para `anon` y `authenticated`, y además, solo para `authenticated`, la
+ * tienda con INSERT, UPDATE y DELETE y `order_review_dismissals` con INSERT. El rollback de la 0307 la repone.
+ */
+const ESCRITURA_ANTES_DE_0307 = {
+  anonFull: '42',
+  anonAny: '42',
+  authOnly:
+    'order_review_dismissals:INSERT;store_categories:DELETE,INSERT,UPDATE;' +
+    'store_product_images:DELETE,INSERT,UPDATE;store_products:DELETE,INSERT,UPDATE',
+}
+
+const marca = (n: string) => `select 'MARK|${n}';`
+
+const valores = (lineas: string[]) =>
+  Object.fromEntries(
+    conEtiqueta(lineas, 'VAL').map((l) => {
+      const i = l.indexOf('|')
+      return [l.slice(0, i), l.slice(i + 1)]
+    }),
+  )
+
+/** Aplica → mira → revierte → mira, con la instantánea antes y después. */
+async function ensayo(preparar: string) {
+  const r = await sesion(
+    [
+      revertirTodo(),
+      preparar,
+      marca('base'),
+      INSTANTANEA,
+      VALORES,
+      aplicarTodo(),
+      marca('aplicado'),
+      VALORES,
+      revertirTodo(),
+      marca('revertido'),
+      INSTANTANEA,
+      VALORES,
+    ].join('\n;\n'),
+  )
+  expect(r.code, r.stderr).toBe(0)
+  const t = tramos(r.lineas)
+  return {
+    base: { snap: conEtiqueta(t.base ?? [], 'SNAP'), val: valores(t.base ?? []) },
+    aplicado: { val: valores(t.aplicado ?? []) },
+    revertido: { snap: conEtiqueta(t.revertido ?? [], 'SNAP'), val: valores(t.revertido ?? []) },
+  }
+}
+
+// ── Pago único confirmado (S4, S5) ─────────────────────────────────────────────
+const sembrados: SeededOrder[] = []
+
+async function pagoUnicoConfirmado() {
+  const seed = await seedPrepaidOrder({
+    paymentIntent: 'pending_yape',
+    status: 'pending_acceptance',
+    source: 'customer_pwa',
+  })
+  sembrados.push(seed)
+  await db.from('orders').update({ customer_user_id: CUSTOMER }).eq('id', seed.orderId)
+  await setOrderStatus(seed.orderId, 'confirmed')
+  const { error } = await db.rpc('confirm_delivery_payment', {
+    p_order_id: seed.orderId,
+    p_actor_user_id: seed.userId,
+  })
+  if (error) throw new Error(`no se pudo confirmar el pago: ${error.message}`)
+  return seed
+}
+
+const CONFIRM_SERVICE = `select 'VAL|confirmService|' || coalesce(
+  (select has_function_privilege('service_role', p.oid, 'EXECUTE')::text
+     from pg_proc p where p.oid = to_regprocedure('public.confirm_delivery_payment(uuid,uuid)')),
+  'NO_EXISTE');`
+
+afterEach(async () => {
+  while (sembrados.length) {
+    const s = sembrados.pop()
+    if (s) {
+      await db.from('order_event_log').delete().eq('order_id', s.orderId)
+      await db.from('reports').delete().eq('order_id', s.orderId)
+      await cleanup(s)
+    }
+  }
+})
+
+describe('ensayo de aplicar y revertir 0302–0308', () => {
+  it('S1. con valores propios, revertir devuelve 6 y 48 y la instantánea coincide', async () => {
+    const e = await ensayo(`
+      update public.app_settings set value = jsonb_set(value, '{validationMinutes}', '6'::jsonb, true)
+       where key = 'timers';
+      insert into public.app_settings (key, value) values ('payment_block_window_hours', '48'::jsonb)
+      on conflict (key) do update set value = excluded.value;
+    `)
+    expect(e.base.val).toMatchObject({ validation: '6', window: '48', rpc0302: '0' })
+    expect(e.aplicado.val).toMatchObject({ validation: '8', window: '48', rpc0302: '4' })
+    expect(e.revertido.val).toMatchObject({
+      validation: '6',
+      window: '48',
+      rpc0302: '0',
+      preimages: '0',
+    })
+    expect(e.revertido.snap).toEqual(e.base.snap)
+    expect(e.base.snap.length).toBeGreaterThan(60)
+    // La 0307 cierra la escritura directa y su rollback la deja como estaba antes.
+    expect(e.base.val).toMatchObject(ESCRITURA_ANTES_DE_0307)
+    expect(e.aplicado.val).toMatchObject({ anonFull: '0', anonAny: '0' })
+    expect(e.revertido.val).toMatchObject(ESCRITURA_ANTES_DE_0307)
+  })
+
+  it('S2. sin la clave de la ventana ni validationMinutes, las dos siguen ausentes', async () => {
+    const e = await ensayo(`
+      delete from public.app_settings where key = 'payment_block_window_hours';
+      update public.app_settings set value = value - 'validationMinutes' where key = 'timers';
+    `)
+    expect(e.base.val).toMatchObject({ validation: 'AUSENTE', window: 'AUSENTE', timers: '1' })
+    expect(e.aplicado.val).toMatchObject({ validation: '8', window: '24' })
+    expect(e.revertido.val).toMatchObject({
+      validation: 'AUSENTE',
+      window: 'AUSENTE',
+      timers: '1',
+      preimages: '0',
+    })
+    expect(e.revertido.snap).toEqual(e.base.snap)
+  })
+
+  it('S3. sin la fila timers, aplicar la crea y revertir la quita', async () => {
+    const e = await ensayo(`delete from public.app_settings where key = 'timers';`)
+    expect(e.base.val).toMatchObject({ timers: '0' })
+    expect(e.aplicado.val).toMatchObject({ timers: '1', validation: '8' })
+    expect(e.revertido.val).toMatchObject({ timers: '0', preimages: '0' })
+    expect(e.revertido.snap).toEqual(e.base.snap)
+  })
+
+  it('S4. con un pago único confirmado vivo, los rollbacks 0306 y 0303 se niegan y no cambian nada', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const { data: antes } = await db.from('orders').select('*').eq('id', seed.orderId).single()
+
+    for (const n of [
+      '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
+      '0303_la_entrega_respeta_el_pago_confirmado',
+    ]) {
+      const r = await sesion(rollback(n))
+      expect(r.code, `${n} debió negarse`).not.toBe(0)
+      expect(r.stderr).toContain('No se revierte: 1 pago(s) único(s) confirmado(s) siguen vivos')
+      expect(r.stderr).toContain(String(antes?.short_id))
+    }
+
+    const { data: despues } = await db.from('orders').select('*').eq('id', seed.orderId).single()
+    expect(despues).toEqual(antes)
+    const r = await sesion(CONFIRM_SERVICE)
+    expect(valores(r.lineas).confirmService).toBe('true')
+  })
+
+  it('S5. con el pago confirmado ya cancelado, los rollbacks pasan, el refund_charge se queda y confirmar se apaga', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const { error } = await db.rpc('advance_order', {
+      p_order_id: seed.orderId,
+      p_actor_user_id: seed.userId,
+      p_actor_role: 'business',
+      p_action: 'cancel',
+      p_params: { reason: 'business_cancelled', cancelReasonDetail: 'other' },
+    })
+    expect(error).toBeNull()
+
+    const cargos = `
+      select 'VAL|refunds|' || (select count(*) from public.business_charges
+        where order_id = '${seed.orderId}' and charge_type = 'refund_charge');
+      select 'VAL|balanceOk|' || (select b.balance_due = coalesce((select sum(bc.amount)
+        from public.business_charges bc where bc.business_id = b.id and bc.status = 'pending'), 0)
+        and b.balance_due > 0 from public.businesses b where b.id = '${seed.businessId}');
+    `
+    const r = await sesion(
+      [
+        revertirTodo('0303_la_entrega_respeta_el_pago_confirmado'),
+        marca('sin0303'),
+        cargos,
+        CONFIRM_SERVICE,
+        rollback(MIGRACIONES[0]),
+        marca('sin0302'),
+        cargos,
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    expect(valores(t.sin0303 ?? [])).toEqual({
+      refunds: '1',
+      balanceOk: 'true',
+      confirmService: 'false',
+    })
+    expect(valores(t.sin0302 ?? [])).toEqual({ refunds: '1', balanceOk: 'true' })
+  })
+
+  it('S6. revertir deja las funciones de las predecesoras y los permisos que la 0307 encontró', async () => {
+    const BASE = [
+      ['0224', '0220', 'advance_order'],
+      ['0283', '0283', 'create_customer_order'],
+      ['0124', '0089', 'handle_prepaid_refund_on_cancel'],
+      ['0179', '0204', 'recalc_business_balance'],
+    ] as const
+    const nombres = BASE.map(([, , f]) => f)
+    const r = await sesion(
+      [
+        marca('preimagen'),
+        TABLAS_PREIMAGEN,
+        revertirTodo('0303_la_entrega_respeta_el_pago_confirmado'),
+        marca('en0302'),
+        funciones(['delivery_payment_proof_next_attempt']),
+        predecesora('0302', '0302', 'delivery_payment_proof_next_attempt'),
+        marca('en0302Esperado'),
+        funciones(['delivery_payment_proof_next_attempt']),
+        rollback(MIGRACIONES[0]),
+        marca('base'),
+        TABLAS_VIVAS,
+        funciones(nombres),
+        ...BASE.map(([cuerpo, acl, f]) => predecesora(cuerpo, acl, f)),
+        marca('baseEsperada'),
+        funciones(nombres),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    const fn = (k: string) => conEtiqueta(t[k] ?? [], 'FN')
+    const tablas = (k: string) => [
+      ...conEtiqueta(t[k] ?? [], 'TBL'),
+      ...conEtiqueta(t[k] ?? [], 'DACL'),
+    ]
+
+    expect(fn('en0302')).toHaveLength(1)
+    expect(fn('en0302')).toEqual(fn('en0302Esperado'))
+    expect(fn('base')).toHaveLength(4)
+    expect(fn('base')).toEqual(fn('baseEsperada'))
+    // Ninguna lleva EXECUTE para los clientes: solo el dueño y service_role.
+    for (const l of fn('base'))
+      expect(l.split('|')[2]).toBe('postgres:EXECUTE,service_role:EXECUTE')
+
+    expect(conEtiqueta(t.preimagen ?? [], 'TBL').length).toBeGreaterThan(50)
+    expect(conEtiqueta(t.preimagen ?? [], 'DACL')).not.toEqual(['SIN_PREIMAGEN'])
+    expect(tablas('base')).toEqual(tablas('preimagen'))
+  })
+
+  it('S7. sin su preimagen, el rollback de la 0307 se niega', async () => {
+    const r = await sesion(
+      [
+        "delete from public.migration_preimages where migration = '0307';",
+        rollback('0307_client_roles_lose_direct_writes_on_server_owned_tables'),
+      ].join('\n;\n'),
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toContain('No se revierte la 0307')
+  })
+})
