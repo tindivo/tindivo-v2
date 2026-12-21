@@ -10,7 +10,7 @@ class PrepayOptionalMappingTest {
     @Test
     fun `proofOptional con pedido cancelado o entregado y sin captura es NotAwaiting`() {
         for (status in listOf("cancelled", "delivered")) {
-            val info = prepayInfo(status = status, proofOptional = true, canUploadProof = false).toPrepayState(15)
+            val info = prepayInfo(status = status, proofOptional = true, canUploadProof = false).toPrepayState()
             assertEquals(status, PrepayInfoState.NotAwaiting, info)
         }
     }
@@ -18,7 +18,7 @@ class PrepayOptionalMappingTest {
     @Test
     fun `proofOptional terminado es NotAwaiting aunque el servidor aun deje subir`() {
         for (status in listOf("cancelled", "delivered")) {
-            val info = prepayInfo(status = status, proofOptional = true, canUploadProof = true).toPrepayState(15)
+            val info = prepayInfo(status = status, proofOptional = true, canUploadProof = true).toPrepayState()
             assertEquals(status, PrepayInfoState.NotAwaiting, info)
         }
     }
@@ -32,7 +32,7 @@ class PrepayOptionalMappingTest {
                 canUploadProof = false,
                 proofAttempt = 2,
                 paymentProofStatus = "rejected",
-            ).toPrepayState(15)
+            ).toPrepayState()
 
         val details = (info as PrepayInfoState.Ready).details
         assertTrue(details.optional)
