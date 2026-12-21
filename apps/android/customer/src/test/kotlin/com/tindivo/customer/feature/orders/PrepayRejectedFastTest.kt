@@ -78,7 +78,7 @@ class PrepayRejectedFastTest {
                     onOpenLink = {},
                     onBack = {},
                     prepay = prepay,
-                    prepayActions = PrepayActions(load = load),
+                    prepayActions = PrepayActions(load = load, onForeground = {}),
                     nanoClock = { 0L },
                 )
             }

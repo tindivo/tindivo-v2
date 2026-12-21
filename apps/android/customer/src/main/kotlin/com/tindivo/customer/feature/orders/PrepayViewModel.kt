@@ -117,6 +117,19 @@ internal class PrepayViewModel
             startCountdown()
         }
 
+        /**
+         * La pantalla volvió a la vista, en STARTED o en RESUMED (C1-002). Si el aparato durmió, la espera de la cuenta
+         * no despertó, y el detalle puede no traer un plazo nuevo (la consulta tarda o falla): la cuenta se publica ya,
+         * en esta misma llamada, con el reloj monótono de ahora, sin esperar a ningún toque ni a ninguna corrutina, y la
+         * siguiente espera se cuenta desde aquí. Así no se invita a pagar con minutos de antes de dormir. Llamarla dos
+         * veces seguidas no cambia nada.
+         */
+        fun onForeground() {
+            if (ended) return
+            refreshCountdown()
+            startCountdown()
+        }
+
         /** El pedido espera el pago: pide (o vuelve a pedir) cómo pagar. Mientras se envía no hace nada. */
         fun load() {
             if (ended || mutableState.value.send is SendState.Sending) return
