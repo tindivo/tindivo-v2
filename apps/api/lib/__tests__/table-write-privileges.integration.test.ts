@@ -3,9 +3,11 @@
  *
  * QUÉ AMARRA
  *  · Catálogo: `anon` no tiene INSERT, UPDATE, DELETE ni TRUNCATE en ninguna relación de `public`;
- *    `authenticated` los tiene exactamente en las 13 tablas del mapa de abajo y en ninguna otra (una
- *    tabla nueva o un `GRANT ALL` futuro rompen esta prueba); los privilegios por defecto de
- *    `postgres` en `public` no les dan escritura.
+ *    `authenticated` los tiene exactamente en las 10 tablas del mapa de abajo y en ninguna otra, ni
+ *    por columna (una tabla nueva, un `GRANT ALL` o un `GRANT UPDATE (col)` futuros rompen esta
+ *    prueba); los privilegios por defecto de `postgres`, en `public` y globales, no les dan escritura.
+ *  · Con el JWT real de un admin, la cuenta de cobro de otro negocio (`business_payment_qrs`) no se
+ *    reescribe: `bpq_admin_all` sigue, pero sin el privilegio de tabla no alcanza.
  *  · Con el JWT real de un admin, por PostgREST: cancelar como `no_show` un pago único confirmado,
  *    reabrir un cancelado, sacar un pedido de `delivered`, insertar en `business_charges` y tocar
  *    `businesses.balance_due` se niegan con 42501 («permission denied»), sin cambiar la fila y sin
@@ -35,20 +37,21 @@ const LOCAL_ANON_KEY =
 const CUSTOMER = 'e2e00000-0000-4000-8000-000000000003'
 const E2E_CATEGORY = 'e2e00000-0000-4000-8000-000000000030'
 
-/** Lo único que `authenticated` puede escribir directo: tablas con política de escritura de dueño. */
+/**
+ * Lo único que `authenticated` puede escribir directo: tablas con política de escritura de dueño que las
+ * webs escriben con su JWT. `business_payment_qrs`, `driver_availability` y `push_subscriptions` no están:
+ * las webs solo las leen y las escribe `apps/api` con `service_role`.
+ */
 const ESCRITURA_AUTHENTICATED: Record<string, string> = {
   address_directory: 'DELETE,INSERT,UPDATE',
-  business_payment_qrs: 'DELETE,INSERT,UPDATE',
   business_schedule: 'DELETE,INSERT,UPDATE',
   business_service_days: 'DELETE,INSERT,UPDATE',
   customer_addresses: 'DELETE,INSERT,UPDATE',
-  driver_availability: 'DELETE,INSERT,UPDATE',
   menu_categories: 'DELETE,INSERT,UPDATE',
   menu_item_modifier_groups: 'DELETE,INSERT,UPDATE',
   menu_items: 'DELETE,INSERT,UPDATE',
   menu_modifier_groups: 'DELETE,INSERT,UPDATE',
   menu_modifier_options: 'DELETE,INSERT,UPDATE',
-  push_subscriptions: 'DELETE,INSERT,UPDATE',
   order_review_dismissals: 'INSERT',
 }
 
@@ -68,7 +71,10 @@ function escrituraDe(rol: 'anon' | 'authenticated') {
       cross join (values ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) as p(priv)
      where c.relnamespace = 'public'::regnamespace
        and c.relkind in ('r', 'p', 'v', 'm', 'f')
-       and has_table_privilege('${rol}', c.oid, p.priv)
+       -- INSERT y UPDATE también se conceden por columna: has_any_column_privilege ve los dos niveles.
+       and case when p.priv in ('INSERT', 'UPDATE')
+                then has_any_column_privilege('${rol}', c.oid, p.priv)
+                else has_table_privilege('${rol}', c.oid, p.priv) end
      group by c.relname
      order by c.relname`)
   return Object.fromEntries(filas.map((f) => f.split('|') as [string, string]))
@@ -176,16 +182,17 @@ describe('catálogo', () => {
     expect(escrituraDe('anon')).toEqual({})
   })
 
-  it('B. authenticated escribe solo las 13 tablas con política de dueño', () => {
+  it('B. authenticated escribe solo las 10 tablas con política de dueño, ni por columna', () => {
     expect(escrituraDe('authenticated')).toEqual(ESCRITURA_AUTHENTICATED)
   })
 
-  it('C. los privilegios por defecto de postgres en public no dan escritura a los clientes', () => {
+  it('C. los privilegios por defecto de postgres, en public y globales, no dan escritura a los clientes', () => {
     const filas = psql(`
       select a.grantee::regrole::text || ':' || a.privilege_type
         from pg_default_acl d, aclexplode(d.defaclacl) a
        where d.defaclrole = 'postgres'::regrole
-         and d.defaclnamespace = 'public'::regnamespace
+         -- 0 = global: vale para las tablas que postgres cree en cualquier esquema, public incluido.
+         and d.defaclnamespace in ('public'::regnamespace, 0)
          and d.defaclobjtype = 'r'
          and a.grantee in ('anon'::regrole, 'authenticated'::regrole)
          and a.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')`)
@@ -257,6 +264,33 @@ describe('con el JWT real de un admin, por PostgREST', () => {
       .eq('id', seed.businessId)
     negadoPorPrivilegio(error)
     expect(await huella(seed)).toEqual(antes)
+  })
+
+  it('H2. reescribir la cuenta Yape de un negocio (business_payment_qrs) se niega', async () => {
+    const leer = async () => {
+      const { data, error } = await db
+        .from('business_payment_qrs')
+        .select('id,business_id,slot,wallet,account_number,account_name,qr_url,updated_at')
+        .eq('business_id', E2E.BUSINESS_ID)
+        .order('slot')
+      if (error) throw new Error(`no se pudo leer business_payment_qrs: ${error.message}`)
+      return data
+    }
+    const antes = await leer()
+    expect(antes.length).toBeGreaterThan(0)
+    // Si la negativa fallara, la semilla e2e no se queda con la cuenta cambiada.
+    limpiezas.push(async () => {
+      for (const fila of antes) {
+        await db.from('business_payment_qrs').upsert(fila, { onConflict: 'id' })
+      }
+    })
+
+    const { error } = await jwt.admin
+      .from('business_payment_qrs')
+      .update({ account_number: '999999999', account_name: 'Cuenta ajena' })
+      .eq('business_id', E2E.BUSINESS_ID)
+    negadoPorPrivilegio(error)
+    expect(await leer()).toEqual(antes)
   })
 })
 

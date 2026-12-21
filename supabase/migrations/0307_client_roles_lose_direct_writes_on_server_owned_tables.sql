@@ -7,24 +7,33 @@
 --
 -- POR QUÉ
 --   `ord_admin_all` (0004) deja a un admin escribir `orders` directo por PostgREST con su JWT, y
---   `anon` y `authenticated` tenían INSERT, UPDATE, DELETE y TRUNCATE en 44 de las 60 tablas de
---   `public` (los privilegios por defecto de Supabase; la 0100 lo midió en producción). Con eso,
+--   `anon` y `authenticated` tenían INSERT, UPDATE, DELETE y TRUNCATE en 42 de las 60 tablas de
+--   `public` (los privilegios por defecto de Supabase; medido en local sobre la 0306). Con eso,
 --   una sesión de admin podía cancelar un pago confirmado como `no_show` (sin devolución), reabrir
 --   un cancelado y cancelarlo otra vez, o sacar un pedido de `delivered`, sin pasar por ninguna
 --   guarda de `advance_order`. Lo mismo valía para `businesses`, `cash_settlements`,
---   `courier_orders`, `customer_strikes`, `restaurant_payments`, `users`, `user_roles`, `drivers` y
---   `app_settings`, cuyas únicas políticas de escritura son las `*_admin_all`.
+--   `courier_orders`, `customer_strikes`, `restaurant_payments`, `users`, `user_roles`, `drivers`,
+--   `app_settings` y `business_payment_qrs` (la cuenta Yape de cobro de cualquier negocio, por
+--   `bpq_admin_all`), cuyas políticas de escritura de admin son las `*_admin_all`.
 --
 -- QUÉ CAMBIA
+--   0 · Antes de tocar nada se guarda en `public.migration_preimages` (0304) el ACL de cada
+--       relación de `public` (`relacl`) y los privilegios por defecto de `postgres` para tablas en
+--       `public`. El rollback restaura esa preimagen y se niega si no existe: no depende de una
+--       lista medida en una base concreta. Si la 0307 se repite, la preimagen original se queda.
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
---       de escritura de dueño (owner, self o driver) y que las webs escriben con su JWT (inventario
---       del plan §1): `address_directory`, `business_payment_qrs`, `business_schedule`,
---       `business_service_days`, `customer_addresses`, `driver_availability`, `menu_categories`,
---       `menu_item_modifier_groups`, `menu_items`, `menu_modifier_groups`, `menu_modifier_options`
---       y `push_subscriptions`; y solo INSERT en `order_review_dismissals`. Ninguna es dinero ni
---       estado de pedido. `anon` no recupera nada: no cumple ninguna política de escritura.
+--       de escritura de dueño (owner o self) y que las webs escriben con su JWT (inventario del plan
+--       §1, revisado con `rg` el 2026-12-20): `address_directory`, `business_schedule`,
+--       `business_service_days`, `customer_addresses`, `menu_categories`,
+--       `menu_item_modifier_groups`, `menu_items`, `menu_modifier_groups` y `menu_modifier_options`;
+--       y solo INSERT en `order_review_dismissals`. `business_payment_qrs`, `driver_availability` y
+--       `push_subscriptions` NO vuelven: las webs solo las leen y las escribe `apps/api` con
+--       `service_role`. `anon` no recupera nada: no cumple ninguna política de escritura.
+--       Ojo: los precios de `menu_*` son dinero, y estado de pedido no hay ninguno. Las políticas
+--       `*_admin_all FOR ALL` de esas tablas siguen dejando que un JWT de admin las escriba para
+--       cualquier negocio (riesgo residual anotado en DA-31).
 --   3 · Los privilegios por defecto de `postgres` en `public` dejan de dar escritura a `anon` y
 --       `authenticated`: una tabla nueva nace cerrada y se abre a mano, con su política.
 --
@@ -38,28 +47,45 @@
 -- tablas con ese rol desde las migraciones). Endurecer `orders` en la propia tabla (estados
 -- terminales con un trigger) queda como DA-31 en `Docs/trabajo/decisiones-abiertas.md`.
 --
--- Idempotente: REVOKE y GRANT se pueden repetir.
+-- Idempotente: la preimagen usa ON CONFLICT DO NOTHING; REVOKE y GRANT se pueden repetir.
 -- Rollback: supabase/rollbacks/0307_client_roles_lose_direct_writes_on_server_owned_tables.rollback.sql
 -- =============================================================================
 
+-- 0 · Preimagen (antes de cualquier REVOKE).
+insert into public.migration_preimages (migration, item, existed, value)
+select '0307', 'relacl:' || format('%I.%I', n.nspname, c.relname), true, to_jsonb(c.relacl::text[])
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname = 'public'
+   and c.relkind in ('r', 'p', 'v', 'm', 'f')
+on conflict (migration, item) do nothing;
+
+insert into public.migration_preimages (migration, item, existed, value)
+select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_jsonb(d.defaclacl::text[])
+  from (select (select da.defaclacl from pg_default_acl da
+                 where da.defaclrole = 'postgres'::regrole
+                   and da.defaclnamespace = 'public'::regnamespace
+                   and da.defaclobjtype = 'r') as defaclacl) d
+on conflict (migration, item) do nothing;
+
+-- 1 · Fuera la escritura directa.
 revoke insert, update, delete, truncate on all tables in schema public from anon;
 revoke insert, update, delete, truncate on all tables in schema public from authenticated;
 
+-- 2 · Lo que las webs escriben con su JWT, con política de dueño.
 grant insert, update, delete on table
   public.address_directory,
-  public.business_payment_qrs,
   public.business_schedule,
   public.business_service_days,
   public.customer_addresses,
-  public.driver_availability,
   public.menu_categories,
   public.menu_item_modifier_groups,
   public.menu_items,
   public.menu_modifier_groups,
-  public.menu_modifier_options,
-  public.push_subscriptions
+  public.menu_modifier_options
   to authenticated;
 grant insert on table public.order_review_dismissals to authenticated;
 
+-- 3 · Una tabla nueva nace cerrada.
 alter default privileges for role postgres in schema public
   revoke insert, update, delete, truncate on tables from anon, authenticated;

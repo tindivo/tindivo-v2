@@ -19,9 +19,21 @@
  *        guarda y no cambian nada.
  *   S5 · Con el pago confirmado ya cancelado bajo la 0306, los rollbacks pasan, el `refund_charge` se
  *        queda, `balance_due` lo incluye y `service_role` pierde el EXECUTE de `confirm_delivery_payment`.
+ *   S6 · La base a la que se vuelve es la REAL, no la que dejan los propios rollbacks (S1–S3 solo prueban
+ *        que revertir∘aplicar∘revertir = revertir):
+ *        - Funciones: tras revertir, cada una tiene el md5 de `pg_get_functiondef` que da aplicar en la
+ *          misma transacción su definición de la migración predecesora (0224, 0283, 0124 y 0179; y la
+ *          0302 para `delivery_payment_proof_next_attempt` al revertir hasta la 0303). Su ACL es la que
+ *          da la historia: los privilegios por defecto con que nace una función de `postgres` en `public`
+ *          y después los REVOKE/GRANT de su última migración antes de la 0302 (0220, 0283, 0089, 0204 y
+ *          0302). Los REVOKE/GRANT anteriores solo tocan esos mismos roles, así que el último manda.
+ *        - Tablas: tras revertir, el ACL de cada relación de `public` y los privilegios por defecto son
+ *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
+ *          encima de la 0306), no una lista medida a mano.
+ *   S7 · El rollback de la 0307 se niega si falta su preimagen.
  */
 import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -53,6 +65,123 @@ const rollback = (n: string) =>
   readFileSync(join(SUPABASE_DIR, 'rollbacks', `${n}.rollback.sql`), 'utf8')
 
 const aplicarTodo = () => MIGRACIONES.map(migracion).join('\n;\n')
+
+/** Una migración del repo por su número (`0224` → su archivo). */
+function migracionPorNumero(numero: string) {
+  const archivo = readdirSync(join(SUPABASE_DIR, 'migrations')).find((f) =>
+    f.startsWith(`${numero}_`),
+  )
+  if (!archivo) throw new Error(`no existe la migración ${numero}`)
+  return readFileSync(join(SUPABASE_DIR, 'migrations', archivo), 'utf8')
+}
+
+/** La (última) sentencia `CREATE OR REPLACE FUNCTION public.<funcion>(` de una migración, entera. */
+function definicionEn(numero: string, funcion: string) {
+  const sql = migracionPorNumero(numero)
+  const inicio = sql.toLowerCase().lastIndexOf(`create or replace function public.${funcion}(`)
+  if (inicio < 0) throw new Error(`${numero} no define ${funcion}`)
+  const d1 = sql.indexOf('$', inicio)
+  const d2 = sql.indexOf('$', d1 + 1)
+  const etiqueta = sql.slice(d1, d2 + 1)
+  const cierre = sql.indexOf(etiqueta, d2 + 1)
+  if (d1 < 0 || d2 < 0 || cierre < 0) throw new Error(`no se pudo cortar ${funcion} de ${numero}`)
+  // Tras la etiqueta de cierre puede venir `;`, `LANGUAGE plpgsql;` o nada (fin del archivo, como en la
+  // 0224): se corta en el `;` solo si entre medias no empieza otra sentencia.
+  const finEtiqueta = cierre + etiqueta.length
+  const fin = sql.indexOf(';', finEtiqueta)
+  const otraSentencia = /^\s*(revoke|grant|create|comment|alter|do|drop|select|insert|update)\b/im
+  if (fin < 0 || otraSentencia.test(sql.slice(finEtiqueta, fin))) {
+    return `${sql.slice(inicio, finEtiqueta)};`
+  }
+  return sql.slice(inicio, fin + 1)
+}
+
+/** Los REVOKE y GRANT de una migración sobre `public.<funcion>(`, en orden. */
+function aclEn(numero: string, funcion: string) {
+  const sql = migracionPorNumero(numero)
+  const sentencias: string[] = []
+  let pos = 0
+  for (const linea of sql.split('\n')) {
+    const t = linea.trimStart().toLowerCase()
+    if (t.startsWith('revoke ') || t.startsWith('grant ')) {
+      const sentencia = sql.slice(pos, sql.indexOf(';', pos) + 1)
+      if (sentencia.toLowerCase().includes(`function public.${funcion}(`))
+        sentencias.push(sentencia)
+    }
+    pos += linea.length + 1
+  }
+  if (!sentencias.length) throw new Error(`${numero} no tiene REVOKE/GRANT sobre ${funcion}`)
+  return sentencias.join('\n')
+}
+
+/**
+ * Aplica la definición predecesora de `funcion` y le rehace la ACL como la dejó la historia: la de una
+ * función recién creada por `postgres` en `public` (EXECUTE para PUBLIC más los privilegios por defecto
+ * del esquema) y luego los REVOKE/GRANT de `numeroAcl`.
+ */
+function predecesora(numeroCuerpo: string, numeroAcl: string, funcion: string) {
+  return `
+${definicionEn(numeroCuerpo, funcion)}
+;
+do $acl$
+declare v_fn text; g record;
+begin
+  select p.oid::regprocedure::text into strict v_fn from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = '${funcion}';
+  execute format('revoke all on function %s from public, anon, authenticated, service_role', v_fn);
+  execute format('grant execute on function %s to public', v_fn);
+  for g in select a.grantee from pg_default_acl d, aclexplode(d.defaclacl) a
+            where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+              and d.defaclobjtype = 'f' and a.privilege_type = 'EXECUTE'
+              and a.grantee <> 'postgres'::regrole loop
+    execute format('grant execute on function %s to %I', v_fn, g.grantee::regrole::text);
+  end loop;
+end $acl$;
+${aclEn(numeroAcl, funcion)}
+`
+}
+
+/** ACL explotada y ordenada (grantee:privilegio): un REVOKE + GRANT puede reordenar el arreglo. */
+const aclTexto = (acl: string) => `coalesce((select string_agg(case when a.grantee = 0 then 'PUBLIC'
+    else a.grantee::regrole::text end || ':' || a.privilege_type, ',' order by 1)
+  from aclexplode(${acl}) a), '')`
+
+/** md5 del cuerpo y ACL de las funciones dadas. */
+const funciones = (nombres: string[]) => `
+select 'FN|' || p.proname || '|' || md5(pg_get_functiondef(p.oid)) || '|' ||
+       ${aclTexto("coalesce(p.proacl, acldefault('f', p.proowner))")}
+  from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in (${nombres.map((n) => `'${n}'`).join(', ')})
+ order by 1;
+`
+
+/** ACL de las relaciones de `public` y privilegios por defecto de `postgres` ahí, tal como están. */
+const TABLAS_VIVAS = `
+select 'TBL|' || c.relname || '|' || ${aclTexto("coalesce(c.relacl, acldefault('r', c.relowner))")}
+  from pg_class c
+ where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+   and c.relname <> 'migration_preimages'
+ order by 1;
+select 'DACL|' || coalesce((select ${aclTexto('d.defaclacl')} from pg_default_acl d
+   where d.defaclrole = 'postgres'::regrole and d.defaclnamespace = 'public'::regnamespace
+     and d.defaclobjtype = 'r'), 'SIN_FILA');
+`
+
+/** Lo mismo, leído de la preimagen que guardó la 0307 al aplicarse. */
+const TABLAS_PREIMAGEN = `
+select 'TBL|' || c.relname || '|' || ${aclTexto(`coalesce((select array_agg(x)::aclitem[]
+    from jsonb_array_elements_text(p.value) x), acldefault('r', c.relowner))`)}
+  from public.migration_preimages p
+  join pg_class c on c.oid = to_regclass(substr(p.item, length('relacl:') + 1))
+ where p.migration = '0307' and p.item like 'relacl:%'
+   and c.relname <> 'migration_preimages'
+ order by 1;
+select 'DACL|' || coalesce((select case when p.existed then ${aclTexto(`(select array_agg(x)::aclitem[]
+    from jsonb_array_elements_text(p.value) x)`)} else 'SIN_FILA' end
+   from public.migration_preimages p
+  where p.migration = '0307' and p.item = 'default_acl:postgres:public:r'), 'SIN_PREIMAGEN');
+`
 /** Rollbacks en orden inverso; `hasta` (incluida) corta la cadena antes de llegar a la 0302. */
 const revertirTodo = (hasta = MIGRACIONES[0]) => {
   const desde = MIGRACIONES.indexOf(hasta)
@@ -378,5 +507,64 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
       confirmService: 'false',
     })
     expect(valores(t.sin0302 ?? [])).toEqual({ refunds: '1', balanceOk: 'true' })
+  })
+
+  it('S6. revertir deja las funciones de las predecesoras y los permisos que la 0307 encontró', async () => {
+    const BASE = [
+      ['0224', '0220', 'advance_order'],
+      ['0283', '0283', 'create_customer_order'],
+      ['0124', '0089', 'handle_prepaid_refund_on_cancel'],
+      ['0179', '0204', 'recalc_business_balance'],
+    ] as const
+    const nombres = BASE.map(([, , f]) => f)
+    const r = await sesion(
+      [
+        marca('preimagen'),
+        TABLAS_PREIMAGEN,
+        revertirTodo('0303_la_entrega_respeta_el_pago_confirmado'),
+        marca('en0302'),
+        funciones(['delivery_payment_proof_next_attempt']),
+        predecesora('0302', '0302', 'delivery_payment_proof_next_attempt'),
+        marca('en0302Esperado'),
+        funciones(['delivery_payment_proof_next_attempt']),
+        rollback(MIGRACIONES[0]),
+        marca('base'),
+        TABLAS_VIVAS,
+        funciones(nombres),
+        ...BASE.map(([cuerpo, acl, f]) => predecesora(cuerpo, acl, f)),
+        marca('baseEsperada'),
+        funciones(nombres),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    const fn = (k: string) => conEtiqueta(t[k] ?? [], 'FN')
+    const tablas = (k: string) => [
+      ...conEtiqueta(t[k] ?? [], 'TBL'),
+      ...conEtiqueta(t[k] ?? [], 'DACL'),
+    ]
+
+    expect(fn('en0302')).toHaveLength(1)
+    expect(fn('en0302')).toEqual(fn('en0302Esperado'))
+    expect(fn('base')).toHaveLength(4)
+    expect(fn('base')).toEqual(fn('baseEsperada'))
+    // Ninguna lleva EXECUTE para los clientes: solo el dueño y service_role.
+    for (const l of fn('base'))
+      expect(l.split('|')[2]).toBe('postgres:EXECUTE,service_role:EXECUTE')
+
+    expect(conEtiqueta(t.preimagen ?? [], 'TBL').length).toBeGreaterThan(50)
+    expect(conEtiqueta(t.preimagen ?? [], 'DACL')).not.toEqual(['SIN_PREIMAGEN'])
+    expect(tablas('base')).toEqual(tablas('preimagen'))
+  })
+
+  it('S7. sin su preimagen, el rollback de la 0307 se niega', async () => {
+    const r = await sesion(
+      [
+        "delete from public.migration_preimages where migration = '0307';",
+        rollback('0307_client_roles_lose_direct_writes_on_server_owned_tables'),
+      ].join('\n;\n'),
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toContain('No se revierte la 0307')
   })
 })
