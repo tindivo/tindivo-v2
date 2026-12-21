@@ -2,9 +2,13 @@ package com.tindivo.customer.feature.deleteaccount
 
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.feature.checkout.Ledger
+import com.tindivo.customer.feature.checkout.LedgerStore
 import com.tindivo.customer.feature.courier.CourierAttempts
 import com.tindivo.customer.feature.courier.CourierSendResult
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -93,4 +97,54 @@ internal class DeletedAccountCourierLedgerTest : DeleteAccountHarness() {
             assertOnlyB()
             assertEquals(emptyList<PendingCleanup>(), journal.entries)
         }
+
+    @Test
+    fun `olvidar entre tryLock y authorize no deja la clave de A`() =
+        runTest {
+            // Un envío de A que arranca justo cuando se cierra la sesión (la última vez que la pantalla aún lo dejaba):
+            // toma el candado de A y se queda leyendo el registro, ANTES de escribir su clave. La limpieza tiene que
+            // olvidar la cuenta después de eso, no antes: si no, la clave que escribe al seguir se quedaría.
+            val gated = GatedLedgerStore(flakyCourier)
+            val courier = CourierAttempts(gated, clock = { 2L })
+            var sending: Deferred<CourierSendResult<Unit>>? = null
+            session.beforeSignOutLocally = {
+                if (sending == null) {
+                    gated.armed = true
+                    sending =
+                        backgroundScope.async(start = CoroutineStart.UNDISPATCHED) {
+                            courier.send(A) { ApiResult.Failure(AppError.Network(IOException("sin red"))) }
+                        }
+                }
+            }
+            val vm = viewModel(cleanup = cleanup(courier = courier))
+
+            confirmAndDelete(vm)
+            answer(deleted)
+            gated.release()
+            runCurrent()
+
+            assertTrue(requireNotNull(sending).await() is CourierSendResult.Failed)
+            assertEquals(DeletePhase.Deleted, vm.state.value.phase)
+            assertOnlyB()
+            assertEquals(emptyList<PendingCleanup>(), journal.entries)
+        }
+
+    /** Un registro cuya lectura, mientras [armed], espera a [release]: el envío queda entre el candado y la escritura. */
+    private class GatedLedgerStore(
+        private val delegate: LedgerStore,
+    ) : LedgerStore {
+        var armed = false
+        private val gate = CompletableDeferred<Unit>()
+
+        fun release() {
+            gate.complete(Unit)
+        }
+
+        override suspend fun read(): Ledger {
+            if (armed) gate.await()
+            return delegate.read()
+        }
+
+        override suspend fun write(ledger: Ledger) = delegate.write(ledger)
+    }
 }
