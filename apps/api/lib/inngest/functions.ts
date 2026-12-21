@@ -31,7 +31,8 @@ import {
  * cancela y lo que anuncia la API coinciden por construcción. El barrido re-chequea estado y plazo, así que despertar
  * antes de tiempo (el admin alargó el plazo) no toca el pedido: lo cancela el cron cuando toca.
  * Si el cron abortaría (una clave de `timers` que `::int` no lee), el despertador termina sin dormir; si la lectura
- * falla, el paso lanza y Inngest reintenta. `sleepMs` solo lo usan los tests.
+ * falla, el paso lanza y Inngest reintenta. Con un plazo de 0 (o negativo) no se llama a `step.sleep`: con 0 ms,
+ * `timeStr(0)` de inngest 4.5.0 da `""`. `sleepMs` en el evento solo lo usan los tests.
  */
 const TIMERS_UNREADABLE = { expired: false, reason: 'timers_unreadable' } as const
 
@@ -55,7 +56,7 @@ export const orderAcceptanceTimeout: InngestFunction.Any = inngest.createFunctio
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
 
-    await step.sleep('acceptance-window', sleepMs)
+    if (sleepMs > 0) await step.sleep('acceptance-window', sleepMs)
 
     return await step.run('expire-if-still-pending', async () =>
       runExpirySweep(createServiceClient()),
@@ -93,7 +94,7 @@ export const orderValidationTimeout: InngestFunction.Any = inngest.createFunctio
       return { sleepMs: wakeDelayMs(settings, isProof ? 'proof_review' : 'validation') }
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
-    await step.sleep('validation-window', sleepMs)
+    if (sleepMs > 0) await step.sleep('validation-window', sleepMs)
     // Validación humana (bloque 3) o revisión del comprobante (bloque 4): el barrido cancela por el bloque que toque.
     // Antes, la revisión llamaba a `expire_order` con `prepay_timeout`, que en `validando` no hacía nada.
     return await step.run('expire-if-still-validando', async () =>
@@ -124,7 +125,7 @@ export const orderPaymentTimeout: InngestFunction.Any = inngest.createFunction(
       return wakeDelayMs(await readTimerSettings(createServiceClient()), 'payment')
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
-    await step.sleep('payment-window', sleepMs)
+    if (sleepMs > 0) await step.sleep('payment-window', sleepMs)
     return await step.run('expire-if-still-awaiting-payment', async () =>
       runExpirySweep(createServiceClient()),
     )
@@ -147,7 +148,7 @@ export const orderPrepayTimeout: InngestFunction.Any = inngest.createFunction(
       return wakeDelayMs(await readTimerSettings(createServiceClient()), 'proof_review')
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
-    await step.sleep('prepay-window', sleepMs)
+    if (sleepMs > 0) await step.sleep('prepay-window', sleepMs)
     // Bloque 4 del barrido (revisión del comprobante). Antes, `expire_order` con `prepay_timeout` no hacía nada en
     // `validando`.
     return await step.run('expire-if-still-validando', async () =>

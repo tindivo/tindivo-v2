@@ -4,9 +4,11 @@
  * QUÉ PROTEGE
  * Inngest ya no cancela por su cuenta (`expire_order`, con su propio `?? 8` y el plazo fijado al recibir el evento):
  * duerme `wakeDelayMs` y al despertar llama a `runExpirySweep`, el mismo `cancel_expired_prepay_orders()` del pg_cron.
- * Aquí se ejercita el código de esos pasos contra la base real y, en cada caso, se afirma A LA VEZ el estado del
- * pedido y lo que anuncia la API (`currentWaitOf` sobre `readTimerSettings`): lo que se cancela y lo que se promete
- * tienen que coincidir.
+ * Aquí se ejercitan contra la base real los HELPERS que usan esos pasos (`readTimerSettings`, `wakeDelayMs`,
+ * `runExpirySweep`), no los handlers de Inngest: los handlers (secuencia de pasos, salida temprana, el 0 sin
+ * `step.sleep`) los ejecuta `lib/inngest/__tests__/order-timeouts-handlers.test.ts` con un `step` falso. En cada caso
+ * se afirma A LA VEZ el estado del pedido y lo que anuncia la API (`currentWaitOf` sobre `readTimerSettings`): lo que
+ * se cancela y lo que se promete tienen que coincidir.
  *
  *   (a) plazo vencido: cancela con el motivo y la nota del bloque, y un solo `OrderExpired`;
  *   (b) plazo extendido a 12 con un pedido de hace 9 minutos: despertar no lo toca; cae pasado el 12;
