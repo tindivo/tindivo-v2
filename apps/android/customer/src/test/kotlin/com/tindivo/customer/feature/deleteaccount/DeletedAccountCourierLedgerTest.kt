@@ -99,7 +99,7 @@ internal class DeletedAccountCourierLedgerTest : DeleteAccountHarness() {
         }
 
     @Test
-    fun `olvidar entre tryLock y authorize no deja la clave de A`() =
+    fun `un envio que arranca al cerrar la sesion termina antes de que se olvide su clave`() =
         runTest {
             // Un envío de A que arranca justo cuando se cierra la sesión (la última vez que la pantalla aún lo dejaba):
             // toma el candado de A y se queda leyendo el registro, ANTES de escribir su clave. La limpieza tiene que
