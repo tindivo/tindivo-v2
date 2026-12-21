@@ -78,6 +78,21 @@ describe('3 · sin dueño conocido no se encola sin dueño', () => {
 })
 
 describe('4 · el optimista solo se aplica al dueño de su transición', () => {
+  // M1: un pedido reasignado que tienen encolado A y B. Cada uno ve SU optimista, no el del otro.
+  it('mismo pedido encolado por A y por B: cada uno ve su estado', async () => {
+    bindSessionOwner('driver-a')
+    await encolaSinSenal('order-x', 'deliver')
+    bindSessionOwner(null)
+    bindSessionOwner('driver-b')
+    await encolaSinSenal('order-x', 'pickup')
+    expect(getOptimistic()).toEqual({ 'order-x': 'picked_up' })
+    reconcileOptimistic()
+
+    bindSessionOwner(null)
+    bindSessionOwner('driver-a')
+    expect(getOptimistic()).toEqual({ 'order-x': 'delivered' })
+  })
+
   it('lo de A no pinta el board de B, y vuelve a aplicarse cuando A entra', async () => {
     bindSessionOwner('driver-a')
     await encolaSinSenal('order-a')

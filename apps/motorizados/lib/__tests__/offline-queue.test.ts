@@ -35,29 +35,29 @@ describe('reconcileOptimistic', () => {
     // descartó después y el optimista quedó pegado. Con él, el pedido no es
     // `waiting_driver` (sale de disponibles) ni tiene driver_id (no es mío):
     // desaparece del board y nadie lo puede tomar.
-    setOptimistic('ord-1', 'heading_to_restaurant')
+    setOptimistic('ord-1', 'heading_to_restaurant', 'driver-a')
     expect(reconcileOptimistic()).toBe(1)
     expect(getOptimistic()).toEqual({})
   })
 
   it('respeta el optimista que sí tiene su transición pendiente', () => {
     enqueue(queued('ord-1', 'k1'))
-    setOptimistic('ord-1', 'heading_to_restaurant')
+    setOptimistic('ord-1', 'heading_to_restaurant', 'driver-a')
     expect(reconcileOptimistic()).toBe(0)
     expect(getOptimistic()).toEqual({ 'ord-1': 'heading_to_restaurant' })
   })
 
   it('limpia solo los huérfanos y deja el resto', () => {
     enqueue(queued('ord-vivo', 'k1'))
-    setOptimistic('ord-vivo', 'picked_up')
-    setOptimistic('ord-fantasma', 'heading_to_restaurant')
+    setOptimistic('ord-vivo', 'picked_up', 'driver-a')
+    setOptimistic('ord-fantasma', 'heading_to_restaurant', 'driver-a')
     expect(reconcileOptimistic()).toBe(1)
     expect(getOptimistic()).toEqual({ 'ord-vivo': 'picked_up' })
   })
 
   it('al quitar la transición, su optimista deja de estar protegido', () => {
     enqueue(queued('ord-1', 'k1'))
-    setOptimistic('ord-1', 'heading_to_restaurant')
+    setOptimistic('ord-1', 'heading_to_restaurant', 'driver-a')
     remove('k1')
     expect(reconcileOptimistic()).toBe(1)
     expect(getOptimistic()).toEqual({})

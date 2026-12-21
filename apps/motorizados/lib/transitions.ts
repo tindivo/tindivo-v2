@@ -68,7 +68,8 @@ export async function postTransition(
   const key = crypto.randomUUID()
   try {
     await api.post(`/driver/orders/${orderId}/transition`, { action, ...params }, key)
-    clearOptimistic(orderId)
+    const owner = sessionOwner()
+    if (owner) clearOptimistic(orderId, owner)
     return 'ok'
   } catch (err) {
     if (err instanceof ApiError) throw err
@@ -88,7 +89,7 @@ export async function postTransition(
       ownerId: owner,
     })
     const next = NEXT_STATUS[action]
-    if (next) setOptimistic(orderId, next)
+    if (next) setOptimistic(orderId, next, owner)
     return 'queued'
   }
 }
@@ -133,7 +134,7 @@ export async function flushQueue(): Promise<void> {
           item.key,
         )
         remove(item.key)
-        clearOptimistic(item.orderId)
+        clearOptimistic(item.orderId, owner)
       } catch (err) {
         if (err instanceof ApiError) {
           // El servidor lo rechazó (o ya se aplicó en un intento previo): descartar.
@@ -151,7 +152,7 @@ export async function flushQueue(): Promise<void> {
             })
           }
           remove(item.key)
-          clearOptimistic(item.orderId)
+          clearOptimistic(item.orderId, owner)
           continue
         }
         break // sigue sin red: reintentar en el próximo intento

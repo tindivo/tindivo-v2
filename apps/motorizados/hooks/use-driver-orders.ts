@@ -4,6 +4,7 @@ import { canalUnico } from '@tindivo/supabase'
 import { useMemo, useSyncExternalStore } from 'react'
 import { isToday } from '@/lib/format'
 import { getOptimistic, queueSize } from '@/lib/offline-queue'
+import { subscribeSessionScope } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { flushQueue } from '@/lib/transitions'
 import type { BoardOrder, DriverBusiness } from '@/lib/types'
@@ -135,6 +136,13 @@ function emit(next: BoardSnapshot): void {
   snapshot = next
   for (const listener of listeners) listener()
 }
+
+// El optimista de la cola solo se aplica al dueño de la sesión (`getOptimistic`):
+// al conocerse o cambiar el dueño, se recombina sin esperar al siguiente refetch.
+subscribeSessionScope(() => {
+  if (rawOrders.length === 0) return
+  emit({ ...snapshot, orders: recombine() })
+})
 
 /**
  * Cruza los pedidos con su local y aplica la cola offline.

@@ -116,7 +116,7 @@ describe('la cola sin conexión es de quien encoló', () => {
 
   it('un elemento sin ownerId (versión anterior) no se envía con ninguna sesión, ni se borra ni avisa', async () => {
     enqueue({ key: 'viejo', orderId: 'order-v', action: 'deliver', params: {}, ts: 1 })
-    setOptimistic('order-v', 'delivered')
+    setOptimistic('order-v', 'delivered', 'driver-a')
 
     bindSessionOwner('driver-a')
     post.mockRejectedValue(

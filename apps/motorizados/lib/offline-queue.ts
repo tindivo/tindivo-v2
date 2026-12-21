@@ -25,7 +25,14 @@ export interface QueuedTransition {
 }
 
 const OUTBOX_KEY = 'tindivo.drv.outbox.v1'
-const OPTIMISTIC_KEY = 'tindivo.drv.optimistic.v1'
+/**
+ * v2: por dueño y pedido (`{ [ownerId]: { [orderId]: status } }`). En la v1 iba
+ * solo por pedido: en un pedido reasignado que tenían encolado A y B, el último
+ * en escribir pisaba al otro y A veía el estado de B. La v1 no se lee: sus
+ * optimistas no tienen dueño, y uno sin dueño nunca se aplica.
+ */
+const OPTIMISTIC_KEY = 'tindivo.drv.optimistic.v2'
+type OptimisticMap = Record<string, Record<string, string>>
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -68,15 +75,18 @@ export function queueSize(): number {
   return peekAll().filter((i) => i.ownerId === owner).length
 }
 
-export function setOptimistic(orderId: string, status: string) {
-  const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
-  map[orderId] = status
+export function setOptimistic(orderId: string, status: string, ownerId: string) {
+  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
+  map[ownerId] = { ...(map[ownerId] ?? {}), [orderId]: status }
   write(OPTIMISTIC_KEY, map)
 }
 
-export function clearOptimistic(orderId: string) {
-  const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
-  delete map[orderId]
+export function clearOptimistic(orderId: string, ownerId: string) {
+  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
+  const mine = map[ownerId]
+  if (!mine || !(orderId in mine)) return
+  delete mine[orderId]
+  if (Object.keys(mine).length === 0) delete map[ownerId]
   write(OPTIMISTIC_KEY, map)
 }
 
@@ -89,8 +99,8 @@ export function getOptimistic(): Record<string, string> {
   const owner = sessionOwner()
   if (owner == null) return {}
   const mine = new Set(peekAll().flatMap((i) => (i.ownerId === owner ? [i.orderId] : [])))
-  const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
-  return Object.fromEntries(Object.entries(map).filter(([orderId]) => mine.has(orderId)))
+  const own = read<OptimisticMap>(OPTIMISTIC_KEY, {})[owner] ?? {}
+  return Object.fromEntries(Object.entries(own).filter(([orderId]) => mine.has(orderId)))
 }
 
 /**
@@ -113,14 +123,20 @@ export function getOptimistic(): Record<string, string> {
  * Devuelve cuántos limpió.
  */
 export function reconcileOptimistic(): number {
-  const map = read<Record<string, string>>(OPTIMISTIC_KEY, {})
-  const pending = new Set(peekAll().flatMap((i) => (i.ownerId ? [i.orderId] : [])))
+  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
+  // Cada optimista lo respalda una transición pendiente DEL MISMO dueño y pedido.
+  const pending = new Set(
+    peekAll().flatMap((i) => (i.ownerId ? [`${i.ownerId}\u0000${i.orderId}`] : [])),
+  )
   let cleaned = 0
-  for (const orderId of Object.keys(map)) {
-    if (!pending.has(orderId)) {
-      delete map[orderId]
-      cleaned++
+  for (const [ownerId, orders] of Object.entries(map)) {
+    for (const orderId of Object.keys(orders)) {
+      if (!pending.has(`${ownerId}\u0000${orderId}`)) {
+        delete orders[orderId]
+        cleaned++
+      }
     }
+    if (Object.keys(orders).length === 0) delete map[ownerId]
   }
   if (cleaned > 0) write(OPTIMISTIC_KEY, map)
   return cleaned
