@@ -45,6 +45,31 @@ export const localClient: SupabaseClient<Database> = createClient<Database>(
   { auth: { persistSession: false, autoRefreshToken: false } },
 )
 
+/**
+ * Escribe `app_settings.value` con un JSON CRUDO: PostgREST lo pasa a la base sin que JavaScript lo parsee, así que un
+ * `8.0` llega a jsonb con su escala (`->>` da `'8.0'`), cosa que `update({ value })` no puede (lo serializa como `8`).
+ * Solo para probar lo que lee `value->>clave`. La prueba restaura la fila después.
+ */
+export async function patchAppSettingRaw(key: string, rawValueJson: string): Promise<void> {
+  const res = await fetch(`${LOCAL_URL}/rest/v1/app_settings?key=eq.${encodeURIComponent(key)}`, {
+    method: 'PATCH',
+    headers: {
+      apikey: LOCAL_SERVICE_ROLE_KEY,
+      Authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=minimal',
+    },
+    body: `{"value":${rawValueJson}}`,
+  })
+  if (!res.ok) throw new Error(`patchAppSettingRaw(${key}): ${res.status} ${await res.text()}`)
+}
+
+/** `timers` con `clave` sustituida por el JSON crudo `raw` (p. ej. `8.0`), listo para `patchAppSettingRaw`. */
+export function timersWithRaw(timers: Record<string, unknown>, key: string, raw: string): string {
+  const marker = '"__RAW__"'
+  return JSON.stringify({ ...timers, [key]: '__RAW__' }).replace(marker, raw)
+}
+
 // ── Tipos de retorno del seed ─────────────────────────────────────────────────
 // `SeededOrder` es el mínimo que `cleanup()` necesita para borrar lo sembrado.
 export interface SeededOrder {

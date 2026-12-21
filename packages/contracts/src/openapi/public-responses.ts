@@ -478,7 +478,10 @@ export const PublicConfigSchema = z.object({
       }),
     })
     .nullable()
-    .meta({ description: 'Plazos del prepago (`app_settings.timers`); null si falta alguno' }),
+    .meta({
+      description:
+        'Plazos del prepago (`app_settings.timers`), leídos como la cancelación automática: si falta la fila o la clave, sus respaldos (aceptación 5, pago 15); null si alguna de las cuatro claves de plazo trae un valor que la base no lee como entero (entonces la cancelación automática no corre) o si alguno de estos dos no es un entero positivo',
+    }),
   supportWhatsapp: z
     .string()
     .regex(/^\d{9,15}$/)

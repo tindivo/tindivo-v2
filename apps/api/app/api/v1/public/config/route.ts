@@ -1,3 +1,8 @@
+import {
+  prepayTimersFrom,
+  WAIT_TIMER_TEXT_COLUMNS,
+  waitTimerTextsOf,
+} from '@tindivo/backend/ordering'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
@@ -61,20 +66,25 @@ export async function GET(req: Request): Promise<Response> {
   try {
     const { data, error } = await createServiceClient()
       .from('app_settings')
-      .select('key,value')
+      // Los plazos de `timers`, además, como el texto de `->>` que lee el cron (en las demás filas salen null).
+      .select(`key,value,${WAIT_TIMER_TEXT_COLUMNS}`)
       .in('key', [...PUBLIC_KEYS])
     if (error) throw new Error(error.message)
     const s: Record<string, unknown> = {}
-    for (const row of data ?? []) s[row.key] = row.value
+    let timerRow: unknown = null
+    for (const row of data ?? []) {
+      s[row.key] = row.value
+      if (row.key === 'timers') timerRow = row
+    }
 
     const poly = isObj(s.coverage_polygon) ? s.coverage_polygon.polygon : null
     const points = Array.isArray(poly) ? poly.map((p) => numbers(p, ['lat', 'lng'] as const)) : null
     const coveragePolygon = points && points.every((p) => p !== null) ? points : null
 
-    // De `timers` solo salen los dos plazos del prepago, en minutos enteros y positivos.
-    const timers = numbers(s.timers, ['acceptanceMinutes', 'paymentMinutes'] as const)
-    const prepayTimers =
-      timers && Object.values(timers).every((n) => Number.isInteger(n) && n > 0) ? timers : null
+    // De `timers` solo salen los dos plazos del prepago, enteros y positivos, leídos como el cron
+    // `cancel_expired_prepay_orders` (0287): sus respaldos si falta la fila o la clave, y `null` si el cron
+    // abortaría por una clave que `::int` no lee (no hay plazo que la app pueda contar).
+    const prepayTimers = prepayTimersFrom(timerRow === null ? null : waitTimerTextsOf(timerRow))
 
     const bands = isObj(s.delivery_bands)
       ? { near: toMoneyText(s.delivery_bands.near), far: toMoneyText(s.delivery_bands.far) }

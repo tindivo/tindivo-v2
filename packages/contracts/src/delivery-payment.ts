@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { PAYMENT_PROOF_STATUSES } from './enums'
+import { openEnum } from './openapi/schema-helpers'
 
 /**
  * Pago único del cliente de confianza (0302): lo que el negocio y el motorizado
@@ -25,7 +26,8 @@ export const DeliveryPaymentRejectRequestSchema = z.object({
   reasonCode: z.enum(DELIVERY_PAYMENT_REJECT_REASONS),
 })
 
-const ProofStatusOut = z.enum(PAYMENT_PROOF_STATUSES)
+/** Enum de respuesta: abierto (API-3). Una app trata un estado nuevo como desconocido en vez de rechazarlo. */
+const ProofStatusOut = openEnum(PAYMENT_PROOF_STATUSES, 'Estado de la captura del pago')
 
 /** POST /business/orders/{id}/payment-confirmation */
 export const DeliveryPaymentConfirmationSchema = z.object({

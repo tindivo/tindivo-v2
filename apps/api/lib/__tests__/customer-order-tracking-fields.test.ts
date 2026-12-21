@@ -122,11 +122,12 @@ describe('los instantes y el trayecto del detalle', () => {
 })
 
 describe('el plazo que corre (`currentWait`) en el detalle del pedido', () => {
+  // Como los da `value->>clave` (`readTimerSettings`): el texto que lee el cron.
   const TIMERS = {
-    acceptanceMinutes: 8,
-    validationMinutes: 8,
-    paymentMinutes: 15,
-    prepayVerificationMinutes: 10,
+    acceptanceMinutes: '8',
+    validationMinutes: '8',
+    paymentMinutes: '15',
+    prepayVerificationMinutes: '10',
   }
   const NOW = new Date('2026-11-16T15:05:00.000Z')
 
@@ -211,6 +212,29 @@ describe('el plazo que corre (`currentWait`) en el detalle del pedido', () => {
     expect(dto.currentWait?.kind).toBe(c.kind)
     expect(dto.currentWait?.startedAt).toBe(c.startedAt)
     expect(dto.currentWait?.totalMinutes).toBe(c.totalMinutes)
+    expect(CustomerOrderDetailSchema.safeParse(dto).success).toBe(true)
+  })
+
+  // CAX-B-001: el cron (0287) lee las cuatro claves al empezar; una ilegible lo aborta entero y un 0 sí se aplica.
+  it('con otra clave de timers que `::int` no lee, el cron no cancela nada: sin plazo', () => {
+    const r = row({ status: 'pending_acceptance', pending_acceptance_at: STARTS.created_at })
+    const wait = currentWaitOf(waitOrderOf(r), { ...TIMERS, paymentMinutes: 'x' }, NOW)
+    const dto = toOrderDetailDto(r, 'La Florencia', null, TRAVEL, wait)
+    expect(dto.currentWait).toBeNull()
+    expect(CustomerOrderDetailSchema.safeParse(dto).success).toBe(true)
+  })
+
+  it('con 0 minutos el plazo vence desde el inicio y el DTO sigue cumpliendo el contrato', () => {
+    const r = row({ status: 'pending_acceptance', pending_acceptance_at: STARTS.created_at })
+    const wait = currentWaitOf(waitOrderOf(r), { ...TIMERS, acceptanceMinutes: '0' }, NOW)
+    const dto = toOrderDetailDto(r, 'La Florencia', null, TRAVEL, wait)
+    expect(dto.currentWait).toEqual({
+      kind: 'acceptance',
+      startedAt: STARTS.created_at,
+      deadlineAt: STARTS.created_at,
+      totalMinutes: 0,
+      remainingSeconds: 0,
+    })
     expect(CustomerOrderDetailSchema.safeParse(dto).success).toBe(true)
   })
 })

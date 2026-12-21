@@ -24,7 +24,7 @@ import { GET as getOrder } from '../../app/api/v1/customer/orders/[id]/route'
 import { GET as getOrders, POST as postOrder } from '../../app/api/v1/customer/orders/route'
 import { POST as postTerms } from '../../app/api/v1/customer/terms-acceptance/route'
 import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
-import { localClient as db } from './helpers/local-db'
+import { localClient as db, patchAppSettingRaw, timersWithRaw } from './helpers/local-db'
 import {
   COURIER_POINT_A,
   COURIER_POINT_B,
@@ -1191,6 +1191,25 @@ describe('POST /customer/checkout/quote · payment', () => {
         .update({ value: sinClave as never })
         .eq('key', 'timers')
       expect((await leer()).currentWait).toMatchObject({ kind: 'validation', totalMinutes: 5 })
+
+      // CAX-B-001 (revisión ajena): un número jsonb con escala. `->>` da '8.0', `::int` lo rechaza y el cron
+      // aborta entero; `JSON.parse` lo dejaría en 8. La consulta real de `readTimerSettings` tiene que verlo, en la
+      // clave del reloj que corre y en otra.
+      for (const [clave, crudo] of [
+        ['validationMinutes', '8.0'],
+        ['paymentMinutes', '5.0'],
+        ['validationMinutes', '0.0'],
+      ] as const) {
+        await patchAppSettingRaw('timers', timersWithRaw(timers, clave, crudo))
+        const { data: texto } = await db
+          .from('app_settings')
+          .select(`t:value->>${clave}`)
+          .eq('key', 'timers')
+          .single()
+        // La premisa: la base guarda la escala (si no, esta prueba no probaría nada).
+        expect((texto as { t?: string } | null)?.t).toBe(crudo)
+        expect((await leer()).currentWait, `${clave} = ${crudo}`).toBeNull()
+      }
     } finally {
       await db
         .from('app_settings')

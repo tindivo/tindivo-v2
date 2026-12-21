@@ -6,8 +6,8 @@
 //   · el cliente nunca pagó ni subió comprobante  -> puede volver a pedir.
 //   · el cliente SÍ subió comprobante y nadie lo revisó (bloque 4) -> su dinero pudo haber
 //     salido: que hable con Tindivo, que revisa su caso (no se promete devolución).
-// Se distingue por la base y no por el payload del evento (la ruta `expire_order` de Inngest
-// no lo trae): un comprobante sin revisar es `payment_proof_status = 'pending'` con
+// Se distingue por la base y no por el payload del evento (ningún emisor de
+// `OrderExpired` lo trae): un comprobante sin revisar es `payment_proof_status = 'pending'` con
 // `proof_attempt > 0`. Si la cajera lo hubiera revisado quedaría 'verified' o 'rejected'.
 
 export const EXPIRED_TITLE = 'Tu pedido se canceló'

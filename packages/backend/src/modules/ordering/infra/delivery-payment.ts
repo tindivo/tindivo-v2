@@ -119,21 +119,33 @@ const ACCEPTED = [
   'picked_up',
 ]
 
+/** Lo que `numeric(10,2)::text` puede dar: signo `-` opcional, hasta 8 enteros y hasta 2 decimales. */
+const NUMERIC_10_2_TEXT = /^(-?)(\d{1,8})(?:\.(\d{1,2}))?$/
+
+/**
+ * Céntimos exactos de un importe `numeric(10,2)`, leídos dígito a dígito de su texto (`columna::text`): sin
+ * `Number(texto)` ni `* 100`. Solo texto: un número es lo que entrega PostgREST sin `::text`, ya pasado por
+ * `JSON.parse`, y se rechaza para que nadie vuelva a sumar en flotante. Lo que `numeric(10,2)::text` no da (más de
+ * dos decimales, exponente, hexadecimal, espacios, `+`) también. Un negativo vale: la columna no tiene CHECK.
+ */
 function toCents(value: unknown): number {
-  // `Number(null)` y `Number("")` dan 0: se rechazan antes de convertir.
-  if (value === null || value === undefined || value === '') {
-    throw new Error('Importe del pedido ilegible')
-  }
-  const n = Number(value)
-  if (!Number.isFinite(n)) throw new Error('Importe del pedido ilegible')
-  return Math.round(n * 100)
+  const match = typeof value === 'string' ? NUMERIC_10_2_TEXT.exec(value) : null
+  if (!match) throw new Error('Importe del pedido ilegible')
+  const [, sign = '', units = '', fraction = ''] = match
+  // Enteros seguros: como mucho 9 999 999 999 céntimos en valor absoluto.
+  const cents = Number.parseInt(units, 10) * 100 + Number.parseInt(fraction.padEnd(2, '0'), 10)
+  return sign === '-' ? -cents : cents
 }
 
-/** Total del prepago como "E.CC": se suma en céntimos enteros, nunca en coma flotante. */
+/**
+ * Total del prepago como "E.CC": se suma en céntimos enteros, nunca en coma flotante. Un componente puede ser
+ * negativo; un total negativo no es un cobro y lanza.
+ */
 export function prepayTotalText(orderAmount: unknown, deliveryFee: unknown): string {
   const cents = toCents(orderAmount) + toCents(deliveryFee)
   if (cents < 0) throw new Error('Importe del pedido ilegible')
-  return `${Math.trunc(cents / 100)}.${String(cents % 100).padStart(2, '0')}`
+  const digits = String(cents).padStart(3, '0')
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
 
 /**
