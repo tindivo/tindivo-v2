@@ -3,7 +3,7 @@
 import { canalUnico } from '@tindivo/supabase'
 import { useMemo, useSyncExternalStore } from 'react'
 import { isToday } from '@/lib/format'
-import { getOptimistic, queueSize } from '@/lib/offline-queue'
+import { getOptimistic, hasQueuedWork } from '@/lib/offline-queue'
 import { boardConfirmedByBusiness } from '@/lib/orders/card-view-model'
 import { markDoorConfirmedMany } from '@/lib/orders/door-confirmations'
 import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
@@ -408,7 +408,7 @@ function start(): void {
       // siempre. Con ella, el estado optimista deja el pedido invisible en el
       // board: ni disponible ni mío. Reintentar con el poll cierra ese agujero
       // sin añadir temporizadores nuevos.
-      if (queueSize() > 0) void flushQueue()
+      if (hasQueuedWork()) void flushQueue()
       void refetch()
     }, POLL_MS)
   }, POLL_OFFSET_MS)

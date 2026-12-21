@@ -1,13 +1,36 @@
 'use client'
 
 import { Icon } from '@tindivo/ui'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   type DiscardedDeliveryNotice,
   dismissDiscardedDelivery,
   listDiscardedDeliveries,
   subscribeDiscardedDeliveries,
 } from '@/lib/discarded-deliveries'
+import { legacyQueued, subscribeQueue } from '@/lib/offline-queue'
+import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
+
+function subscribeLegacy(listener: () => void): () => void {
+  const offQueue = subscribeQueue(listener)
+  const offSession = subscribeSessionScope(listener)
+  return () => {
+    offQueue()
+    offSession()
+  }
+}
+
+/**
+ * ¿Queda algo de la versión anterior de la app sin resolver (D-006)? Solo con sesión: el aviso no dice de qué pedido
+ * ni de quién es, porque hasta que el servidor lo confirme puede ser de otra cuenta.
+ */
+function useLegacyPending(): boolean {
+  return useSyncExternalStore(
+    subscribeLegacy,
+    () => sessionOwner() != null && legacyQueued().length > 0,
+    () => false,
+  )
+}
 
 /**
  * Aviso de las entregas sin señal que el servidor no registró (ver `lib/discarded-deliveries.ts`).
@@ -16,9 +39,13 @@ import {
  * (volver al pedido y registrar la entrega como corresponde). Se cierra con la X, uno por uno. Va montado en el
  * layout raíz para verse en cualquier pantalla, también en la ficha del pedido. Solo enseña los de la cuenta con
  * sesión, y se repinta al cambiar de sesión (D-005).
+ *
+ * Debajo, mientras quede una acción heredada de la versión anterior sin resolver, un aviso genérico (D-006): sin
+ * número ni datos del pedido, y sin X, porque se va solo cuando la cola la resuelve.
  */
 export function DiscardedDeliveriesNotice() {
   const [items, setItems] = useState<DiscardedDeliveryNotice[]>([])
+  const legacyPending = useLegacyPending()
 
   useEffect(() => {
     const refresh = () => setItems(listDiscardedDeliveries())
@@ -26,7 +53,7 @@ export function DiscardedDeliveriesNotice() {
     return subscribeDiscardedDeliveries(refresh)
   }, [])
 
-  if (items.length === 0) return null
+  if (items.length === 0 && !legacyPending) return null
 
   return (
     <div className="fixed inset-x-3 top-[calc(76px+env(safe-area-inset-top))] z-[95] mx-auto flex max-w-[456px] flex-col gap-2">
@@ -59,6 +86,18 @@ export function DiscardedDeliveriesNotice() {
           </div>
         )
       })}
+      {legacyPending && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-2xl border border-warning/30 bg-warning-soft px-3.5 py-3 text-amber-900 shadow-[0_8px_24px_-8px_rgba(0,0,0,0.25)]"
+        >
+          <Icon name="history" size={20} className="mt-px shrink-0" />
+          <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
+            Hay una acción guardada de una versión anterior de la app. Si es tuya, revisa tus
+            pedidos.
+          </p>
+        </div>
+      )}
     </div>
   )
 }

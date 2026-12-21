@@ -4,8 +4,11 @@ import { ApiError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
 import { recordDiscardedDelivery } from './discarded-deliveries'
 import {
+  adoptLegacy,
   clearOptimistic,
   enqueue,
+  legacyToCheck,
+  markLegacyNotMine,
   peekAll,
   reconcileOptimistic,
   remove,
@@ -13,6 +16,7 @@ import {
 } from './offline-queue'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
+import type { OrderDetailResponse } from './types'
 
 /**
  * Quién firma: el `user.id` y el token de UNA SOLA lectura de la sesión de Supabase (D-005, R2 de la versión final).
@@ -133,12 +137,10 @@ let flushing = false
  * - Sin sesión no se envía nada.
  * - Lo de otra cuenta se queda en la cola, sin enviarse ni borrarse, hasta que
  *   esa cuenta vuelva a entrar.
- * - Lo encolado por la versión anterior (sin `ownerId`) no se envía con ninguna
- *   sesión y TAMPOCO se descarta: el aviso de una entrega descartada solo lo ve
- *   su dueño, y uno sin dueño no lo vería nadie, así que descartarlo «con aviso»
- *   sería perderlo en silencio. Se queda, y sin retener su optimista
- *   (`reconcileOptimistic`): el pedido se ve como está en el servidor y quien lo
- *   llevaba puede volver a registrar la acción.
+ * - Lo encolado por la versión anterior (sin `ownerId`) no se envía bajo una
+ *   cuenta no comprobada (D-006): antes se le pregunta al servidor de quién es
+ *   (`resolveLegacy`). Si es de esta cuenta, se adopta y sale por el camino
+ *   normal; si ya está hecho, se retira; si no es suyo, se queda intacto.
  * - Si la sesión cambia a media cola (otro `epoch`), se para: lo que falta no sale con la nueva.
  * - Cada envío firma con el token de una lectura de sesión cuyo `user.id` es el `ownerId` del elemento (D-005): si
  *   la lectura devuelve otra cuenta, no se envía.
@@ -150,6 +152,7 @@ export async function flushQueue(): Promise<void> {
   const epoch = sessionEpoch()
   flushing = true
   try {
+    await resolveLegacy(owner, epoch)
     for (const item of peekAll()) {
       if (item.ownerId !== owner) continue
       if (sessionEpoch() !== epoch) break
@@ -191,5 +194,87 @@ export async function flushQueue(): Promise<void> {
     // esto el pedido se vuelve invisible en el board de forma permanente.
     reconcileOptimistic()
     flushing = false
+  }
+}
+
+/**
+ * Qué hacer con un heredado según lo que contesta el servidor del pedido (D-006):
+ *
+ * - `adopt`: es de esta cuenta y la acción aún no está hecha. Si el estado ya no la admite (p. ej. lo cancelaron), el
+ *   servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso con el motivo.
+ * - `done`: es suyo y el pedido ya está en ese estado o uno posterior. Se retira sin reenviar: la ruta de transición no
+ *   es idempotente y a un pedido ya entregado le respondería 409.
+ * - `keep`: no es suyo (vista previa de un pedido tomable) o la acción no se sabe reconciliar. Se queda intacto.
+ */
+export function legacyVerdict(
+  action: string,
+  detail: Pick<OrderDetailResponse, 'isPreview'> & {
+    order: Pick<OrderDetailResponse['order'], 'status' | 'arrivedAtCustomerAt'>
+  },
+): 'adopt' | 'done' | 'keep' {
+  if (detail.isPreview) return 'keep'
+  const { status, arrivedAtCustomerAt } = detail.order
+  const rank = (STATUS_RANK as Record<string, number>)[status] ?? 0
+  switch (action) {
+    // Tomar no se encola desde hace tiempo (`NEVER_QUEUED`): si ya es suyo, está hecho; nunca se reenvía.
+    case 'take':
+      return 'done'
+    case 'arrived':
+      return rank >= STATUS_RANK.waiting_at_restaurant ? 'done' : 'adopt'
+    case 'pickup':
+      return rank >= STATUS_RANK.picked_up ? 'done' : 'adopt'
+    case 'arrived_customer':
+      return arrivedAtCustomerAt != null || status === 'delivered' ? 'done' : 'adopt'
+    case 'deliver':
+      return status === 'delivered' ? 'done' : 'adopt'
+    case 'no_show':
+      return status === 'cancelled' ? 'done' : 'adopt'
+    default:
+      return 'keep'
+  }
+}
+
+/** El orden del viaje, para saber si un pedido ya pasó por el estado que pedía la acción. */
+const STATUS_RANK = {
+  heading_to_restaurant: 1,
+  waiting_at_restaurant: 2,
+  picked_up: 3,
+  delivered: 4,
+} as const satisfies Record<string, number>
+
+/**
+ * LO HEREDADO SIN DUEÑO, RECONCILIADO CON EL SERVIDOR (D-006, R2 de la versión final).
+ *
+ * Por cada elemento de la versión anterior se pide el detalle del pedido con la lectura que ya usa el motorizado
+ * (`GET /driver/orders/:id`): solo el asignado lo obtiene; a los demás les llega 404 o la vista previa de un pedido
+ * tomable. Se firma con el token de una lectura de sesión de esta cuenta, y si la sesión cambia mientras se pregunta,
+ * se para sin adoptar nada.
+ *
+ * Un fallo de red o del servidor deja el elemento como estaba y se vuelve a preguntar en el siguiente vaciado; un
+ * «no es tuyo» no se vuelve a preguntar con esta cuenta en esta pestaña.
+ */
+async function resolveLegacy(owner: string, epoch: number): Promise<void> {
+  for (const item of legacyToCheck(owner)) {
+    if (sessionEpoch() !== epoch) return
+    const signer = await readSigner()
+    if (signer?.ownerId !== owner || sessionEpoch() !== epoch) return
+    let detail: OrderDetailResponse
+    try {
+      const res = await apiWithToken(signer.token).get<{ data: OrderDetailResponse }>(
+        `/driver/orders/${item.orderId}`,
+      )
+      detail = res.data
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+        markLegacyNotMine(owner, item.key)
+        continue
+      }
+      return
+    }
+    if (sessionEpoch() !== epoch) return
+    const verdict = legacyVerdict(item.action, detail)
+    if (verdict === 'done') remove(item.key)
+    else if (verdict === 'adopt') adoptLegacy(item.key, owner, detail.order.shortId)
+    else markLegacyNotMine(owner, item.key)
   }
 }

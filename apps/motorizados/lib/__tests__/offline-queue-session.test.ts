@@ -8,7 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  *
  * - `flushQueue` solo reenvía lo del dueño de la sesión; lo de otra cuenta se queda, sin enviarse ni borrarse.
  * - Sin sesión no se envía nada.
- * - Lo encolado por la versión anterior (sin `ownerId`) no se envía con ninguna sesión: se queda.
+ * - Lo encolado por la versión anterior (sin `ownerId`) no se envía bajo una cuenta que el servidor no confirma: se
+ *   queda (D-006; la recuperación completa, en `legacy-queue.test.tsx`).
  */
 
 const store = new Map<string, string>()
@@ -25,11 +26,18 @@ const { bindSessionOwner, sessionOwner } = await import('../session-scope')
 /** Con qué token salió cada petición: la cola firma con el de una lectura de sesión de su dueño (D-005). */
 const enviadasComo: (string | null)[] = []
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
+/** Con qué token se preguntó por un pedido (la recuperación de lo heredado, D-006). */
+const leidasComo: (string | null)[] = []
+const get = vi.fn<(path: string) => Promise<unknown>>()
 vi.mock('../api', () => ({
   apiWithToken: (token: string | null) => ({
     post: (...a: [string, unknown, string?]) => {
       enviadasComo.push(token)
       return post(...a)
+    },
+    get: (path: string) => {
+      leidasComo.push(token)
+      return get(path)
     },
   }),
 }))
@@ -60,7 +68,9 @@ async function encolaSinSenal(orderId: string, action = 'pickup') {
 beforeEach(() => {
   store.clear()
   post.mockReset()
+  get.mockReset()
   enviadasComo.length = 0
+  leidasComo.length = 0
   resetDiscardedDeliveriesMemoryForTests()
   bindSessionOwner(null)
 })
@@ -125,26 +135,30 @@ describe('la cola sin conexión es de quien encoló', () => {
     expect(peekAll()).toEqual([expect.objectContaining({ orderId: 'order-2' })])
   })
 
-  it('un elemento sin ownerId (versión anterior) no se envía con ninguna sesión, ni se borra ni avisa', async () => {
+  it('un elemento sin ownerId (versión anterior) no se reenvía bajo una cuenta que el servidor no confirma: se pregunta, se conserva y no avisa de rechazo (D-006)', async () => {
     enqueue({ key: 'viejo', orderId: 'order-v', action: 'deliver', params: {}, ts: 1 })
     setOptimistic('order-v', 'delivered', 'driver-a')
 
     bindSessionOwner('driver-a')
-    post.mockRejectedValue(
+    // Solo el motorizado asignado obtiene el detalle: a los demás, 404.
+    get.mockRejectedValue(
       new ApiError({
         type: 'about:blank',
-        title: 'invalid_state_transition',
-        status: 409,
-        code: 'invalid_state_transition',
-        detail: 'x',
+        title: 'not_found',
+        status: 404,
+        code: 'not_found',
+        detail: 'Pedido no encontrado',
       }),
     )
     await flushQueue()
 
+    expect(get).toHaveBeenCalledWith('/driver/orders/order-v')
+    expect(leidasComo).toEqual(['driver-a'])
     expect(enviadasComo).toEqual([])
     expect(peekAll()).toEqual([expect.objectContaining({ key: 'viejo' })])
+    expect(peekAll()[0]?.ownerId).toBeUndefined()
     expect(listDiscardedDeliveries()).toEqual([])
-    // No retiene el optimista: nunca se va a enviar, así que el pedido se ve como está en el servidor.
+    // No retiene el optimista: sin dueño comprobado no se va a enviar, así que el pedido se ve como está en el servidor.
     expect(reconcileOptimistic()).toBe(0)
     expect(getOptimistic()).toEqual({})
   })

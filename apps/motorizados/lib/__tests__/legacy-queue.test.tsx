@@ -1,0 +1,299 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * D-006 (R2 de la versión final, lote D): una entrega encolada por la versión anterior de la app (sin `ownerId`)
+ * quedaba oculta para siempre: no se enviaba con ninguna sesión, no contaba como pendiente, su optimista v1 quedaba
+ * inerte y no había aviso. El motorizado perdía la señal de que su entrega física seguía sin registrarse.
+ *
+ * Ahora, con sesión, se le pregunta al servidor por ese pedido con la lectura que ya usa el motorizado (solo el
+ * asignado la obtiene; a los demás les llega 404):
+ *
+ * - suyo y aún sin hacer: se adopta (se le pone su `ownerId`), cuenta como pendiente y se reenvía por el camino normal
+ *   con su clave original;
+ * - suyo y ya en ese estado o uno posterior: se retira como hecho, sin reenviar (la ruta de transición no es
+ *   idempotente: a un pedido ya entregado le respondería 409);
+ * - no es suyo: se conserva intacto y oculto, sin reenviarse bajo una cuenta no comprobada.
+ *
+ * Mientras quede alguno sin resolver, un aviso genérico, sin número de pedido ni datos.
+ *
+ * Verificación de cierre de Codex: entrega v1 y su optimista v1; actualizar y reconectar → aviso y una vía de
+ * resolución que no pierde el pendiente, no divulga datos ajenos y no duplica la entrega.
+ *
+ * No se sustituye el cliente HTTP: corre el `api.ts` real y se mira cada `fetch`.
+ */
+
+type Sesion = { user: { id: string }; access_token: string } | null
+let sesionActual: Sesion = null
+vi.mock('../supabase/client', () => ({
+  getSupabaseBrowser: () => ({
+    auth: { getSession: async () => ({ data: { session: sesionActual } }) },
+  }),
+}))
+
+type Peticion = {
+  method: string
+  path: string
+  auth: string | null
+  key: string | null
+  body: unknown
+}
+const peticiones: Peticion[] = []
+let alLeer: () => Promise<Response> = async () => new Response('{}', { status: 500 })
+let alEnviar: () => Promise<Response> = async () => new Response('{"data":{}}')
+vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+  const h = new Headers(init.headers)
+  const method = init.method ?? 'GET'
+  peticiones.push({
+    method,
+    path: new URL(url).pathname.replace('/api/v1', ''),
+    auth: h.get('authorization'),
+    key: h.get('idempotency-key'),
+    body: init.body ? JSON.parse(String(init.body)) : null,
+  })
+  return method === 'GET' ? alLeer() : alEnviar()
+})
+
+const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
+const { flushQueue, legacyVerdict } = await import('../transitions')
+const queue = await import('../offline-queue')
+const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
+  '../discarded-deliveries'
+)
+const { DiscardedDeliveriesNotice } = await import('@/components/discarded-deliveries-notice')
+const { useOnline } = await import('@/hooks/use-online')
+
+const OUTBOX = 'tindivo.drv.outbox.v1'
+const OPTIMISTA_V1 = 'tindivo.drv.optimistic.v1'
+const ENTREGA_V1 = {
+  key: 'clave-v1',
+  orderId: 'order-v',
+  action: 'deliver',
+  params: { paymentReal: 'paid_cash' },
+  ts: 1,
+}
+const AVISO =
+  'Hay una acción guardada de una versión anterior de la app. Si es tuya, revisa tus pedidos.'
+
+function detalle(status: string, extra: Record<string, unknown> = {}) {
+  return new Response(
+    JSON.stringify({
+      data: {
+        order: {
+          id: 'order-v',
+          shortId: 'VVVV2345',
+          status,
+          arrivedAtCustomerAt: '2026-12-20T00:15:00Z',
+        },
+        isPreview: false,
+        ...extra,
+      },
+    }),
+  )
+}
+const noEncontrado = () =>
+  new Response(
+    JSON.stringify({
+      type: 'about:blank',
+      title: 'not_found',
+      status: 404,
+      code: 'not_found',
+      detail: 'Pedido no encontrado',
+    }),
+    { status: 404 },
+  )
+
+function entra(id: string) {
+  sesionActual = { user: { id }, access_token: `tok-${id}` }
+  bindSessionOwner(null)
+  bindSessionOwner(id)
+}
+const lecturas = () => peticiones.filter((p) => p.method === 'GET')
+const envios = () => peticiones.filter((p) => p.method === 'POST')
+
+beforeEach(() => {
+  localStorage.clear()
+  // Lo que dejó la versión anterior en el navegador: la entrega sin dueño y su optimista v1.
+  localStorage.setItem(OUTBOX, JSON.stringify([ENTREGA_V1]))
+  localStorage.setItem(OPTIMISTA_V1, JSON.stringify({ 'order-v': 'delivered' }))
+  peticiones.length = 0
+  alLeer = async () => new Response('{}', { status: 500 })
+  alEnviar = async () => new Response('{"data":{}}')
+  sesionActual = null
+  resetDiscardedDeliveriesMemoryForTests()
+  queue.resetLegacyChecksForTests()
+  resetSessionScopeForTests()
+})
+afterEach(() => {
+  cleanup()
+  resetSessionScopeForTests()
+})
+
+describe('D-006 · aviso mientras quede una acción heredada sin resolver', () => {
+  it('con sesión se ve un aviso genérico, sin número ni datos del pedido; sin sesión no', () => {
+    const sinSesion = render(<DiscardedDeliveriesNotice />)
+    expect(sinSesion.container.textContent).not.toContain(AVISO)
+    sinSesion.unmount()
+
+    entra('driver-a')
+    const { container } = render(<DiscardedDeliveriesNotice />)
+    expect(container.textContent).toContain(AVISO)
+    expect(container.textContent).not.toMatch(/order-v|VVVV2345|#|S\//)
+  })
+})
+
+describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
+  it('es suya y aún está en reparto: se adopta y se reenvía una vez, con SU token y la clave original; el aviso se va', async () => {
+    entra('driver-a')
+    alLeer = async () => detalle('picked_up')
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    expect(lecturas()).toEqual([
+      expect.objectContaining({ path: '/driver/orders/order-v', auth: 'Bearer tok-driver-a' }),
+    ])
+    expect(envios()).toEqual([
+      {
+        method: 'POST',
+        path: '/driver/orders/order-v/transition',
+        auth: 'Bearer tok-driver-a',
+        key: 'clave-v1',
+        body: { action: 'deliver', paymentReal: 'paid_cash' },
+      },
+    ])
+    expect(queue.peekAll()).toEqual([])
+    expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
+  it('es suya pero el reenvío falla por red: queda adoptada, cuenta como pendiente y conserva su clave', async () => {
+    entra('driver-a')
+    alLeer = async () => detalle('picked_up')
+    alEnviar = () => Promise.reject(new TypeError('Failed to fetch'))
+
+    await flushQueue()
+
+    expect(queue.peekAll()).toEqual([
+      expect.objectContaining({ key: 'clave-v1', ownerId: 'driver-a', orderId: 'order-v' }),
+    ])
+    expect(queue.queueSize()).toBe(1)
+  })
+
+  it('es suya y ya está entregada: se retira como hecha, sin reenviar ni avisar de rechazo', async () => {
+    entra('driver-a')
+    alLeer = async () => detalle('delivered')
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+    expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
+  it('no es suya (404): se conserva intacta y oculta, no se reenvía y el aviso sigue', async () => {
+    entra('driver-b')
+    alLeer = async () => noEncontrado()
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+    expect(queue.queueSize()).toBe(0)
+    expect(aviso.container.textContent).toContain(AVISO)
+    expect(aviso.container.textContent).not.toMatch(/order-v|VVVV2345|#/)
+
+    // No vuelve a preguntar en cada sondeo con la misma cuenta.
+    await act(() => flushQueue())
+    expect(lecturas()).toHaveLength(1)
+  })
+
+  it('tomable y sin asignar (vista previa): no es suya, se conserva y no se reenvía', async () => {
+    entra('driver-b')
+    alLeer = async () => detalle('waiting_driver', { isPreview: true })
+
+    await flushQueue()
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+  })
+
+  it('la lectura falla por red: se conserva y se vuelve a preguntar en el siguiente intento', async () => {
+    entra('driver-a')
+    alLeer = () => Promise.reject(new TypeError('Failed to fetch'))
+    await flushQueue()
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+
+    alLeer = async () => detalle('picked_up')
+    await flushQueue()
+    expect(envios()).toHaveLength(1)
+    expect(queue.peekAll()).toEqual([])
+  })
+
+  it('la cuenta cambia mientras se pregunta: no se adopta bajo la nueva', async () => {
+    entra('driver-a')
+    let responder: (r: Response) => void = () => {}
+    alLeer = () =>
+      new Promise((r) => {
+        responder = r
+      })
+    const vaciado = flushQueue()
+    await vi.waitFor(() => expect(lecturas()).toHaveLength(1))
+    entra('driver-b')
+    responder(detalle('picked_up'))
+    await vaciado
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+  })
+
+  it('sin sesión no se pregunta ni se envía nada', async () => {
+    await flushQueue()
+    expect(peticiones).toEqual([])
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+  })
+})
+
+describe('D-006 · la heredada pone en marcha el vaciado', () => {
+  it('al saberse el dueño, con solo una acción heredada en la cola, se pregunta al servidor sin esperar al sondeo', async () => {
+    alLeer = async () => detalle('picked_up')
+    renderHook(() => useOnline())
+    await act(async () => {})
+    expect(peticiones).toEqual([])
+
+    await act(async () => entra('driver-a'))
+    await vi.waitFor(() => expect(envios()).toHaveLength(1))
+    expect(queue.peekAll()).toEqual([])
+  })
+})
+
+describe('D-006 · legacyVerdict: ya hecho, por hacer o ajeno', () => {
+  const d = (status: string, arrivedAtCustomerAt: string | null = null, isPreview = false) => ({
+    isPreview,
+    order: { status, arrivedAtCustomerAt },
+  })
+  it.each([
+    ['arrived', d('heading_to_restaurant'), 'adopt'],
+    ['arrived', d('waiting_at_restaurant'), 'done'],
+    ['pickup', d('waiting_at_restaurant'), 'adopt'],
+    ['pickup', d('picked_up'), 'done'],
+    ['pickup', d('delivered'), 'done'],
+    ['arrived_customer', d('picked_up'), 'adopt'],
+    ['arrived_customer', d('picked_up', '2026-12-20T00:15:00Z'), 'done'],
+    ['deliver', d('picked_up'), 'adopt'],
+    ['deliver', d('delivered'), 'done'],
+    ['no_show', d('picked_up'), 'adopt'],
+    ['no_show', d('cancelled'), 'done'],
+    // Tomar nunca se reenvía: si ya es suyo, está hecho.
+    ['take', d('heading_to_restaurant'), 'done'],
+    // Vista previa: tomable y sin asignar, no es suyo.
+    ['deliver', d('waiting_driver', null, true), 'keep'],
+    // Una acción que no se sabe reconciliar se queda.
+    ['release', d('heading_to_restaurant'), 'keep'],
+  ] as const)('%s con %o → %s', (action, detail, esperado) => {
+    expect(legacyVerdict(action, detail)).toBe(esperado)
+  })
+})

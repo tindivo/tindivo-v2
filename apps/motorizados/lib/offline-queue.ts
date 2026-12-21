@@ -7,6 +7,10 @@
  *
  * Cada item es de quien lo encoló (`ownerId`): `flushQueue` solo reenvía los del
  * dueño de la sesión, y el contador solo cuenta esos.
+ *
+ * Los que dejó la versión anterior no traen `ownerId` (D-006): no se reenvían bajo
+ * ninguna cuenta hasta que el servidor confirma de quién son (`transitions.ts`,
+ * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
 import { sessionOwner } from './session-scope'
@@ -51,10 +55,25 @@ function write(key: string, value: unknown) {
   }
 }
 
+const queueListeners = new Set<() => void>()
+
+function writeQueue(list: QueuedTransition[]) {
+  write(OUTBOX_KEY, list)
+  for (const l of queueListeners) l()
+}
+
+/** Avisa de cada cambio de la cola: el aviso de lo heredado se repinta al resolverse. */
+export function subscribeQueue(listener: () => void): () => void {
+  queueListeners.add(listener)
+  return () => {
+    queueListeners.delete(listener)
+  }
+}
+
 export function enqueue(item: QueuedTransition) {
   const list = read<QueuedTransition[]>(OUTBOX_KEY, [])
   list.push(item)
-  write(OUTBOX_KEY, list)
+  writeQueue(list)
 }
 
 export function peekAll(): QueuedTransition[] {
@@ -62,10 +81,56 @@ export function peekAll(): QueuedTransition[] {
 }
 
 export function remove(key: string) {
-  write(
-    OUTBOX_KEY,
-    peekAll().filter((i) => i.key !== key),
+  writeQueue(peekAll().filter((i) => i.key !== key))
+}
+
+/** Lo que encoló la versión anterior: sin dueño. */
+export function legacyQueued(): QueuedTransition[] {
+  return peekAll().filter((i) => i.ownerId == null)
+}
+
+/**
+ * Heredados por los que el servidor ya contestó que no son de esta cuenta (404 o vista previa). Solo en memoria de la
+ * pestaña: no se le vuelve a preguntar en cada sondeo, y al recargar se pregunta otra vez.
+ */
+const notMine = new Set<string>()
+const notMineKey = (ownerId: string, key: string) => `${ownerId}\u0000${key}`
+
+export function markLegacyNotMine(ownerId: string, key: string): void {
+  notMine.add(notMineKey(ownerId, key))
+}
+
+/** Los heredados por los que aún hay que preguntarle al servidor con esta cuenta. */
+export function legacyToCheck(ownerId: string): QueuedTransition[] {
+  return legacyQueued().filter((i) => !notMine.has(notMineKey(ownerId, i.key)))
+}
+
+/**
+ * Le pone dueño a un heredado que el servidor confirmó como suyo: desde aquí cuenta como pendiente y sale por el
+ * camino normal, con su clave original. Toma el número del pedido si no lo traía, para nombrarlo en el aviso si el
+ * servidor lo niega (es suyo: ya no es un dato ajeno).
+ */
+export function adoptLegacy(key: string, ownerId: string, shortId?: string): void {
+  let changed = false
+  const list = peekAll().map((i) => {
+    if (i.key !== key || i.ownerId != null) return i
+    changed = true
+    return { ...i, ownerId, ...(!i.shortId && shortId ? { shortId } : {}) }
+  })
+  if (changed) writeQueue(list)
+}
+
+/** ¿Hay algo que vaciar con esta sesión? Lo suyo, o un heredado por el que aún no se preguntó. */
+export function hasQueuedWork(): boolean {
+  const owner = sessionOwner()
+  if (owner == null) return false
+  return peekAll().some(
+    (i) => i.ownerId === owner || (i.ownerId == null && !notMine.has(notMineKey(owner, i.key))),
   )
+}
+
+export function resetLegacyChecksForTests(): void {
+  notMine.clear()
 }
 
 /** Lo que esta sesión tiene pendiente de enviar: lo de otra cuenta no se cuenta (ni se le enseña). */
@@ -111,9 +176,9 @@ export function getOptimistic(): Record<string, string> {
  * la base sigue sin motorizado, tampoco entra en "mis pedidos". Desaparece de
  * las tres listas y nadie lo puede tomar, con la comida enfriándose.
  *
- * Un item sin dueño (versión anterior) no cuenta como transición detrás: nunca
- * se va a enviar (ver `flushQueue`), así que su optimista sería una mentira
- * permanente.
+ * Un item sin dueño (versión anterior) no cuenta como transición detrás: no se
+ * envía hasta que el servidor confirma de quién es (ver `flushQueue`), y su
+ * optimista podría ser de otra cuenta.
  *
  * El de OTRA cuenta sí se conserva (no se aplica: ver `getOptimistic`). Borrarlo
  * con B dentro, o al arrancar antes de saber el dueño, haría que A volviera a ver
