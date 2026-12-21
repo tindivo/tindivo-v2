@@ -25,8 +25,11 @@
 --       complementario a mano). Así `approved` sigue significando «cargado al negocio».
 --       El mensaje no coincide con ningún patrón de `apps/api/lib/http/rpc-error.ts`: la API lo
 --       devuelve como 422 `validation_error` con este texto.
---   Rechazar (`p_approve = false`) no se bloquea nunca, y repetir sobre una reclamación ya resuelta
---   sigue devolviendo la fila.
+--   3 · Exige READ COMMITTED (P0001, como la guarda de los rollbacks de la 0303 y la 0306): la
+--       consulta de la devolución ya registrada necesita su propia instantánea. La API llama por
+--       PostgREST, que usa el aislamiento por defecto de la base (READ COMMITTED).
+--   Rechazar (`p_approve = false`) nunca lo frena la regla de la devolución, y repetir sobre una
+--   reclamación ya resuelta sigue devolviendo la fila.
 --
 -- ORDEN DE CANDADOS (único, sin ciclos con la 0308)
 --   orders (FOR UPDATE) → fraud_coverage_claims (FOR UPDATE) → INSERT en business_charges →
@@ -55,6 +58,15 @@ DECLARE
   v_order public.orders;
   v_order_id uuid;
 BEGIN
+  -- Exige READ COMMITTED, como la guarda de los rollbacks de la 0303 y la 0306: la consulta de la
+  -- devolución ya registrada necesita su propia instantánea, tomada después de obtener el candado del
+  -- pedido. En REPEATABLE READ usaría la del inicio de la transacción y no vería la devolución de quien
+  -- canceló mientras se esperaba (solo la salvaría, por accidente, el 40001 del recálculo de la 0308).
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'No se resuelve: resolve_fraud_claim exige READ COMMITTED y la transacción está en %.',
+      current_setting('transaction_isolation') USING errcode = 'P0001';
+  END IF;
+
   -- De qué pedido es, todavía sin bloquear nada.
   SELECT c.order_id INTO v_order_id FROM public.fraud_coverage_claims c WHERE c.id = p_claim_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'Claim no existe' USING errcode = 'P0002'; END IF;

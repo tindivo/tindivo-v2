@@ -13,11 +13,13 @@
  *   R2  · aprobar → cancelar: un cargo (el de la reclamación) y un `prepay_refund_review`.
  *   R3  · cancelación en vuelo y llega la aprobación: espera el pedido, ve el automático y se niega.
  *   R4  · aprobación en vuelo y cancela `advance_order`: un cargo y un reporte.
- *   R5  · aprobación en vuelo y cancela un `UPDATE` directo (el camino del barrido): un cargo y un reporte.
+ *   R5  · aprobación en vuelo y cancela un `UPDATE` directo (el bloqueo del barrido): un cargo y un reporte.
  *   R6  · dos reclamaciones del pedido aprobadas a la vez: la segunda se niega.
  *   R7  · ya hay un cargo de apelación (con `report_id`): la aprobación se niega.
+ *   R8  · en REPEATABLE READ, `resolve_fraud_claim` se niega (exige READ COMMITTED, como el rollback).
  * Ninguna puede terminar en interbloqueo (40P01).
  */
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -27,7 +29,39 @@ import {
   seedPrepaidOrder,
   setOrderStatus,
 } from './helpers/local-db'
-import { sesionRetenida } from './helpers/psql-session'
+import { DB_CONTAINER, sesionRetenida } from './helpers/psql-session'
+
+/** Corre `sql` tal cual en una sesión psql de `postgres` (con ON_ERROR_STOP): código y stderr. */
+function psql(sql: string): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      'docker',
+      [
+        'exec',
+        '-i',
+        DB_CONTAINER,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'postgres',
+        '-X',
+        '-q',
+        '-At',
+        '-v',
+        'ON_ERROR_STOP=1',
+      ],
+      { stdio: ['pipe', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    proc.stderr.on('data', (d) => {
+      stderr += String(d)
+    })
+    proc.on('error', reject)
+    proc.on('close', (code) => resolve({ code, stderr }))
+    proc.stdin.end(Buffer.from(`SET client_encoding = 'UTF8';\n${sql}\n`, 'utf8'))
+  })
+}
 
 const CUSTOMER = 'e2e00000-0000-4000-8000-000000000003'
 // seedPrepaidOrder: 50 de pedido + 3 de envío.
@@ -211,6 +245,9 @@ describe('una sola devolución por pedido (CAX-006)', () => {
     const cargos = await devoluciones(seed.orderId)
     expect(cargos.map((c) => c.id)).toEqual([idAutomatico(seed.orderId)])
     expect(await estadoReclamacion(claim)).toBe('pending')
+    const { data: reportes } = await db.from('reports').select('id').eq('order_id', seed.orderId)
+    expect(reportes ?? []).toHaveLength(0)
+    expect(await saldo(seed.businessId)).toEqual({ balance: TOTAL, suma: TOTAL })
   })
 
   it('R4. con la aprobación en vuelo, la cancelación por advance_order deja un cargo y un reporte', async () => {
@@ -233,6 +270,12 @@ describe('una sola devolución por pedido (CAX-006)', () => {
   })
 
   it('R5. con la aprobación en vuelo, la cancelación por UPDATE directo deja un cargo y un reporte', async () => {
+    // Es un UPDATE directo de `orders`, con la misma semántica de bloqueo que el barrido
+    // `cancel_expired_prepay_orders` (un UPDATE sin `SELECT … FOR UPDATE` previo, que pide
+    // FOR NO KEY UPDATE sobre la fila). No es el barrido real: ese solo cancela pedidos en
+    // `pending_acceptance` (`0287:67`), y un pago único en ese estado nunca está confirmado, porque
+    // `confirm_delivery_payment` exige el pedido aceptado (`0302:258-262`); así que el barrido real no
+    // llega a la rama de devolución. Lo que se prueba aquí es el candado, no ese camino.
     const seed = await pagoUnicoConfirmado()
     const claim = await reclamacion(seed)
 
@@ -269,6 +312,24 @@ describe('una sola devolución por pedido (CAX-006)', () => {
     expect(await devoluciones(seed.orderId)).toHaveLength(1)
     expect(await estadoReclamacion(c1)).toBe('approved')
     expect(await estadoReclamacion(c2)).toBe('pending')
+    expect(await saldo(seed.businessId)).toEqual({ balance: TOTAL, suma: TOTAL })
+  })
+
+  it('R8. en REPEATABLE READ, resolve_fraud_claim se niega: ni aprueba ni carga', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const claim = await reclamacion(seed)
+
+    // Si la llamada pasara, el COMMIT dejaría la reclamación aprobada y el cargo escrito.
+    const r = await psql(
+      `BEGIN ISOLATION LEVEL REPEATABLE READ;
+       SELECT (public.resolve_fraud_claim('${claim}', '${seed.userId}', true, NULL)).status;
+       COMMIT;`,
+    )
+
+    expect(r.code, 'la llamada en REPEATABLE READ debió negarse').not.toBe(0)
+    expect(r.stderr).toContain('exige READ COMMITTED')
+    expect(await estadoReclamacion(claim)).toBe('pending')
+    expect(await devoluciones(seed.orderId)).toHaveLength(0)
   })
 
   it('R7. con un cargo de apelación ya registrado, la aprobación se niega', async () => {
