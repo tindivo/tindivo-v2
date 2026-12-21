@@ -75,8 +75,9 @@ export const orderValidationTimeout: InngestFunction.Any = inngest.createFunctio
   },
   async ({ event, step }) => {
     const { orderId, sleepMs: override } = event.data as OrderValidationData
-    const { sleepMs, isProof } = await step.run('resolve-deadline', async () => {
-      if (typeof override === 'number') return { sleepMs: override, isProof: false }
+    // Devuelve un objeto con `sleepMs`, como antes: una ejecución en vuelo con el paso ya memorizado sigue leyéndolo.
+    const { sleepMs } = await step.run('resolve-deadline', async () => {
+      if (typeof override === 'number') return { sleepMs: override }
       const svc = createServiceClient()
       const [orderRes, settings] = await Promise.all([
         svc
@@ -89,24 +90,15 @@ export const orderValidationTimeout: InngestFunction.Any = inngest.createFunctio
       // Bloques 3 y 4 de la 0287: comprobante (contexto `proof` o cualquier prepago) o validación humana.
       const isProof =
         orderRes.data?.validation_context === 'proof' || orderRes.data?.payment_intent === 'prepaid'
-      return { sleepMs: wakeDelayMs(settings, isProof ? 'proof_review' : 'validation'), isProof }
+      return { sleepMs: wakeDelayMs(settings, isProof ? 'proof_review' : 'validation') }
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
     await step.sleep('validation-window', sleepMs)
-    return await step.run('expire-if-still-validando', async () => {
-      const svc = createServiceClient()
-      if (isProof) {
-        // La revisión del comprobante sigue como estaba: `expire_order` con `prepay_timeout`, que en `validando`
-        // no hace nada. Pasa al barrido en su propio commit.
-        const { data, error } = await svc.rpc('expire_order', {
-          p_order_id: orderId,
-          p_reason: 'prepay_timeout',
-        })
-        if (error) throw new Error(error.message)
-        return data
-      }
-      return runExpirySweep(svc)
-    })
+    // Validación humana (bloque 3) o revisión del comprobante (bloque 4): el barrido cancela por el bloque que toque.
+    // Antes, la revisión llamaba a `expire_order` con `prepay_timeout`, que en `validando` no hacía nada.
+    return await step.run('expire-if-still-validando', async () =>
+      runExpirySweep(createServiceClient()),
+    )
   },
 )
 
@@ -149,22 +141,18 @@ export const orderPrepayTimeout: InngestFunction.Any = inngest.createFunction(
     triggers: [{ event: EVENT_ORDER_PREPAY }],
   },
   async ({ event, step }) => {
-    const { orderId, sleepMs: override } = event.data as OrderPrepayData
+    const { sleepMs: override } = event.data as OrderPrepayData
     const sleepMs = await step.run('resolve-deadline', async () => {
       if (typeof override === 'number') return override
       return wakeDelayMs(await readTimerSettings(createServiceClient()), 'proof_review')
     })
     if (sleepMs === null) return TIMERS_UNREADABLE
     await step.sleep('prepay-window', sleepMs)
-    return await step.run('expire-if-still-validando', async () => {
-      const svc = createServiceClient()
-      const { data, error } = await svc.rpc('expire_order', {
-        p_order_id: orderId,
-        p_reason: 'prepay_timeout',
-      })
-      if (error) throw new Error(error.message)
-      return data
-    })
+    // Bloque 4 del barrido (revisión del comprobante). Antes, `expire_order` con `prepay_timeout` no hacía nada en
+    // `validando`.
+    return await step.run('expire-if-still-validando', async () =>
+      runExpirySweep(createServiceClient()),
+    )
   },
 )
 
