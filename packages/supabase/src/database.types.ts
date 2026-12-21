@@ -1975,6 +1975,30 @@ export type Database = {
           },
         ]
       }
+      migration_preimages: {
+        Row: {
+          captured_at: string
+          existed: boolean
+          item: string
+          migration: string
+          value: Json | null
+        }
+        Insert: {
+          captured_at?: string
+          existed: boolean
+          item: string
+          migration: string
+          value?: Json | null
+        }
+        Update: {
+          captured_at?: string
+          existed?: boolean
+          item?: string
+          migration?: string
+          value?: Json | null
+        }
+        Relationships: []
+      }
       ops_alert_throttle: {
         Row: {
           kind: string
