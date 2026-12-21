@@ -1,5 +1,5 @@
 /**
- * Ensayo de las migraciones 0302–0308 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1).
+ * Ensayo de las migraciones 0302–0308 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1 y R2).
  *
  * CÓMO
  *   Cada escenario es UNA sesión `psql` dentro de una transacción que termina en `ROLLBACK`: la base
@@ -31,10 +31,21 @@
  *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
  *          encima de la 0306), no una lista medida a mano.
  *   S7 · El rollback de la 0307 se niega si falta su preimagen.
+ *
+ * EL APAGADO DEL PRODUCTOR (CAX-004, Codex lote A R2)
+ *   S5 · Además: con el interruptor apagado, `confirm_delivery_payment` se niega desde dentro
+ *        (`payment_confirmation_disabled`), también para `postgres`.
+ *   S8 · Una confirmación que ya bloqueó su pedido: el rollback (0306 y 0303) la espera, cuenta su
+ *        confirmación y se niega.
+ *   S9 · El rollback 0306 retenido de verdad (confirma) y una confirmación autorizada esperando su
+ *        bloqueo: al despertar se niega (`payment_confirmation_disabled`, no `42501`) y no escribe nada.
+ *        La base se restaura (migración 0306 + GRANT) en `finally` y otra vez en `afterEach`.
+ *   S10 · Las guardas de los rollbacks 0306 y 0303 son el mismo texto, byte a byte.
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { setTimeout as espera } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -44,6 +55,7 @@ import {
   seedPrepaidOrder,
   setOrderStatus,
 } from './helpers/local-db'
+import { sesionRetenida } from './helpers/psql-session'
 
 const DB_CONTAINER = 'supabase_db_zpnipajgwfthxhdtzhly'
 const SUPABASE_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../supabase')
@@ -369,7 +381,8 @@ async function ensayo(preparar: string) {
 // ── Pago único confirmado (S4, S5) ─────────────────────────────────────────────
 const sembrados: SeededOrder[] = []
 
-async function pagoUnicoConfirmado() {
+/** Pago único aceptado por el negocio y todavía sin confirmar. */
+async function pagoUnicoAceptado() {
   const seed = await seedPrepaidOrder({
     paymentIntent: 'pending_yape',
     status: 'pending_acceptance',
@@ -378,6 +391,11 @@ async function pagoUnicoConfirmado() {
   sembrados.push(seed)
   await db.from('orders').update({ customer_user_id: CUSTOMER }).eq('id', seed.orderId)
   await setOrderStatus(seed.orderId, 'confirmed')
+  return seed
+}
+
+async function pagoUnicoConfirmado() {
+  const seed = await pagoUnicoAceptado()
   const { error } = await db.rpc('confirm_delivery_payment', {
     p_order_id: seed.orderId,
     p_actor_user_id: seed.userId,
@@ -391,16 +409,99 @@ const CONFIRM_SERVICE = `select 'VAL|confirmService|' || coalesce(
      from pg_proc p where p.oid = to_regprocedure('public.confirm_delivery_payment(uuid,uuid)')),
   'NO_EXISTE');`
 
+async function limpiar(s: SeededOrder) {
+  await db.from('order_event_log').delete().eq('order_id', s.orderId)
+  await db.from('reports').delete().eq('order_id', s.orderId)
+  await cleanup(s)
+}
+
 afterEach(async () => {
   while (sembrados.length) {
     const s = sembrados.pop()
-    if (s) {
-      await db.from('order_event_log').delete().eq('order_id', s.orderId)
-      await db.from('reports').delete().eq('order_id', s.orderId)
-      await cleanup(s)
-    }
+    if (s) await limpiar(s)
   }
 })
+
+// ── Sesiones fuera del ensayo (S8, S9) ────────────────────────────────────────
+
+/** Una consulta suelta, fuera de toda transacción del ensayo. */
+const consulta = (sql: string) =>
+  execFileSync('docker', ['exec', DB_CONTAINER, 'psql', '-U', 'postgres', '-X', '-tAc', sql], {
+    encoding: 'utf8',
+  }).trim()
+
+/** Corre `sql` en una sesión psql que SÍ confirma (BEGIN … COMMIT). Solo para restaurar (S9). */
+function sesionQueConfirma(sql: string): Promise<Salida> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      'docker',
+      [
+        'exec',
+        '-i',
+        DB_CONTAINER,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'postgres',
+        '-X',
+        '-q',
+        '-At',
+        '-v',
+        'ON_ERROR_STOP=1',
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+    let out = ''
+    let err = ''
+    proc.stdout.on('data', (d) => {
+      out += String(d)
+    })
+    proc.stderr.on('data', (d) => {
+      err += String(d)
+    })
+    proc.on('error', reject)
+    proc.on('close', (code) =>
+      resolve({ code, lineas: out.split(/\r?\n/).filter(Boolean), stderr: err }),
+    )
+    const guion = ["SET client_encoding = 'UTF8';", 'BEGIN;', sql, ';', 'COMMIT;', ''].join('\n')
+    proc.stdin.end(Buffer.from(guion, 'utf8'))
+  })
+}
+
+/** Lo que el rollback 0306 de S9 toca y la restauración debe dejar igual: cuerpo y ACL. */
+const INSTANTANEA_S9 = `select string_agg(p.proname || '|' || md5(pg_get_functiondef(p.oid)) || '|' ||
+    coalesce((select string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
+                                || ':' || a.privilege_type, ',' order by 1)
+                from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a), ''), ' ; '
+    order by p.proname)
+  from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in ('advance_order', 'handle_prepaid_refund_on_cancel',
+                     'delivery_payment_proof_next_attempt', 'confirm_delivery_payment')`
+
+const ARCHIVO_0306 = '0306_el_pago_confirmado_se_devuelve_y_no_castiga'
+const ARCHIVO_0303 = '0303_la_entrega_respeta_el_pago_confirmado'
+
+/** Vuelve a poner la 0306 y el interruptor encendido, confirmando. Idempotente. */
+async function restaurarS9() {
+  const r = await sesionQueConfirma(
+    [
+      migracion(ARCHIVO_0306),
+      'GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role;',
+    ].join('\n;\n'),
+  )
+  expect(r.code, `no se pudo restaurar la 0306: ${r.stderr}`).toBe(0)
+}
+
+/** El texto entre los marcadores de la guarda de CAX-004 de un rollback. */
+function guardaDe(n: string) {
+  const sql = rollback(n)
+  const inicio = sql.indexOf('-- >>> GUARDA CAX-004')
+  const fin = sql.indexOf('-- <<< GUARDA CAX-004')
+  if (inicio < 0 || fin < 0) return null
+  return sql.slice(inicio, fin)
+}
 
 describe('ensayo de aplicar y revertir 0302–0308', () => {
   it('S1. con valores propios, revertir devuelve 6 y 48 y la instantánea coincide', async () => {
@@ -488,12 +589,27 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
         from public.business_charges bc where bc.business_id = b.id and bc.status = 'pending'), 0)
         and b.balance_due > 0 from public.businesses b where b.id = '${seed.businessId}');
     `
+    // CAX-004: con el interruptor apagado, ni el dueño confirma. La sesión es `postgres`, que salta el
+    // control de permisos al llamar: lo que la para es el control dentro de la función.
+    const compuerta = `
+      DO $gate$
+      DECLARE v_hint text;
+      BEGIN
+        PERFORM public.confirm_delivery_payment('${seed.orderId}', '${seed.userId}');
+        PERFORM set_config('tindivo.cax004_gate', 'SIN_ERROR', true);
+      EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+        PERFORM set_config('tindivo.cax004_gate', coalesce(nullif(v_hint, ''), SQLSTATE), true);
+      END $gate$;
+      select 'VAL|gate|' || current_setting('tindivo.cax004_gate');
+    `
     const r = await sesion(
       [
         revertirTodo('0303_la_entrega_respeta_el_pago_confirmado'),
         marca('sin0303'),
         cargos,
         CONFIRM_SERVICE,
+        compuerta,
         rollback(MIGRACIONES[0]),
         marca('sin0302'),
         cargos,
@@ -505,6 +621,7 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
       refunds: '1',
       balanceOk: 'true',
       confirmService: 'false',
+      gate: 'payment_confirmation_disabled',
     })
     expect(valores(t.sin0302 ?? [])).toEqual({ refunds: '1', balanceOk: 'true' })
   })
@@ -567,4 +684,124 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
     expect(r.code).not.toBe(0)
     expect(r.stderr).toContain('No se revierte la 0307')
   })
+
+  it('S8. con una confirmación que ya bloqueó su pedido, los rollbacks 0306 y 0303 la esperan, la cuentan y se niegan', async () => {
+    for (const n of [ARCHIVO_0306, ARCHIVO_0303]) {
+      const seed = await pagoUnicoAceptado()
+      const { data: o } = await db.from('orders').select('short_id').eq('id', seed.orderId).single()
+      // La sesión bloquea el pedido y se duerme 2 s SIN haber escrito (el ayudante la ve dormida en
+      // este primer sueño); después confirma y vuelve a dormir 2 s antes de confirmar la transacción.
+      const { terminado } = await sesionRetenida(
+        `s8-${n.slice(0, 4)}`,
+        `SELECT 1 FROM public.orders WHERE id = '${seed.orderId}' FOR UPDATE;
+         SELECT pg_sleep(2);
+         SELECT public.confirm_delivery_payment('${seed.orderId}', '${seed.userId}') IS NOT NULL;`,
+      )
+      const r = await sesion(rollback(n))
+      await terminado
+
+      expect(r.code, `${n} debió esperar a la confirmación y negarse`).not.toBe(0)
+      expect(r.stderr).toContain('No se revierte: 1 pago(s) único(s) confirmado(s) siguen vivos')
+      expect(r.stderr).toContain(String(o?.short_id))
+      expect(valores((await sesion(CONFIRM_SERVICE)).lineas).confirmService).toBe('true')
+
+      // El pedido confirmado sigue vivo: fuera antes del siguiente rollback, o la guarda contaría dos.
+      sembrados.splice(sembrados.indexOf(seed), 1)
+      await limpiar(seed)
+    }
+  }, 60_000)
+
+  it('S10. las guardas de los rollbacks 0306 y 0303 son el mismo texto y bloquean en EXCLUSIVE', () => {
+    const g0306 = guardaDe(ARCHIVO_0306)
+    const g0303 = guardaDe(ARCHIVO_0303)
+    expect(g0306, 'el rollback 0306 no tiene los marcadores de la guarda').not.toBeNull()
+    expect(g0303, 'el rollback 0303 no tiene los marcadores de la guarda').not.toBeNull()
+    expect(g0303).toBe(g0306)
+    expect(g0306).toContain('LOCK TABLE public.orders IN EXCLUSIVE MODE;')
+  })
+})
+
+describe('apagado del productor con el rollback de verdad (CAX-004)', () => {
+  // Sin condición: si algo cortó la prueba a medias, la base vuelve a tener la 0306 y el interruptor.
+  afterEach(async () => {
+    await restaurarS9()
+  })
+
+  it('S9. con el rollback 0306 retenido, una confirmación autorizada que espera su bloqueo no confirma el pago', async () => {
+    const seed = await pagoUnicoAceptado()
+    const { data: antes } = await db
+      .from('orders')
+      .select('payment_verified_at,payment_proof_status')
+      .eq('id', seed.orderId)
+      .single()
+    const instantaneaAntes = consulta(INSTANTANEA_S9)
+    expect(instantaneaAntes.split(' ; ')).toHaveLength(4)
+
+    try {
+      // El rollback corre DE VERDAD (la sesión confirma) y se queda con su bloqueo 1 s + 2 s.
+      const { terminado } = await sesionRetenida(
+        'rb-0306',
+        `SET client_encoding = 'UTF8';
+${rollback(ARCHIVO_0306)}
+SELECT pg_sleep(1);`,
+      )
+      // Por PostgREST, como `service_role`: pasa el control de permisos ahora, con el EXECUTE todavía
+      // concedido (el REVOKE del rollback no está confirmado).
+      const llamada = db
+        .rpc('confirm_delivery_payment', {
+          p_order_id: seed.orderId,
+          p_actor_user_id: seed.userId,
+        })
+        .then((res) => res)
+
+      let esperando = false
+      for (let i = 0; i < 60 && !esperando; i++) {
+        esperando =
+          consulta(`select count(*) from pg_stat_activity
+                     where wait_event_type = 'Lock' and query ilike '%confirm_delivery_payment%'
+                       and pid <> pg_backend_pid()`) !== '0'
+        if (!esperando) await espera(25)
+      }
+      const res = await llamada
+      await terminado
+      expect(esperando, 'la confirmación nunca quedó esperando un bloqueo').toBe(true)
+
+      // La paró el control de dentro (P0001), no el de permisos (42501): estaba autorizada.
+      expect(res.error?.code, JSON.stringify(res.error)).toBe('P0001')
+      expect(res.error?.hint).toBe('payment_confirmation_disabled')
+
+      const { data: despues } = await db
+        .from('orders')
+        .select('payment_verified_at,payment_proof_status')
+        .eq('id', seed.orderId)
+        .single()
+      expect(despues?.payment_verified_at).toBeNull()
+      expect(despues?.payment_proof_status).toBe(antes?.payment_proof_status)
+      const { data: eventos } = await db
+        .from('domain_events')
+        .select('id')
+        .eq('aggregate_id', seed.orderId)
+        .eq('event_type', 'OrderPaymentConfirmed')
+      expect(eventos ?? []).toHaveLength(0)
+      const { data: bitacora } = await db
+        .from('order_event_log')
+        .select('id')
+        .eq('order_id', seed.orderId)
+        .eq('event_type', 'order.delivery_payment_confirmed')
+      expect(bitacora ?? []).toHaveLength(0)
+
+      // Con el rollback hecho, una llamada nueva ya no pasa el control de permisos.
+      const nueva = await db.rpc('confirm_delivery_payment', {
+        p_order_id: seed.orderId,
+        p_actor_user_id: seed.userId,
+      })
+      expect(nueva.error?.code, JSON.stringify(nueva.error)).toBe('42501')
+    } finally {
+      await restaurarS9()
+      expect(
+        consulta(INSTANTANEA_S9),
+        'la restauración no dejó la base como estaba: corre `pnpm db:cycle`',
+      ).toBe(instantaneaAntes)
+    }
+  }, 60_000)
 })

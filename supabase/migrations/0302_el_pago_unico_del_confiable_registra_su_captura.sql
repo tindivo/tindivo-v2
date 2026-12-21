@@ -58,8 +58,11 @@
 --   P0001 / no_proof_to_reject          · no hay captura que rechazar
 --   P0001 / proof_attempt_mismatch      · se rechaza otro intento que el vigente
 --   P0001 / invalid_reason_code         · motivo fuera de la lista
+--   P0001 / payment_confirmation_disabled · la confirmación está apagada (rollback de la 0303 o la 0306)
 --
--- PERMISOS. Reciben al actor explícito (DB-4): solo `service_role`.
+-- PERMISOS. Reciben al actor explícito (DB-4): solo `service_role`. El EXECUTE de
+-- `confirm_delivery_payment` para `service_role` es además su interruptor (CAX-004): la función lo
+-- vuelve a mirar después de bloquear el pedido y, si está revocado, no escribe.
 --
 -- REVERSIBILIDAD (no hay datos que migrar):
 --   DROP FUNCTION public.reject_delivery_payment_proof(uuid, uuid, int, text);
@@ -209,6 +212,19 @@ BEGIN
      WHERE b.id = v_order.business_id AND b.user_id = p_actor_user_id
   ) THEN
     RAISE EXCEPTION 'Pedido no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- CAX-004 (Codex, lote A R2): interruptor de apagado. El interruptor es el EXECUTE de
+  -- `service_role`, el único rol que llama a esta función (DB-4). Los rollbacks de la 0303 y la 0306
+  -- lo revocan con `public.orders` bloqueada IN EXCLUSIVE MODE. Revocar no corta una llamada que ya
+  -- pasó el control de permisos, así que esa llamada lo vuelve a mirar AQUÍ, después de la sentencia
+  -- de arriba, que es la que toma ROW SHARE sobre `orders`: o lo tomó antes que el rollback (y el
+  -- rollback la espera y cuenta su confirmación), o esperó a que el rollback terminara y ahora ve el
+  -- permiso revocado y no escribe. NO subir este control por encima del SELECT … FOR UPDATE.
+  IF has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid, uuid)', 'EXECUTE')
+       IS NOT TRUE THEN
+    RAISE EXCEPTION 'La confirmación del pago está apagada'
+      USING ERRCODE = 'P0001', HINT = 'payment_confirmation_disabled';
   END IF;
 
   IF v_order.delivery_method IS DISTINCT FROM 'delivery'

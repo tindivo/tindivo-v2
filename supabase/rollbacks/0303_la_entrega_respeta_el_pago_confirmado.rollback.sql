@@ -7,19 +7,40 @@
 -- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
 -- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
 
--- ── GUARDA (CAX-004, Codex lote A R1) ─────────────────────────────────────────
+-- ── GUARDA (CAX-004, Codex lote A R1 y R2) ────────────────────────────────────
 -- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
--- (`pending_yape` con `payment_verified_at`, ni entregado ni cancelado). El LOCK impide que aparezca
--- uno nuevo mientras corre el rollback, y quitar el EXECUTE de `confirm_delivery_payment` a
--- `service_role` apaga al productor: sin eso la precondición valdría solo un instante. El predicado
--- es un superconjunto (también cuenta un recojo `pending_yape` cobrado en mostrador y vivo); fuera
--- del horario de pedidos da 0. El rollback corre entero en una sola transacción.
-DO $guard$
+-- (`pending_yape` con `payment_verified_at`, ni entregado ni cancelado). El predicado es un
+-- superconjunto (también cuenta un recojo `pending_yape` cobrado en mostrador y vivo); fuera del
+-- horario de pedidos da 0.
+-- El interruptor del productor es el EXECUTE de `confirm_delivery_payment` para `service_role`. La
+-- guarda bloquea `public.orders` IN EXCLUSIVE MODE, que choca con el ROW SHARE del SELECT … FOR UPDATE
+-- de la confirmación: espera a las confirmaciones que ya bloquearon su pedido (y las cuenta) y deja en
+-- cola a las que lleguen, que al despertar vuelven a mirar ese EXECUTE dentro de la función (0302) y,
+-- ya revocado, no escriben. Si no consigue el bloqueo en 10 s, falla (55P03) sin haber cambiado nada.
+-- Exige READ COMMITTED: el conteo necesita su propia instantánea.
+-- Es una sola sentencia: si la guarda se niega no corre nada más, lo ejecute quien lo ejecute. A
+-- producción va como migración nueva por la CLI (MIG-1).
+DO $rollback$
 DECLARE
   v_n int;
   v_ids text;
+  v_lock_timeout text := current_setting('lock_timeout');
 BEGIN
-  LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+  -- >>> GUARDA CAX-004
+  -- El conteo de abajo necesita su propia instantánea: en REPEATABLE READ no vería una confirmación
+  -- que terminó mientras se esperaba el bloqueo.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'No se revierte: este rollback exige READ COMMITTED y la transacción está en %.',
+      current_setting('transaction_isolation') USING errcode = 'P0001';
+  END IF;
+  -- EXCLUSIVE (no SHARE ROW EXCLUSIVE): choca con el ROW SHARE del SELECT … FOR UPDATE del productor.
+  -- Espera a las confirmaciones que ya bloquearon su pedido y deja en cola a las que lleguen; esas,
+  -- al despertar, ven el EXECUTE revocado (control dentro de `confirm_delivery_payment`, 0302).
+  -- Un EXCLUSIVE pendiente pone en cola detrás de sí a todo el que escriba o bloquee filas de
+  -- `orders`: si no entra en 10 s, el rollback falla (55P03) sin haber cambiado nada y se reintenta.
+  PERFORM set_config('lock_timeout', '10s', true);
+  LOCK TABLE public.orders IN EXCLUSIVE MODE;
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
   SELECT count(*), string_agg(short_id, ', ') INTO v_n, v_ids
     FROM public.orders
    WHERE payment_intent = 'pending_yape' AND payment_verified_at IS NOT NULL
@@ -31,9 +52,9 @@ BEGIN
   IF to_regprocedure('public.confirm_delivery_payment(uuid,uuid)') IS NOT NULL THEN
     EXECUTE 'REVOKE EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) FROM service_role';
   END IF;
-END
-$guard$;
+  -- <<< GUARDA CAX-004
 
+  EXECUTE $ddl$
 CREATE OR REPLACE FUNCTION public.advance_order(p_order_id uuid, p_actor_user_id uuid, p_actor_role user_role, p_action text, p_params jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -808,10 +829,13 @@ BEGIN
   );
 END;
 $function$;
+$ddl$;
 
 
 
-REVOKE ALL ON FUNCTION public.advance_order(uuid, uuid, public.user_role, text, jsonb)
-  FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.advance_order(uuid, uuid, public.user_role, text, jsonb)
-  TO service_role;
+  EXECUTE $ddl$REVOKE ALL ON FUNCTION public.advance_order(uuid, uuid, public.user_role, text, jsonb)
+  FROM PUBLIC, anon, authenticated$ddl$;
+  EXECUTE $ddl$GRANT EXECUTE ON FUNCTION public.advance_order(uuid, uuid, public.user_role, text, jsonb)
+  TO service_role$ddl$;
+END
+$rollback$;
