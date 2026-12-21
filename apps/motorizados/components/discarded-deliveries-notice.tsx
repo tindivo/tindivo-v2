@@ -8,7 +8,7 @@ import {
   listDiscardedDeliveries,
   subscribeDiscardedDeliveries,
 } from '@/lib/discarded-deliveries'
-import { legacyQueued, subscribeQueue } from '@/lib/offline-queue'
+import { legacyNeedsNotice, subscribeQueue } from '@/lib/offline-queue'
 import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 
 function subscribeLegacy(listener: () => void): () => void {
@@ -21,13 +21,17 @@ function subscribeLegacy(listener: () => void): () => void {
 }
 
 /**
- * ¿Queda algo de la versión anterior de la app sin resolver (D-006)? Solo con sesión: el aviso no dice de qué pedido
- * ni de quién es, porque hasta que el servidor lo confirme puede ser de otra cuenta.
+ * ¿Hay que avisar de algo de la versión anterior de la app (D-006)? Solo con sesión, mientras falte preguntarle al
+ * servidor por alguno con esta cuenta o haya uno suyo adoptado que aún no salió (`legacyNeedsNotice`). El aviso no dice
+ * de qué pedido ni de quién es, porque hasta que el servidor lo confirme puede ser de otra cuenta.
  */
 function useLegacyPending(): boolean {
   return useSyncExternalStore(
     subscribeLegacy,
-    () => sessionOwner() != null && legacyQueued().length > 0,
+    () => {
+      const owner = sessionOwner()
+      return owner != null && legacyNeedsNotice(owner)
+    },
     () => false,
   )
 }
@@ -40,8 +44,9 @@ function useLegacyPending(): boolean {
  * layout raíz para verse en cualquier pantalla, también en la ficha del pedido. Solo enseña los de la cuenta con
  * sesión, y se repinta al cambiar de sesión (D-005).
  *
- * Debajo, mientras quede una acción heredada de la versión anterior sin resolver, un aviso genérico (D-006): sin
- * número ni datos del pedido, y sin X, porque se va solo cuando la cola la resuelve.
+ * Debajo, mientras quede una acción heredada de la versión anterior por resolver con esta cuenta, un aviso genérico
+ * (D-006): sin número ni datos del pedido, y sin X, porque se va solo cuando la cola la resuelve o el servidor dice
+ * que no es suya.
  */
 export function DiscardedDeliveriesNotice() {
   const [items, setItems] = useState<DiscardedDeliveryNotice[]>([])

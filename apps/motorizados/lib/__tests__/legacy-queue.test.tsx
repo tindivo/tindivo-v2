@@ -140,6 +140,28 @@ describe('D-006 · aviso mientras quede una acción heredada sin resolver', () =
     const { container } = render(<DiscardedDeliveriesNotice />)
     expect(container.textContent).toContain(AVISO)
     expect(container.textContent).not.toMatch(/order-v|VVVV2345|#|S\//)
+    // El optimista v1 sigue en el navegador, pero no se aplica: sin dueño comprobado podría ser de otra cuenta.
+    expect(localStorage.getItem(OPTIMISTA_V1)).not.toBeNull()
+    expect(queue.getOptimistic()).toEqual({})
+  })
+
+  it('mientras se le pregunta al servidor el aviso se ve; con su 404 desaparece para esa cuenta', async () => {
+    entra('driver-b')
+    let responder: (r: Response) => void = () => {}
+    alLeer = () =>
+      new Promise((r) => {
+        responder = r
+      })
+    const aviso = render(<DiscardedDeliveriesNotice />)
+    const vaciado = flushQueue()
+    await vi.waitFor(() => expect(lecturas()).toHaveLength(1))
+    expect(aviso.container.textContent).toContain(AVISO)
+
+    await act(async () => {
+      responder(noEncontrado())
+      await vaciado
+    })
+    expect(aviso.container.textContent).not.toContain(AVISO)
   })
 })
 
@@ -180,6 +202,25 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(queue.queueSize()).toBe(1)
   })
 
+  it('adoptada y pendiente de reenvío: el tablero la pinta en el estado siguiente y el aviso sigue hasta enviarla', async () => {
+    entra('driver-a')
+    alLeer = async () => detalle('picked_up')
+    alEnviar = () => Promise.reject(new TypeError('Failed to fetch'))
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    // `getOptimistic` es lo que el tablero pinta encima del estado del servidor (`recombine`).
+    expect(queue.getOptimistic()).toEqual({ 'order-v': 'delivered' })
+    expect(aviso.container.textContent).toContain(AVISO)
+
+    alEnviar = async () => new Response('{"data":{}}')
+    await act(() => flushQueue())
+    expect(queue.peekAll()).toEqual([])
+    expect(queue.getOptimistic()).toEqual({})
+    expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
   it('es suya y ya está entregada: se retira como hecha, sin reenviar ni avisar de rechazo', async () => {
     entra('driver-a')
     alLeer = async () => detalle('delivered')
@@ -193,7 +234,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(aviso.container.textContent).not.toContain(AVISO)
   })
 
-  it('no es suya (404): se conserva intacta y oculta, no se reenvía y el aviso sigue', async () => {
+  it('no es suya (404): se conserva intacta, no se reenvía y ya no le avisa a esa cuenta', async () => {
     entra('driver-b')
     alLeer = async () => noEncontrado()
     const aviso = render(<DiscardedDeliveriesNotice />)
@@ -203,22 +244,52 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(envios()).toEqual([])
     expect(queue.peekAll()).toEqual([ENTREGA_V1])
     expect(queue.queueSize()).toBe(0)
-    expect(aviso.container.textContent).toContain(AVISO)
-    expect(aviso.container.textContent).not.toMatch(/order-v|VVVV2345|#/)
+    expect(queue.getOptimistic()).toEqual({})
+    expect(aviso.container.textContent).not.toContain(AVISO)
 
     // No vuelve a preguntar en cada sondeo con la misma cuenta.
     await act(() => flushQueue())
     expect(lecturas()).toHaveLength(1)
   })
 
-  it('tomable y sin asignar (vista previa): no es suya, se conserva y no se reenvía', async () => {
+  it('tomable y sin asignar (vista previa): no es suya, se conserva, no se reenvía y no avisa', async () => {
     entra('driver-b')
     alLeer = async () => detalle('waiting_driver', { isPreview: true })
+    const aviso = render(<DiscardedDeliveriesNotice />)
 
-    await flushQueue()
+    await act(() => flushQueue())
 
     expect(envios()).toEqual([])
     expect(queue.peekAll()).toEqual([ENTREGA_V1])
+    expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
+  it('un «soltar» heredado de un pedido suyo está vencido: se retira sin POST y sin aviso', async () => {
+    const soltar = { ...ENTREGA_V1, key: 'soltar-v1', action: 'release', params: {} }
+    localStorage.setItem(OUTBOX, JSON.stringify([soltar]))
+    entra('driver-a')
+    alLeer = async () => detalle('heading_to_restaurant')
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([])
+    expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
+  it('una acción heredada que no se sabe reconciliar, aunque sea suya, se conserva sin avisar', async () => {
+    const rara = { ...ENTREGA_V1, key: 'rara-v1', action: 'accion_desconocida', params: {} }
+    localStorage.setItem(OUTBOX, JSON.stringify([rara]))
+    entra('driver-a')
+    alLeer = async () => detalle('picked_up')
+    const aviso = render(<DiscardedDeliveriesNotice />)
+
+    await act(() => flushQueue())
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([rara])
+    expect(aviso.container.textContent).not.toContain(AVISO)
   })
 
   it('la lectura falla por red: se conserva y se vuelve a preguntar en el siguiente intento', async () => {
@@ -291,8 +362,11 @@ describe('D-006 · legacyVerdict: ya hecho, por hacer o ajeno', () => {
     ['take', d('heading_to_restaurant'), 'done'],
     // Vista previa: tomable y sin asignar, no es suyo.
     ['deliver', d('waiting_driver', null, true), 'keep'],
+    // Soltar de hace horas está vencido: se retira sin reenviar.
+    ['release', d('heading_to_restaurant'), 'expired'],
+    ['release', d('waiting_at_restaurant'), 'expired'],
     // Una acción que no se sabe reconciliar se queda.
-    ['release', d('heading_to_restaurant'), 'keep'],
+    ['accion_desconocida', d('picked_up'), 'keep'],
   ] as const)('%s con %o → %s', (action, detail, esperado) => {
     expect(legacyVerdict(action, detail)).toBe(esperado)
   })

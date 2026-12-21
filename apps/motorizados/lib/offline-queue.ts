@@ -26,6 +26,8 @@ export interface QueuedTransition {
   shortId?: string
   /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
   ownerId?: string
+  /** Heredado de la versión anterior y adoptado tras confirmarlo el servidor (D-006): avisa hasta reenviarse. */
+  legacy?: true
 }
 
 const OUTBOX_KEY = 'tindivo.drv.outbox.v1'
@@ -90,34 +92,56 @@ export function legacyQueued(): QueuedTransition[] {
 }
 
 /**
- * Heredados por los que el servidor ya contestó que no son de esta cuenta (404 o vista previa). Solo en memoria de la
- * pestaña: no se le vuelve a preguntar en cada sondeo, y al recargar se pregunta otra vez.
+ * Heredados por los que ya se le preguntó al servidor con esta cuenta y se quedan como están: o no son suyos (404 o
+ * vista previa), o son suyos con una acción que no se sabe reconciliar. Se conservan intactos, sin reenviarse ni
+ * avisar a esa cuenta. Solo en memoria de la pestaña: al recargar se vuelve a preguntar.
  */
-const notMine = new Set<string>()
-const notMineKey = (ownerId: string, key: string) => `${ownerId}\u0000${key}`
+const checked = new Set<string>()
+const checkedKey = (ownerId: string, key: string) => `${ownerId}\u0000${key}`
 
-export function markLegacyNotMine(ownerId: string, key: string): void {
-  notMine.add(notMineKey(ownerId, key))
+export function markLegacyChecked(ownerId: string, key: string): void {
+  checked.add(checkedKey(ownerId, key))
+  for (const l of queueListeners) l()
 }
 
 /** Los heredados por los que aún hay que preguntarle al servidor con esta cuenta. */
 export function legacyToCheck(ownerId: string): QueuedTransition[] {
-  return legacyQueued().filter((i) => !notMine.has(notMineKey(ownerId, i.key)))
+  return legacyQueued().filter((i) => !checked.has(checkedKey(ownerId, i.key)))
+}
+
+/**
+ * ¿Toca avisar a esta cuenta de algo heredado (D-006)? Solo mientras falte preguntarle al servidor por alguno, o haya
+ * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa.
+ */
+export function legacyNeedsNotice(ownerId: string): boolean {
+  return peekAll().some(
+    (i) =>
+      (i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
+      (i.ownerId === ownerId && i.legacy === true),
+  )
 }
 
 /**
  * Le pone dueño a un heredado que el servidor confirmó como suyo: desde aquí cuenta como pendiente y sale por el
  * camino normal, con su clave original. Toma el número del pedido si no lo traía, para nombrarlo en el aviso si el
- * servidor lo niega (es suyo: ya no es un dato ajeno).
+ * servidor lo niega (es suyo: ya no es un dato ajeno), y pinta su estado siguiente en el tablero (`nextStatus`), como
+ * cualquier transición encolada.
  */
-export function adoptLegacy(key: string, ownerId: string, shortId?: string): void {
-  let changed = false
-  const list = peekAll().map((i) => {
-    if (i.key !== key || i.ownerId != null) return i
-    changed = true
-    return { ...i, ownerId, ...(!i.shortId && shortId ? { shortId } : {}) }
-  })
-  if (changed) writeQueue(list)
+export function adoptLegacy(
+  key: string,
+  ownerId: string,
+  opts: { shortId?: string; nextStatus?: string } = {},
+): void {
+  const item = peekAll().find((i) => i.key === key && i.ownerId == null)
+  if (!item) return
+  const adopted: QueuedTransition = {
+    ...item,
+    ownerId,
+    legacy: true,
+    ...(!item.shortId && opts.shortId ? { shortId: opts.shortId } : {}),
+  }
+  writeQueue(peekAll().map((i) => (i.key === key ? adopted : i)))
+  if (opts.nextStatus) setOptimistic(item.orderId, opts.nextStatus, ownerId)
 }
 
 /** ¿Hay algo que vaciar con esta sesión? Lo suyo, o un heredado por el que aún no se preguntó. */
@@ -125,12 +149,12 @@ export function hasQueuedWork(): boolean {
   const owner = sessionOwner()
   if (owner == null) return false
   return peekAll().some(
-    (i) => i.ownerId === owner || (i.ownerId == null && !notMine.has(notMineKey(owner, i.key))),
+    (i) => i.ownerId === owner || (i.ownerId == null && !checked.has(checkedKey(owner, i.key))),
   )
 }
 
 export function resetLegacyChecksForTests(): void {
-  notMine.clear()
+  checked.clear()
 }
 
 /** Lo que esta sesión tiene pendiente de enviar: lo de otra cuenta no se cuenta (ni se le enseña). */

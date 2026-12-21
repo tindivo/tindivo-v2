@@ -8,7 +8,7 @@ import {
   clearOptimistic,
   enqueue,
   legacyToCheck,
-  markLegacyNotMine,
+  markLegacyChecked,
   peekAll,
   reconcileOptimistic,
   remove,
@@ -204,14 +204,17 @@ export async function flushQueue(): Promise<void> {
  *   servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso con el motivo.
  * - `done`: es suyo y el pedido ya está en ese estado o uno posterior. Se retira sin reenviar: la ruta de transición no
  *   es idempotente y a un pedido ya entregado le respondería 409.
- * - `keep`: no es suyo (vista previa de un pedido tomable) o la acción no se sabe reconciliar. Se queda intacto.
+ * - `expired`: un «soltar» de un pedido suyo. Una intención de soltar de hace horas está vencida: se retira sin
+ *   reenviar, y si aún quiere soltarlo lo hace a mano.
+ * - `keep`: no es suyo (vista previa de un pedido tomable), o es suyo con una acción que no se sabe reconciliar. Se
+ *   queda intacto y no se le avisa a esta cuenta.
  */
 export function legacyVerdict(
   action: string,
   detail: Pick<OrderDetailResponse, 'isPreview'> & {
     order: Pick<OrderDetailResponse['order'], 'status' | 'arrivedAtCustomerAt'>
   },
-): 'adopt' | 'done' | 'keep' {
+): 'adopt' | 'done' | 'expired' | 'keep' {
   if (detail.isPreview) return 'keep'
   const { status, arrivedAtCustomerAt } = detail.order
   const rank = (STATUS_RANK as Record<string, number>)[status] ?? 0
@@ -229,6 +232,8 @@ export function legacyVerdict(
       return status === 'delivered' ? 'done' : 'adopt'
     case 'no_show':
       return status === 'cancelled' ? 'done' : 'adopt'
+    case 'release':
+      return 'expired'
     default:
       return 'keep'
   }
@@ -250,8 +255,9 @@ const STATUS_RANK = {
  * tomable. Se firma con el token de una lectura de sesión de esta cuenta, y si la sesión cambia mientras se pregunta,
  * se para sin adoptar nada.
  *
- * Un fallo de red o del servidor deja el elemento como estaba y se vuelve a preguntar en el siguiente vaciado; un
- * «no es tuyo» no se vuelve a preguntar con esta cuenta en esta pestaña.
+ * Un fallo de red o del servidor deja el elemento como estaba y se vuelve a preguntar en el siguiente vaciado. Lo
+ * que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se vuelve a preguntar ni le avisa a esta cuenta
+ * en esta pestaña.
  */
 async function resolveLegacy(owner: string, epoch: number): Promise<void> {
   for (const item of legacyToCheck(owner)) {
@@ -266,15 +272,19 @@ async function resolveLegacy(owner: string, epoch: number): Promise<void> {
       detail = res.data
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
-        markLegacyNotMine(owner, item.key)
+        markLegacyChecked(owner, item.key)
         continue
       }
       return
     }
     if (sessionEpoch() !== epoch) return
     const verdict = legacyVerdict(item.action, detail)
-    if (verdict === 'done') remove(item.key)
-    else if (verdict === 'adopt') adoptLegacy(item.key, owner, detail.order.shortId)
-    else markLegacyNotMine(owner, item.key)
+    if (verdict === 'done' || verdict === 'expired') remove(item.key)
+    else if (verdict === 'adopt') {
+      adoptLegacy(item.key, owner, {
+        shortId: detail.order.shortId,
+        nextStatus: NEXT_STATUS[item.action],
+      })
+    } else markLegacyChecked(owner, item.key)
   }
 }
