@@ -174,3 +174,26 @@ describe('punto 3 · una lectura del detalle que salió con A no se muestra con 
     expect(document.body.textContent).not.toMatch(DE_A)
   })
 })
+
+describe('revisión ajena, segunda pasada, punto 3 · la hoja abierta se cierra al cambiar de cuenta', () => {
+  it('con el detalle de A ya pintado y nada en vuelo, entra B: la hoja se cierra y se olvida', async () => {
+    entraDirecto('driver-a')
+    const onClose = vi.fn()
+    render(
+      <MineSheets
+        target={{ orderId: 'ord-1', intent: 'cobrar' }}
+        now={Date.parse('2026-12-20T00:20:00Z')}
+        onClose={onClose}
+        onChanged={async () => {}}
+      />,
+    )
+    await act(async () => lecturas[0]?.resolve(detalle('AAAA2345', 'Ana')))
+    expect(screen.getByRole('dialog').textContent).toContain('AAAA2345')
+
+    act(() => entraDirecto('driver-b'))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).not.toMatch(DE_A)
+    expect(onClose).toHaveBeenCalled()
+  })
+})

@@ -206,3 +206,81 @@ describe('D-005 · el dueño y el token se fijan al iniciar', () => {
     expect(peekAll()).toEqual([])
   })
 })
+
+/** Un rechazo del servidor (Problem Details) con importes del pedido en el texto. */
+const rechazo = () =>
+  new Response(
+    JSON.stringify({
+      type: 'about:blank',
+      title: 'invalid_state_transition',
+      status: 409,
+      code: 'invalid_state_transition',
+      detail: 'No puedes cobrar S/ 25.00 en este pedido',
+    }),
+    { status: 409 },
+  )
+
+describe('revisión ajena, segunda pasada, punto 3 · ramas de «stale» sin prueba', () => {
+  it('el servidor rechaza (4xx) con B ya dentro: devuelve «stale» en vez de lanzar el error de A', async () => {
+    entra('driver-a')
+    let soltar: () => void = () => {}
+    responder = () =>
+      new Promise<Response>((res) => {
+        soltar = () => res(rechazo())
+      })
+
+    const resultado = postTransition('order-a', 'pickup', {})
+    await vi.waitFor(() => expect(enviadas).toHaveLength(1))
+    entra('driver-b')
+    soltar()
+
+    expect(await resultado).toBe('stale')
+    expect(peekAll()).toEqual([])
+  })
+
+  it('el mismo rechazo sin cambio de sesión sí se lanza (control)', async () => {
+    entra('driver-a')
+    responder = async () => rechazo()
+    await expect(postTransition('order-a', 'pickup', {})).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('«Tomar» (no se encola) falla por red con B ya dentro: «stale», ni error ni cola', async () => {
+    entra('driver-a')
+    let fallar: () => void = () => {}
+    responder = () =>
+      new Promise<Response>((_, rej) => {
+        fallar = () => rej(new TypeError('Failed to fetch'))
+      })
+
+    const resultado = postTransition('order-a', 'take', {})
+    await vi.waitFor(() => expect(enviadas).toHaveLength(1))
+    entra('driver-b')
+    fallar()
+
+    expect(await resultado).toBe('stale')
+    expect(peekAll()).toEqual([])
+  })
+
+  it('sin dueño (sin sesión al tocar) falla por red y luego entra B: «stale», ni error ni cola a nombre de nadie', async () => {
+    let fallar: () => void = () => {}
+    responder = () =>
+      new Promise<Response>((_, rej) => {
+        fallar = () => rej(new TypeError('Failed to fetch'))
+      })
+
+    const resultado = postTransition('order-a', 'pickup', {})
+    await vi.waitFor(() => expect(enviadas).toHaveLength(1))
+    expect(enviadas[0]?.auth).toBeNull()
+    entra('driver-b')
+    fallar()
+
+    expect(await resultado).toBe('stale')
+    expect(peekAll()).toEqual([])
+  })
+
+  it('sin dueño y sin cambio de sesión, el fallo de red se lanza (control)', async () => {
+    responder = sinRed
+    await expect(postTransition('order-a', 'pickup', {})).rejects.toBeInstanceOf(TypeError)
+    expect(peekAll()).toEqual([])
+  })
+})

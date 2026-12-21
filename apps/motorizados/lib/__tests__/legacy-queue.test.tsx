@@ -371,3 +371,18 @@ describe('D-006 · legacyVerdict: ya hecho, por hacer o ajeno', () => {
     expect(legacyVerdict(action, detail)).toBe(esperado)
   })
 })
+
+describe('revisión ajena, segunda pasada, punto 2 · gemelo de M13 en la resolución de la heredada', () => {
+  it('la sesión de Supabase ya es B aunque el dueño resuelto siga siendo A: no se pregunta con el token de B ni se adopta a nombre de A', async () => {
+    entra('driver-a')
+    // Sin `bindSessionOwner`: solo la lectura de la sesión dice B.
+    sesionActual = { user: { id: 'driver-b' }, access_token: 'tok-driver-b' }
+    alLeer = async () => detalle('picked_up')
+
+    await flushQueue()
+
+    expect(peticiones.filter((p) => p.auth === 'Bearer tok-driver-b')).toEqual([])
+    expect(peticiones).toEqual([])
+    expect(queue.peekAll()).toEqual([ENTREGA_V1])
+  })
+})
