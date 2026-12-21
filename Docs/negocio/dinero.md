@@ -91,7 +91,7 @@ ninguna devolución.
 |---|---|---|
 | El negocio, Jesús o el plazo de aceptación cancela un **prepago ya verificado**, o el negocio o Jesús cancelan un **pago único que el negocio ya confirmó** (desde la `0306`; Jesús, 2026-12-20; el plazo de aceptación no llega a él: para confirmarlo, el pedido ya está aceptado) | Un cargo por el total (comida + envío). No aplica a no-show ni a comprobante rechazado en firme. Si el cargo falla, abre un reporte `prepay_refund_review` | `handle_prepaid_refund_on_cancel` |
 | **Apelación aprobada** (el negocio rechazó por error un comprobante) | Exige la captura del Yape o Plin enviado al cliente; carga el total al negocio | `register_appeal_refund` |
-| **Reclamación de fraude** aprobada | Carga el monto reclamado al negocio | `resolve_fraud_claim` |
+| **Reclamación de fraude** aprobada | Carga el monto reclamado al negocio; si el pedido ya tiene un cargo de reembolso, se niega y no carga otro (desde la `0309`; en el candidato, pendiente de la revisión de Jesús) | `resolve_fraud_claim` |
 
 Medido: un solo `refund_charge` en la historia, y **fue un cargo falso.** La Florencia canceló el prepago `GWYVM24F`
 (S/ 20.50, 2026-08-20 a las 20:22, hora de Lima) porque ya lo había vuelto a crear 46 segundos antes como `EFFF947D`,
