@@ -1,7 +1,7 @@
 'use client'
 
 import { api } from '@/lib/api'
-import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
+import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 
 /**
@@ -40,7 +40,10 @@ export function fetchOrderDetail(orderId: string, opts: { fresh?: boolean } = {}
 
   const promise = api
     .get<{ data: OrderDetailResponse }>(`/driver/orders/${orderId}`)
-    .then((res) => res.data)
+    .then((res) => {
+      markReadEpoch(res.data.order, epoch)
+      return res.data
+    })
   cache.set(orderId, { at: Date.now(), epoch, promise })
   // Un fallo no se cachea: el siguiente intento vuelve a preguntar.
   promise.catch(() => {

@@ -176,3 +176,48 @@ describe('punto 2 · la ficha: el éxito de A no se le muestra a B', () => {
     expect(peekAll().every((i) => i.ownerId === 'driver-a')).toBe(true)
   })
 })
+
+describe('punto 3 · la ficha: una lectura que salió con A no se pinta con B', () => {
+  it('la carga de A responde con B dentro: no se pinta; B ve lo que le diga su propia lectura', async () => {
+    entraDirecto('driver-a')
+    render(<PedidoPage params={params} />)
+    await vi.waitFor(() => expect(lecturas).toHaveLength(1))
+
+    act(() => entraDirecto('driver-b'))
+    await act(async () => lecturas[0]?.resolve(detalle('AAAA2345', 'Ana')))
+    expect(document.body.textContent).not.toMatch(DE_A)
+
+    // La lectura de B (el pedido no es suyo): «ya no está disponible», nada de A.
+    await vi.waitFor(() => expect(lecturas).toHaveLength(2))
+    await act(async () =>
+      lecturas[1]?.resolve(
+        new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'not_found',
+            status: 404,
+            code: 'not_found',
+            detail: 'Pedido no encontrado',
+          }),
+          { status: 404 },
+        ),
+      ),
+    )
+    expect(screen.getByText('Este pedido ya no está disponible')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(DE_A)
+  })
+
+  it('la relectura de A (onReload) responde con B dentro: no se pinta', async () => {
+    entraDirecto('driver-a')
+    render(<PedidoPage params={params} />)
+    await vi.waitFor(() => expect(lecturas).toHaveLength(1))
+    await act(async () => lecturas[0]?.resolve(detalle('AAAA2345', 'Ana')))
+    fireEvent.click(screen.getByRole('button', { name: 'recargar' }))
+    await vi.waitFor(() => expect(lecturas).toHaveLength(2))
+
+    act(() => entraDirecto('driver-b'))
+    await act(async () => lecturas[1]?.resolve(detalle('AAAA2345', 'Ana')))
+
+    expect(document.body.textContent).not.toMatch(DE_A)
+  })
+})

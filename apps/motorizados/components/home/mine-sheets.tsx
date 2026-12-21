@@ -6,7 +6,7 @@ import { notifyDriverSuccess } from '@/components/driver-toast'
 import { type OrderSheet, OrderSheets } from '@/components/order/order-sheets'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { fetchOrderDetail, invalidateOrderDetail } from '@/lib/orders/detail-cache'
-import { subscribeSessionScope } from '@/lib/session-scope'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { postTransition } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
@@ -81,9 +81,12 @@ export function MineSheets({
       return
     }
     let cancelled = false
+    // Una lectura que sale con una sesión y responde en otra no se pinta (revisión ajena del lote D, punto 3).
+    const epoch = sessionEpoch()
+    const stale = () => cancelled || sessionEpoch() !== epoch
     fetchOrderDetail(orderId)
       .then((d) => {
-        if (cancelled) return
+        if (stale()) return
         const next = sheetFor(intent, d)
         if (!next) {
           onClose()
@@ -93,7 +96,7 @@ export function MineSheets({
         setSheet(next)
       })
       .catch((err) => {
-        if (cancelled) return
+        if (stale()) return
         setError(
           err instanceof ApiError
             ? (err.problem.detail ?? err.message)
@@ -178,7 +181,9 @@ export function MineSheets({
           busy={busy}
           onAct={act}
           onReload={async () => {
-            setDetail(await fetchOrderDetail(orderId, { fresh: true }))
+            const epoch = sessionEpoch()
+            const fresh = await fetchOrderDetail(orderId, { fresh: true })
+            if (sessionEpoch() === epoch) setDetail(fresh)
           }}
           onError={setError}
         />

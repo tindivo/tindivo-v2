@@ -25,7 +25,7 @@ import { quickPosition } from '@/lib/geo'
 import { getOptimistic } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
-import { subscribeSessionScope } from '@/lib/session-scope'
+import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { postTransition } from '@/lib/transitions'
@@ -67,12 +67,18 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   } | null>(null)
 
   const load = useCallback(async () => {
+    // Una lectura que sale con una sesión y responde en otra no se pinta, ni su error (revisión ajena del lote D,
+    // punto 3): la nueva sesión ya pidió la suya.
+    const epoch = sessionEpoch()
     try {
       const res = await api.get<{ data: OrderDetailResponse }>(`/driver/orders/${id}`)
+      if (sessionEpoch() !== epoch) return
+      markReadEpoch(res.data.order, epoch)
       setDetail(res.data)
       setGone(false)
       setLoadError(null)
     } catch (err) {
+      if (sessionEpoch() !== epoch) return
       if (err instanceof ApiError && err.status === 404) {
         // Transferido a otro driver, cancelado o inexistente: ya no es nuestro.
         setGone(true)

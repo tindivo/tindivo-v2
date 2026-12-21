@@ -12,7 +12,7 @@ import {
   needsRecheck,
   recheckWithTimeout,
 } from '@/lib/orders/door-payment'
-import { sessionEpoch } from '@/lib/session-scope'
+import { readEpochOf, sessionEpoch } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 import {
   isDoorConfirmed,
@@ -74,6 +74,8 @@ export function useDoorPayment(
   orderRef.current = order
   const mounted = useRef(true)
   const orderId = order.id
+  /** La sesión en que se montó la vista: la época de sus props si la lectura no la trae apuntada. */
+  const viewEpoch = useRef(sessionEpoch())
 
   const send = useCallback((event: DoorEvent) => {
     stateRef.current = doorReducer(stateRef.current, event)
@@ -106,7 +108,11 @@ export function useDoorPayment(
   useEffect(() => {
     const door = doorPayment(order)
     send({ type: 'props', door })
-    if (door.mode === 'confirmed_by_business') markDoorConfirmed(order.id, sessionEpoch())
+    // Con la época de la LECTURA que trajo el detalle, no con la vigente (revisión ajena del lote D, punto 3): un
+    // detalle leído con A en una vista que sigue montada con B no cuenta como visto por B.
+    if (door.mode === 'confirmed_by_business') {
+      markDoorConfirmed(order.id, readEpochOf(order) ?? viewEpoch.current)
+    }
   }, [
     order.paymentIntent,
     order.paymentVerifiedAt,

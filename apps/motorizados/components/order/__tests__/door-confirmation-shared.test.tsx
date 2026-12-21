@@ -230,3 +230,30 @@ describe('D-003 · el aviso del no-show lee la confirmación de la relectura', (
     expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
   })
 })
+
+/**
+ * Revisión ajena del lote D, punto 3: el efecto de props apuntaba la confirmación con la época VIGENTE. Un detalle
+ * confirmado leído con A que llega a una vista montada con B se apuntaba como visto por B.
+ */
+describe('punto 3 · la confirmación de las props se apunta con la época de la lectura', () => {
+  it('hoja y tarjeta montadas con B y un detalle confirmado leído con A: no lo apuntan como visto por B', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const { markReadEpoch, sessionEpoch } = await import('@/lib/session-scope')
+    const leidaConA = markReadEpoch(confirmada(), sessionEpoch())
+
+    bindSessionOwner('driver-b')
+    hoja(leidaConA)
+    render(<CollectCard detail={detalle(leidaConA)} />)
+    await flush()
+
+    expect(isDoorConfirmed('ord-1')).toBe(false)
+  })
+
+  it('un detalle confirmado leído en la sesión vigente sí se apunta (control)', async () => {
+    const { isDoorConfirmed } = await import('@/lib/orders/door-confirmations')
+    const { markReadEpoch, sessionEpoch } = await import('@/lib/session-scope')
+    hoja(markReadEpoch(confirmada(), sessionEpoch()))
+    await flush()
+    expect(isDoorConfirmed('ord-1')).toBe(true)
+  })
+})

@@ -146,3 +146,31 @@ describe('punto 2 · el éxito de A no se le muestra a B', () => {
     expect(peekAll().every((i) => i.ownerId === 'driver-a')).toBe(true)
   })
 })
+
+describe('punto 3 · una lectura del detalle que salió con A no se muestra con B', () => {
+  it('al abrir la hoja: la lectura de A responde con B dentro y no se pinta', async () => {
+    entraDirecto('driver-a')
+    hojaDeCobro()
+    expect(lecturas).toHaveLength(1)
+
+    act(() => entraDirecto('driver-b'))
+    await act(async () => lecturas[0]?.resolve(detalle('AAAA2345', 'Ana')))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).not.toMatch(DE_A)
+  })
+
+  it('al releer con la hoja abierta: la relectura de A responde con B dentro y no se pinta', async () => {
+    entraDirecto('driver-a')
+    hojaDeCobro()
+    await act(async () => lecturas[0]?.resolve(detalle('AAAA2345', 'Ana')))
+    fireEvent.click(screen.getByRole('button', { name: 'recargar' }))
+    expect(lecturas[1]?.fresh).toBe(true)
+
+    act(() => entraDirecto('driver-b'))
+    await act(async () => lecturas[1]?.resolve(detalle('AAAA2345', 'Ana')))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).not.toMatch(DE_A)
+  })
+})

@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useSyncExternalStore } from 'react'
-import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { readEpochOf, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 import { type DoorPayment, doorPayment } from './door-payment'
 
@@ -112,9 +112,13 @@ export function useKnownDoorPayment(order: DoorOrder): DoorPayment {
   const known = useDoorConfirmed(order.id)
   const fromProps = doorPayment(order)
   const propsConfirmed = fromProps.mode === 'confirmed_by_business'
+  // La época de la lectura que trajo el detalle o, si no viene apuntada, la de la vista al montarse; nunca la vigente
+  // (revisión ajena del lote D, punto 3).
+  const viewEpoch = useRef(sessionEpoch())
+  const atEpoch = readEpochOf(order) ?? viewEpoch.current
   useEffect(() => {
-    if (propsConfirmed) markDoorConfirmed(order.id, sessionEpoch())
-  }, [propsConfirmed, order.id])
+    if (propsConfirmed) markDoorConfirmed(order.id, atEpoch)
+  }, [propsConfirmed, order.id, atEpoch])
   if (fromProps.mode === 'collect' && known && !order.isManual) {
     return { mode: 'confirmed_by_business', proof: fromProps.proof }
   }
