@@ -3,6 +3,7 @@
 import { canalUnico } from '@tindivo/supabase'
 import { useSyncExternalStore } from 'react'
 import { api } from '@/lib/api'
+import { sessionAccount, subscribeAccountChange } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import type { TeamResponse } from '@/lib/types'
 
@@ -76,11 +77,23 @@ let inFlight: Promise<void> | null = null
  * el gate de T3; con una sola solicitud —lo único que probó T1— no se nota.
  */
 let refreshAgain = false
+/** Número del refresco vigente: uno de otra cuenta no toca `inFlight` ni encadena otro. */
+let flight = 0
 
 function emit(next: TeamState): void {
   snapshot = next
   for (const listener of listeners) listener()
 }
+
+// Otra cuenta (D-005, R3): fuera las solicitudes y los pedidos del equipo de la anterior, y lo que tenga en vuelo no
+// se publica. Si alguien sigue leyendo, se pide lo de la nueva.
+subscribeAccountChange(() => {
+  flight++
+  inFlight = null
+  refreshAgain = false
+  emit(EMPTY)
+  if (refCount > 0) void refresh()
+})
 
 /**
  * NORMALIZACIÓN: se descartan las solicitudes sin `expiresAt`.
@@ -102,9 +115,12 @@ async function refresh(): Promise<void> {
     refreshAgain = true
     return inFlight
   }
+  const mine = ++flight
+  const account = sessionAccount()
   inFlight = (async () => {
     try {
       const { data } = await api.get<{ data: TeamResponse }>('/driver/team')
+      if (sessionAccount() !== account) return
       const received = normalizeReceived(data.receivedRequests)
       // Vibrar solo cuando ENTRA una solicitud nueva que me toca responder.
       // Antes se vibraba ante cualquier fila `pending` del realtime, incluidas
@@ -131,14 +147,17 @@ async function refresh(): Promise<void> {
       // Sin sesión de driver todavía o sin red: no romper la app. Se conserva el
       // último snapshot bueno, pero se sale de `loading` para que la UI pueda
       // decidir qué contar (un spinner eterno miente igual que un vacío falso).
-      if (snapshot.loading) emit({ ...snapshot, loading: false })
+      if (sessionAccount() === account && snapshot.loading) emit({ ...snapshot, loading: false })
     } finally {
-      inFlight = null
-      // Una sola pasada extra por ráfaga, no una por evento: se conserva la
-      // propiedad de "un solo ciclo" que exigía el gate de T1.
-      if (refreshAgain) {
-        refreshAgain = false
-        void refresh()
+      // Un refresco de otra cuenta no toca el vigente ni encadena otro.
+      if (flight === mine) {
+        inFlight = null
+        // Una sola pasada extra por ráfaga, no una por evento: se conserva la
+        // propiedad de "un solo ciclo" que exigía el gate de T1.
+        if (refreshAgain) {
+          refreshAgain = false
+          void refresh()
+        }
       }
     }
   })()

@@ -4,6 +4,7 @@ import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
 import { canalUnico } from '@tindivo/supabase'
 import { useSyncExternalStore } from 'react'
 import { api } from '@/lib/api'
+import { sessionAccount, subscribeAccountChange } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /** En qué punto del camino está el efectivo de un pedido. */
@@ -65,17 +66,30 @@ function emit(next: CashSnapshot): void {
 }
 
 function load(): void {
+  // Una respuesta de otra cuenta no se publica (D-005, R3): ni lo que debía a cada local ni su error.
+  const account = sessionAccount()
   api
     .get<ApiEnvelope<{ businesses: CashBusinessGroup[] }>>('/driver/cash-settlements')
-    .then((r) => emit({ businesses: r.data.businesses, loading: false, error: null }))
-    .catch((e) =>
+    .then((r) => {
+      if (sessionAccount() === account) {
+        emit({ businesses: r.data.businesses, loading: false, error: null })
+      }
+    })
+    .catch((e) => {
+      if (sessionAccount() !== account) return
       emit({
         ...snapshot,
         loading: false,
         error: e instanceof ApiError ? (e.problem.detail ?? e.message) : 'Error',
-      }),
-    )
+      })
+    })
 }
+
+// Otra cuenta (D-005, R3): fuera el efectivo de la anterior y, si alguien sigue leyendo, se pide el de la nueva.
+subscribeAccountChange(() => {
+  emit(EMPTY)
+  if (refCount > 0) load()
+})
 
 /**
  * La confirmación de la cajera llega sola.

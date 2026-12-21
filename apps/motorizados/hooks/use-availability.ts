@@ -3,6 +3,7 @@
 import { ApiError } from '@tindivo/api-client'
 import { useSyncExternalStore } from 'react'
 import { api } from '@/lib/api'
+import { sessionAccount, subscribeAccountChange } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export type AvailabilityState = {
@@ -72,16 +73,27 @@ let inFlight: Promise<void> | null = null
 
 /** `load()` compartido: si ya hay una carga en vuelo, se engancha a ella. */
 function loadShared(): Promise<void> {
-  inFlight ??= load().finally(() => {
-    inFlight = null
+  if (inFlight) return inFlight
+  const mine: Promise<void> = load().finally(() => {
+    if (inFlight === mine) inFlight = null
   })
-  return inFlight
+  inFlight = mine
+  return mine
 }
 
 function emit(next: Snapshot): void {
   snapshot = next
   for (const l of listeners) l()
 }
+
+// Otra cuenta (D-005, R3): el estado de turno de la anterior no se le enseña a la nueva, ni lo que responda una
+// lectura suya en vuelo. Si alguien sigue leyendo, se pide el de la nueva.
+subscribeAccountChange(() => {
+  loadedFor = null
+  inFlight = null
+  emit(EMPTY)
+  if (refCount > 0) void loadShared()
+})
 
 async function load(): Promise<void> {
   // En arranque en frío la sesión todavía no está hidratada cuando el store
@@ -93,12 +105,15 @@ async function load(): Promise<void> {
   // Deliberadamente NO se apaga `loading`: la UI sigue en skeleton, que es
   // "todavía no sé", en vez de afirmar algo falso. El listener de
   // `onAuthStateChange` reintenta en cuanto la sesión aparece.
+  const account = sessionAccount()
   if (!(await hasActiveSession())) return
 
   try {
     const r = await api.get<{ data: AvailabilityState }>('/driver/availability')
+    if (sessionAccount() !== account) return
     emit({ ...snapshot, state: r.data, error: null, loading: false })
   } catch (err) {
+    if (sessionAccount() !== account) return
     console.error('[availability] load failed', err)
     // Un fallo de LECTURA no se le enseña al motorizado: no ha pedido nada.
     // Solo los fallos de su propia acción (setAvailable) merecen mensaje.
@@ -152,6 +167,7 @@ function stop(): void {
 
 async function setAvailable(next: boolean): Promise<boolean> {
   if (snapshot.busy) return false
+  const account = sessionAccount()
   emit({ ...snapshot, busy: true, error: null })
   try {
     // Aquí el motorizado SÍ pidió algo, así que la falta de sesión se dice
@@ -170,13 +186,15 @@ async function setAvailable(next: boolean): Promise<boolean> {
     const msg =
       err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo actualizar'
     console.error('[availability] set failed', err)
+    // El error de la cuenta anterior no se le enseña a la nueva.
+    if (sessionAccount() !== account) return false
     emit({ ...snapshot, error: msg })
     // Resincronizar con la verdad del servidor: el rechazo puede venir de
     // que otro camino (cron, otra pestaña) ya cambió el estado.
     await load()
     return false
   } finally {
-    emit({ ...snapshot, busy: false })
+    if (sessionAccount() === account) emit({ ...snapshot, busy: false })
   }
 }
 

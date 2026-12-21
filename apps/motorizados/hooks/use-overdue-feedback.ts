@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect } from 'react'
+import { subscribeAccountChange } from '@/lib/session-scope'
 import type { BoardOrder } from '@/lib/types'
 import { orderUrgency } from '@/lib/urgency'
 import { useDriverOrders } from './use-driver-orders'
@@ -47,11 +48,14 @@ export function overdueIdsOf(available: BoardOrder[], now: number): Set<string> 
 const seen = new Set<string>()
 let primed = false
 
-/** Olvida lo visto. Solo al desmontar la alarma de verdad (cierre de sesión). */
+/** Olvida lo visto. Al desmontar la alarma de verdad (cierre de sesión) y al cambiar de cuenta. */
 function resetAlarm(): void {
   seen.clear()
   primed = false
 }
+
+// Lo visto es de quien lo vio (D-005): con otra cuenta, lo que ya estaba en rojo al entrar no es novedad.
+subscribeAccountChange(resetAlarm)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // UN SOLO AudioContext

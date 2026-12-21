@@ -7,6 +7,7 @@ import { DiscardedDeliveriesNotice } from '@/components/discarded-deliveries-not
 import { OfflineBanner } from '@/components/offline-banner'
 import { InstallBanner } from '@/components/pwa/install-banner'
 import { RegisterSW } from '@/components/pwa/register-sw'
+import { SessionBoundary } from '@/components/session-boundary'
 import { SessionScopeBinder } from '@/components/session-scope-binder'
 import { TransferWatcher } from '@/components/transfers/transfer-watcher'
 import './globals.css'
@@ -90,13 +91,17 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <RegisterSW />
         {/* De quién es el estado local de la sesión (`lib/session-scope.ts`). */}
         <SessionScopeBinder />
-        <div className="contents">
-          <EnvBanner />
-          <OfflineBanner />
-          <DiscardedDeliveriesNotice />
-          <TransferWatcher />
-        </div>
-        {children}
+        {/* Todo lo que es de una cuenta se remonta entero con ella: de A a B no
+            pasa nada de A (`components/session-boundary.tsx`, D-005). */}
+        <SessionBoundary>
+          <div className="contents">
+            <EnvBanner />
+            <OfflineBanner />
+            <DiscardedDeliveriesNotice />
+            <TransferWatcher />
+          </div>
+          {children}
+        </SessionBoundary>
         <InstallBanner />
       </body>
     </html>
