@@ -7,6 +7,7 @@ import { DiscardedDeliveriesNotice } from '@/components/discarded-deliveries-not
 import { OfflineBanner } from '@/components/offline-banner'
 import { InstallBanner } from '@/components/pwa/install-banner'
 import { RegisterSW } from '@/components/pwa/register-sw'
+import { SessionScopeBinder } from '@/components/session-scope-binder'
 import { TransferWatcher } from '@/components/transfers/transfer-watcher'
 import './globals.css'
 
@@ -87,6 +88,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         {/* Primero el service worker: push, avisos e instalación dependen de
             que esté registrado. */}
         <RegisterSW />
+        {/* De quién es el estado local de la sesión (`lib/session-scope.ts`). */}
+        <SessionScopeBinder />
         <div className="contents">
           <EnvBanner />
           <OfflineBanner />

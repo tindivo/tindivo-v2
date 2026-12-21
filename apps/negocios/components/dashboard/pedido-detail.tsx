@@ -6,7 +6,12 @@ import { Button, cn, Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import { PagoUnicoCard } from '@/features/pedidos/components/pago-unico-card'
 import { useOrderWithConfirmation } from '@/features/pedidos/lib/payment-confirmation-memory'
-import { formatReadyDelta, type OrderVM, pagoUnicoView } from '@/lib/orders/view-model'
+import {
+  cobroSuspendido,
+  formatReadyDelta,
+  type OrderVM,
+  pagoUnicoView,
+} from '@/lib/orders/view-model'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { CANCEL_REASONS, REJECT_REASONS_BASE, REJECT_REASONS_TAIL } from './pedido-detail/constants'
 import { DetailRow } from './pedido-detail/detail-row'
@@ -754,7 +759,7 @@ export function DetailScreen({
                     el dinero la da `cobroEnCaja` en la sección de pago; esta
                     fila solo tiene que dejar de mandar. */}
                 <span className="font-bold text-ink">
-                  {order.yaCobrado ? 'Total' : 'Total a cobrar'}
+                  {cobroSuspendido(order) ? 'Total' : 'Total a cobrar'}
                 </span>
                 <span className="font-mono text-[18px] font-extrabold text-ink">
                   {soles(order.total)}
@@ -775,8 +780,9 @@ export function DetailScreen({
             En pickup no cambia nada: ahí decide `cobroEnCaja`, más abajo. */}
         {effectivePayment === 'pending_cash' && <PaySectionCash order={order} />}
         {/* Pago único con el ingreso ya confirmado: «Cobrar con billetera» sería una
-            orden de cobro junto a «el motorizado no cobra». Se queda la tarjeta. */}
-        {effectivePayment === 'pending_wallet' && !(pagoUnico && order.yaCobrado) && (
+            orden de cobro junto a «el motorizado no cobra». Con la confirmación
+            incierta tampoco (D-001): podría estar pagado. Se queda la tarjeta. */}
+        {effectivePayment === 'pending_wallet' && !(pagoUnico && cobroSuspendido(order)) && (
           <PaySectionWallet qrs={paymentQrs} />
         )}
         {/* Pago único (solo delivery web): el recojo y el manual no pasan por aquí. */}

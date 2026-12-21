@@ -12,6 +12,7 @@ import {
   type StateTone,
   type Tone,
 } from '@/lib/orders/card-view-model'
+import { useDoorConfirmed } from '@/lib/orders/door-confirmations'
 import { minePhase } from '@/lib/orders/phase'
 import { whatsappChip } from '@/lib/orders/whatsapp-chip'
 import type { CardOrder, TeamResponse } from '@/lib/types'
@@ -147,8 +148,10 @@ export function OrderCard({
 }) {
   const router = useRouter()
   const { queueLeadMinutes, deliveryLateMinutes } = useDriverTimers()
+  const doorConfirmed = useDoorConfirmed(order.id)
   const vm = buildCardVM({
     order,
+    doorConfirmed,
     now,
     variant,
     queueLeadMinutes,

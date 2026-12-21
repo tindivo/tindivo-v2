@@ -3,7 +3,7 @@
 import { Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import {
-  type DiscardedDelivery,
+  type DiscardedDeliveryNotice,
   dismissDiscardedDelivery,
   listDiscardedDeliveries,
   subscribeDiscardedDeliveries,
@@ -14,10 +14,11 @@ import {
  *
  * No se va solo, a diferencia del toast: el pedido sigue abierto en el servidor y el motorizado tiene que hacer algo
  * (volver al pedido y registrar la entrega como corresponde). Se cierra con la X, uno por uno. Va montado en el
- * layout raíz para verse en cualquier pantalla, también en la ficha del pedido.
+ * layout raíz para verse en cualquier pantalla, también en la ficha del pedido. Solo enseña los de la cuenta con
+ * sesión, y se repinta al cambiar de sesión (D-005).
  */
 export function DiscardedDeliveriesNotice() {
-  const [items, setItems] = useState<DiscardedDelivery[]>([])
+  const [items, setItems] = useState<DiscardedDeliveryNotice[]>([])
 
   useEffect(() => {
     const refresh = () => setItems(listDiscardedDeliveries())
@@ -40,6 +41,12 @@ export function DiscardedDeliveriesNotice() {
             <Icon name="error" size={20} filled className="mt-px shrink-0" />
             <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
               Tu entrega {which}no se registró: {d.detail}
+              {/* No se pudo guardar en el teléfono (D-004): que lo sepa antes de cerrar la app. */}
+              {!d.persisted && (
+                <span className="mt-1 block font-medium">
+                  Anótalo: este aviso se borra si cierras la app.
+                </span>
+              )}
             </p>
             <button
               type="button"

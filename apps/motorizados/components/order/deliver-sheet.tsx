@@ -353,9 +353,11 @@ export function DeliverSheet({
           ) : (
             <div>
               {/* Misma regla que `advance_order` (0306): sin falta solo con
-                  `payment_verified_at`; un prepago manual no lo tiene. */}
+                  `payment_verified_at`; un prepago manual no lo tiene. Vale
+                  también la confirmación que trajo la relectura aunque las
+                  props sigan viejas (D-003): es el mismo `payment_verified_at`. */}
               <p className="text-caption text-ink-muted">
-                {order.paymentVerifiedAt
+                {order.paymentVerifiedAt || confirmedByBusiness
                   ? 'Espera 5 min e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.'
                   : 'Espera 5 min e intenta contactar. Reportar genera un strike al cliente.'}
               </p>

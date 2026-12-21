@@ -4,13 +4,14 @@ import { canalUnico } from '@tindivo/supabase'
 import { useMemo, useSyncExternalStore } from 'react'
 import { isToday } from '@/lib/format'
 import { getOptimistic, queueSize } from '@/lib/offline-queue'
+import { subscribeSessionScope } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { flushQueue } from '@/lib/transitions'
 import type { BoardOrder, DriverBusiness } from '@/lib/types'
 import { orderUrgency } from '@/lib/urgency'
 
 const BOARD_COLUMNS =
-  'id,short_id,status,source,customer_name,customer_phone,delivery_address,delivery_reference,order_amount,delivery_fee,payment_intent,driver_id,created_at,estimated_ready_at,ready_early_used,ready_early_at,urgent_since,appears_in_queue_at,occupancy_slots,waiting_at_restaurant_at,picked_up_at,arrived_at_customer_at,delivered_at,payment_real,cash_owed_at_delivery,client_pays_with,change_to_give,cash_amount,yape_amount,business_id,delivery_method,delivery_distance_band,delivery_coordinates_lat,delivery_coordinates_lng'
+  'id,short_id,status,source,customer_name,customer_phone,delivery_address,delivery_reference,order_amount,delivery_fee,payment_intent,payment_verified_at,driver_id,created_at,estimated_ready_at,ready_early_used,ready_early_at,urgent_since,appears_in_queue_at,occupancy_slots,waiting_at_restaurant_at,picked_up_at,arrived_at_customer_at,delivered_at,payment_real,cash_owed_at_delivery,client_pays_with,change_to_give,cash_amount,yape_amount,business_id,delivery_method,delivery_distance_band,delivery_coordinates_lat,delivery_coordinates_lng'
 
 export interface DriverBoard {
   orders: BoardOrder[]
@@ -135,6 +136,13 @@ function emit(next: BoardSnapshot): void {
   snapshot = next
   for (const listener of listeners) listener()
 }
+
+// El optimista de la cola solo se aplica al dueño de la sesión (`getOptimistic`):
+// al conocerse o cambiar el dueño, se recombina sin esperar al siguiente refetch.
+subscribeSessionScope(() => {
+  if (rawOrders.length === 0) return
+  emit({ ...snapshot, orders: recombine() })
+})
 
 /**
  * Cruza los pedidos con su local y aplica la cola offline.

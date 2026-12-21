@@ -459,6 +459,21 @@ function buildMoney(order: OrderVM): MoneyInfo {
       cashChangeText: null,
     }
   }
+  // Se perdió la respuesta de «Sí, me llegó» (D-001): ni «Cobrar» ni «Pagado».
+  // Sin cifra, por la misma regla de arriba: junto al importe se lee «cóbralo».
+  if (pagoUnico === 'confirmacion_incierta') {
+    return {
+      totalHeadline,
+      showTotal: false,
+      status: 'unverified',
+      paymentLabel: 'Pago por confirmar',
+      paymentIcon: 'hourglass_top',
+      paymentClassName: 'bg-amber-100 text-amber-900 border border-amber-300 font-bold',
+      breakdown: null,
+      paysWithText: null,
+      cashChangeText: null,
+    }
+  }
   if (pagoUnico === 'captura_por_revisar') {
     return {
       totalHeadline,

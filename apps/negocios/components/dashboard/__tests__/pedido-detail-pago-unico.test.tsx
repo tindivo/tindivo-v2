@@ -11,6 +11,12 @@ import { type DetailActions, DetailScreen } from '../pedido-detail'
 vi.mock('@/lib/supabase/client', () => ({ getSupabaseBrowser: () => ({}) }))
 vi.mock('@/features/pedidos/lib/proof-url', () => ({ getProofUrl: async () => null }))
 
+/**
+ * Toda orden de cobro: «cobrar», «cobra», «cobras», «cóbrale», «cobrarle», «cobre», «cobrando». No cuenta la negación («no cobrar», «el motorizado
+ * no cobra»), que es justo lo contrario.
+ */
+const MANDA_COBRAR = /(?<!\bno )\bc[oó]br(?:a|ar|ale|arle|as|e|ando)\b/i
+
 afterEach(() => {
   cleanup()
   resetConfirmationMemoryForTests()
@@ -74,7 +80,7 @@ describe('DetailScreen · pago único: nunca «cobra» y «confirmado» a la vez
       />,
     )
     expect(screen.getByText(/Ingreso confirmado/)).toBeTruthy()
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
     // La tarjeta recibe el pedido crudo: la memoria no se borra sola.
     expect(confirmationOutcome('row-a')).toBe('confirmed')
@@ -135,7 +141,7 @@ describe('DetailScreen · pago único: nunca «cobra» y «confirmado» a la vez
     render(detalle({ ...viejo }, acts))
     expect(screen.getByText(/Ingreso confirmado/)).toBeTruthy()
     sinOfertaDeConfirmar()
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
     expect(onConfirmDeliveryPayment).toHaveBeenCalledTimes(1)
   })
@@ -155,7 +161,7 @@ describe('DetailScreen · pago único: nunca «cobra» y «confirmado» a la vez
     rerender(detalle({ ...a }, acts))
     expect(screen.getByText(/Ingreso confirmado/)).toBeTruthy()
     sinOfertaDeConfirmar()
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
     expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
   })
 
@@ -199,7 +205,7 @@ describe('DetailScreen · pago único: nunca «cobra» y «confirmado» a la vez
     render(detalle(alDia, acts))
     expect(screen.getByText(/Ingreso confirmado/)).toBeTruthy()
     sinOfertaDeConfirmar()
-    expect(screen.queryByText(/cobrar/i)).toBeNull()
+    expect(screen.queryAllByText(MANDA_COBRAR)).toHaveLength(0)
   })
 })
 

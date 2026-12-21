@@ -79,10 +79,15 @@ export function doorReducer(state: DoorState, event: DoorEvent): DoorState {
   switch (event.type) {
     case 'props': {
       const door = mergeDoor(state.door, event.door)
+      const confirmed = door.mode === 'confirmed_by_business'
       return {
         ...state,
         door,
-        checkFailed: door.mode === 'confirmed_by_business' ? false : state.checkFailed,
+        // Confirmado, no queda nada que comprobar: una relectura aún en vuelo no
+        // deja la entrega esperando (su respuesta, si llega, no lo cambia:
+        // `mergeDoor` es monotónico).
+        checking: confirmed ? false : state.checking,
+        checkFailed: confirmed ? false : state.checkFailed,
       }
     }
     case 'recheck_start':

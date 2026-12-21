@@ -2,7 +2,7 @@
 
 import { Button, cn, Icon } from '@tindivo/ui'
 import { useState } from 'react'
-import type { OrderVM } from '@/lib/orders/view-model'
+import { cobroSuspendido, type OrderVM } from '@/lib/orders/view-model'
 import { soles } from '../primitives'
 import { printComanda } from './comanda-ticket'
 import { PREP_PRESETS } from './constants'
@@ -659,7 +659,7 @@ export function ComandaModal({
                   </div>
                 )}
                 <div className="mt-1.5 flex justify-between border-t border-border pt-1.5 text-[15px] font-black text-ink">
-                  <span>{order.yaCobrado ? 'TOTAL:' : 'TOTAL A COBRAR:'}</span>
+                  <span>{cobroSuspendido(order) ? 'TOTAL:' : 'TOTAL A COBRAR:'}</span>
                   <span className="font-mono">{soles(order.total)}</span>
                 </div>
               </div>

@@ -11,6 +11,23 @@ import {
   remove,
   setOptimistic,
 } from './offline-queue'
+import { sessionOwner } from './session-scope'
+import { getSupabaseBrowser } from './supabase/client'
+
+/**
+ * De quién es lo que se encola: el dueño ya resuelto o, si aún no lo está, el
+ * `user.id` de la sesión de Supabase en este momento. `null`: no hay sesión.
+ */
+async function queueOwner(): Promise<string | null> {
+  const known = sessionOwner()
+  if (known) return known
+  try {
+    const { data } = await getSupabaseBrowser().auth.getSession()
+    return data.session?.user.id ?? null
+  } catch {
+    return null
+  }
+}
 
 /** Estado destino optimista por acción (para pintar la UI sin red). */
 const NEXT_STATUS: Record<string, string> = {
@@ -51,11 +68,17 @@ export async function postTransition(
   const key = crypto.randomUUID()
   try {
     await api.post(`/driver/orders/${orderId}/transition`, { action, ...params }, key)
-    clearOptimistic(orderId)
+    const owner = sessionOwner()
+    if (owner) clearOptimistic(orderId, owner)
     return 'ok'
   } catch (err) {
     if (err instanceof ApiError) throw err
     if (NEVER_QUEUED.has(action)) throw err
+    // De quién es: solo se reenvía con su sesión y, si el servidor la niega, el
+    // aviso es suyo (D-005). Sin dueño no se encola: sin sesión no hay a nombre
+    // de quién reenviarla, y se dice como cualquier fallo de red.
+    const owner = await queueOwner()
+    if (!owner) throw err
     enqueue({
       key,
       orderId,
@@ -63,9 +86,10 @@ export async function postTransition(
       params,
       ts: Date.now(),
       ...(meta.shortId ? { shortId: meta.shortId } : {}),
+      ownerId: owner,
     })
     const next = NEXT_STATUS[action]
-    if (next) setOptimistic(orderId, next)
+    if (next) setOptimistic(orderId, next, owner)
     return 'queued'
   }
 }
@@ -79,12 +103,30 @@ let flushing = false
  * Una ENTREGA descartada no se pierde en silencio: queda apuntada con el texto
  * del servidor (`discarded-deliveries.ts`) y el motorizado ve un aviso hasta que
  * lo cierra. El pedido sigue abierto en el servidor y alguien tiene que saberlo.
+ *
+ * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. `api` firma con el JWT de la sesión
+ * vigente: lo que encoló A, enviado con B dentro, saldría a nombre de B.
+ *
+ * - Sin sesión no se envía nada.
+ * - Lo de otra cuenta se queda en la cola, sin enviarse ni borrarse, hasta que
+ *   esa cuenta vuelva a entrar.
+ * - Lo encolado por la versión anterior (sin `ownerId`) no se envía con ninguna
+ *   sesión y TAMPOCO se descarta: el aviso de una entrega descartada solo lo ve
+ *   su dueño, y uno sin dueño no lo vería nadie, así que descartarlo «con aviso»
+ *   sería perderlo en silencio. Se queda, y sin retener su optimista
+ *   (`reconcileOptimistic`): el pedido se ve como está en el servidor y quien lo
+ *   llevaba puede volver a registrar la acción.
+ * - Si la sesión cambia a media cola, se para: lo que falta no sale con la nueva.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
+  const owner = sessionOwner()
+  if (owner == null) return
   flushing = true
   try {
     for (const item of peekAll()) {
+      if (item.ownerId !== owner) continue
+      if (sessionOwner() !== owner) break
       try {
         await api.post(
           `/driver/orders/${item.orderId}/transition`,
@@ -92,12 +134,13 @@ export async function flushQueue(): Promise<void> {
           item.key,
         )
         remove(item.key)
-        clearOptimistic(item.orderId)
+        clearOptimistic(item.orderId, owner)
       } catch (err) {
         if (err instanceof ApiError) {
           // El servidor lo rechazó (o ya se aplicó en un intento previo): descartar.
-          remove(item.key)
-          clearOptimistic(item.orderId)
+          // El aviso de una entrega va ANTES de retirarla de la cola, y queda en
+          // memoria aunque no se pueda guardar (D-004). Es de quien la encoló, no
+          // de quien tenga la sesión cuando llega la respuesta (D-005).
           if (item.action === 'deliver') {
             recordDiscardedDelivery({
               key: item.key,
@@ -105,8 +148,11 @@ export async function flushQueue(): Promise<void> {
               shortId: item.shortId ?? null,
               detail: err.problem.detail ?? err.message,
               at: Date.now(),
+              ownerId: item.ownerId,
             })
           }
+          remove(item.key)
+          clearOptimistic(item.orderId, owner)
           continue
         }
         break // sigue sin red: reintentar en el próximo intento

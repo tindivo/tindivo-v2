@@ -1,5 +1,7 @@
 'use client'
 
+import { sessionOwner, subscribeSessionScope } from './session-scope'
+
 /**
  * Entregas que se encolaron sin señal y que el servidor NEGÓ al reconectar.
  *
@@ -11,6 +13,14 @@
  * Por eso se guardan aquí, en `localStorage` (sobreviven a una recarga y a cerrar la app), con el texto que mandó el
  * servidor, hasta que el motorizado cierra el aviso. Solo `deliver`: es dinero y es la única acción cuyo rechazo
  * deja al motorizado creyendo que terminó.
+ *
+ * DOS GARANTÍAS MÁS (R1 de la versión final, lote D):
+ *
+ * - D-004: el aviso entra PRIMERO en memoria, y solo después se intenta guardar. Si `localStorage` falla (lleno,
+ *   bloqueado), el aviso sigue a la vista toda la sesión y dice que no sobrevivirá a cerrar la app.
+ * - D-005: el aviso es del motorizado que encoló la entrega (`ownerId`). Solo lo ve esa cuenta: quien entra después
+ *   en el mismo teléfono no ve el número ni el detalle de la anterior. Los guardados por una versión anterior, sin
+ *   dueño, no se le enseñan a nadie.
  */
 
 export interface DiscardedDelivery {
@@ -23,10 +33,20 @@ export interface DiscardedDelivery {
   detail: string
   /** Cuándo se descartó (ms epoch). */
   at: number
+  /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */
+  ownerId: string | null
+}
+
+/** Lo que pinta el aviso: además, si quedó guardado en el teléfono o solo vive en esta sesión. */
+export interface DiscardedDeliveryNotice extends DiscardedDelivery {
+  persisted: boolean
 }
 
 const STORAGE_KEY = 'tindivo.drv.discarded-deliveries.v1'
 const CHANGE_EVENT = 'tindivo:drv:discarded-deliveries'
+
+/** Los avisos de esta pestaña, aunque `localStorage` no los haya aceptado (D-004). */
+const memory = new Map<string, DiscardedDelivery>()
 
 function readAll(): DiscardedDelivery[] {
   try {
@@ -41,34 +61,57 @@ function readAll(): DiscardedDelivery[] {
 function writeAll(list: DiscardedDelivery[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
-  } catch {
-    // localStorage lleno o bloqueado: el aviso vive solo hasta que se repinte.
+  } catch (err) {
+    // Lleno o bloqueado: el aviso sigue en `memory` y dice que no está guardado.
+    console.error('[offline] no se pudo guardar el aviso de una entrega descartada', err)
   }
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
-export function listDiscardedDeliveries(): DiscardedDelivery[] {
-  return readAll()
+/** Los avisos de la cuenta con sesión; sin sesión, ninguno. */
+export function listDiscardedDeliveries(): DiscardedDeliveryNotice[] {
+  const owner = sessionOwner()
+  if (owner == null) return []
+  const stored = readAll()
+  const storedKeys = new Set(stored.map((d) => d.key))
+  const all: DiscardedDeliveryNotice[] = [
+    ...stored.map((d) => ({ ...d, persisted: true })),
+    ...[...memory.values()]
+      .filter((d) => !storedKeys.has(d.key))
+      .map((d) => ({ ...d, persisted: false })),
+  ]
+  return all.filter((d) => d.ownerId === owner)
 }
 
 export function recordDiscardedDelivery(item: DiscardedDelivery) {
+  // Primero en memoria: si guardar falla, el aviso no se pierde (D-004).
+  memory.set(item.key, item)
   // La misma clave no se apunta dos veces (un flush repetido no duplica el aviso).
   writeAll([...readAll().filter((d) => d.key !== item.key), item])
 }
 
 export function dismissDiscardedDelivery(key: string) {
+  memory.delete(key)
   writeAll(readAll().filter((d) => d.key !== key))
 }
 
-/** Avisa de cambios en esta pestaña (evento propio) y en otras (`storage`). Devuelve la baja. */
+/**
+ * Avisa de cambios en esta pestaña (evento propio), en otras (`storage`) y al cambiar de sesión. Devuelve la baja.
+ */
 export function subscribeDiscardedDeliveries(onChange: () => void): () => void {
   const onStorage = (e: StorageEvent) => {
     if (e.key === STORAGE_KEY) onChange()
   }
   window.addEventListener(CHANGE_EVENT, onChange)
   window.addEventListener('storage', onStorage)
+  const offSession = subscribeSessionScope(onChange)
   return () => {
     window.removeEventListener(CHANGE_EVENT, onChange)
     window.removeEventListener('storage', onStorage)
+    offSession()
   }
+}
+
+export function resetDiscardedDeliveriesMemoryForTests() {
+  memory.clear()
 }

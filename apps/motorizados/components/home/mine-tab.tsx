@@ -6,7 +6,9 @@ import { useCallback, useMemo, useState } from 'react'
 import { useTeam } from '@/hooks/use-team'
 import { quickPosition } from '@/lib/geo'
 import { advanceOrder } from '@/lib/orders/advance'
+import { boardDeliverVerb } from '@/lib/orders/card-view-model'
 import { fetchOrderDetail } from '@/lib/orders/detail-cache'
+import { isDoorConfirmed, useDoorConfirmationsRevision } from '@/lib/orders/door-confirmations'
 import { minePhase, prematureMinutes } from '@/lib/orders/phase'
 import { interleaveByTime } from '@/lib/orders/sort'
 import type { BoardOrder } from '@/lib/types'
@@ -54,6 +56,8 @@ export function MineTab({
   const closeSheet = useCallback(() => setSheetTarget(null), [])
   // Del store compartido de T1: no cuesta una petición extra.
   const { receivedRequests } = useTeam()
+  // El verbo de la entrega depende de si esta sesión ya vio confirmado el pago.
+  useDoorConfirmationsRevision()
 
   // Cruce en cliente por `orderId`. El endpoint ya devuelve ese campo, así que
   // no hace falta tocar la API para saber cuál de MIS pedidos te están pidiendo.
@@ -193,11 +197,14 @@ export function MineTab({
       }
     }
 
+    // Sin nada que cobrar (prepago, o pago único ya confirmado) el gesto no dice
+    // «Cobrar»: abre la misma hoja, que ya dice «No cobres nada».
+    const verb = boardDeliverVerb(o, isDoorConfirmed(o.id))
     return {
       right: {
         mode: 'open',
-        verb: 'Cobrar',
-        icon: 'payments',
+        verb,
+        icon: verb === 'Cobrar' ? 'payments' : 'check',
         tone: 'amber',
         commit: () => openSheet(o.id, 'cobrar'),
       },

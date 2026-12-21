@@ -34,6 +34,8 @@ export interface BoardOrder {
   order_amount: number
   delivery_fee: number
   payment_intent: string
+  /** Confirmación del pago único por el negocio. Ver `CardOrder`. */
+  payment_verified_at: string | null
   driver_id: string | null
   created_at: string
   estimated_ready_at: string | null
@@ -119,6 +121,11 @@ export interface CardOrder {
   order_amount: number
   delivery_fee: number
   payment_intent: string | null
+  /**
+   * Cuándo el negocio confirmó el ingreso del pago único (`orders.payment_verified_at`).
+   * Opcional: Equipo no lo aporta. Con él, la bandeja no manda cobrar lo ya confirmado.
+   */
+  payment_verified_at?: string | null
   change_to_give: number | null
   /**
    * Billete con el que paga el cliente. Hace falta para DERIVAR el vuelto:

@@ -14,9 +14,9 @@ import {
   type UiPayment,
 } from '@/lib/orders/view-model'
 import {
+  beginConfirmation,
   effectiveOutcome,
   forgetConfirmation,
-  rememberConfirmation,
   useConfirmationOutcome,
 } from '../lib/payment-confirmation-memory'
 import { getProofUrl } from '../lib/proof-url'
@@ -76,15 +76,16 @@ export function PagoUnicoCard({
 
   async function confirm() {
     if (!onConfirm) return
-    const rowId = order.rowId
-    const attempt = attemptNow
+    // Atado a la sesión en que se pulsó: si la cajera sale antes de que vuelva
+    // la respuesta, no se apunta en la sesión siguiente (D-005).
+    const remember = beginConfirmation(order.rowId, attemptNow)
     let result: 'confirmed' | 'uncertain'
     try {
       result = await onConfirm()
     } catch {
       result = 'uncertain'
     }
-    rememberConfirmation(rowId, result, attempt)
+    remember(result)
   }
 
   // Si cambia el momento del pago (confirmó, rechazó, otro intento), los pasos
@@ -156,7 +157,7 @@ export function PagoUnicoCard({
         {stage === 'confirmacion_incierta' && (
           <p className="text-[13px] font-semibold text-ink">
             No sabemos si se guardó tu confirmación. Revisa tu Yape o Plin y vuelve a confirmar.
-            Mientras tanto, no le digas al motorizado que cobre ni que no cobre.
+            Mientras tanto, no le des instrucciones de pago al motorizado: su app le dice qué hacer.
           </p>
         )}
 
