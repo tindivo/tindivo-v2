@@ -84,6 +84,28 @@ class PrepayPaymentWaitTest : PrepayHarness() {
         }
 
     @Test
+    fun `el pago opcional no tiene plazo y un plazo de pago no le esconde el selector`() =
+        runTest {
+            for (waitFirst in listOf(true, false)) {
+                val env = Env(this)
+                env.gateway.infoResult =
+                    ApiResult.Success(
+                        prepayInfo(status = "awaiting_payment", proofOptional = true, canUploadProof = true),
+                    )
+                if (waitFirst) env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 0))
+                env.viewModel.load()
+                runCurrent()
+                if (!waitFirst) env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 0))
+                runCurrent()
+                env.viewModel.onPhotoPicked(PHOTO_A)
+
+                assertNull("$waitFirst", env.state.countdown)
+                assertTrue("$waitFirst", env.state.showsProofPicker)
+                assertTrue("$waitFirst", env.state.canSend)
+            }
+        }
+
+    @Test
     fun `C1-002 un plazo de pago que el servidor ya da por vencido se ve vencido y no deja enviar`() =
         runTest {
             for (total in listOf(0, -1, PAYMENT_TOTAL_MINUTES)) {

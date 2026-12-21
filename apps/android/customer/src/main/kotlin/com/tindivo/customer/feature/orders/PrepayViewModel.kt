@@ -198,6 +198,8 @@ internal class PrepayViewModel
                         is ApiResult.Success -> {
                             appliedSeq = request
                             mutableState.update { it.copy(info = result.data.toPrepayState()) }
+                            // El pago opcional no tiene plazo: la cuenta depende también de qué oferta es.
+                            startCountdown()
                             startPolling()
                         }
 
@@ -301,6 +303,7 @@ internal class PrepayViewModel
                 if (send !is SendState.Sent) {
                     sender.forget()
                     mutableState.update { it.copy(info = info, send = SendState.Sent, photo = null) }
+                    startCountdown()
                     startPolling()
                 }
                 return
@@ -311,6 +314,7 @@ internal class PrepayViewModel
             mutableState.update {
                 if (keepsPhoto) it.copy(info = info) else it.copy(info = info, photo = null, send = SendState.Idle)
             }
+            startCountdown()
         }
 
         /**
@@ -360,7 +364,7 @@ internal class PrepayViewModel
          */
         private fun startCountdown() {
             countdownJob?.cancel()
-            val wait = paymentWait
+            val wait = countedPaymentWait()
             if (wait == null) {
                 mutableState.update { it.copy(countdown = null) }
                 return
@@ -377,9 +381,18 @@ internal class PrepayViewModel
                 }
         }
 
+        /**
+         * El plazo de pago que cuenta: ninguno con la oferta del pago opcional, que no tiene plazo (si contara,
+         * escondería el selector de la captura sin decir por qué).
+         */
+        private fun countedPaymentWait(): CurrentWait? {
+            val details = (mutableState.value.info as? PrepayInfoState.Ready)?.details
+            return paymentWait.takeUnless { details?.optional == true }
+        }
+
         /** Vuelve a mirar el plazo de pago con el reloj monótono de ahora; si venció, la cuenta se detiene. */
         private fun refreshCountdown() {
-            val wait = paymentWait ?: return
+            val wait = countedPaymentWait() ?: return
             val countdown = countdownAt(wait, nanoClock.nanos())
             if (countdown == PrepayCountdown.Expired) countdownJob?.cancel()
             mutableState.update { it.copy(countdown = countdown) }
