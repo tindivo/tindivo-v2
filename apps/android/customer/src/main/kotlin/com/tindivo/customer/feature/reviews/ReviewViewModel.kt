@@ -57,6 +57,7 @@ internal class ReviewViewModel
         private val epoch = AccountEpoch(sessionStore)
         private var loadJob: Job? = null
         private var submitJob: Job? = null
+        private var promptJob: Job? = null
 
         init {
             viewModelScope.launch { sessionStore.state.collect { onSession(it) } }
@@ -227,6 +228,8 @@ internal class ReviewViewModel
             loadJob = null
             submitJob?.cancel()
             submitJob = null
+            promptJob?.cancel()
+            promptJob = null
             releaseClaim()
             mutableState.value = ReviewUiState()
         }
@@ -271,31 +274,43 @@ internal class ReviewViewModel
         /**
          * La pregunta sale sola si hay un pendiente reciente (R3), más nuevo que lo ya respondido (R2) y nadie la mostró
          * antes en esta sesión (R1). La compuerta se reclama al final, ya con todo lo demás comprobado.
+         *
+         * La lectura de la marca es de una cuenta y de un momento: al volver, si la sesión cambió (se cerró, entró
+         * otra cuenta o volvió a entrar la misma: A → B → A), no se reclama la compuerta ni se publica nada. Se
+         * comprueba con la generación de la cuenta, la de las entradas ([SessionStore.signInGeneration]) y la sesión
+         * leída ahora: la continuación puede correr antes de que el colector de la sesión vea el cambio.
          */
         private fun showPromptIfDue() {
             val current = mutableState.value
             val pending = current.pending?.takeIf { autoPrompt && current.step == ReviewStep.Hidden } ?: return
             val accountId = loadedFor ?: return
             if (!isFreshForPrompt(pending.deliveredAt, clock.instant())) return
-            viewModelScope.launch {
-                val answered =
-                    try {
-                        promptStore.lastAnswered(accountId)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: IOException) {
-                        logger.log(Level.WARNING, "No se pudo leer la marca de la reseña", e)
-                        null
-                    }
-                if (answered != null && !pending.deliveredAt.isAfter(answered)) return@launch
-                val now = mutableState.value
-                // Mientras se leía la marca algo pudo cambiar: otra cuenta, otro pedido, un cierre o una pregunta ya abierta.
-                if (!autoPrompt || loadedFor != accountId) return@launch
-                if (now.step != ReviewStep.Hidden || now.pending?.orderId != pending.orderId) return@launch
-                if (!promptMemory.tryClaim()) return@launch
-                claimedHere = true
-                mutableState.value = now.copy(step = ReviewStep.Prompt)
-            }
+            val started = epoch.generation
+            val signIns = sessionStore.signInGeneration.value
+            promptJob?.cancel()
+            promptJob =
+                viewModelScope.launch {
+                    val answered =
+                        try {
+                            promptStore.lastAnswered(accountId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: IOException) {
+                            logger.log(Level.WARNING, "No se pudo leer la marca de la reseña", e)
+                            null
+                        }
+                    // Primero la generación de las entradas y luego la sesión (ver SessionStore.signInGeneration).
+                    if (sessionStore.signInGeneration.value != signIns || !isCurrent(started, accountId)) return@launch
+                    if (answered != null && !pending.deliveredAt.isAfter(answered)) return@launch
+                    val now = mutableState.value
+                    // Mientras se leía la marca algo pudo cambiar: otra cuenta, otro pedido, un cierre o una pregunta
+                    // ya abierta.
+                    if (!autoPrompt || loadedFor != accountId) return@launch
+                    if (now.step != ReviewStep.Hidden || now.pending?.orderId != pending.orderId) return@launch
+                    if (!promptMemory.tryClaim()) return@launch
+                    claimedHere = true
+                    mutableState.value = now.copy(step = ReviewStep.Prompt)
+                }
         }
     }
 
