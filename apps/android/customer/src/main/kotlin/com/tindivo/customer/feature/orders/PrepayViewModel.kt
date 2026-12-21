@@ -22,14 +22,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Clock
-import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
 
 /**
  * La sección «Paga tu pedido» del detalle. Pide `prepay-info` cuando la pantalla lo dice ([load]), lleva la cuenta
- * regresiva contra el [clock] inyectado y envía el comprobante con [ProofSender] (URL firmada → PUT → confirmar).
+ * regresiva del plazo de pago que manda el detalle del pedido ([onPaymentWait]) contra el reloj monótono [nanoClock] y
+ * envía el comprobante con [ProofSender] (URL firmada → PUT → confirmar). La hora del aparato no interviene: cambiarla
+ * no alarga el plazo ni deja enviar después de vencido.
  *
  * La sesión se vigila como en el resto de pantallas de la cuenta ([SessionWatch]): si se cierra o cambia de cuenta, se
  * cancela lo que esté en vuelo, se olvida todo y el ViewModel no vuelve a pedir nada. La sesión del principio es la
@@ -51,7 +51,7 @@ internal class PrepayViewModel
         encoder: ProofImageEncoder,
         private val sessionStore: SessionStore,
         private val configService: ConfigService,
-        private val clock: Clock,
+        private val nanoClock: MonotonicClock,
         private val pollingDelay: PollingDelay,
     ) : ViewModel() {
         private val orderId: UUID? = parseOrderId(savedStateHandle.get<String>("id"))
@@ -80,7 +80,9 @@ internal class PrepayViewModel
         private var readSeq = 0
         private var appliedSeq = 0
         private var floorSeq = 0
-        private var paymentMinutes: Int? = null
+
+        /** El `currentWait` de tipo `payment` del último detalle leído, o `null`: sin él no hay cuenta regresiva. */
+        private var paymentWait: CurrentWait? = null
         private var loadJob: Job? = null
         private var sendJob: Job? = null
         private var countdownJob: Job? = null
@@ -102,6 +104,17 @@ internal class PrepayViewModel
             viewModelScope.launch {
                 sessionStore.signInGeneration.collect { if (!ended && enteredSinceAdopted()) end() }
             }
+        }
+
+        /**
+         * El plazo que trae el detalle del pedido en cada lectura ([CurrentWait], ya anclado al reloj monótono de antes
+         * de la consulta). Solo cuenta uno de tipo `payment`: cualquier otro, o ninguno, quita la cuenta regresiva (no
+         * se inventa otra). Uno que llega vencido se ve vencido y no deja enviar.
+         */
+        fun onPaymentWait(wait: CurrentWait?) {
+            if (ended) return
+            paymentWait = wait?.takeIf { it.kind == WaitKind.Payment }
+            startCountdown()
         }
 
         /** El pedido espera el pago: pide (o vuelve a pedir) cómo pagar. Mientras se envía no hace nada. */
@@ -132,6 +145,8 @@ internal class PrepayViewModel
 
         /** Envía el comprobante. Un toque mientras envía, o ya enviado, no hace nada ([PrepayUiState.canSend]). */
         fun send() {
+            // La cuenta publicada puede ir atrasada (el aparato durmió y la espera no despertó): se mira ahora.
+            refreshCountdown()
             val current = mutableState.value
             val photo = current.photo
             val account = accountId
@@ -178,14 +193,11 @@ internal class PrepayViewModel
             loadJob =
                 viewModelScope.launch {
                     val result = gateway.info(account, id)
-                    val minutes = if (result is ApiResult.Success) cachedPaymentMinutes() else null
                     if (!isCurrent(started, account) || !isFresh(request)) return@launch
                     when (result) {
                         is ApiResult.Success -> {
                             appliedSeq = request
-                            val info = result.data.toPrepayState(minutes)
-                            mutableState.update { it.copy(info = info) }
-                            startCountdown((info as? PrepayInfoState.Ready)?.details?.deadline)
+                            mutableState.update { it.copy(info = result.data.toPrepayState()) }
                             startPolling()
                         }
 
@@ -205,9 +217,6 @@ internal class PrepayViewModel
         }
 
         private fun isFresh(seq: Int): Boolean = seq > appliedSeq && seq > floorSeq
-
-        private suspend fun cachedPaymentMinutes(): Int? =
-            paymentMinutes ?: gateway.paymentMinutes().also { paymentMinutes = it }
 
         /**
          * La tarjeta del pago opcional sigue a la vista y vale la pena preguntar: hay oferta (`Ready` opcional) y el pago
@@ -260,14 +269,13 @@ internal class PrepayViewModel
             if (mutableState.value.send is SendState.Sending || mutableState.value.reconciling) return true
             val request = newRead()
             val result = gateway.info(account, id)
-            val minutes = if (result is ApiResult.Success) cachedPaymentMinutes() else null
             if (!isCurrent(started, account)) return false
             // Una respuesta descartada nunca termina la consulta: sigue con la siguiente vuelta.
             if (!isFresh(request)) return true
             return when (result) {
                 is ApiResult.Success -> {
                     appliedSeq = request
-                    applyPolled(result.data.toPrepayState(minutes))
+                    applyPolled(result.data.toPrepayState())
                     // Solo decide cuándo dejar de preguntar, no qué se permite: lo demás lo dice `canUploadProof`.
                     result.data.status !in FINISHED_ORDER
                 }
@@ -282,7 +290,7 @@ internal class PrepayViewModel
          * Publica lo que dijo el servidor. Una captura en revisión pasa a «enviada» (o no cambia nada si ya lo está). Si no,
          * la foto elegida y sin enviar ([SendState.Idle] o [SendState.Failed]) se conserva salvo que el pago esté
          * confirmado o la oferta se haya retirado; una captura enviada que ya no está en revisión se olvida. Mientras se
-         * envía no se toca nada. Con la oferta retirada se cancela la cuenta regresiva.
+         * envía no se toca nada.
          */
         private fun applyPolled(info: PrepayInfoState) {
             val details = (info as? PrepayInfoState.Ready)?.details
@@ -303,7 +311,6 @@ internal class PrepayViewModel
             mutableState.update {
                 if (keepsPhoto) it.copy(info = info) else it.copy(info = info, photo = null, send = SendState.Idle)
             }
-            startCountdown(details?.deadline)
         }
 
         /**
@@ -332,12 +339,11 @@ internal class PrepayViewModel
             request: Int,
         ) {
             val result = gateway.info(account, id)
-            val minutes = if (result is ApiResult.Success) cachedPaymentMinutes() else null
             if (!isCurrent(started, account) || !isFresh(request)) return
             when (result) {
                 is ApiResult.Success -> {
                     appliedSeq = request
-                    applyPolled(result.data.toPrepayState(minutes))
+                    applyPolled(result.data.toPrepayState())
                     // La consulta sigue viva mientras la tarjeta esté a la vista (si ya corre, no hace nada).
                     startPolling()
                 }
@@ -348,23 +354,35 @@ internal class PrepayViewModel
             }
         }
 
-        /** Publica los minutos que quedan y se despierta solo cuando cambia el número; al vencer, para. */
-        private fun startCountdown(deadline: Instant?) {
+        /**
+         * Publica los minutos que quedan del plazo de pago y se despierta solo cuando cambia el número; al vencer, para.
+         * Sin plazo de pago, sin cuenta regresiva.
+         */
+        private fun startCountdown() {
             countdownJob?.cancel()
-            if (deadline == null) {
+            val wait = paymentWait
+            if (wait == null) {
                 mutableState.update { it.copy(countdown = null) }
                 return
             }
             countdownJob =
                 viewModelScope.launch {
                     while (true) {
-                        val now = clock.instant()
-                        val countdown = countdownAt(deadline, now)
+                        val now = nanoClock.nanos()
+                        val countdown = countdownAt(wait, now)
                         mutableState.update { it.copy(countdown = countdown) }
                         if (countdown == PrepayCountdown.Expired) break
-                        delay(millisUntilNextChange(deadline, now))
+                        delay(millisUntilNextChange(wait, now))
                     }
                 }
+        }
+
+        /** Vuelve a mirar el plazo de pago con el reloj monótono de ahora; si venció, la cuenta se detiene. */
+        private fun refreshCountdown() {
+            val wait = paymentWait ?: return
+            val countdown = countdownAt(wait, nanoClock.nanos())
+            if (countdown == PrepayCountdown.Expired) countdownJob?.cancel()
+            mutableState.update { it.copy(countdown = countdown) }
         }
 
         private suspend fun publish(
@@ -430,6 +448,7 @@ internal class PrepayViewModel
                 loadJob?.cancel()
                 dropReadsInFlight()
                 countdownJob?.cancel()
+                paymentWait = null
                 sender.forget()
             }
             mutableState.update {
@@ -495,6 +514,7 @@ internal class PrepayViewModel
             countdownJob?.cancel()
             pollJob?.cancel()
             sender.forget()
+            paymentWait = null
             accountId = null
             mutableState.value = PrepayUiState()
         }

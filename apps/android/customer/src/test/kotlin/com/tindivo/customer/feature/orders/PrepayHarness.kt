@@ -25,15 +25,12 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.rules.Timeout
-import java.time.Clock
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 
 /**
  * Lo común a las pruebas de la sección de pago: Main en un [StandardTestDispatcher] (nada corre hasta que la prueba lo
- * pide con `runCurrent` o `advanceTimeBy`), gateway y codificador falsos, y un reloj que avanza con el tiempo virtual
- * del planificador: la cuenta regresiva se prueba sin esperar de verdad.
+ * pide con `runCurrent` o `advanceTimeBy`), gateway y codificador falsos, y un reloj monótono que avanza con el tiempo
+ * virtual del planificador: la cuenta regresiva se prueba sin esperar de verdad.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class PrepayHarness {
@@ -85,6 +82,7 @@ abstract class PrepayHarness {
         val gateway = FakePrepayGateway(gates)
         val encoder = FakeProofEncoder(gates)
         val store = FakeSessionStore(session)
+        val nanos = SchedulerNanos(scope.testScheduler)
         val viewModel =
             PrepayViewModel(
                 SavedStateHandle(mapOf("id" to orderId)),
@@ -92,7 +90,7 @@ abstract class PrepayHarness {
                 encoder,
                 store,
                 configService,
-                SchedulerClock(scope.testScheduler),
+                nanos,
                 PollingDelay { delay(it) },
             )
         val seen = mutableListOf<PrepayUiState>()
@@ -120,6 +118,12 @@ abstract class PrepayHarness {
 
         val state: PrepayUiState
             get() = viewModel.state.value
+
+        /** Un plazo de pago como lo manda el detalle ahora: [remainingSeconds] de [totalMinutes], anclado a este instante. */
+        fun paymentWait(
+            remainingSeconds: Long,
+            totalMinutes: Int = PAYMENT_TOTAL_MINUTES,
+        ) = CurrentWait(WaitKind.Payment, totalMinutes, remainingSeconds, nanos.nanos())
     }
 
     /** La sección lista para enviar: `prepay-info` cargado (sin cuenta regresiva) y la foto [photo] elegida. */
@@ -131,22 +135,29 @@ abstract class PrepayHarness {
         return env
     }
 
-    /** Un reloj que marca [start] más el tiempo virtual que lleva el planificador. */
-    protected class SchedulerClock(
+    /**
+     * Un reloj monótono que avanza con el tiempo virtual del planificador y, además, con lo que la prueba le sume con
+     * [sleep]: el aparato durmió y el reloj siguió, pero ninguna espera despertó.
+     */
+    internal class SchedulerNanos(
         private val scheduler: TestCoroutineScheduler,
-        private val start: Instant = NOW,
-    ) : Clock() {
-        override fun getZone(): ZoneId = ZoneOffset.UTC
+    ) : MonotonicClock {
+        private var slept = 0L
 
-        override fun withZone(zone: ZoneId): Clock = this
+        fun sleep(millis: Long) {
+            slept += millis * NANOS_PER_MILLI
+        }
 
-        override fun instant(): Instant = start.plusMillis(scheduler.currentTime)
+        override fun nanos(): Long = START_NANOS + scheduler.currentTime * NANOS_PER_MILLI + slept
     }
 
     companion object {
         val NOW: Instant = Instant.parse("2026-11-10T15:00:00Z")
         const val PHOTO_A = "content://media/picker/0/foto-a"
         const val PHOTO_B = "content://media/picker/0/foto-b"
+        const val PAYMENT_TOTAL_MINUTES = 15
+        private const val START_NANOS = 7_000_000_000L
+        private const val NANOS_PER_MILLI = 1_000_000L
     }
 }
 

@@ -42,9 +42,15 @@ internal enum class WaitKind {
 internal fun monotonicNanos(): Long =
     if (Build.VERSION.SDK_INT == 0) System.nanoTime() else SystemClock.elapsedRealtimeNanos()
 
+/** El reloj monótono como dependencia: en la app es [monotonicNanos]; en una prueba, uno que mueve la prueba. */
+internal fun interface MonotonicClock {
+    fun nanos(): Long
+}
+
 /**
- * El plazo que manda el servidor. [remainingSeconds] es lo que quedaba **al recibir la respuesta**; [anchorNanos] es el
- * reloj monótono ([monotonicNanos]) de ese instante: la cuenta no depende de la hora del aparato.
+ * El plazo que manda el servidor. [remainingSeconds] es lo que quedaba al responder; [anchorNanos] es el reloj monótono
+ * ([monotonicNanos]) de ANTES de enviar la consulta: el tiempo del transporte se descuenta y la cuenta no depende de la
+ * hora del aparato.
  */
 internal data class CurrentWait(
     val kind: WaitKind,
@@ -73,6 +79,12 @@ private const val MILLIS_PER_SECOND = 1_000L
 private const val NANOS_PER_MILLI = 1_000_000L
 private const val SECONDS_PER_MINUTE = 60L
 
+/** Lo que le queda a este plazo a [nowNanos], en milisegundos (0 o menos: vencido). Un reloj que retrocede no lo estira. */
+internal fun CurrentWait.leftMillisAt(nowNanos: Long): Long {
+    val elapsedMillis = ((nowNanos - anchorNanos) / NANOS_PER_MILLI).coerceAtLeast(0)
+    return remainingSeconds * MILLIS_PER_SECOND - elapsedMillis
+}
+
 /**
  * El reloj de [wait] a [nowNanos]. Los segundos se redondean hacia arriba (no se enseña «0:00» con tiempo todavía) y el
  * último tercio, con tope de tres minutos, es urgente. Un reloj que retrocede no estira el plazo.
@@ -81,8 +93,7 @@ internal fun waitClockOf(
     wait: CurrentWait,
     nowNanos: Long,
 ): AcceptanceClock {
-    val elapsedMillis = ((nowNanos - wait.anchorNanos) / NANOS_PER_MILLI).coerceAtLeast(0)
-    val leftMillis = wait.remainingSeconds * MILLIS_PER_SECOND - elapsedMillis
+    val leftMillis = wait.leftMillisAt(nowNanos)
     if (leftMillis <= 0) return AcceptanceClock.Overdue
     val totalMillis = wait.totalMinutes * SECONDS_PER_MINUTE * MILLIS_PER_SECOND
     val urgentFrom = minOf(totalMillis / URGENT_FRACTION, URGENT_CAP_MILLIS)

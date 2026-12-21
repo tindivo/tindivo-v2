@@ -61,7 +61,6 @@ internal abstract class PagoCapturasBase(
             businessName = "La Florencia",
             payee = PrepayPayee(PayWallet.Yape, "987654321", "Rosa P.", null),
             lastTry = false,
-            deadline = null,
             optional = true,
             canUpload = true,
         )

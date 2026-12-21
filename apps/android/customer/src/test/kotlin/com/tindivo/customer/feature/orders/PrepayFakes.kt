@@ -104,7 +104,6 @@ internal class FakePrepayGateway(
      */
     val infoQueue = ArrayDeque<ApiResult<GetPrepayInfo200ResponseData>>()
     private val parkedInfos = ArrayDeque<Pair<CompletableDeferred<ApiResult<GetPrepayInfo200ResponseData>>, Boolean>>()
-    var minutes: Int? = PAYMENT_MINUTES
     val slotResults = ArrayDeque<ApiResult<UploadSlot>>()
     val uploadOutcomes = ArrayDeque<UploadOutcome>()
     val confirmResults = ArrayDeque<ApiResult<Unit>>()
@@ -141,8 +140,6 @@ internal class FakePrepayGateway(
     fun parkNextInfoUncancellable(): CompletableDeferred<ApiResult<GetPrepayInfo200ResponseData>> =
         CompletableDeferred<ApiResult<GetPrepayInfo200ResponseData>>().also { parkedInfos += it to true }
 
-    override suspend fun paymentMinutes(): Int? = minutes
-
     override suspend fun uploadSlot(
         accountId: String,
         orderId: UUID,
@@ -176,10 +173,6 @@ internal class FakePrepayGateway(
         calls += call
         onStep(step)
         gates.pass(step)
-    }
-
-    companion object {
-        const val PAYMENT_MINUTES = 15
     }
 }
 

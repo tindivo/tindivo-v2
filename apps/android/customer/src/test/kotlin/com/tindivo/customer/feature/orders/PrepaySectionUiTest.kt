@@ -38,7 +38,6 @@ class PrepaySectionUiTest {
         businessName = "Pollería Rosa",
         payee = payee,
         lastTry = lastTry,
-        deadline = null,
         optional = optional,
         canUpload = canUpload,
         proofInReview = proofInReview,

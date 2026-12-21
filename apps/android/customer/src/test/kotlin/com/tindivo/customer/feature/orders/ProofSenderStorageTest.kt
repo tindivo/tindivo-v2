@@ -3,7 +3,6 @@ package com.tindivo.customer.feature.orders
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.BearerAuthInterceptor
-import com.tindivo.core.network.CatalogRepository
 import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.PrepayRepository
 import com.tindivo.core.network.ProofUploader
@@ -58,7 +57,6 @@ class ProofSenderStorageTest {
         val gateway =
             ApiPrepayGateway(
                 PrepayRepository(baseUrl, api, io),
-                CatalogRepository(baseUrl, api, io),
                 ProofUploader(anyHostToServer(createStorageUploadClient()), io),
                 PREPAY_STORAGE,
             )

@@ -2,8 +2,6 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
-import java.time.Duration
-import java.time.Instant
 
 /** La billetera de la cuenta del negocio; [Other] es una que esta versión no conoce (CLI-2). */
 internal enum class PayWallet { Yape, Plin, Other }
@@ -17,11 +15,11 @@ internal data class PrepayPayee(
 )
 
 /**
- * Lo que la sección de pago necesita del servidor. [deadline] es cuándo vence el plazo para pagar, o `null` si no se
- * sabe (sin la hora o sin los minutos del plazo): entonces no se pinta una cuenta regresiva inventada.
- * [lastTry]: ya se rechazó un comprobante y queda un solo intento.
+ * Lo que la sección de pago necesita del servidor. [lastTry]: ya se rechazó un comprobante y queda un solo intento. El
+ * plazo para pagar no sale de aquí: es el `currentWait` de tipo `payment` del detalle del pedido
+ * ([PrepayViewModel.onPaymentWait]).
  *
- * Pago único con captura opcional (`proofOptional`): [optional] es ese modo (no tiene plazo: [deadline] va en `null`);
+ * Pago único con captura opcional (`proofOptional`): [optional] es ese modo (no tiene plazo);
  * [canUpload] es `canUploadProof`, lo que el servidor deja hacer; [proofInReview], que ya hay una captura pendiente
  * de revisión; [paymentConfirmed], que el negocio ya confirmó el pago. La app no lo deduce del estado del pedido.
  */
@@ -29,7 +27,6 @@ internal data class PrepayDetails(
     val businessName: String,
     val payee: PrepayPayee?,
     val lastTry: Boolean,
-    val deadline: Instant?,
     val optional: Boolean = false,
     val canUpload: Boolean = true,
     val proofInReview: Boolean = false,
@@ -54,7 +51,7 @@ internal sealed interface PrepayInfoState {
     ) : PrepayInfoState
 }
 
-/** El tiempo que queda para pagar, en minutos enteros redondeados hacia arriba. */
+/** El tiempo que queda para pagar, en minutos enteros redondeados hacia arriba, según el plazo de pago del servidor. */
 internal sealed interface PrepayCountdown {
     data class Remaining(
         val minutes: Long,
@@ -180,17 +177,14 @@ private val FINISHED_STATUSES = setOf("cancelled", "delivered")
 private const val MILLIS_PER_MINUTE = 60_000L
 
 /**
- * Lo que se muestra de `prepay-info`. [paymentMinutes] es el plazo de `app_settings.timers` (`GET /public/config`); la
- * hora de inicio es `awaitingPaymentAt`, que hoy es `orders.updated_at` (lo dice el contrato). Ninguna fecha ilegible
- * se reemplaza por otra: sin una de las dos no hay cuenta regresiva.
+ * Lo que se muestra de `prepay-info`. El plazo no se calcula aquí: `awaitingPaymentAt` es `orders.updated_at` (lo dice
+ * el contrato), no la hora en que empezó a correr el pago, así que no sirve para ninguna cuenta.
  */
-internal fun GetPrepayInfo200ResponseData.toPrepayState(paymentMinutes: Int?): PrepayInfoState {
+internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
     if (proofOptional) return if (status in FINISHED_STATUSES) PrepayInfoState.NotAwaiting else optionalState()
     if (status != AWAITING_PAYMENT || !canUploadProof) return PrepayInfoState.NotAwaiting
-    val started = awaitingPaymentAt?.let(::apiInstantOrNull)
-    val deadline = paymentMinutes?.let { started?.plus(Duration.ofMinutes(it.toLong())) }
     return PrepayInfoState.Ready(
-        PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1, deadline = deadline),
+        PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )
 }
 
@@ -204,7 +198,6 @@ private fun GetPrepayInfo200ResponseData.optionalState(): PrepayInfoState.Ready 
             businessName = businessName,
             payee = payee(),
             lastTry = canUploadProof && proofAttempt == 1 && paymentProofStatus == REJECTED,
-            deadline = null,
             optional = true,
             canUpload = canUploadProof,
             // Un ingreso ya confirmado nunca está «en revisión», diga lo que diga el estado de la captura.
@@ -230,22 +223,24 @@ private fun walletOf(wire: String): PayWallet =
         else -> PayWallet.Other
     }
 
-/** Cuánto falta para [deadline] visto desde [now]: minutos redondeados hacia arriba, o vencido. */
+/**
+ * Cuánto le queda al plazo de pago [wait] visto desde el reloj monótono [nowNanos]: minutos redondeados hacia arriba, o
+ * vencido. Un plazo que el servidor ya manda vencido (0 s) sale vencido.
+ */
 internal fun countdownAt(
-    deadline: Instant,
-    now: Instant,
+    wait: CurrentWait,
+    nowNanos: Long,
 ): PrepayCountdown {
-    val millis = Duration.between(now, deadline).toMillis()
+    val millis = wait.leftMillisAt(nowNanos)
     if (millis <= 0) return PrepayCountdown.Expired
     return PrepayCountdown.Remaining((millis + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE)
 }
 
 /** Cuánto falta para que cambie lo que dice [countdownAt]: el próximo minuto entero, o el vencimiento. */
 internal fun millisUntilNextChange(
-    deadline: Instant,
-    now: Instant,
+    wait: CurrentWait,
+    nowNanos: Long,
 ): Long {
-    val millis = Duration.between(now, deadline).toMillis()
-    val rest = millis % MILLIS_PER_MINUTE
-    return if (rest == 0L) MILLIS_PER_MINUTE else rest
+    val rest = wait.leftMillisAt(nowNanos) % MILLIS_PER_MINUTE
+    return if (rest <= 0L) MILLIS_PER_MINUTE else rest
 }

@@ -2,7 +2,6 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
-import com.tindivo.core.network.CatalogRepository
 import com.tindivo.core.network.PrepayRepository
 import com.tindivo.core.network.ProofUploader
 import com.tindivo.core.network.StorageUploadTarget
@@ -36,9 +35,6 @@ internal interface PrepayGateway {
         orderId: UUID,
     ): ApiResult<GetPrepayInfo200ResponseData>
 
-    /** Los minutos del plazo para pagar, o `null` si no se pudieron leer. */
-    suspend fun paymentMinutes(): Int?
-
     /** La URL firmada, ya validada; una que no pasa la validación es un fallo y no se sube nada. */
     suspend fun uploadSlot(
         accountId: String,
@@ -61,7 +57,6 @@ internal class ApiPrepayGateway
     @Inject
     constructor(
         private val prepay: PrepayRepository,
-        private val catalog: CatalogRepository,
         private val uploader: ProofUploader,
         @StorageOrigin private val storageOrigin: HttpUrl,
     ) : PrepayGateway {
@@ -69,9 +64,6 @@ internal class ApiPrepayGateway
             accountId: String,
             orderId: UUID,
         ) = prepay.info(accountId, orderId)
-
-        override suspend fun paymentMinutes(): Int? =
-            (catalog.publicConfig() as? ApiResult.Success)?.data?.prepayTimers?.paymentMinutes
 
         override suspend fun uploadSlot(
             accountId: String,

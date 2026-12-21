@@ -75,8 +75,11 @@ internal fun OrderDetailDestination(
         (state as? OrderDetailUiState.Loaded)?.let { notifications.onOrderStatus(it.order.status) }
     }
     PushOfferSheet(visible = push.sheetVisible, onAccept = notifications::accept, onDecline = notifications::decline)
+    // El plazo de pago lo manda el detalle (`currentWait`) y se refresca con cada lectura; sin él, no hay cuenta.
+    val currentWait = (state as? OrderDetailUiState.Loaded)?.order?.currentWait
+    LaunchedEffect(currentWait) { prepayViewModel.onPaymentWait(currentWait) }
     val prepay = prepayViewModel.state.collectAsStateWithLifecycle().value
-    val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
+    val cancel =cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
     val customerPhone = nameViewModel.phone.collectAsStateWithLifecycle().value

@@ -94,6 +94,6 @@ class PrepaySentProofTest : PrepayHarness() {
 
     private companion object {
         val READY =
-            PrepayInfoState.Ready(PrepayDetails("Pollería Rosa", payee = null, lastTry = false, deadline = null))
+            PrepayInfoState.Ready(PrepayDetails("Pollería Rosa", payee = null, lastTry = false))
     }
 }

@@ -18,7 +18,7 @@ class PrepayRedactionTest {
                     PrepayUiState(
                         info =
                             PrepayInfoState.Ready(
-                                PrepayDetails("Pollería Rosa", payee = null, lastTry = false, deadline = null),
+                                PrepayDetails("Pollería Rosa", payee = null, lastTry = false),
                             ),
                         photo = PHOTO,
                         send = SendState.Failed(SendProblem.Offline),
