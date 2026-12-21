@@ -1,6 +1,7 @@
 'use client'
 
 import { cn, Icon } from '@tindivo/ui'
+import { useKnownDoorPayment } from '@/lib/orders/door-confirmations'
 import { MOMENTS, momentOf, moneyLine, orderStateBadge } from '@/lib/orders/presentation'
 import type { OrderDetailResponse } from '@/lib/types'
 
@@ -82,7 +83,11 @@ export function StatusHero({ detail }: { detail: OrderDetailResponse }) {
   // Con la comida encima, lo que manda es el cobro: es el momento en que se
   // decide la plata, y es donde el motorizado necesita el número grande.
   const collecting = order.status === 'picked_up'
+  // Pago único: lo que diga el detalle o lo que esta sesión ya vio confirmado
+  // (la tarjeta de cobro relee). Confirmado, no se manda cobrar ni se da cifra.
+  const confirmed = useKnownDoorPayment(order).mode === 'confirmed_by_business'
   const money = moneyLine({
+    confirmedByBusiness: confirmed,
     paymentIntent: order.paymentIntent,
     total: order.orderAmount + order.deliveryFee,
     cashAmount: order.cashAmount,
@@ -92,6 +97,7 @@ export function StatusHero({ detail }: { detail: OrderDetailResponse }) {
   })
 
   const prepaid = order.paymentIntent === 'prepaid'
+  const nothingToCollect = prepaid || confirmed
   const heading = collecting ? money.headline : (state?.text ?? 'Pedido')
   const sub = collecting
     ? money.detail
@@ -105,7 +111,7 @@ export function StatusHero({ detail }: { detail: OrderDetailResponse }) {
         aria-hidden
         className={cn(
           'pointer-events-none absolute top-0 right-0 h-[160px] w-[160px] translate-x-10 -translate-y-10 rounded-full opacity-40 blur-3xl',
-          collecting && prepaid ? 'bg-success/40' : 'bg-brand/40',
+          collecting && nothingToCollect ? 'bg-success/40' : 'bg-brand/40',
         )}
       />
 
@@ -122,7 +128,11 @@ export function StatusHero({ detail }: { detail: OrderDetailResponse }) {
       <div className="relative mt-3">
         {collecting && (
           <p className="font-mono text-meta uppercase tracking-[0.14em] text-white/60">
-            {prepaid ? 'No tienes que cobrar' : 'Cobrar al entregar'}
+            {prepaid
+              ? 'No tienes que cobrar'
+              : confirmed
+                ? 'El restaurante ya confirmó el pago'
+                : 'Cobrar al entregar'}
           </p>
         )}
         <p
@@ -130,8 +140,10 @@ export function StatusHero({ detail }: { detail: OrderDetailResponse }) {
             'font-display font-bold tracking-tight',
             // La cifra pide más cuerpo que una palabra de estado, y en mono los
             // dígitos ya corren más de lo que dice su talla.
-            collecting && !prepaid ? 'mt-1 font-mono text-display tabular-nums' : 'text-display',
-            collecting && prepaid && 'text-success-soft',
+            collecting && !nothingToCollect
+              ? 'mt-1 font-mono text-display tabular-nums'
+              : 'text-display',
+            collecting && nothingToCollect && 'text-success-soft',
           )}
         >
           {heading}

@@ -118,6 +118,12 @@ export interface MoneyInput {
    * en pasado confunde. Se asume cuando llega `paymentReal`.
    */
   settled?: boolean
+  /**
+   * Pago único que el negocio ya confirmó (por el detalle o por lo que esta
+   * sesión ya vio). No se cobra nada, y sin cifra: junto al importe se lee
+   * «cóbralo».
+   */
+  confirmedByBusiness?: boolean
 }
 
 /**
@@ -160,6 +166,10 @@ export function moneyLine(input: MoneyInput): MoneyLine {
   // bloque se lee igual en los cuatro casos.
   if (intent === 'prepaid') {
     return { headline: 'Prepagado', detail: 'no cobrar', tone: 'success' }
+  }
+
+  if (input.confirmedByBusiness) {
+    return { headline: 'Pagado', detail: 'No cobres nada', tone: 'success' }
   }
 
   // EL VUELTO SE DERIVA, NO SE LEE. `change_to_give` llega siempre NULL en los

@@ -146,6 +146,8 @@ export interface CardVMInput {
   deliveryLateMinutes: number
   blocked?: boolean
   blockedReason?: string
+  /** Esta sesión ya vio confirmado el pago único (`useDoorConfirmed`). */
+  doorConfirmed?: boolean
 }
 
 /**
@@ -391,6 +393,9 @@ function buildMoney(input: CardVMInput): MoneyLine | null {
 
   return moneyLine({
     paymentIntent: order.payment_intent,
+    // Pago único ya confirmado: «No cobres nada», sin cifra (como en el detalle).
+    confirmedByBusiness:
+      variant !== 'delivered' && boardConfirmedByBusiness(order, input.doorConfirmed ?? false),
     // Una vez entregado manda lo que PASÓ, no lo que se planeó: si el cliente
     // cambió de método en la puerta, el historial tiene que decir eso.
     paymentReal: variant === 'delivered' ? order.payment_real : null,
@@ -443,4 +448,21 @@ export function buildCardVM(input: CardVMInput): CardVM {
     muted: Boolean(blocked),
     showSourceChip: order.source === 'customer_pwa',
   }
+}
+
+/**
+ * ¿Pago único que el negocio ya confirmó? Por la fila (`payment_verified_at`) o
+ * porque esta sesión ya lo vio confirmado (`known`, de `useDoorConfirmed`). Misma
+ * regla que `doorPayment`: solo el pago único y nunca el manual.
+ */
+export function boardConfirmedByBusiness(order: CardOrder, known: boolean): boolean {
+  if (order.payment_intent !== 'pending_yape' || order.source === 'business_manual') return false
+  return order.payment_verified_at != null || known
+}
+
+/** Verbo del gesto de entrega en «Míos»: sin nada que cobrar no se dice «Cobrar». */
+export function boardDeliverVerb(order: CardOrder, known: boolean): 'Cobrar' | 'Entregar' {
+  return order.payment_intent === 'prepaid' || boardConfirmedByBusiness(order, known)
+    ? 'Entregar'
+    : 'Cobrar'
 }

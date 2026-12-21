@@ -2,6 +2,7 @@
 
 import { BottomSheet, Button, Icon } from '@tindivo/ui'
 import { soles } from '@/lib/format'
+import { useKnownDoorPayment } from '@/lib/orders/door-confirmations'
 import { prematureMinutes } from '@/lib/orders/phase'
 import type { OrderDetailResponse } from '@/lib/types'
 
@@ -49,7 +50,10 @@ export function PickupSheet({
   )
   const premature = minutesEarly > 0
   const total = order.orderAmount + order.deliveryFee
-  const cobra = order.paymentIntent !== 'prepaid'
+  // Pago único ya confirmado por el negocio (en el detalle o visto en esta
+  // sesión): tampoco se cobra, y sin cifra.
+  const confirmed = useKnownDoorPayment(order).mode === 'confirmed_by_business'
+  const cobra = order.paymentIntent !== 'prepaid' && !confirmed
 
   return (
     <BottomSheet open label={TITULO} onClose={onClose}>
@@ -77,12 +81,16 @@ export function PickupSheet({
             momento en que el motorizado puede preguntar sin volver. */}
         <div className="mb-4 flex items-center justify-between rounded-[14px] bg-surface px-3.5 py-3">
           <span className="text-caption text-ink-muted">
-            {cobra ? 'Cobras al entregar' : 'Ya está pagado'}
+            {cobra
+              ? 'Cobras al entregar'
+              : confirmed
+                ? 'El restaurante ya confirmó el pago'
+                : 'Ya está pagado'}
           </span>
           <span
             className={`font-display text-lead font-bold tracking-tight ${cobra ? 'text-ink' : 'text-success'}`}
           >
-            {cobra ? soles(total) : 'No cobrar'}
+            {cobra ? soles(total) : confirmed ? 'No cobres nada' : 'No cobrar'}
           </span>
         </div>
       </div>

@@ -1,6 +1,9 @@
 'use client'
 
-import { sessionEpoch } from '@/lib/session-scope'
+import { useEffect, useSyncExternalStore } from 'react'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
+import type { OrderDetailResponse } from '@/lib/types'
+import { type DoorPayment, doorPayment } from './door-payment'
 
 /**
  * Los pedidos cuyo pago único ya se vio confirmado por el negocio en ESTA sesión (D-002, R1 de la versión final).
@@ -19,6 +22,19 @@ import { sessionEpoch } from '@/lib/session-scope'
 const confirmed = new Set<string>()
 const listeners = new Set<() => void>()
 let epochSeen = sessionEpoch()
+/** Sube con cada cambio: para quien pinta una lista entera (`useDoorConfirmationsRevision`). */
+let revision = 0
+
+function emit() {
+  revision++
+  for (const l of listeners) l()
+}
+
+// Al cambiar de sesión se repinta quien lo lea: lo confirmado de la anterior ya no vale.
+subscribeSessionScope(() => {
+  sync()
+  emit()
+})
 
 function sync() {
   const now = sessionEpoch()
@@ -38,7 +54,7 @@ export function markDoorConfirmed(orderId: string, atEpoch: number): void {
   sync()
   if (atEpoch !== epochSeen || confirmed.has(orderId)) return
   confirmed.add(orderId)
-  for (const l of listeners) l()
+  emit()
 }
 
 export function subscribeDoorConfirmations(listener: () => void): () => void {
@@ -46,6 +62,49 @@ export function subscribeDoorConfirmations(listener: () => void): () => void {
   return () => {
     listeners.delete(listener)
   }
+}
+
+/** ¿Esta sesión ya vio confirmado el pago único de este pedido? Se repinta al cambiar. */
+export function useDoorConfirmed(orderId: string): boolean {
+  return useSyncExternalStore(
+    subscribeDoorConfirmations,
+    () => isDoorConfirmed(orderId),
+    () => false,
+  )
+}
+
+/** Repinta cuando cambia cualquier confirmación conocida (listas que leen `isDoorConfirmed`). */
+export function useDoorConfirmationsRevision(): number {
+  return useSyncExternalStore(
+    subscribeDoorConfirmations,
+    () => revision,
+    () => 0,
+  )
+}
+
+type DoorOrder = Pick<
+  OrderDetailResponse['order'],
+  'id' | 'paymentIntent' | 'paymentVerifiedAt' | 'hasPaymentProof' | 'paymentProofStatus'
+> & { isManual?: boolean }
+
+/**
+ * Lo que hay que hacer con el dinero en la puerta, sin releer: el detalle MÁS lo
+ * que esta sesión ya vio confirmado (por la tarjeta de cobro, la hoja…). Lo usan
+ * las superficies que solo informan —el hero, la hoja de recogida—, para que
+ * ninguna mande cobrar lo que otra ya vio confirmado. Las que releen usan
+ * `useDoorPayment`.
+ */
+export function useKnownDoorPayment(order: DoorOrder): DoorPayment {
+  const known = useDoorConfirmed(order.id)
+  const fromProps = doorPayment(order)
+  const propsConfirmed = fromProps.mode === 'confirmed_by_business'
+  useEffect(() => {
+    if (propsConfirmed) markDoorConfirmed(order.id, sessionEpoch())
+  }, [propsConfirmed, order.id])
+  if (fromProps.mode === 'collect' && known && !order.isManual) {
+    return { mode: 'confirmed_by_business', proof: fromProps.proof }
+  }
+  return fromProps
 }
 
 export function resetDoorConfirmationsForTests(): void {
