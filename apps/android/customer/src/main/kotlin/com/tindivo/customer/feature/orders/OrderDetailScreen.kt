@@ -233,7 +233,7 @@ private fun OrderBody(
     // siguiente lectura buena, el detalle nunca ve `validando` y solo cambia el intento. Sin esto, «Captura enviada» se
     // quedaba mientras el servidor espera otra.
     val needsPrepay = order.awaitingPrepayment || order.offersOptionalProof
-    LaunchedEffect(needsPrepay, order.payment.proofAttempts.takeIf { order.awaitingPrepayment }) {
+    LaunchedEffect(needsPrepay, order.proofAttempts.takeIf { order.awaitingPrepayment }) {
         if (needsPrepay) prepay.actions.load()
     }
     val countdown = prepay.state.countdown.takeIf { order.awaitingPrepayment && prepay.state.send !is SendState.Sent }

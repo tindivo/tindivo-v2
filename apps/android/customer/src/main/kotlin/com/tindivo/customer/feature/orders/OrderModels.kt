@@ -78,11 +78,6 @@ internal data class PaymentFacts(
      * mandó captura o el negocio confirmó, ya pagó (DA-28: la cancelación registra su devolución, 0306).
      */
     val singlePay: Boolean = false,
-    /**
-     * `proofAttempt` del detalle: cuántos comprobantes se subieron. Sube con cada captura, así que distingue un rechazo
-     * aunque el detalle no llegue a ver `validando` en medio.
-     */
-    val proofAttempts: Int = 0,
 ) {
     /** El dinero pudo salir por Yape o Plin hacia el negocio: prepago o pago único. */
     val digital: Boolean get() = prepaid || singlePay
@@ -200,6 +195,11 @@ internal data class OrderDetailUi(
     val appealViaSupport: Boolean,
     /** Prepago esperando el pago: el detalle muestra «Paga tu pedido» para subir el comprobante. */
     val awaitingPrepayment: Boolean = false,
+    /**
+     * `proofAttempt` del detalle: cuántos comprobantes se subieron. Sube con cada captura, así que distingue un rechazo
+     * aunque el detalle no llegue a ver `validando` en medio.
+     */
+    val proofAttempts: Int = 0,
     /** Yape o Plin al motorizado en un delivery ya aceptado: el detalle puede ofrecer la tarjeta de captura opcional. */
     val offersOptionalProof: Boolean = false,
     /** Si el detalle ofrece cancelar y con qué aviso ([cancelOfferOf]). */

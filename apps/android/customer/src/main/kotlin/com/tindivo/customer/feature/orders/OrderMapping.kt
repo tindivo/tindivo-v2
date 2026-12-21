@@ -95,7 +95,6 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): Orde
             verified = paymentVerifiedAt != null,
             proofStatus = ProofStatus.fromApi(paymentProofStatus),
             singlePay = paymentIntent == PENDING_YAPE && !pickup,
-            proofAttempts = proofAttempt,
         )
     return OrderDetailUi(
         id = id,
@@ -116,6 +115,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): Orde
         driver = if (pickup) null else driverOf(phase),
         appealViaSupport = cancelReason == PROOF_REJECTED_FINAL,
         awaitingPrepayment = payment.prepaid && status == "awaiting_payment",
+        proofAttempts = proofAttempt,
         offersOptionalProof = paymentIntent == PENDING_YAPE && !pickup && status in OPTIONAL_PROOF_STATUSES,
         cancel = cancelOfferOf(status, payment),
         waitingForBusiness = status == "pending_acceptance",
