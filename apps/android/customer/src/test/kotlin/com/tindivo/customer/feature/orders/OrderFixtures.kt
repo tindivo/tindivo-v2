@@ -8,6 +8,12 @@ import com.tindivo.core.network.generated.model.ListCustomerOrders200ResponseDat
 import com.tindivo.core.network.generated.model.ListCustomerOrders200ResponseDataItemsInnerItemsInner
 import java.util.UUID
 
+/**
+ * El detalle con un ancla fija del reloj monótono: para las pruebas del mapeo que no miran el plazo. La app siempre pasa
+ * el ancla de antes de la consulta (`OrderDetailViewModel`).
+ */
+internal fun GetCustomerOrder200ResponseData.toDetailUi(): OrderDetailUi? = toDetailUi(anchorNanos = 0L)
+
 internal val ORDER_ID: UUID = UUID.fromString("5b2a737a-018f-4c2d-9a11-6f0d3c1e8a01")
 internal val BUSINESS_ID: UUID = UUID.fromString("6b2a737a-018f-4c2d-9a11-6f0d3c1e8a02")
 

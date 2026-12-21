@@ -66,8 +66,11 @@ private fun ListCustomerOrders200ResponseDataItemsInner.toCardUi(now: Instant): 
     )
 }
 
-/** El detalle de un pedido; `null` si algún importe o alguna fecha no se pudo leer. */
-internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long = monotonicNanos()): OrderDetailUi? {
+/**
+ * El detalle de un pedido; `null` si algún importe o alguna fecha no se pudo leer. [anchorNanos] es el reloj monótono de
+ * ANTES de enviar la consulta (no el de ahora): el plazo de `currentWait` no gana el tiempo que tardó la respuesta.
+ */
+internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): OrderDetailUi? {
     val feeText = apiMoneyTextOrNull(deliveryFee) ?: return null
     val totalText = apiMoneyTextOrNull(total) ?: return null
     val lineUis = items.mapAllOrNull { it.toLineUi() } ?: return null

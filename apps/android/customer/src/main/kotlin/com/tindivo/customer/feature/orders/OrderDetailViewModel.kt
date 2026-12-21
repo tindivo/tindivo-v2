@@ -154,18 +154,23 @@ internal class OrderDetailViewModel
                         invalidate()
                         null
                     } else {
-                        reduce(customer.order(id, account), account)
+                        // El reloj del plazo se ancla ANTES de enviar: el servidor calcula `remainingSeconds` al responder
+                        // y lo que tarda la respuesta en llegar ya corrió. Así el transporte nunca regala tiempo.
+                        val sentAt = monotonicNanos()
+                        reduce(customer.order(id, account), account, sentAt)
                     }
                 }
             }
 
+        /** [sentAt] es el reloj monótono de antes de enviar la consulta: el ancla de su `currentWait`. */
         private suspend fun reduce(
             result: ApiResult<GetCustomerOrder200ResponseData>,
             account: String,
+            sentAt: Long,
         ): PollStep<OrderDetailUiState> =
             when (result) {
                 is ApiResult.Success -> {
-                    val order = result.data.toDetailUi()
+                    val order = result.data.toDetailUi(anchorNanos = sentAt)
                     if (order != null) {
                         lastOrder = order
                         val loaded = OrderDetailUiState.Loaded(order)
