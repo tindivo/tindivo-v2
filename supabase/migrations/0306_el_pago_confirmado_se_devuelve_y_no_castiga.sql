@@ -18,7 +18,14 @@
 --       `refund_charge` que el prepago verificado: pedido + envío, en `business_charges`
 --       (invariante 9), y si el asiento falla, un reporte `prepay_refund_review`. El `no_show`
 --       y el `proof_rejected_final` siguen sin devolución automática, igual que en el prepago.
---       El prepago no cambia en nada: su rama es byte a byte la de la 0124.
+--       El prepago no cambia en nada más: su rama es la de la 0124 con la guarda de idempotencia
+--       del punto 1 bis.
+--
+--   1 bis · Idempotencia de la devolución (CAX-002, Codex lote A R1). Antes del asiento, si el
+--       pedido ya tiene un `refund_charge` sin `report_id`, no se escribe otro: reabrir un pedido
+--       cancelado y volver a cancelarlo no duplica la deuda. Vale para el prepago y el pago único.
+--       No es un índice único porque `resolve_fraud_claim` escribe la misma forma y un índice que
+--       choque con datos de producción bloquearía el push.
 --
 --   2 · `advance_order`, rama de escritura de `no_show` (DA-28 bis). Con entrega, la falta
 --       (`customer_strikes`) solo se pone si nadie confirmó que el dinero entró
@@ -87,6 +94,15 @@ BEGIN
   IF new.payment_proof_status = 'verified'
      AND v_amount > 0
      AND v_reason IN ('business_cancelled', 'admin_cancelled', 'pending_acceptance_timeout') THEN
+    -- CAX-002 (Codex, lote A R1): idempotencia. Si este pedido ya tiene su devolución automática
+    -- (`refund_charge` sin reporte), no se escribe otra: un pedido reabierto y cancelado de nuevo
+    -- no duplica la deuda. La serializa el bloqueo de la fila del pedido que tiene quien cancela.
+    -- `resolve_fraud_claim` escribe la misma forma; por eso es una guarda y no un índice único.
+    IF EXISTS (SELECT 1 FROM public.business_charges bc
+                WHERE bc.order_id = new.id AND bc.charge_type = 'refund_charge' AND bc.report_id IS NULL) THEN
+      RETURN new;
+    END IF;
+
     BEGIN
       -- Insertar cargo por devolución en business_charges (Ledger).
       -- `balance_due` lo mantiene ahora el trigger de recálculo.

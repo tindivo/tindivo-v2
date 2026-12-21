@@ -13,8 +13,7 @@
  *  · Sin regresión para prepago ni contraentrega; la función sigue sin sobrecarga y sin permisos
  *    para `anon` ni `authenticated`.
  */
-import { execFileSync, spawn } from 'node:child_process'
-import { setTimeout as espera } from 'node:timers/promises'
+import { execFileSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { handleOrderTransition } from '../http/order-transition'
@@ -28,13 +27,13 @@ import {
   setOrderStatus,
   uploadProofObject,
 } from './helpers/local-db'
+import { DB_CONTAINER, sesionRetenida } from './helpers/psql-session'
 
 const LOCAL_URL = 'http://127.0.0.1:54321'
 const LOCAL_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0'
 const LOCAL_SERVICE_ROLE_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
-const DB_CONTAINER = 'supabase_db_zpnipajgwfthxhdtzhly'
 const CUSTOMER = 'e2e00000-0000-4000-8000-000000000003'
 // El seeder crea 50 de pedido + 3 de envío.
 const TOTAL = 53
@@ -110,65 +109,6 @@ async function sigueSinCobrar(id: string) {
   expect(o?.payment_real).toBeNull()
   expect(o?.cash_owed_at_delivery).toBeNull()
   expect(await cargos(id)).toHaveLength(0)
-}
-
-/**
- * Abre otra sesión `psql` que corre `sql` dentro de una transacción con `pg_sleep` (así la fila queda
- * retenida), espera a que esté dormida y devuelve la promesa de su cierre. Mismo patrón que
- * `conFilaRetenida` de delivery-payment-proof.
- */
-async function sesionRetenida(id: string, sql: string) {
-  const app = `guardia-${id}`
-  const proc = spawn(
-    'docker',
-    [
-      'exec',
-      '-i',
-      DB_CONTAINER,
-      'psql',
-      '-U',
-      'postgres',
-      '-d',
-      'postgres',
-      '-v',
-      'ON_ERROR_STOP=1',
-    ],
-    { stdio: ['pipe', 'ignore', 'pipe'] },
-  )
-  let stderr = ''
-  proc.stderr.on('data', (d) => {
-    stderr += String(d)
-  })
-  const terminado = new Promise<void>((resolve, reject) => {
-    proc.on('error', reject)
-    proc.on('close', (code) =>
-      code === 0
-        ? resolve()
-        : reject(new Error(`la sesión retenida terminó con ${code}: ${stderr}`)),
-    )
-  })
-  proc.stdin.end(`SET application_name = '${app}'; BEGIN; ${sql} SELECT pg_sleep(2); COMMIT;\n`)
-
-  let reteniendo = false
-  for (let i = 0; i < 200 && !reteniendo; i++) {
-    const n = execFileSync(
-      'docker',
-      [
-        'exec',
-        DB_CONTAINER,
-        'psql',
-        '-U',
-        'postgres',
-        '-tAc',
-        `select count(*) from pg_stat_activity where application_name = '${app}' and wait_event = 'PgSleep'`,
-      ],
-      { encoding: 'utf8' },
-    ).trim()
-    reteniendo = n === '1'
-    if (!reteniendo) await espera(50)
-  }
-  expect(reteniendo, 'la sesión nunca llegó a retener la fila').toBe(true)
-  return { terminado }
 }
 
 /** Corre `llamada` y devuelve su respuesta con lo que tardó. */

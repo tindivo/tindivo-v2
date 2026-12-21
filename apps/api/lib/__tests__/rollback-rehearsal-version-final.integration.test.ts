@@ -37,6 +37,7 @@ const MIGRACIONES = [
   '0304_un_pago_rechazado_sin_resolver_no_deja_pedir_otro',
   '0305_el_negocio_tiene_ocho_minutos_para_validar',
   '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
+  '0308_balance_recalc_locks_the_business_first',
 ]
 
 const migracion = (n: string) => readFileSync(join(SUPABASE_DIR, 'migrations', `${n}.sql`), 'utf8')
