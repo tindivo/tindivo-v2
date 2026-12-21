@@ -421,7 +421,10 @@ describe('0128 · Guardias de `take`', () => {
       })
 
       expect(error).not.toBeNull()
-      expect(error?.message).toMatch(/No estas autorizado para este negocio/)
+      // CAX-003: desde la 0303 corregida, el motorizado no autorizado en el negocio recibe la misma
+      // negativa que con un pedido inexistente (P0002), no 'No estas autorizado para este negocio'.
+      expect(error?.code).toBe('P0002')
+      expect(error?.message).toBe('Este pedido no existe o ya no está a tu cargo')
 
       // Y el pedido queda intacto: sin motorizado y en su estado original.
       const { data: after } = await supabase

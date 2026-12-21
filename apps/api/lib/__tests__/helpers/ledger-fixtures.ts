@@ -12,7 +12,8 @@
  *   Desde la 0128, `advance_order` SÍ valida `driver_restaurants` en `take`: el
  *   motorizado tiene que estar autorizado en el negocio del pedido. Por eso
  *   `seedLedgerWorld` inserta esa fila; sin ella todos estos tests rebotan con
- *   P0001 'No estas autorizado para este negocio'.
+ *   P0002 'Este pedido no existe o ya no está a tu cargo' (CAX-003: el bloque
+ *   inicial de la 0303 lo comprueba antes que la guarda de la 0128).
  *
  *   Lo que la 0128 sigue SIN validar en `take` (verificado contra la definición
  *   viva, no supuesto): `driver_availability`. No hace falta marcar el
