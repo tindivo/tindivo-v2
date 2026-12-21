@@ -90,40 +90,68 @@ private fun ReadyContent(
     amount: String,
     actions: PrepayActions,
 ) {
+    // Con la captura ya enviada no se vuelve a ordenar pagar: ni «Ahora te toca pagar», ni el plazo vencido, ni el
+    // importe con los pasos; solo que el negocio la está revisando.
+    if (state.send is SendState.Sent) {
+        SentNotice()
+        return
+    }
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
     if (details.lastTry) LastTryNotice()
     // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); aquí solo se avisa si ya venció.
     if (state.countdown == PrepayCountdown.Expired) ExpiredNotice()
     PrepayPayeeCard(amount = amount, payee = details.payee)
-    if (state.send is SendState.Sent) {
-        SentNotice()
-    } else if (state.showsProofPicker) {
-        ProofPicker(state = state, actions = actions)
-    }
+    if (state.showsProofPicker) ProofPicker(state = state, actions = actions)
 }
 
-/** El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. */
+/**
+ * El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. Con el pago ya
+ * confirmado por el negocio, o con la captura enviada y sin revisar, no se ordena pagar: «Pago confirmado» o «Captura
+ * enviada», sin la línea de las billeteras. En el prepago normal, con la captura enviada, también «Captura enviada».
+ */
 @Composable
 private fun PrepayTitle(state: PrepayUiState) {
     val details = (state.info as? PrepayInfoState.Ready)?.details?.takeIf { it.optional }
-    if (details == null) {
-        Text(
-            text = stringResource(R.string.prepay_title),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
-        return
+    when {
+        details == null && state.send is SendState.Sent -> {
+            PrepayHeading(stringResource(R.string.prepay_title_in_review))
+        }
+
+        details == null -> {
+            PrepayHeading(stringResource(R.string.prepay_title))
+        }
+
+        details.paymentConfirmed -> {
+            PrepayHeading(stringResource(R.string.prepay_title_verified))
+        }
+
+        details.proofInReview || state.send is SendState.Sent -> {
+            PrepayHeading(stringResource(R.string.prepay_title_in_review))
+        }
+
+        else -> {
+            PayToTitle(details)
+        }
     }
+}
+
+@Composable
+private fun PrepayHeading(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+/** «Paga a <negocio>» con «Con Yape o Plin» debajo: el pago único que todavía se puede hacer desde aquí. */
+@Composable
+private fun PayToTitle(details: PrepayDetails) {
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Column {
-        Text(
-            text = stringResource(R.string.prepay_title_business, business),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.semantics { heading() },
-        )
+        PrepayHeading(stringResource(R.string.prepay_title_business, business))
         Text(
             text = stringResource(R.string.prepay_with_wallets),
             style = MaterialTheme.typography.bodyMedium,

@@ -7,7 +7,6 @@ import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataC
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.fields.formatPePhone
 import com.tindivo.customer.ui.fields.normalizePePhoneInput
-import java.time.Instant
 
 /** Qué plazo corre sobre el pedido (`currentWait.kind`). Un valor que esta versión no conoce no se representa. */
 internal enum class WaitKind {
@@ -43,9 +42,15 @@ internal enum class WaitKind {
 internal fun monotonicNanos(): Long =
     if (Build.VERSION.SDK_INT == 0) System.nanoTime() else SystemClock.elapsedRealtimeNanos()
 
+/** El reloj monótono como dependencia: en la app es [monotonicNanos]; en una prueba, uno que mueve la prueba. */
+internal fun interface MonotonicClock {
+    fun nanos(): Long
+}
+
 /**
- * El plazo que manda el servidor. [remainingSeconds] es lo que quedaba **al recibir la respuesta**; [anchorNanos] es el
- * reloj monótono ([monotonicNanos]) de ese instante: la cuenta no depende de la hora del aparato.
+ * El plazo que manda el servidor. [remainingSeconds] es lo que quedaba al responder; [anchorNanos] es el reloj monótono
+ * ([monotonicNanos]) de ANTES de enviar la consulta: el tiempo del transporte se descuenta y la cuenta no depende de la
+ * hora del aparato.
  */
 internal data class CurrentWait(
     val kind: WaitKind,
@@ -57,10 +62,15 @@ internal data class CurrentWait(
 /** El plazo de pago lo dicen la píldora y la tarjeta de pago; los otros tres, el bloque de espera. */
 internal fun CurrentWait?.showsBlock(): Boolean = this != null && kind != WaitKind.Payment
 
+/**
+ * El plazo del servidor, o `null` si su `kind` es uno que esta versión no conoce (no se representa). Uno que ya venció
+ * (`remainingSeconds` 0, o `totalMinutes` 0 o negativo, como lo manda el servidor cuando el cron ya aplica ese plazo) se
+ * conserva como vencido: nunca se descarta para poner otro en su lugar.
+ */
 internal fun GetCustomerOrder200ResponseDataCurrentWait.toWait(anchorNanos: Long): CurrentWait? {
     val waitKind = WaitKind.fromApi(kind) ?: return null
-    if (totalMinutes <= 0 || remainingSeconds < 0) return null
-    return CurrentWait(waitKind, totalMinutes, remainingSeconds.toLong(), anchorNanos)
+    val remaining = if (totalMinutes <= 0) 0L else remainingSeconds.toLong().coerceAtLeast(0)
+    return CurrentWait(waitKind, totalMinutes, remaining, anchorNanos)
 }
 
 private const val URGENT_CAP_MILLIS = 180_000L
@@ -68,6 +78,12 @@ private const val URGENT_FRACTION = 3L
 private const val MILLIS_PER_SECOND = 1_000L
 private const val NANOS_PER_MILLI = 1_000_000L
 private const val SECONDS_PER_MINUTE = 60L
+
+/** Lo que le queda a este plazo a [nowNanos], en milisegundos (0 o menos: vencido). Un reloj que retrocede no lo estira. */
+internal fun CurrentWait.leftMillisAt(nowNanos: Long): Long {
+    val elapsedMillis = ((nowNanos - anchorNanos) / NANOS_PER_MILLI).coerceAtLeast(0)
+    return remainingSeconds * MILLIS_PER_SECOND - elapsedMillis
+}
 
 /**
  * El reloj de [wait] a [nowNanos]. Los segundos se redondean hacia arriba (no se enseña «0:00» con tiempo todavía) y el
@@ -77,39 +93,12 @@ internal fun waitClockOf(
     wait: CurrentWait,
     nowNanos: Long,
 ): AcceptanceClock {
-    val elapsedMillis = ((nowNanos - wait.anchorNanos) / NANOS_PER_MILLI).coerceAtLeast(0)
-    val leftMillis = wait.remainingSeconds * MILLIS_PER_SECOND - elapsedMillis
+    val leftMillis = wait.leftMillisAt(nowNanos)
     if (leftMillis <= 0) return AcceptanceClock.Overdue
     val totalMillis = wait.totalMinutes * SECONDS_PER_MINUTE * MILLIS_PER_SECOND
     val urgentFrom = minOf(totalMillis / URGENT_FRACTION, URGENT_CAP_MILLIS)
     val seconds = (leftMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
     return AcceptanceClock.Running(secondsLeft = seconds, urgent = leftMillis <= urgentFrom)
-}
-
-/**
- * El plazo que se enseña: el del servidor; si no manda `currentWait` (una API anterior) y el pedido espera al negocio,
- * el de hoy con `prepayTimers` y `pendingAcceptanceAt`. En ningún otro caso se inventa uno.
- */
-internal fun waitToShow(
-    order: OrderDetailUi,
-    acceptanceMinutes: Int?,
-    now: Instant,
-    nowNanos: Long,
-): CurrentWait? = order.currentWait ?: fallbackAcceptanceWait(order, acceptanceMinutes, now, nowNanos)
-
-private fun fallbackAcceptanceWait(
-    order: OrderDetailUi,
-    acceptanceMinutes: Int?,
-    now: Instant,
-    nowNanos: Long,
-): CurrentWait? {
-    val clock = acceptanceClockOf(order.pendingAcceptanceAt, acceptanceMinutes, now)
-    return if (!order.waitingForBusiness || acceptanceMinutes == null || clock == null) {
-        null
-    } else {
-        val left = (clock as? AcceptanceClock.Running)?.secondsLeft ?: 0L
-        CurrentWait(WaitKind.Acceptance, acceptanceMinutes, left, nowNanos)
-    }
 }
 
 /** Una frase de la segunda línea: [usesPhone] dice que su texto lleva el celular (`%1$s`). */

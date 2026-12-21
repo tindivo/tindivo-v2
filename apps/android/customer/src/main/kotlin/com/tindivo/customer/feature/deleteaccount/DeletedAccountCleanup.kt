@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.deleteaccount
 
 import com.tindivo.core.network.ApiResult
 import com.tindivo.customer.di.ApplicationScope
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
@@ -42,17 +43,21 @@ enum class CleanupOutcome {
 /**
  * Lo que la app guarda de una cuenta ya borrada en el servidor, y cómo se suelta, en etapas independientes:
  *
+ * - la sesión ([SessionStore.signOutLocally]): solo si sigue siendo la de esa cuenta, sin llamar a Auth. Va primero:
+ *   cerrada la sesión, ninguna pantalla empieza otro envío a nombre de esa cuenta, así que lo que se olvida después
+ *   no lo vuelve a escribir nadie (un envío que ya había empezado termina antes de que se olvide su clave);
  * - el intento de pedido del checkout de esa cuenta ([OrderAttemptLedger.forgetAccount]): es solo suyo, se quita
  *   siempre;
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
- * - la sesión ([SessionStore.signOutLocally]): solo si sigue siendo la de esa cuenta, sin llamar a Auth;
+ * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
+ *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
  * - la bolsa ([CartStore.clearIf]): es del aparato, no de una cuenta; se vacía solo si nadie entró desde que se
  *   confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es la misma
  *   bolsa que había al borrar (su huella).
  *
  * Antes de empezar se apunta en [journal] la cuenta (solo la cuenta, nunca la bolsa). Si una etapa falla, las demás se
  * intentan igual, nada sale como excepción y la cuenta queda pendiente: [start] la retoma al arrancar la app y cada vez
- * que alguien entra. Las dos primeras etapas son solo de esa cuenta y se repiten sin riesgo. La bolsa se intenta vaciar
+ * que alguien entra. Las etapas de la cuenta son solo suyas y se repiten sin riesgo. La bolsa se intenta vaciar
  * solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si ahí falla, se conserva: no hay forma
  * durable de demostrar que nadie entró entre un proceso y otro, así que tras reabrir la app la bolsa no se toca (un
  * registro escrito por una versión anterior con su bolsa se retoma igual, sin ella).
@@ -66,6 +71,7 @@ class DeletedAccountCleanup
         private val cartStore: CartStore,
         private val ledger: OrderAttemptLedger,
         private val reviewPrompt: ReviewPromptStore,
+        private val accountData: Set<@JvmSuppressWildcards AccountScopedData>,
         private val sessionStore: SessionStore,
         private val journal: PendingCleanupJournal,
         @ApplicationScope private val scope: CoroutineScope,
@@ -154,17 +160,24 @@ class DeletedAccountCleanup
             }
         }
 
-        // Las cuatro etapas, cada una por su lado. Devuelve si no queda nada pendiente de [accountId]. Con [mutex].
+        // Las cinco etapas, cada una por su lado. Devuelve si no queda nada pendiente de [accountId]. Con [mutex].
         private suspend fun runStages(accountId: String): Boolean {
-            val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
-            // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.
-            val reviewDone = attempt { reviewPrompt.forgetAccount(accountId) }.isSuccess
+            // Primero la sesión: cerrada, nadie empieza otro envío de esa cuenta que reescriba lo que se olvida abajo.
             // `false` es «no era la sesión de esta cuenta» (nada que cerrar) o «no se pudo borrar lo guardado»: solo lo
             // segundo deja la cuenta pendiente, y lo dice `closePending`.
             val sessionDone =
                 attempt { sessionStore.signOutLocally(accountId) }
                     .map { closed -> closed || !sessionStore.closePending.value }
                     .getOrDefault(false)
+            val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
+            // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.
+            val reviewDone = attempt { reviewPrompt.forgetAccount(accountId) }.isSuccess
+            // Lo que otras features guardan a nombre de esa cuenta (el intento de Entregas): cada una por su lado.
+            val accountDataDone =
+                accountData
+                    .map { data ->
+                        attempt { data.forgetAccount(accountId) }.isSuccess
+                    }.all { it }
             val target = pending[accountId]
             val cartDone =
                 target == null ||
@@ -173,7 +186,7 @@ class DeletedAccountCleanup
                     }.isSuccess
             // Vaciada o no (porque ya no era de esa cuenta): la bolsa no se vuelve a intentar.
             if (cartDone) pending[accountId] = null
-            val done = ledgerDone && reviewDone && sessionDone && cartDone
+            val done = ledgerDone && reviewDone && accountDataDone && sessionDone && cartDone
             if (done) {
                 pending.remove(accountId)
                 attempt { journal.update { entries -> entries.filter { it.accountId != accountId } } }

@@ -20,8 +20,8 @@ import com.tindivo.customer.R
 /** Lo que pide el seguimiento a la navegación. */
 internal class CourierDetailNav(
     val onBack: () -> Unit,
-    /** «Pedir otra entrega» / «Volver a pedir»: un formulario nuevo. */
-    val onRequestAgain: () -> Unit,
+    /** «Pedir otra entrega» / «Volver a pedir»: un formulario nuevo; `null` con Entregas fuera del lanzamiento. */
+    val onRequestAgain: (() -> Unit)?,
 )
 
 /** Une el ViewModel con la pantalla. Con la sesión cerrada o cambiada, la pantalla vuelve atrás. */

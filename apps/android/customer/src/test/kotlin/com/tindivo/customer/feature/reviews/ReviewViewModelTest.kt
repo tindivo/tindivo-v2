@@ -36,6 +36,7 @@ import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -969,6 +970,98 @@ class ReviewViewModelTest {
             assertNotNull(viewModel.state.value.pending)
             assertEquals(0, promptStore.marks)
             assertEquals(1, server.requestCount)
+        }
+
+    /** La marca de la reseña cuya PRIMERA lectura se queda esperando hasta que la prueba la suelte con [answer]. */
+    private class HeldMarks : ReviewPromptStore {
+        private val first = CompletableDeferred<Instant?>()
+        val reads = mutableListOf<String>()
+
+        fun answer(value: Instant?) {
+            first.complete(value)
+        }
+
+        override suspend fun lastAnswered(accountId: String): Instant? {
+            reads += accountId
+            return if (reads.size == 1) first.await() else null
+        }
+
+        override suspend fun markAnswered(
+            accountId: String,
+            deliveredAt: Instant,
+        ) = Unit
+
+        override suspend fun forgetAccount(accountId: String) = Unit
+    }
+
+    /** Cada publicación con la compuerta como estaba en ese instante (`true` = ya reclamada). */
+    private fun TestScope.publicationsWithGate(
+        viewModel: ReviewViewModel,
+        memory: ReviewPromptMemory,
+    ): List<Pair<ReviewUiState, Boolean>> {
+        val seen = Collections.synchronizedList(mutableListOf<Pair<ReviewUiState, Boolean>>())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.state.collect {
+                val free = memory.tryClaim()
+                if (free) memory.release()
+                seen += it to !free
+            }
+        }
+        return seen
+    }
+
+    /**
+     * C2-002: A con su pendiente y la pregunta pedida; la lectura de la marca de A se queda suspendida. La prueba la
+     * suelta (su continuación queda ENCOLADA en Main) y, antes de que corra el colector de la sesión, hace [change].
+     * Ni se publica la pregunta de A ni se reclama su compuerta.
+     */
+    private fun promptOfAAfter(change: suspend () -> Unit) =
+        controlledMain { io ->
+            val memory = ReviewPromptMemory()
+            val marks = HeldMarks()
+            server.enqueue(ok(PENDING))
+            server.enqueue(ok(PENDING_B))
+            server.enqueue(ok(PENDING))
+            val viewModel = viewModel(io, memory = memory, marks = marks)
+            runCurrent()
+            io.awaitDone()
+            runCurrent()
+            assertEquals(
+                ORDER_ID,
+                viewModel.state.value.pending
+                    ?.orderId,
+            )
+            viewModel.enableAutoPrompt()
+            runCurrent()
+            assertEquals(listOf(userId), marks.reads)
+
+            val seen = publicationsWithGate(viewModel, memory)
+            marks.answer(null)
+            change()
+            advanceUntilIdle()
+
+            val promptsOfA =
+                seen.filter { (state, claimed) ->
+                    state.pending?.orderId == ORDER_ID && (state.step == ReviewStep.Prompt || claimed)
+                }
+            assertTrue(seen.toString(), promptsOfA.isEmpty())
+            assertNotEquals(ReviewStep.Prompt to ORDER_ID, viewModel.state.value.let { it.step to it.pending?.orderId })
+        }
+
+    @Test
+    fun `C2-002 la marca de A leida no publica la pregunta si la sesion se cierra antes que el colector`() =
+        promptOfAAfter { store.signOut() }
+
+    @Test
+    fun `C2-002 la marca de A leida no publica la pregunta si la sesion pasa a B antes que el colector`() =
+        promptOfAAfter { switchToAccountB() }
+
+    @Test
+    fun `C2-002 la marca de A leida no publica la pregunta tras A a B a A antes que el colector`() =
+        promptOfAAfter {
+            switchToAccountB()
+            store.signInUserId = userId
+            store.signInWithGoogle("token", "nonce", termsPending = false)
         }
 
     private companion object {

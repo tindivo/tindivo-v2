@@ -50,7 +50,7 @@ internal class PrepayLateUnauthorizedTest : PrepayHarness() {
                 FakeProofEncoder(gates),
                 store,
                 configService,
-                SchedulerClock(testScheduler),
+                SchedulerNanos(testScheduler),
                 PollingDelay { delay(it) },
             )
         runCurrent()

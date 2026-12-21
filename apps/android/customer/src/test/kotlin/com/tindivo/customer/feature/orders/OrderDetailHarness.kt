@@ -66,8 +66,10 @@ abstract class OrderDetailHarness {
         Dispatchers.resetMain()
     }
 
-    internal fun viewModel(id: String? = ORDER_ID.toString()) =
-        OrderDetailViewModel(SavedStateHandle(mapOf("id" to id)), customer, store, configService, delay)
+    internal fun viewModel(
+        id: String? = ORDER_ID.toString(),
+        nanoClock: MonotonicClock = MonotonicClock { monotonicNanos() },
+    ) = OrderDetailViewModel(SavedStateHandle(mapOf("id" to id)), customer, store, configService, delay, nanoClock)
 
     protected fun response(
         code: Int,

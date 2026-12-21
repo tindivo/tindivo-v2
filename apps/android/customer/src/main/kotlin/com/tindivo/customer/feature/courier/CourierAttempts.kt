@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.courier
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.checkout.Attempt
 import com.tindivo.customer.feature.checkout.AttemptPhase
 import com.tindivo.customer.feature.checkout.DEFAULT_RETENTION_LIMIT_MS
@@ -77,7 +78,7 @@ internal class CourierAttempts(
     private val clock: () -> Long = System::currentTimeMillis,
     private val newKey: () -> UUID = UUID::randomUUID,
     private val retentionLimitMs: Long = DEFAULT_RETENTION_LIMIT_MS,
-) {
+) : AccountScopedData {
     private val storeMutex = Mutex()
     private val accountLocks = ConcurrentHashMap<String, Mutex>()
 
@@ -106,6 +107,16 @@ internal class CourierAttempts(
                 val acknowledged = if (it.lost) it.acknowledged + accountId else it.acknowledged
                 it.copy(attempts = it.attempts - accountId, acknowledged = acknowledged)
             }
+        }
+    }
+
+    /**
+     * La cuenta se borró: su intento (clave y hora) y su confirmación de revisión no se quedan; las de otras cuentas,
+     * sí. Espera a que termine un envío de esa cuenta en curso (el mismo candado): su cierre no la vuelve a escribir.
+     */
+    override suspend fun forgetAccount(accountId: String) {
+        accountLocks.getOrPut(accountId) { Mutex() }.withLock {
+            update { it.copy(attempts = it.attempts - accountId, acknowledged = it.acknowledged - accountId) }
         }
     }
 

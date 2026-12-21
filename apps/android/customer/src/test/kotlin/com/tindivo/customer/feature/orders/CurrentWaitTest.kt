@@ -8,12 +8,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.time.Instant
 
-/** El plazo que corre sobre el pedido (`currentWait`): el reloj, el mapeo, el respaldo y los textos (CA-T2-1 a CA-T2-4). */
+/** El plazo que corre sobre el pedido (`currentWait`): el reloj, el mapeo y los textos (CA-T2-1 a CA-T2-3). */
 class CurrentWaitTest {
     private val anchor = 5_000_000_000L
-    private val noon = Instant.parse("2026-12-08T23:02:00Z")
 
     private fun wait(
         kind: WaitKind = WaitKind.Acceptance,
@@ -83,11 +81,11 @@ class CurrentWaitTest {
                 .toDetailUi(anchorNanos = anchor)
 
         assertEquals(CurrentWait(WaitKind.Validation, 8, 480, anchor), ui?.currentWait)
-        assertEquals(WaitKind.Validation, waitToShow(requireNotNull(ui), null, Instant.EPOCH, anchor)?.kind)
+        assertTrue(ui?.currentWait.showsBlock())
     }
 
     @Test
-    fun `los cuatro tipos del servidor se mapean y uno nuevo o roto se ignora`() {
+    fun `los cuatro tipos del servidor se mapean y uno nuevo se ignora`() {
         fun kindOf(
             kind: String,
             total: Int = 8,
@@ -103,25 +101,37 @@ class CurrentWaitTest {
         assertEquals(WaitKind.Payment, kindOf("payment"))
         assertEquals(WaitKind.ProofReview, kindOf("proof_review"))
         assertNull(kindOf("algo_nuevo"))
-        assertNull(kindOf("acceptance", total = 0))
-        assertNull(kindOf("acceptance", remaining = -1))
     }
 
     @Test
-    fun `CA-T2-4 sin currentWait y en pending_acceptance con prepayTimers el contador sigue como hoy`() {
+    fun `un plazo que el servidor ya da por vencido se conserva como vencido, nunca se descarta`() {
+        fun waitOf(
+            total: Int,
+            remaining: Int,
+        ) = detail(status = "pending_acceptance")
+            .copy(currentWait = serverWait("acceptance", total, remaining))
+            .toDetailUi(anchorNanos = anchor)
+            ?.currentWait
+
+        // El cron ya aplica el plazo: `totalMinutes` 0 o negativo y `remainingSeconds` 0.
+        assertEquals(CurrentWait(WaitKind.Acceptance, 0, 0, anchor), waitOf(total = 0, remaining = 0))
+        assertEquals(CurrentWait(WaitKind.Acceptance, -1, 0, anchor), waitOf(total = -1, remaining = 0))
+        assertEquals(CurrentWait(WaitKind.Acceptance, 8, 0, anchor), waitOf(total = 8, remaining = 0))
+        // Con 0 min o menos no hay tiempo, diga lo que diga `remainingSeconds`; y nunca uno negativo.
+        assertEquals(CurrentWait(WaitKind.Acceptance, 0, 0, anchor), waitOf(total = 0, remaining = 120))
+        assertEquals(CurrentWait(WaitKind.Acceptance, 8, 0, anchor), waitOf(total = 8, remaining = -1))
+        for (wait in listOf(waitOf(0, 0), waitOf(-1, 0), waitOf(8, 0), waitOf(0, 120))) {
+            assertEquals(AcceptanceClock.Overdue, waitClockOf(requireNotNull(wait), anchor))
+        }
+    }
+
+    @Test
+    fun `sin currentWait no hay plazo, ni en pending_acceptance con la hora de aceptacion`() {
         val ui = detail(status = "pending_acceptance").copy(pendingAcceptanceAt = "2026-12-08T23:00:00Z").toDetailUi()
-        requireNotNull(ui)
-        assertNull(ui.currentWait)
 
-        assertEquals(CurrentWait(WaitKind.Acceptance, 8, 360, anchor), waitToShow(ui, 8, noon, anchor))
-        assertNull(waitToShow(ui, acceptanceMinutes = null, now = noon, nowNanos = anchor))
-        // Fuera de pending_acceptance el respaldo no inventa nada.
-        assertNull(waitToShow(requireNotNull(detail(status = "preparing").toDetailUi()), 8, noon, anchor))
-    }
-
-    @Test
-    fun `un servidor viejo en validando no recibe un plazo inventado`() {
-        assertNull(waitToShow(requireNotNull(detail(status = "validando").toDetailUi()), 8, noon, anchor))
+        assertNull(requireNotNull(ui).currentWait)
+        assertFalse(ui.currentWait.showsBlock())
+        assertNull(requireNotNull(detail(status = "validando").toDetailUi()).currentWait)
     }
 
     @Test

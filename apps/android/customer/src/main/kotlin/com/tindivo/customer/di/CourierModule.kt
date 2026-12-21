@@ -6,6 +6,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.core.network.CourierRepository
 import com.tindivo.core.network.GeneratedJson
 import com.tindivo.customer.BuildConfig
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.checkout.DataStoreLedgerStore
 import com.tindivo.customer.feature.checkout.LedgerSerializer
 import com.tindivo.customer.feature.checkout.LedgerSnapshot
@@ -18,6 +19,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -70,4 +72,9 @@ internal object CourierModule {
                 ),
             clock = { clock.millis() },
         )
+
+    /** Al borrar una cuenta, la limpieza también olvida su intento de Entregas (C1-005). */
+    @Provides
+    @IntoSet
+    fun provideCourierAccountData(attempts: CourierAttempts): AccountScopedData = attempts
 }

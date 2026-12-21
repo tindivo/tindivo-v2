@@ -201,7 +201,9 @@ private fun ServiceFacts(
         }
 
         signedIn -> {
-            TindivoPrimaryButton(text = stringResource(R.string.courier_request_cta), onClick = actions.onRequest)
+            actions.onRequest?.let { request ->
+                TindivoPrimaryButton(text = stringResource(R.string.courier_request_cta), onClick = request)
+            }
         }
 
         else -> {

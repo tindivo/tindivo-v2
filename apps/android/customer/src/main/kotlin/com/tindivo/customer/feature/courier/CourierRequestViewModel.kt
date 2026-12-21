@@ -331,6 +331,8 @@ internal class CourierRequestViewModel
             val request = current.requester?.takeIf { open }?.let { current.draft.toRequest(it) }
             if (account == null || request == null) return
             val started = epoch.generation
+            // `accountId` es lo último que vio el colector: la sesión pudo cerrarse o cambiar y él aún no correr.
+            if (!isCurrent(started, account)) return
             mutableState.update { it.copy(sending = true, message = null) }
             viewModelScope.launch {
                 val result = attempts.send(account) { key -> gateway.create(request, key, account) }

@@ -195,6 +195,11 @@ internal data class OrderDetailUi(
     val appealViaSupport: Boolean,
     /** Prepago esperando el pago: el detalle muestra «Paga tu pedido» para subir el comprobante. */
     val awaitingPrepayment: Boolean = false,
+    /**
+     * `proofAttempt` del detalle: cuántos comprobantes se subieron. Sube con cada captura, así que distingue un rechazo
+     * aunque el detalle no llegue a ver `validando` en medio.
+     */
+    val proofAttempts: Int = 0,
     /** Yape o Plin al motorizado en un delivery ya aceptado: el detalle puede ofrecer la tarjeta de captura opcional. */
     val offersOptionalProof: Boolean = false,
     /** Si el detalle ofrece cancelar y con qué aviso ([cancelOfferOf]). */
@@ -202,8 +207,6 @@ internal data class OrderDetailUi(
     /** Espera a que el negocio acepte (`pending_acceptance`): se enseña la espera con su cuenta atrás. */
     val waitingForBusiness: Boolean = false,
     val etaStage: EtaStage = EtaStage.InProgress,
-    /** Desde cuándo espera al negocio (`pendingAcceptanceAt`); `null` si el servidor no lo manda. */
-    val pendingAcceptanceAt: Instant? = null,
     val estimatedReadyAt: Instant? = null,
     val travel: TravelRange? = null,
     /** El `status` tal cual: decide cuándo se ofrecen los avisos (`pushOfferMoment`). */

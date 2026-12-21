@@ -12,21 +12,19 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
-import java.time.Duration
 
 /** La carga de `prepay-info`, la cuenta regresiva y la sesión mientras carga. El envío está en [PrepayViewModelSendTest]. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrepayViewModelTest : PrepayHarness() {
     @Test
-    fun `cargar muestra a quien pagar con la cuenta regresiva`() =
+    fun `cargar muestra a quien pagar con la cuenta regresiva del detalle`() =
         runTest {
             val env = Env(this)
-            env.gateway.infoResult = ApiResult.Success(prepayInfo(awaitingPaymentAt = "2026-11-10T14:55:00.000Z"))
             runCurrent()
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600))
 
             env.viewModel.load()
             assertEquals(PrepayInfoState.Loading, env.state.info)
@@ -37,7 +35,6 @@ class PrepayViewModelTest : PrepayHarness() {
                     businessName = "Pollería Rosa",
                     payee = PrepayPayee(PayWallet.Yape, "987654321", "Rosa P.", qrUrl = null),
                     lastTry = false,
-                    deadline = NOW.plus(Duration.ofMinutes(10)),
                 )
             assertEquals(PrepayInfoState.Ready(expected), env.state.info)
             assertEquals(PrepayCountdown.Remaining(10), env.state.countdown)
@@ -182,8 +179,8 @@ class PrepayViewModelTest : PrepayHarness() {
     fun `la cuenta regresiva baja minuto a minuto y al llegar a cero vence`() =
         runTest {
             val env = Env(this)
-            // Vence a las 15:10:30: quedan 10 min 30 s, que se muestran como 11.
-            env.gateway.infoResult = ApiResult.Success(prepayInfo(awaitingPaymentAt = "2026-11-10T14:55:30.000Z"))
+            // Quedan 10 min 30 s, que se muestran como 11.
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 630))
             env.viewModel.load()
             runCurrent()
             env.viewModel.onPhotoPicked(PHOTO_A)
@@ -222,29 +219,10 @@ class PrepayViewModelTest : PrepayHarness() {
     fun `un plazo ya vencido al cargar se muestra vencido`() =
         runTest {
             val env = Env(this)
-            env.gateway.infoResult = ApiResult.Success(prepayInfo(awaitingPaymentAt = "2026-11-10T14:00:00.000Z"))
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 0))
             env.viewModel.load()
             runCurrent()
 
             assertEquals(PrepayCountdown.Expired, env.state.countdown)
-        }
-
-    @Test
-    fun `sin la hora de inicio o sin los minutos del plazo no hay cuenta regresiva`() =
-        runTest {
-            val noStart = Env(this)
-            noStart.viewModel.load()
-            runCurrent()
-
-            val noMinutes = Env(this)
-            noMinutes.gateway.infoResult = ApiResult.Success(prepayInfo(awaitingPaymentAt = "2026-11-10T14:55:00.000Z"))
-            noMinutes.gateway.minutes = null
-            noMinutes.viewModel.load()
-            runCurrent()
-
-            for (env in listOf(noStart, noMinutes)) {
-                assertNull(env.state.countdown)
-                assertNull((env.state.info as PrepayInfoState.Ready).details.deadline)
-            }
         }
 }

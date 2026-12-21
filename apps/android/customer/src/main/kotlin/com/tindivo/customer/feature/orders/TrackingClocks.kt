@@ -9,7 +9,7 @@ internal data class TravelRange(
     val max: Int,
 )
 
-/** El plazo que tiene el negocio para aceptar (CUS-TRK-005), contado desde `pendingAcceptanceAt`. */
+/** El reloj de un plazo del servidor (`currentWait`, CUS-TRK-005), visto desde el reloj monótono ([waitClockOf]). */
 internal sealed interface AcceptanceClock {
     /** [urgent]: queda el último tercio del plazo, con tope de tres minutos. */
     data class Running(
@@ -21,28 +21,7 @@ internal sealed interface AcceptanceClock {
     data object Overdue : AcceptanceClock
 }
 
-private const val URGENT_CAP_MINUTES = 3L
-private const val URGENT_FRACTION = 3L
 private const val SECONDS_PER_MINUTE = 60L
-private const val MILLIS_PER_SECOND = 1_000L
-
-/**
- * El reloj de aceptación, o `null` si falta la hora de inicio o el plazo (sin base no se inventa nada).
- * Los segundos se redondean hacia arriba, como la web (`Math.ceil`), para no enseñar «0:00» con tiempo todavía.
- */
-internal fun acceptanceClockOf(
-    start: Instant?,
-    acceptanceMinutes: Int?,
-    now: Instant,
-): AcceptanceClock? {
-    if (start == null || acceptanceMinutes == null || acceptanceMinutes <= 0) return null
-    val total = Duration.ofMinutes(acceptanceMinutes.toLong())
-    val left = Duration.between(now, start.plus(total))
-    if (left.isNegative || left.isZero) return AcceptanceClock.Overdue
-    val urgentFrom = minOf(total.dividedBy(URGENT_FRACTION), Duration.ofMinutes(URGENT_CAP_MINUTES))
-    val seconds = (left.toMillis() + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
-    return AcceptanceClock.Running(secondsLeft = seconds, urgent = left <= urgentFrom)
-}
 
 /** La cuenta atrás como la web: `m:ss`, sin texto propio (`5:00`, `0:07`). */
 internal fun clockLabel(seconds: Long): String =
