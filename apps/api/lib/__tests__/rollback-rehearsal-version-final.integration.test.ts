@@ -1,5 +1,5 @@
 /**
- * Ensayo de las migraciones 0302–0308 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1 y R2).
+ * Ensayo de las migraciones 0302–0309 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1 y R2).
  *
  * CÓMO
  *   Cada escenario es UNA sesión `psql` dentro de una transacción que termina en `ROLLBACK`: la base
@@ -27,6 +27,8 @@
  *          da la historia: los privilegios por defecto con que nace una función de `postgres` en `public`
  *          y después los REVOKE/GRANT de su última migración antes de la 0302 (0220, 0283, 0089, 0204 y
  *          0302). Los REVOKE/GRANT anteriores solo tocan esos mismos roles, así que el último manda.
+ *          `resolve_fraud_claim` (0309, CAX-006) vuelve al cuerpo de la 0124, con la ACL del REVOKE de la
+ *          0037 (los GRANT posteriores de la 0097 y la 0102 solo repiten el de `service_role`).
  *        - Tablas: tras revertir, el ACL de cada relación de `public` y los privilegios por defecto son
  *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
  *          encima de la 0306), no una lista medida a mano.
@@ -70,6 +72,7 @@ const MIGRACIONES = [
   '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
   '0307_client_roles_lose_direct_writes_on_server_owned_tables',
   '0308_balance_recalc_locks_the_business_first',
+  '0309_an_approved_fraud_claim_does_not_refund_twice',
 ]
 
 const migracion = (n: string) => readFileSync(join(SUPABASE_DIR, 'migrations', `${n}.sql`), 'utf8')
@@ -211,7 +214,8 @@ select 'SNAP|fn|' || p.proname || '|' || md5(pg_get_functiondef(p.oid)) || '|' |
   from pg_proc p
  where p.pronamespace = 'public'::regnamespace
    and p.proname in ('advance_order', 'create_customer_order', 'handle_prepaid_refund_on_cancel',
-                     'recalc_business_balance', 'delivery_payment_proof_next_attempt')
+                     'recalc_business_balance', 'delivery_payment_proof_next_attempt',
+                     'resolve_fraud_claim')
 union all
 select 'SNAP|tbl|' || c.relname || '|' ||
        coalesce((select string_agg(case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
@@ -503,7 +507,7 @@ function guardaDe(n: string) {
   return sql.slice(inicio, fin)
 }
 
-describe('ensayo de aplicar y revertir 0302–0308', () => {
+describe('ensayo de aplicar y revertir 0302–0309', () => {
   it('S1. con valores propios, revertir devuelve 6 y 48 y la instantánea coincide', async () => {
     const e = await ensayo(`
       update public.app_settings set value = jsonb_set(value, '{validationMinutes}', '6'::jsonb, true)
@@ -632,6 +636,7 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
       ['0283', '0283', 'create_customer_order'],
       ['0124', '0089', 'handle_prepaid_refund_on_cancel'],
       ['0179', '0204', 'recalc_business_balance'],
+      ['0124', '0037', 'resolve_fraud_claim'],
     ] as const
     const nombres = BASE.map(([, , f]) => f)
     const r = await sesion(
@@ -663,7 +668,7 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
 
     expect(fn('en0302')).toHaveLength(1)
     expect(fn('en0302')).toEqual(fn('en0302Esperado'))
-    expect(fn('base')).toHaveLength(4)
+    expect(fn('base')).toHaveLength(5)
     expect(fn('base')).toEqual(fn('baseEsperada'))
     // Ninguna lleva EXECUTE para los clientes: solo el dueño y service_role.
     for (const l of fn('base'))
