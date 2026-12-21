@@ -186,4 +186,25 @@ class CourierRequestAccountSwitchTest : CourierHarness() {
             assertEquals(emptyList<String>(), session.signOutIfCalls)
         }
     }
+
+    @Test
+    fun `con la sesion ya cerrada y el colector sin correr, Pedir no llama a attempts send`() {
+        val main = StandardTestDispatcher()
+        Dispatchers.setMain(main)
+        runTest(main) {
+            gateway.creates += ApiResult.Success(CREATED)
+            val viewModel = viewModel()
+            runCurrent()
+            viewModel.fill()
+
+            // La sesión se cierra y, antes de que el colector lo vea, se toca «Pedir».
+            session.switchToSignedOut()
+            viewModel.submit()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), gateway.calls.filter { it.startsWith("create:") })
+            assertNull(ledger.ledger.attempts[ACCOUNT_A])
+            assertEquals(false, viewModel.state.value.sending)
+        }
+    }
 }
