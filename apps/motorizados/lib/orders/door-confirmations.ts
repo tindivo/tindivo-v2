@@ -51,10 +51,24 @@ export function isDoorConfirmed(orderId: string): boolean {
 
 /** `atEpoch`: el de la sesión en que salió la lectura que lo confirmó. */
 export function markDoorConfirmed(orderId: string, atEpoch: number): void {
+  markDoorConfirmedMany([orderId], atEpoch)
+}
+
+/**
+ * Varios a la vez, con un solo repintado: lo que trae una lectura del board (D-002, R2). La bandeja también ve
+ * `payment_verified_at`, y lo que vio no puede perderse con una respuesta vieja posterior ni dejar de llegar a la
+ * hoja de cobro. Quien llama decide qué filas cuentan (la misma regla que `doorPayment`: pago único, nunca manual).
+ */
+export function markDoorConfirmedMany(orderIds: Iterable<string>, atEpoch: number): void {
   sync()
-  if (atEpoch !== epochSeen || confirmed.has(orderId)) return
-  confirmed.add(orderId)
-  emit()
+  if (atEpoch !== epochSeen) return
+  let changed = false
+  for (const id of orderIds) {
+    if (confirmed.has(id)) continue
+    confirmed.add(id)
+    changed = true
+  }
+  if (changed) emit()
 }
 
 export function subscribeDoorConfirmations(listener: () => void): () => void {

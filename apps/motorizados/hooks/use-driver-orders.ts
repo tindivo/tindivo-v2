@@ -4,7 +4,9 @@ import { canalUnico } from '@tindivo/supabase'
 import { useMemo, useSyncExternalStore } from 'react'
 import { isToday } from '@/lib/format'
 import { getOptimistic, queueSize } from '@/lib/offline-queue'
-import { subscribeSessionScope } from '@/lib/session-scope'
+import { boardConfirmedByBusiness } from '@/lib/orders/card-view-model'
+import { markDoorConfirmedMany } from '@/lib/orders/door-confirmations'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { flushQueue } from '@/lib/transitions'
 import type { BoardOrder, DriverBusiness } from '@/lib/types'
@@ -203,6 +205,8 @@ export async function releaseOrderPatch(orderId: string, reload = true): Promise
 }
 
 async function refetch(): Promise<void> {
+  // La sesión en que SALE la lectura: si responde en otra, lo que traiga no se apunta como visto (D-002).
+  const epoch = sessionEpoch()
   const supabase = getSupabaseBrowser()
   const { data, error } = await supabase
     .from('orders')
@@ -223,6 +227,14 @@ async function refetch(): Promise<void> {
     client_pays_with: o.client_pays_with == null ? null : Number(o.client_pays_with),
     change_to_give: o.change_to_give == null ? null : Number(o.change_to_give),
   })) as BoardOrder[]
+  // LO QUE LA BANDEJA VE CONFIRMADO SE APUNTA (D-002, R2 de la versión final). Antes solo se pintaba: una respuesta
+  // vieja del board que llegara después devolvía la tarjeta y el gesto a «Cobrar», y la hoja de cobro abierta con el
+  // detalle de la caché no sabía nada. Apuntado en `door-confirmations` es monotónico y lo heredan todas las vistas.
+  // Antes de emitir, para que el repintado ya lo vea.
+  markDoorConfirmedMany(
+    rawOrders.filter((o) => boardConfirmedByBusiness(o, false)).map((o) => o.id),
+    epoch,
+  )
   emit({ ...snapshot, orders: recombine(), lastSyncOk: true, loading: false })
 }
 
