@@ -84,7 +84,7 @@ internal class OrderDetailViewModel
         private val configService: ConfigService,
         private val pollingDelay: PollingDelay,
         /** El mismo reloj monótono con el que la pantalla cuenta: el ancla y la cuenta comparten base. */
-        private val nanoClock: MonotonicClock,
+        val nanoClock: MonotonicClock,
     ) : ViewModel() {
         // La ruta tipada `OrderDetailRoute(id)` guarda el argumento bajo la clave "id".
         private val orderId: UUID? = parseOrderId(savedStateHandle.get<String>("id"))

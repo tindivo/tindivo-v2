@@ -130,6 +130,8 @@ internal fun OrderDetailDestination(
         customerName = customerName,
         onBackToMenu = onBackToMenu,
         customerPhone = customerPhone,
+        // La cuenta del plazo usa el mismo reloj con el que el ViewModel ancla cada lectura.
+        nanoClock = viewModel.nanoClock::nanos,
         onOpenOrders = onOpenOrders,
         onSwitchAccount = {
             switching = true
