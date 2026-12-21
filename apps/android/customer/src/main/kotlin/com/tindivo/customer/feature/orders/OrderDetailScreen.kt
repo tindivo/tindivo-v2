@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoIcons
@@ -115,6 +116,7 @@ internal fun OrderDetailDestination(
                 retryInfo = prepayViewModel::load,
                 onPhotoPicked = prepayViewModel::onPhotoPicked,
                 send = prepayViewModel::send,
+                onForeground = prepayViewModel::onForeground,
             ),
         cancel =
             CancelSection(
@@ -235,6 +237,12 @@ private fun OrderBody(
     val needsPrepay = order.awaitingPrepayment || order.offersOptionalProof
     LaunchedEffect(needsPrepay, order.proofAttempts.takeIf { order.awaitingPrepayment }) {
         if (needsPrepay) prepay.actions.load()
+    }
+    // Al volver a primer plano la cuenta del plazo se vuelve a mirar: tras dormir el aparato, la espera no despertó y
+    // el detalle puede tardar o fallar; sin esto quedaban a la vista los minutos de antes (C1-002).
+    LifecycleResumeEffect(prepay.actions.onForeground) {
+        prepay.actions.onForeground()
+        onPauseOrDispose {}
     }
     val countdown = prepay.state.countdown.takeIf { order.awaitingPrepayment && prepay.state.send !is SendState.Sent }
     Column(modifier = Modifier.fillMaxSize()) {
