@@ -69,15 +69,13 @@ internal fun Tracking(
                 CancelBlock(cancel, actions)
             }
 
+            // Con Entregas fuera del lanzamiento no se ofrece crear otra (`onRequestAgain` en `null`).
             tracking.phase is CourierPhase.Delivered -> {
-                RequestAgain(R.string.courier_reorder, nav.onRequestAgain)
+                nav.onRequestAgain?.let { RequestAgain(R.string.courier_reorder, it) }
             }
 
             tracking.phase is CourierPhase.Cancelled -> {
-                RequestAgain(
-                    R.string.courier_reorder_cancelled,
-                    nav.onRequestAgain,
-                )
+                nav.onRequestAgain?.let { RequestAgain(R.string.courier_reorder_cancelled, it) }
             }
         }
     }
