@@ -1,6 +1,38 @@
 -- Rollback de 0303: vuelve a `advance_order` de la 0224 (sin la guardia del pago único ya confirmado).
 -- Reabre: un motorizado puede registrar efectivo sobre un pedido que el negocio ya confirmó por Yape (doble cobro).
 -- No hay datos que migrar; misma firma y mismos permisos.
+--
+-- QUÉ PERMANECE: los `refund_charge` ya escritos (deuda real del negocio: siguen en `balance_due`), las
+-- capturas subidas a Storage y los pedidos cerrados con su `payment_verified_at`.
+-- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
+-- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
+
+-- ── GUARDA (CAX-004, Codex lote A R1) ─────────────────────────────────────────
+-- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
+-- (`pending_yape` con `payment_verified_at`, ni entregado ni cancelado). El LOCK impide que aparezca
+-- uno nuevo mientras corre el rollback, y quitar el EXECUTE de `confirm_delivery_payment` a
+-- `service_role` apaga al productor: sin eso la precondición valdría solo un instante. El predicado
+-- es un superconjunto (también cuenta un recojo `pending_yape` cobrado en mostrador y vivo); fuera
+-- del horario de pedidos da 0. El rollback corre entero en una sola transacción.
+DO $guard$
+DECLARE
+  v_n int;
+  v_ids text;
+BEGIN
+  LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE;
+  SELECT count(*), string_agg(short_id, ', ') INTO v_n, v_ids
+    FROM public.orders
+   WHERE payment_intent = 'pending_yape' AND payment_verified_at IS NOT NULL
+     AND status NOT IN ('delivered', 'cancelled');
+  IF v_n > 0 THEN
+    RAISE EXCEPTION 'No se revierte: % pago(s) único(s) confirmado(s) siguen vivos (%). Ciérralos por la app (entrega o cancelación) y reintenta.', v_n, v_ids
+      USING errcode = 'P0001';
+  END IF;
+  IF to_regprocedure('public.confirm_delivery_payment(uuid,uuid)') IS NOT NULL THEN
+    EXECUTE 'REVOKE EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) FROM service_role';
+  END IF;
+END
+$guard$;
 
 CREATE OR REPLACE FUNCTION public.advance_order(p_order_id uuid, p_actor_user_id uuid, p_actor_role user_role, p_action text, p_params jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb

@@ -12,7 +12,25 @@
 -- Idempotente: fijar 8 dos veces da lo mismo. Si la fila `timers` no existiera, se crea
 -- con esta sola clave (el resto lo cubren los respaldos).
 -- Rollback: supabase/rollbacks/0305_el_negocio_tiene_ocho_minutos_para_validar.rollback.sql
+--
+-- PREIMÁGENES (CAX-004, Codex lote A R1): antes del cambio guarda en `public.migration_preimages`
+-- (tabla de la 0304) si existía la fila `timers` y si existía la clave `validationMinutes`, con su
+-- valor. El rollback restaura eso, no el 5 de la semilla. ON CONFLICT DO NOTHING: re-ejecutar no
+-- pisa la preimagen.
 -- =============================================================================
+
+insert into public.migration_preimages (migration, item, existed, value)
+select '0305', 'app_settings.timers', s.key is not null, null
+  from (select 1) as uno
+  left join public.app_settings s on s.key = 'timers'
+on conflict (migration, item) do nothing;
+
+insert into public.migration_preimages (migration, item, existed, value)
+select '0305', 'app_settings.timers.validationMinutes',
+       coalesce(s.value ? 'validationMinutes', false), s.value -> 'validationMinutes'
+  from (select 1) as uno
+  left join public.app_settings s on s.key = 'timers'
+on conflict (migration, item) do nothing;
 
 insert into public.app_settings (key, value)
 values ('timers', '{"validationMinutes": 8}'::jsonb)

@@ -1,9 +1,41 @@
 -- Rollback de 0304: vuelve a `create_customer_order` de la 0283 (sin el bloqueo por un pago rechazado sin
--- resolver) y quita el parámetro `payment_block_window_hours`.
+-- resolver) y deja `payment_block_window_hours` como estaba antes de la 0304.
 -- Reabre: una cuenta con el 2.º comprobante rechazado puede pedir de nuevo en el acto (la web lo frenaba en su
 -- pantalla; Android no). Misma firma y mismos permisos.
+--
+-- CONFIGURACIÓN (CAX-004): la 0304 guardó en `public.migration_preimages` si la clave ya existía.
+--   · La preimagen dice que no existía → se borra la clave (la puso la 0304).
+--   · Existía, o no hay preimagen (base migrada antes de esta corrección) → no se toca, con un NOTICE:
+--     sin preimagen no se sabe de quién es el valor y no se pisa.
+-- Después se borra la fila de preimagen. Idempotente: una segunda corrida no encuentra preimagen y no
+-- hace nada con la clave. La tabla `migration_preimages` se queda: la usa también la 0305 y no
+-- estorba vacía.
+-- Lo que permanece: los pedidos que la 0304 haya rechazado no se crearon; no hay datos que migrar.
 
-delete from public.app_settings where key = 'payment_block_window_hours';
+DO $preimage$
+DECLARE
+  v_existed boolean;
+BEGIN
+  IF to_regclass('public.migration_preimages') IS NULL THEN
+    RAISE NOTICE '0304 rollback: no hay tabla migration_preimages; payment_block_window_hours no se toca';
+    RETURN;
+  END IF;
+
+  SELECT p.existed INTO v_existed
+    FROM public.migration_preimages p
+   WHERE p.migration = '0304' AND p.item = 'app_settings.payment_block_window_hours';
+
+  IF NOT FOUND THEN
+    RAISE NOTICE '0304 rollback: sin preimagen; payment_block_window_hours no se toca';
+  ELSIF v_existed THEN
+    RAISE NOTICE '0304 rollback: payment_block_window_hours ya existía antes de la 0304; se conserva';
+  ELSE
+    DELETE FROM public.app_settings WHERE key = 'payment_block_window_hours';
+  END IF;
+
+  DELETE FROM public.migration_preimages WHERE migration = '0304';
+END
+$preimage$;
 
 CREATE OR REPLACE FUNCTION public.create_customer_order(p_business_id uuid, p_customer_user_id uuid, p_delivery_method delivery_method, p_payment_intent payment_intent, p_customer_name text, p_customer_phone text, p_items jsonb, p_delivery_address text, p_delivery_reference text, p_delivery_lat numeric DEFAULT NULL::numeric, p_delivery_lng numeric DEFAULT NULL::numeric, p_source order_source DEFAULT 'customer_pwa'::order_source, p_client_pays_with numeric DEFAULT NULL::numeric, p_customer_gps_lat double precision DEFAULT NULL::double precision, p_customer_gps_lng double precision DEFAULT NULL::double precision, p_customer_gps_accuracy_m double precision DEFAULT NULL::double precision, p_customer_gps_distance_to_center_km numeric DEFAULT NULL::numeric, p_customer_gps_method text DEFAULT NULL::text, p_customer_notes text DEFAULT NULL::text, p_delivery_accuracy_m integer DEFAULT NULL::integer, p_delivery_confirmed_at timestamp with time zone DEFAULT NULL::timestamp with time zone, p_pickup_timing text DEFAULT NULL::text)
  RETURNS jsonb
