@@ -18,9 +18,13 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
 
 /**
- * C1-001: el servidor manda `currentWait: null` a propósito (ningún plazo corre, o no pudo leer los tiempos). Con el
- * campo nulo, ausente o de un `kind` que esta versión no conoce, el seguimiento no enseña ninguna cuenta atrás, aunque
- * el pedido esté en `pending_acceptance` con `pendingAcceptanceAt` y haya un plazo de aceptación recordado de antes.
+ * C1-001, del JSON a la pantalla: se decodifica un detalle real en `pending_acceptance` con `pendingAcceptanceAt` de
+ * hace un minuto y se pinta `OrderDetailScreen`.
+ * - Con `currentWait` nulo, ausente o de un `kind` que esta versión no conoce, el detalle queda sin plazo y la pantalla
+ *   no enseña «Quedan…», «Responde en hasta» ni «Confirmando…»: `pendingAcceptanceAt` no sirve para calcular uno.
+ * - Con un plazo de aceptación válido, se enseña su cuenta atrás tal cual la manda el servidor.
+ * - Con un plazo que el servidor ya da por vencido (`remainingSeconds` 0 y `totalMinutes` 0 o negativo), se conserva y
+ *   se enseña vencido («Confirmando…»), sin cuenta atrás ni «Responde en hasta».
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -116,7 +120,7 @@ class CurrentWaitNoFallbackTest {
     fun `C1-001 un plazo con minutos negativos se ensena vencido, no se descarta`() = assertShownExpired(-1)
 
     private companion object {
-        /** El pedido espera al negocio desde hace un minuto: con el respaldo de antes (5 min) saldría «Quedan 4:00». */
+        /** El pedido espera al negocio desde hace un minuto: una cuenta inventada desde ahí sería visible. */
         const val STARTED_SECONDS_AGO = 60L
     }
 }
