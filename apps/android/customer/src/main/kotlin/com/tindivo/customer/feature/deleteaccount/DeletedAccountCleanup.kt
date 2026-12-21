@@ -2,10 +2,10 @@ package com.tindivo.customer.feature.deleteaccount
 
 import com.tindivo.core.network.ApiResult
 import com.tindivo.customer.di.ApplicationScope
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
-import com.tindivo.customer.feature.courier.CourierAttempts
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.support.ReviewPromptStore
@@ -46,8 +46,8 @@ enum class CleanupOutcome {
  * - el intento de pedido del checkout de esa cuenta ([OrderAttemptLedger.forgetAccount]): es solo suyo, se quita
  *   siempre;
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
- * - el intento de Tindivo Entregas de esa cuenta ([CourierAttempts.forgetAccount], `tindivo_courier_ledger.json`):
- *   solo suyo; espera a que termine un envío suyo en curso;
+ * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
+ *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
  * - la sesión ([SessionStore.signOutLocally]): solo si sigue siendo la de esa cuenta, sin llamar a Auth;
  * - la bolsa ([CartStore.clearIf]): es del aparato, no de una cuenta; se vacía solo si nadie entró desde que se
  *   confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es la misma
@@ -69,7 +69,7 @@ class DeletedAccountCleanup
         private val cartStore: CartStore,
         private val ledger: OrderAttemptLedger,
         private val reviewPrompt: ReviewPromptStore,
-        private val courierAttempts: CourierAttempts,
+        private val accountData: Set<@JvmSuppressWildcards AccountScopedData>,
         private val sessionStore: SessionStore,
         private val journal: PendingCleanupJournal,
         @ApplicationScope private val scope: CoroutineScope,
@@ -163,8 +163,12 @@ class DeletedAccountCleanup
             val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
             // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.
             val reviewDone = attempt { reviewPrompt.forgetAccount(accountId) }.isSuccess
-            // El intento de Entregas (su clave de idempotencia) también es solo de esa cuenta.
-            val courierDone = attempt { courierAttempts.forgetAccount(accountId) }.isSuccess
+            // Lo que otras features guardan a nombre de esa cuenta (el intento de Entregas): cada una por su lado.
+            val accountDataDone =
+                accountData
+                    .map { data ->
+                        attempt { data.forgetAccount(accountId) }.isSuccess
+                    }.all { it }
             // `false` es «no era la sesión de esta cuenta» (nada que cerrar) o «no se pudo borrar lo guardado»: solo lo
             // segundo deja la cuenta pendiente, y lo dice `closePending`.
             val sessionDone =
@@ -179,7 +183,7 @@ class DeletedAccountCleanup
                     }.isSuccess
             // Vaciada o no (porque ya no era de esa cuenta): la bolsa no se vuelve a intentar.
             if (cartDone) pending[accountId] = null
-            val done = ledgerDone && reviewDone && courierDone && sessionDone && cartDone
+            val done = ledgerDone && reviewDone && accountDataDone && sessionDone && cartDone
             if (done) {
                 pending.remove(accountId)
                 attempt { journal.update { entries -> entries.filter { it.accountId != accountId } } }

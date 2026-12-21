@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.courier
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.checkout.Attempt
 import com.tindivo.customer.feature.checkout.AttemptPhase
 import com.tindivo.customer.feature.checkout.DEFAULT_RETENTION_LIMIT_MS
@@ -72,12 +73,12 @@ internal sealed interface CourierSendResult<out T> {
  * Fingerprint: el registro del checkout guarda la huella de la bolsa; aquí no se usa y se guarda vacía, para no
  * escribir en disco nada de la entrega (direcciones, celulares).
  */
-class CourierAttempts(
+internal class CourierAttempts(
     private val store: LedgerStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newKey: () -> UUID = UUID::randomUUID,
     private val retentionLimitMs: Long = DEFAULT_RETENTION_LIMIT_MS,
-) {
+) : AccountScopedData {
     private val storeMutex = Mutex()
     private val accountLocks = ConcurrentHashMap<String, Mutex>()
 
@@ -85,7 +86,7 @@ class CourierAttempts(
      * Intenta crear la entrega para [accountId] (el usuario autenticado al empezar). [send] recibe la clave y devuelve
      * el resultado del `POST`. Una llamada mientras otra de la misma cuenta está en curso no espera: [CourierSendResult.Busy].
      */
-    internal suspend fun <T> send(
+    suspend fun <T> send(
         accountId: String,
         send: suspend (UUID) -> ApiResult<T>,
     ): CourierSendResult<T> {
@@ -100,7 +101,7 @@ class CourierAttempts(
     }
 
     /** La persona revisó «Mis entregas» y confirmó: olvida el intento de [accountId] y, si el registro se perdió, la deja pedir. */
-    internal suspend fun acknowledge(accountId: String) {
+    suspend fun acknowledge(accountId: String) {
         accountLocks.getOrPut(accountId) { Mutex() }.withLock {
             update {
                 val acknowledged = if (it.lost) it.acknowledged + accountId else it.acknowledged
@@ -113,7 +114,7 @@ class CourierAttempts(
      * La cuenta se borró: su intento (clave y hora) y su confirmación de revisión no se quedan; las de otras cuentas,
      * sí. Espera a que termine un envío de esa cuenta en curso (el mismo candado): su cierre no la vuelve a escribir.
      */
-    suspend fun forgetAccount(accountId: String) {
+    override suspend fun forgetAccount(accountId: String) {
         accountLocks.getOrPut(accountId) { Mutex() }.withLock {
             update { it.copy(attempts = it.attempts - accountId, acknowledged = it.acknowledged - accountId) }
         }

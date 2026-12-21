@@ -157,7 +157,7 @@ internal abstract class DeleteAccountHarness {
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
             reviewPrompt,
-            courier,
+            setOf(courier),
             store,
             journal,
             backgroundScope,
