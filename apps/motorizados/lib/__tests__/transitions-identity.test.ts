@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * D-005 (R2 de la versión final, lote D): de quién es una transición se decide AL INICIARLA, y el token con que se
+ * envía sale de la misma lectura de sesión que ese dueño.
+ *
+ * - A inicia una transición, entra B mientras la petición espera, y falla por red: antes se encolaba a nombre de B
+ *   (se consultaba el dueño vigente después del fallo) y B podía reenviarla y ver el aviso con el pedido de A.
+ * - En el reenvío, el token se pedía DESPUÉS de comprobar el dueño: si la cuenta cambiaba durante esa lectura
+ *   asíncrona, lo de A salía firmado por B.
+ *
+ * Aquí no se sustituye el cliente HTTP: corre el `api.ts` real y se mira la cabecera `authorization` de cada `fetch`.
+ */
+
+type Sesion = { user: { id: string }; access_token: string } | null
+let sesionActual: Sesion = null
+const leerSesion = async () => ({ data: { session: sesionActual } })
+let getSession: () => Promise<{ data: { session: Sesion } }> = leerSesion
+vi.mock('../supabase/client', () => ({
+  getSupabaseBrowser: () => ({ auth: { getSession: () => getSession() } }),
+}))
+
+type Enviada = { url: string; auth: string | null; key: string | null; body: unknown }
+const enviadas: Enviada[] = []
+let responder: (url: string) => Promise<Response> = async () => new Response('{"data":{}}')
+vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+  const h = new Headers(init.headers)
+  enviadas.push({
+    url,
+    auth: h.get('authorization'),
+    key: h.get('idempotency-key'),
+    body: init.body ? JSON.parse(String(init.body)) : null,
+  })
+  return responder(url)
+})
+
+const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
+const { flushQueue, postTransition } = await import('../transitions')
+const { getOptimistic, peekAll, queueSize } = await import('../offline-queue')
+
+function entra(id: string) {
+  sesionActual = { user: { id }, access_token: `tok-${id}` }
+  bindSessionOwner(null)
+  bindSessionOwner(id)
+}
+const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
+/** Una lectura de sesión que se queda en vuelo hasta `soltar()`, y entonces devuelve la sesión DE ESE MOMENTO. */
+function lecturaDiferida() {
+  let soltar: () => void = () => {}
+  let pedida = false
+  getSession = () => {
+    pedida = true
+    return new Promise((r) => {
+      soltar = () => r({ data: { session: sesionActual } })
+    })
+  }
+  return { soltar: () => soltar(), pedida: () => pedida }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  enviadas.length = 0
+  getSession = leerSesion
+  responder = async () => new Response('{"data":{}}')
+  sesionActual = null
+  resetSessionScopeForTests()
+})
+afterEach(() => {
+  resetSessionScopeForTests()
+})
+
+describe('D-005 · el dueño y el token se fijan al iniciar', () => {
+  it('A inicia una petición diferida, entra B y falla por red: el elemento es de A, nunca de B', async () => {
+    entra('driver-a')
+    let fallar: () => void = () => {}
+    responder = () =>
+      new Promise((_, rej) => {
+        fallar = () => rej(new TypeError('Failed to fetch'))
+      })
+
+    const resultado = postTransition('order-a', 'pickup', {}, { shortId: 'ABCD2345' })
+    await vi.waitFor(() => expect(enviadas).toHaveLength(1))
+    expect(enviadas[0]?.auth).toBe('Bearer tok-driver-a')
+
+    entra('driver-b')
+    fallar()
+    expect(await resultado).toBe('queued')
+
+    expect(peekAll()).toEqual([
+      expect.objectContaining({ orderId: 'order-a', ownerId: 'driver-a' }),
+    ])
+    expect(peekAll().some((i) => i.ownerId === 'driver-b')).toBe(false)
+    // B no la cuenta ni ve su optimista.
+    expect(queueSize()).toBe(0)
+    expect(getOptimistic()).toEqual({})
+  })
+
+  it('la cuenta cambia mientras se lee la sesión al iniciar: no sale nada firmado por B ni se encola', async () => {
+    entra('driver-a')
+    const lectura = lecturaDiferida()
+
+    const resultado = postTransition('order-a', 'pickup', {})
+    await vi.waitFor(() => expect(lectura.pedida()).toBe(true))
+    entra('driver-b')
+    lectura.soltar()
+
+    await expect(resultado).rejects.toThrow()
+    expect(enviadas).toEqual([])
+    expect(peekAll()).toEqual([])
+  })
+
+  it('sin señal y sin sesión legible (token vencido): se encola a nombre de quien tocó, sin firmar por nadie más', async () => {
+    entra('driver-a')
+    sesionActual = null
+    responder = sinRed
+
+    expect(await postTransition('order-a', 'pickup', {})).toBe('queued')
+
+    expect(enviadas).toEqual([expect.objectContaining({ auth: null })])
+    expect(peekAll()).toEqual([expect.objectContaining({ ownerId: 'driver-a' })])
+  })
+
+  it('reenvío: la cuenta cambia durante la obtención asíncrona del token: lo de A no sale con el token de B', async () => {
+    entra('driver-a')
+    responder = sinRed
+    expect(await postTransition('order-a', 'deliver', { paymentReal: 'paid_cash' })).toBe('queued')
+    enviadas.length = 0
+    responder = async () => new Response('{"data":{}}')
+
+    const lectura = lecturaDiferida()
+    const vaciado = flushQueue()
+    await vi.waitFor(() => expect(lectura.pedida()).toBe(true))
+    entra('driver-b')
+    lectura.soltar()
+    await vaciado
+
+    expect(enviadas.filter((e) => e.auth === 'Bearer tok-driver-b')).toEqual([])
+    expect(enviadas).toEqual([])
+    expect(peekAll()).toEqual([expect.objectContaining({ ownerId: 'driver-a' })])
+  })
+
+  it('reenvío con la sesión del dueño: sale con SU token y con la clave original (control)', async () => {
+    entra('driver-a')
+    responder = sinRed
+    await postTransition('order-a', 'pickup', {})
+    const key = peekAll()[0]?.key
+    enviadas.length = 0
+    responder = async () => new Response('{"data":{}}')
+
+    await flushQueue()
+
+    expect(enviadas).toEqual([
+      expect.objectContaining({ auth: 'Bearer tok-driver-a', key, body: { action: 'pickup' } }),
+    ])
+    expect(peekAll()).toEqual([])
+  })
+})

@@ -285,6 +285,23 @@ describe('doorReducer · el cobro en la puerta como secuencia de eventos', () =>
     s = doorReducer(s, { type: 'props', door: confirmed })
     expect(s.checkFailed).toBe(false)
   })
+
+  it('D-005: una respuesta descartada (otra sesión) solo deja de esperar; no toca el cobro ni el aviso', () => {
+    let s = initialDoorState(collect)
+    s = doorReducer(s, { type: 'recheck_start' })
+    const after = doorReducer(s, { type: 'recheck_dropped', gen: s.gen })
+    expect(after).toEqual({ ...s, checking: false })
+    expect(after.door).toBe(collect)
+    expect(after.checkFailed).toBe(false)
+  })
+
+  it('D-005: un descarte de un gen viejo no corta la espera de la lectura vigente', () => {
+    let s = initialDoorState(collect)
+    s = doorReducer(s, { type: 'recheck_start' })
+    const old = s.gen
+    s = doorReducer(s, { type: 'recheck_start' })
+    expect(doorReducer(s, { type: 'recheck_dropped', gen: old })).toEqual(s)
+  })
 })
 
 describe('CAX-005 · el pedido manual se comporta como en la base', () => {

@@ -22,16 +22,27 @@ vi.stubGlobal('crypto', { randomUUID: () => `key-${Math.random().toString(16).sl
 
 const { bindSessionOwner, sessionOwner } = await import('../session-scope')
 
-/** Con qué sesión salió cada petición: `api` pone el JWT de la sesión vigente al enviar. */
+/** Con qué token salió cada petición: la cola firma con el de una lectura de sesión de su dueño (D-005). */
 const enviadasComo: (string | null)[] = []
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
 vi.mock('../api', () => ({
-  api: {
+  apiWithToken: (token: string | null) => ({
     post: (...a: [string, unknown, string?]) => {
-      enviadasComo.push(sessionOwner())
+      enviadasComo.push(token)
       return post(...a)
     },
-  },
+  }),
+}))
+// La sesión de Supabase es la que tenga `session-scope` en cada momento; su token es el `user.id`.
+vi.mock('../supabase/client', () => ({
+  getSupabaseBrowser: () => ({
+    auth: {
+      getSession: async () => {
+        const id = sessionOwner()
+        return { data: { session: id ? { user: { id }, access_token: id } : null } }
+      },
+    },
+  }),
 }))
 
 const { flushQueue, postTransition } = await import('../transitions')

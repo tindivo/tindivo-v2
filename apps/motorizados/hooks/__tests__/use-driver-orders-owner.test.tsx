@@ -45,7 +45,9 @@ vi.mock('@/lib/supabase/client', () => ({
   }),
 }))
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
-vi.mock('@/lib/api', () => ({ api: { post: (...a: [string, unknown, string?]) => post(...a) } }))
+vi.mock('@/lib/api', () => ({
+  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+}))
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/session-scope')
 const { postTransition } = await import('@/lib/transitions')

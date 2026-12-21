@@ -171,6 +171,44 @@ describe('D-002 · la confirmación de la tarjeta la hereda la hoja', () => {
   })
 })
 
+/**
+ * D-005 (R2, lote D): la comprobación de época solo protegía el almacén compartido; la respuesta de una lectura que
+ * salió con A se aplicaba al reducer de una vista aún montada con B, y la hoja continuaba la entrega.
+ */
+describe('D-005 · una lectura de otra sesión no se aplica ni continúa la entrega', () => {
+  it('tarjeta y hoja montadas durante A→B: las lecturas de A que responden después no cambian nada ni envían', async () => {
+    const { onConfirm } = hoja(orden())
+    const tarjeta = render(<CollectCard detail={detalle(orden())} />).container
+    // [0] la lectura de montaje de la hoja, [1] la de la tarjeta.
+    expect(lecturas).toHaveLength(2)
+    await act(async () => lecturas[0]?.resolve(detalle(orden())))
+    expect(screen.getByText('Tal cual lo planeado')).toBeTruthy()
+
+    // A pulsa «Confirmar entrega»: sale la relectura previa al envío [2].
+    fireEvent.click(confirmar())
+    await flush()
+    expect(lecturas).toHaveLength(3)
+
+    // Cambia la cuenta con las dos vistas montadas.
+    act(() => {
+      bindSessionOwner(null)
+      bindSessionOwner('driver-b')
+    })
+    // Las lecturas de A responden ahora, confirmadas.
+    await act(async () => {
+      lecturas[1]?.resolve(detalle(confirmada()))
+      lecturas[2]?.resolve(detalle(confirmada()))
+    })
+
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(tarjeta.textContent).not.toMatch(/No cobres nada/)
+    expect(screen.queryByText(/acaba de confirmar/)).toBeNull()
+    expect(screen.getByText('Tal cual lo planeado')).toBeTruthy()
+    // La hoja no se queda colgada en «Comprobando»: la respuesta descartada cierra su espera.
+    expect(confirmar().textContent).not.toMatch(/Comprobando/)
+  })
+})
+
 describe('D-003 · el aviso del no-show lee la confirmación de la relectura', () => {
   const armar = () =>
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))

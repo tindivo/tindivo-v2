@@ -1,7 +1,7 @@
 'use client'
 
 import { ApiError } from '@tindivo/api-client'
-import { api } from './api'
+import { apiWithToken } from './api'
 import { recordDiscardedDelivery } from './discarded-deliveries'
 import {
   clearOptimistic,
@@ -11,21 +11,34 @@ import {
   remove,
   setOptimistic,
 } from './offline-queue'
-import { sessionOwner } from './session-scope'
+import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
- * De quién es lo que se encola: el dueño ya resuelto o, si aún no lo está, el
- * `user.id` de la sesión de Supabase en este momento. `null`: no hay sesión.
+ * Quién firma: el `user.id` y el token de UNA SOLA lectura de la sesión de Supabase (D-005, R2 de la versión final).
+ * Comprobar el dueño con una lectura y pedir el token con otra deja una ventana en la que la cuenta cambia y lo de A
+ * sale firmado por B. `null`: no hay sesión.
  */
-async function queueOwner(): Promise<string | null> {
-  const known = sessionOwner()
-  if (known) return known
+interface Signer {
+  ownerId: string
+  token: string | null
+}
+
+async function readSigner(): Promise<Signer | null> {
   try {
     const { data } = await getSupabaseBrowser().auth.getSession()
-    return data.session?.user.id ?? null
+    const session = data.session
+    return session ? { ownerId: session.user.id, token: session.access_token ?? null } : null
   } catch {
     return null
+  }
+}
+
+/** La cuenta cambió entre el toque y el envío: no se manda nada a nombre de la nueva. */
+export class SessionChangedError extends Error {
+  constructor() {
+    super('La sesión cambió antes de enviar. Vuelve a intentarlo.')
+    this.name = 'SessionChangedError'
   }
 }
 
@@ -66,18 +79,28 @@ export async function postTransition(
   meta: { shortId?: string } = {},
 ): Promise<'ok' | 'queued'> {
   const key = crypto.randomUUID()
+  // DE QUIÉN ES, FIJADO AL TOCAR (D-005). El dueño se toma ahora y no después del fallo: si A toca, entra B mientras
+  // la petición espera y falla por red, el elemento sigue siendo de A. El token sale de la misma lectura que el dueño
+  // y se usa en el envío, encolado y resolución sin volver a preguntar a la sesión.
+  const expected = sessionOwner()
+  const signer = await readSigner()
+  // La lectura devolvió OTRA cuenta: no se firma a su nombre lo que tocó la anterior.
+  if (signer && expected != null && signer.ownerId !== expected) throw new SessionChangedError()
+  // Sin lectura (sin señal y con el token vencido, p. ej.), el dueño es quien tocó: el que ya estaba resuelto. Sin
+  // ninguno de los dos no hay a nombre de quién encolar.
+  const owner = signer?.ownerId ?? expected
   try {
-    await api.post(`/driver/orders/${orderId}/transition`, { action, ...params }, key)
-    const owner = sessionOwner()
+    await apiWithToken(signer?.token ?? null).post(
+      `/driver/orders/${orderId}/transition`,
+      { action, ...params },
+      key,
+    )
     if (owner) clearOptimistic(orderId, owner)
     return 'ok'
   } catch (err) {
     if (err instanceof ApiError) throw err
     if (NEVER_QUEUED.has(action)) throw err
-    // De quién es: solo se reenvía con su sesión y, si el servidor la niega, el
-    // aviso es suyo (D-005). Sin dueño no se encola: sin sesión no hay a nombre
-    // de quién reenviarla, y se dice como cualquier fallo de red.
-    const owner = await queueOwner()
+    // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
     if (!owner) throw err
     enqueue({
       key,
@@ -104,8 +127,8 @@ let flushing = false
  * del servidor (`discarded-deliveries.ts`) y el motorizado ve un aviso hasta que
  * lo cierra. El pedido sigue abierto en el servidor y alguien tiene que saberlo.
  *
- * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. `api` firma con el JWT de la sesión
- * vigente: lo que encoló A, enviado con B dentro, saldría a nombre de B.
+ * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. El JWT decide a nombre de quién
+ * sale: lo que encoló A, enviado con B dentro, saldría a nombre de B.
  *
  * - Sin sesión no se envía nada.
  * - Lo de otra cuenta se queda en la cola, sin enviarse ni borrarse, hasta que
@@ -116,19 +139,24 @@ let flushing = false
  *   sería perderlo en silencio. Se queda, y sin retener su optimista
  *   (`reconcileOptimistic`): el pedido se ve como está en el servidor y quien lo
  *   llevaba puede volver a registrar la acción.
- * - Si la sesión cambia a media cola, se para: lo que falta no sale con la nueva.
+ * - Si la sesión cambia a media cola (otro `epoch`), se para: lo que falta no sale con la nueva.
+ * - Cada envío firma con el token de una lectura de sesión cuyo `user.id` es el `ownerId` del elemento (D-005): si
+ *   la lectura devuelve otra cuenta, no se envía.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
   const owner = sessionOwner()
   if (owner == null) return
+  const epoch = sessionEpoch()
   flushing = true
   try {
     for (const item of peekAll()) {
       if (item.ownerId !== owner) continue
-      if (sessionOwner() !== owner) break
+      if (sessionEpoch() !== epoch) break
+      const signer = await readSigner()
+      if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch) break
       try {
-        await api.post(
+        await apiWithToken(signer.token).post(
           `/driver/orders/${item.orderId}/transition`,
           { action: item.action, ...item.params },
           item.key,
