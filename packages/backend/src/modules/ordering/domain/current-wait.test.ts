@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { currentWaitOf, prepayTimersFrom, type WaitOrder } from './current-wait'
+import {
+  currentWaitOf,
+  prepayTimersFrom,
+  type WaitOrder,
+  type WaitTimerTexts,
+  waitMinutesOf,
+} from './current-wait'
+
+/** Solo para simular un llamador que se salta los tipos: la función tampoco debe adivinar entonces. */
+const asTexts = (t: unknown) => t as WaitTimerTexts | null
 
 /**
  * Capacidad `seguimiento` (CUS-TRK-005): el servidor dice qué plazo corre y cuándo vence.
@@ -216,7 +225,7 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
 
       for (const timers of [undefined, null, {}, [], 'texto', { otraClave: 3 }]) {
         it(`timers = ${JSON.stringify(timers)} → respaldo ${FALLBACK[kind]}`, () => {
-          expect(currentWaitOf(o, timers, NOW)?.totalMinutes).toBe(FALLBACK[kind])
+          expect(currentWaitOf(o, asTexts(timers), NOW)?.totalMinutes).toBe(FALLBACK[kind])
         })
       }
 
@@ -227,7 +236,7 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
       it(`ausente, con las otras tres legibles → respaldo ${FALLBACK[kind]}`, () => {
         const timers: Record<string, unknown> = { ...TIMERS }
         delete timers[key]
-        expect(currentWaitOf(o, timers, NOW)).toEqual(expected(FALLBACK[kind]))
+        expect(currentWaitOf(o, asTexts(timers), NOW)).toEqual(expected(FALLBACK[kind]))
       })
 
       for (const other of KINDS.filter((k) => k !== kind)) {
@@ -358,7 +367,9 @@ describe('CA-T1-3 los minutos salen de timers como los lee el SQL de la 0287', (
     expect(
       currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: '8.0' }, NOW),
     ).toBeNull()
-    expect(currentWaitOf(orders.acceptance, { ...TIMERS, acceptanceMinutes: 8 }, NOW)).toBeNull()
+    expect(
+      currentWaitOf(orders.acceptance, asTexts({ ...TIMERS, acceptanceMinutes: 8 }), NOW),
+    ).toBeNull()
   })
 
   it('`5.0` en otra clave → sin plazo en los cuatro relojes', () => {
@@ -418,5 +429,24 @@ describe('prepayTimersFrom: los plazos del prepago para /public/config, como los
       acceptanceMinutes: 8,
       paymentMinutes: 20,
     })
+  })
+})
+
+/**
+ * Segunda revisión ajena, hallazgo C: el tipo es el de los textos de `->>`. Pasar el JSON parseado de
+ * `app_settings.timers` (un número, o `unknown` sin leer) no compila: `pnpm type-check` falla si alguna de estas
+ * líneas deja de ser un error de tipos.
+ */
+describe('hallazgo C: el JSON parseado no compila', () => {
+  const parsed: unknown = { acceptanceMinutes: 8 }
+  // Lo que da `JSON.parse` de `{"acceptanceMinutes": 8.0, …}`: un número donde va el texto de `->>`.
+  const numbers = { ...TIMERS, acceptanceMinutes: 8 }
+  it('currentWaitOf, waitMinutesOf y prepayTimersFrom solo aceptan los textos de `->>`', () => {
+    // @ts-expect-error: un número parseado no es el texto de `->>`
+    expect(currentWaitOf(order(), numbers, at(T0, 1))).toBeNull()
+    // @ts-expect-error: el valor de `app_settings.timers` sin leer con `->>`
+    expect(waitMinutesOf(parsed)).toBeNull()
+    // @ts-expect-error: tampoco para el respaldo de /public/config
+    expect(prepayTimersFrom(parsed)).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
+import { WAIT_TIMER_KEYS, type WaitTimerTexts } from '../domain/current-wait'
 import { travelMinutesFrom } from '../domain/travel-minutes'
 
 /**
@@ -15,15 +16,6 @@ export async function readTimers(db: TypedSupabaseClient): Promise<unknown> {
   return data?.value ?? null
 }
 
-/** Las cuatro claves que el cron `cancel_expired_prepay_orders` (0287) convierte con `::int`. */
-const WAIT_TIMER_KEYS = [
-  'acceptanceMinutes',
-  'paymentMinutes',
-  'validationMinutes',
-  'prepayVerificationMinutes',
-] as const
-type WaitTimerKey = (typeof WAIT_TIMER_KEYS)[number]
-
 /**
  * Las cuatro claves como las lee el cron: `value->>clave`, el texto exacto de jsonb (un `8.0` sigue siendo `'8.0'`).
  * `JSON.parse` del valor entero no sirve: lo deja en `8` y esconde que `::int` lo rechaza.
@@ -32,9 +24,9 @@ export const WAIT_TIMER_TEXT_COLUMNS =
   'acceptanceMinutes:value->>acceptanceMinutes,paymentMinutes:value->>paymentMinutes,validationMinutes:value->>validationMinutes,prepayVerificationMinutes:value->>prepayVerificationMinutes'
 
 /** De una fila leída con `WAIT_TIMER_TEXT_COLUMNS`, los cuatro textos (`null` si la clave falta o no es texto). */
-export function waitTimerTextsOf(row: unknown): Record<WaitTimerKey, string | null> {
+export function waitTimerTextsOf(row: unknown): WaitTimerTexts {
   const r = (typeof row === 'object' && row !== null ? row : {}) as Record<string, unknown>
-  const out = {} as Record<WaitTimerKey, string | null>
+  const out = {} as WaitTimerTexts
   for (const key of WAIT_TIMER_KEYS) {
     const v = r[key]
     out[key] = typeof v === 'string' ? v : null
@@ -46,7 +38,7 @@ export interface TimerSettings {
   /** `app_settings.timers` parseado: para lo que no decide un plazo del cron (el trayecto). */
   value: unknown
   /** Los textos de `->>` para `currentWaitOf` y `prepayTimersFrom`. */
-  waitTexts: Record<WaitTimerKey, string | null>
+  waitTexts: WaitTimerTexts
 }
 
 /** Como `readTimers` (`null` sin fila, `undefined` si falló), con los cuatro plazos como texto de `->>`. */
