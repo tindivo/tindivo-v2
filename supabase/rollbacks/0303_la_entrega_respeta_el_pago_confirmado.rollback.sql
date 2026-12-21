@@ -18,6 +18,8 @@
 -- cola a las que lleguen, que al despertar vuelven a mirar ese EXECUTE dentro de la función (0302) y,
 -- ya revocado, no escriben. Si no consigue el bloqueo en 10 s, falla (55P03) sin haber cambiado nada.
 -- Exige READ COMMITTED: el conteo necesita su propia instantánea.
+-- Exige además que la `confirm_delivery_payment` aplicada traiga el interruptor: si la base tiene la
+-- 0302 anterior (la CLI no reaplica una versión ya registrada), se niega sin cambiar nada.
 -- Es una sola sentencia: si la guarda se niega no corre nada más, lo ejecute quien lo ejecute. A
 -- producción va como migración nueva por la CLI (MIG-1).
 DO $rollback$
@@ -41,6 +43,16 @@ BEGIN
   PERFORM set_config('lock_timeout', '10s', true);
   LOCK TABLE public.orders IN EXCLUSIVE MODE;
   PERFORM set_config('lock_timeout', v_lock_timeout, true);
+  -- La guarda solo cierra si la `confirm_delivery_payment` aplicada trae el interruptor (CAX-004): la
+  -- CLI registra las migraciones por versión, no por contenido, y una base que ya tenía la 0302 vieja
+  -- no recibe la editada. Sin el interruptor, una confirmación en cola escribiría tras el rollback.
+  IF to_regprocedure('public.confirm_delivery_payment(uuid,uuid)') IS NOT NULL
+     AND position('payment_confirmation_disabled' IN (
+           SELECT p.prosrc FROM pg_catalog.pg_proc p
+            WHERE p.oid = to_regprocedure('public.confirm_delivery_payment(uuid,uuid)'))) = 0 THEN
+    RAISE EXCEPTION 'No se revierte: confirm_delivery_payment no tiene el interruptor de CAX-004 (la 0302 aplicada en esta base es anterior a él), así que no se puede apagar una confirmación en curso. Aplica primero la 0302 vigente.'
+      USING errcode = 'P0001';
+  END IF;
   SELECT count(*), string_agg(short_id, ', ') INTO v_n, v_ids
     FROM public.orders
    WHERE payment_intent = 'pending_yape' AND payment_verified_at IS NOT NULL

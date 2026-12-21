@@ -43,6 +43,10 @@
  *        bloqueo: al despertar se niega (`payment_confirmation_disabled`, no `42501`) y no escribe nada.
  *        La base se restaura (migración 0306 + GRANT) en `finally` y otra vez en `afterEach`.
  *   S10 · Las guardas de los rollbacks 0306 y 0303 son el mismo texto, byte a byte.
+ *   S11 · Hora punta: otro escritor retiene ROW EXCLUSIVE, el rollback 0306 real queda en cola detrás y
+ *        la confirmación en cola detrás del rollback: se niega (`payment_confirmation_disabled`).
+ *   S12 · Si la `confirm_delivery_payment` aplicada no trae el interruptor (una base con la 0302 vieja
+ *        ya registrada), los rollbacks 0306 y 0303 se niegan sin cambiar nada.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -498,6 +502,30 @@ async function restaurarS9() {
   expect(r.code, `no se pudo restaurar la 0306: ${r.stderr}`).toBe(0)
 }
 
+/**
+ * `confirm_delivery_payment` de la 0302 SIN el bloque del interruptor de CAX-004: la que tendría una
+ * base que aplicó la 0302 antes de que se editara en su sitio (S12).
+ */
+function confirmSinInterruptor() {
+  const def = definicionEn('0302', 'confirm_delivery_payment')
+  const inicio = def.indexOf('  -- CAX-004 (Codex, lote A R2): interruptor de apagado.')
+  const cierre = '  END IF;\n'
+  const fin = def.indexOf(cierre, inicio)
+  if (inicio < 0 || fin < 0) throw new Error('no encuentro el interruptor en la 0302')
+  return def.slice(0, inicio) + def.slice(fin + cierre.length)
+}
+
+/** Espera (hasta ~2 s) a que un backend que cumpla `filtro` esté esperando un bloqueo. */
+async function esperandoBloqueo(filtro: string) {
+  for (let i = 0; i < 80; i++) {
+    const n = consulta(`select count(*) from pg_stat_activity
+                         where wait_event_type = 'Lock' and pid <> pg_backend_pid() and ${filtro}`)
+    if (n !== '0') return true
+    await espera(25)
+  }
+  return false
+}
+
 /** El texto entre los marcadores de la guarda de CAX-004 de un rollback. */
 function guardaDe(n: string) {
   const sql = rollback(n)
@@ -724,6 +752,44 @@ describe('ensayo de aplicar y revertir 0302–0309', () => {
     expect(g0303).toBe(g0306)
     expect(g0306).toContain('LOCK TABLE public.orders IN EXCLUSIVE MODE;')
   })
+
+  it('S12. si la confirm_delivery_payment aplicada no tiene el interruptor, los rollbacks 0306 y 0303 se niegan sin cambiar nada', async () => {
+    const sinInterruptor = confirmSinInterruptor()
+    expect(sinInterruptor).not.toContain('payment_confirmation_disabled')
+    const FN = [
+      'advance_order',
+      'handle_prepaid_refund_on_cancel',
+      'delivery_payment_proof_next_attempt',
+      'confirm_delivery_payment',
+    ]
+    for (const n of [ARCHIVO_0306, ARCHIVO_0303]) {
+      // Como una base donde la CLI ya tenía registrada la 0302 vieja: la versión no cambia y la
+      // 0302 editada nunca se aplicó. Todo dentro de la transacción del ensayo (termina en ROLLBACK).
+      // El rollback corre en un SAVEPOINT para poder mirar después que no cambió nada.
+      const r = await sesion(
+        [
+          sinInterruptor,
+          marca('antes'),
+          funciones(FN),
+          '\\set ON_ERROR_STOP off',
+          'SAVEPOINT s12',
+          rollback(n),
+          'ROLLBACK TO SAVEPOINT s12',
+          '\\set ON_ERROR_STOP on',
+          marca('despues'),
+          funciones(FN),
+          CONFIRM_SERVICE,
+        ].join('\n;\n'),
+      )
+      const t = tramos(r.lineas)
+      expect(r.stderr, `${n} debió negarse`).toContain(
+        'No se revierte: confirm_delivery_payment no tiene el interruptor de CAX-004',
+      )
+      expect(conEtiqueta(t.antes ?? [], 'FN')).toHaveLength(4)
+      expect(conEtiqueta(t.despues ?? [], 'FN')).toEqual(conEtiqueta(t.antes ?? [], 'FN'))
+      expect(valores(t.despues ?? []).confirmService).toBe('true')
+    }
+  })
 })
 
 describe('apagado del productor con el rollback de verdad (CAX-004)', () => {
@@ -801,6 +867,68 @@ SELECT pg_sleep(1);`,
         p_actor_user_id: seed.userId,
       })
       expect(nueva.error?.code, JSON.stringify(nueva.error)).toBe('42501')
+    } finally {
+      await restaurarS9()
+      expect(
+        consulta(INSTANTANEA_S9),
+        'la restauración no dejó la base como estaba: corre `pnpm db:cycle`',
+      ).toBe(instantaneaAntes)
+    }
+  }, 60_000)
+
+  it('S11. hora punta: con otro escritor delante, el rollback 0306 en cola y la confirmación en cola detrás de él, la confirmación se niega', async () => {
+    const seed = await pagoUnicoAceptado()
+    const otro = await pagoUnicoAceptado()
+    const instantaneaAntes = consulta(INSTANTANEA_S9)
+
+    try {
+      // T: otro escritor de `orders` retiene ROW EXCLUSIVE unos 5 s (3 s suyos + 2 s del ayudante).
+      const { terminado: escritor } = await sesionRetenida(
+        's11-T',
+        `UPDATE public.orders SET customer_phone = customer_phone WHERE id = '${otro.orderId}';
+         SELECT pg_sleep(3);`,
+      )
+      // R: el rollback 0306 real (confirma). Su EXCLUSIVE choca con el ROW EXCLUSIVE de T: queda en cola.
+      const rb = sesionQueConfirma(`SET application_name = 's11-R';\n${rollback(ARCHIVO_0306)}`)
+      expect(
+        await esperandoBloqueo(`application_name = 's11-R'`),
+        'el rollback nunca quedó en cola detrás del otro escritor',
+      ).toBe(true)
+
+      // P: confirmación autorizada por PostgREST (el REVOKE de R no está confirmado). Su ROW SHARE choca
+      // con el EXCLUSIVE que R tiene pedido: queda en cola detrás de R.
+      const llamada = db
+        .rpc('confirm_delivery_payment', {
+          p_order_id: seed.orderId,
+          p_actor_user_id: seed.userId,
+        })
+        .then((res) => res)
+      // El texto del rollback también nombra la función: se excluye a R.
+      expect(
+        await esperandoBloqueo(
+          `application_name <> 's11-R' and query ilike '%confirm_delivery_payment%'`,
+        ),
+        'la confirmación nunca quedó en cola',
+      ).toBe(true)
+
+      const [res, r] = await Promise.all([llamada, rb])
+      await escritor
+
+      expect(r.code, r.stderr).toBe(0)
+      expect(res.error?.code, JSON.stringify(res.error)).toBe('P0001')
+      expect(res.error?.hint).toBe('payment_confirmation_disabled')
+      const { data: despues } = await db
+        .from('orders')
+        .select('payment_verified_at')
+        .eq('id', seed.orderId)
+        .single()
+      expect(despues?.payment_verified_at).toBeNull()
+      const { data: eventos } = await db
+        .from('domain_events')
+        .select('id')
+        .eq('aggregate_id', seed.orderId)
+        .eq('event_type', 'OrderPaymentConfirmed')
+      expect(eventos ?? []).toHaveLength(0)
     } finally {
       await restaurarS9()
       expect(
