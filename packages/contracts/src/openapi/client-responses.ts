@@ -476,7 +476,7 @@ export const CustomerOrderDetailSchema = z.object({
       startedAt: timestampOut,
       deadlineAt: timestampOut.meta({
         description:
-          'Momento en que vence el plazo (UTC); si el pedido sigue en ese estado, el servidor lo cancela',
+          'Momento en que vence el plazo (UTC): desde ese instante el servidor cancela el pedido si sigue en ese estado, nunca antes y con hasta cerca de un minuto de retraso',
       }),
       totalMinutes: z.number().int().meta({
         description:
@@ -484,14 +484,14 @@ export const CustomerOrderDetailSchema = z.object({
       }),
       remainingSeconds: z.number().int().min(0).meta({
         description:
-          'Segundos que quedaban al responder; 0 si ya venció. Se ancla con un reloj monótono, no con la hora del aparato',
+          'Segundos que quedaban al responder; 0 si ya venció (0 con el pedido todavía en su estado es normal: la cancelación llega en el minuto siguiente). Se ancla con un reloj monótono, no con la hora del aparato',
       }),
     })
     .nullable()
     .optional()
     .meta({
       description:
-        'El plazo que corre sobre el pedido ahora mismo; null si ninguno o si cualquiera de las cuatro claves de app_settings.timers trae un valor que la base no lee como entero (entonces la cancelación automática no corre). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática',
+        'El plazo que corre sobre el pedido ahora mismo; null si ninguno o si cualquiera de las cuatro claves de app_settings.timers trae un valor que la base no lee como entero (entonces la cancelación automática no corre). Los minutos salen de app_settings.timers con los mismos respaldos que la cancelación automática (5, 15, 5 y 10). Calca los cuatro plazos de la cancelación automática: las cancelaciones por tiempo las ejecuta únicamente cancel_expired_prepay_orders, tanto el cron como el despertador de Inngest. El plazo se recalcula con la configuración vigente en cada respuesta; manda la última',
     }),
 })
 
