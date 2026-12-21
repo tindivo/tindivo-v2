@@ -212,8 +212,21 @@ describe('la devolución del pago confirmado', () => {
       (resolve, reject) => {
         const proc = spawn(
           'docker',
-          ['exec', '-i', DB_CONTAINER, 'psql', '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-At',
-            '-v', 'ON_ERROR_STOP=1'],
+          [
+            'exec',
+            '-i',
+            DB_CONTAINER,
+            'psql',
+            '-U',
+            'postgres',
+            '-d',
+            'postgres',
+            '-X',
+            '-q',
+            '-At',
+            '-v',
+            'ON_ERROR_STOP=1',
+          ],
           { stdio: ['pipe', 'pipe', 'pipe'] },
         )
         let stdout = ''

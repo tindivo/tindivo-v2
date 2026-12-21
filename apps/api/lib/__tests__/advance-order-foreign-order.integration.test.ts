@@ -50,7 +50,9 @@ async function iniciarSesion(email: string) {
     password: 'e2e-password-12345',
   })
   if (error || !data.session) {
-    throw new Error(`No se pudo autenticar ${email}: ${error?.message}. Corre \`pnpm db:seed:e2e\`.`)
+    throw new Error(
+      `No se pudo autenticar ${email}: ${error?.message}. Corre \`pnpm db:seed:e2e\`.`,
+    )
   }
   return data.session.access_token
 }
@@ -243,7 +245,11 @@ describe('por HTTP: 404 igual para ajeno e inexistente', () => {
     const antes = await huella(ajeno)
     const body = { action: 'accept', prepTimeMinutes: 20 }
 
-    const r1 = await handleOrderTransition(peticion('business', tokens.negocio, body), 'business', ajeno)
+    const r1 = await handleOrderTransition(
+      peticion('business', tokens.negocio, body),
+      'business',
+      ajeno,
+    )
     const r2 = await handleOrderTransition(
       peticion('business', tokens.negocio, body),
       'business',
@@ -263,7 +269,11 @@ describe('por HTTP: 404 igual para ajeno e inexistente', () => {
     const antes = await huella(ajeno)
     const body = { action: 'deliver', paymentReal: 'paid_cash' }
 
-    const r1 = await handleOrderTransition(peticion('driver', tokens.motorizado, body), 'driver', ajeno)
+    const r1 = await handleOrderTransition(
+      peticion('driver', tokens.motorizado, body),
+      'driver',
+      ajeno,
+    )
     const r2 = await handleOrderTransition(
       peticion('driver', tokens.motorizado, body),
       'driver',

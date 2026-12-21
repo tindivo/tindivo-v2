@@ -12,6 +12,7 @@
  * QUÉ AMARRA
  *   S1 · Con valores propios (validación 6, ventana 48): aplicar deja 8 y 48; revertir deja 6 y 48 y la
  *        instantánea coincide. Las cuatro RPC de la 0302 no existen y `migration_preimages` queda vacía.
+ *        La escritura directa de `anon` y `authenticated` vuelve exactamente a la de antes de la 0307.
  *   S2 · Sin la clave de la ventana y sin `validationMinutes`: aplicar y revertir las deja ausentes.
  *   S3 · Sin la fila `timers`: aplicar la crea y revertir la quita.
  *   S4 · Con un pago único confirmado vivo, los rollbacks 0306 y 0303 se niegan con el mensaje de la
@@ -24,7 +25,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, localClient as db, type SeededOrder, seedPrepaidOrder, setOrderStatus } from './helpers/local-db'
+import {
+  cleanup,
+  localClient as db,
+  type SeededOrder,
+  seedPrepaidOrder,
+  setOrderStatus,
+} from './helpers/local-db'
 
 const DB_CONTAINER = 'supabase_db_zpnipajgwfthxhdtzhly'
 const SUPABASE_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../supabase')
@@ -37,6 +44,7 @@ const MIGRACIONES = [
   '0304_un_pago_rechazado_sin_resolver_no_deja_pedir_otro',
   '0305_el_negocio_tiene_ocho_minutos_para_validar',
   '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
+  '0307_client_roles_lose_direct_writes_on_server_owned_tables',
   '0308_balance_recalc_locks_the_business_first',
 ]
 
@@ -91,6 +99,21 @@ select 'VAL|window|' || coalesce((select value from public.app_settings where ke
 select 'VAL|rpc0302|' || (select count(*) from pg_proc where pronamespace = 'public'::regnamespace
    and proname in ('reject_delivery_payment_proof', 'confirm_delivery_payment',
                    'register_delivery_payment_proof', 'delivery_payment_proof_next_attempt'));
+select 'VAL|anonFull|' || (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and has_table_privilege('anon', c.oid, 'INSERT') and has_table_privilege('anon', c.oid, 'UPDATE')
+     and has_table_privilege('anon', c.oid, 'DELETE') and has_table_privilege('anon', c.oid, 'TRUNCATE'));
+select 'VAL|anonAny|' || (select count(*) from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+     and (has_table_privilege('anon', c.oid, 'INSERT') or has_table_privilege('anon', c.oid, 'UPDATE')
+       or has_table_privilege('anon', c.oid, 'DELETE') or has_table_privilege('anon', c.oid, 'TRUNCATE')));
+select 'VAL|authOnly|' || coalesce((select string_agg(t.relname || ':' || t.privs, ';' order by t.relname) from (
+   select c.relname, string_agg(p.priv, ',' order by p.priv) as privs
+     from pg_class c cross join (values ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) as p(priv)
+    where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+      and has_table_privilege('authenticated', c.oid, p.priv)
+      and not has_table_privilege('anon', c.oid, p.priv)
+    group by c.relname) t), '');
 select 'VAL|preimages|' || case when to_regclass('public.migration_preimages') is null then 'SIN_TABLA'
   else (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.migration_preimages', false, true, '')))[1]::text end;
 `
@@ -102,8 +125,21 @@ function sesion(sql: string): Promise<Salida> {
   return new Promise((resolve, reject) => {
     const proc = spawn(
       'docker',
-      ['exec', '-i', DB_CONTAINER, 'psql', '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-At',
-        '-v', 'ON_ERROR_STOP=1'],
+      [
+        'exec',
+        '-i',
+        DB_CONTAINER,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'postgres',
+        '-X',
+        '-q',
+        '-At',
+        '-v',
+        'ON_ERROR_STOP=1',
+      ],
       { stdio: ['pipe', 'pipe', 'pipe'] },
     )
     let out = ''
@@ -149,6 +185,19 @@ function tramos(lineas: string[]) {
     }
   }
   return out
+}
+
+/**
+ * Escritura directa de los roles de cliente ANTES de la 0307 (preimagen medida el 2026-12-20 en la 0306): 42
+ * tablas con los cuatro privilegios para `anon` y `authenticated`, y además, solo para `authenticated`, la
+ * tienda con INSERT, UPDATE y DELETE y `order_review_dismissals` con INSERT. El rollback de la 0307 la repone.
+ */
+const ESCRITURA_ANTES_DE_0307 = {
+  anonFull: '42',
+  anonAny: '42',
+  authOnly:
+    'order_review_dismissals:INSERT;store_categories:DELETE,INSERT,UPDATE;' +
+    'store_product_images:DELETE,INSERT,UPDATE;store_products:DELETE,INSERT,UPDATE',
 }
 
 const marca = (n: string) => `select 'MARK|${n}';`
@@ -242,6 +291,10 @@ describe('ensayo de aplicar y revertir 0302–0308', () => {
     })
     expect(e.revertido.snap).toEqual(e.base.snap)
     expect(e.base.snap.length).toBeGreaterThan(60)
+    // La 0307 cierra la escritura directa y su rollback la deja como estaba antes.
+    expect(e.base.val).toMatchObject(ESCRITURA_ANTES_DE_0307)
+    expect(e.aplicado.val).toMatchObject({ anonFull: '0', anonAny: '0' })
+    expect(e.revertido.val).toMatchObject(ESCRITURA_ANTES_DE_0307)
   })
 
   it('S2. sin la clave de la ventana ni validationMinutes, las dos siguen ausentes', async () => {

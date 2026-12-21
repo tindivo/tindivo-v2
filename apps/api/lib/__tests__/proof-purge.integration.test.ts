@@ -811,14 +811,15 @@ describe('CAX-004 · por PostgREST, nadie sin service_role alcanza la purga', ()
          and (has_function_privilege('anon', p.oid, 'execute')
            or has_function_privilege('authenticated', p.oid, 'execute'));`)
     expect(exec).toBe('0')
-    // Los grants de TABLA de anon y authenticated vienen de los defaults de Supabase: la barrera
-    // de `users.proofs_purged_at`/`deleted_at` y de `app_settings` es la RLS de arriba.
+    // Desde la 0307 (CAX-001 de Codex, lote A R1) anon y authenticated ya no tienen escritura de
+    // TABLA en `users`: los defaults de Supabase se retiraron. La RLS de arriba sigue siendo la
+    // segunda barrera de `users.proofs_purged_at`/`deleted_at` y de `app_settings`.
     const grants = sql(`
       select coalesce(string_agg(grantee || ':' || privilege_type, ',' order by grantee), '')
         from information_schema.role_table_grants
        where table_schema = 'public' and table_name = 'users'
          and grantee in ('anon', 'authenticated') and privilege_type = 'UPDATE';`)
-    expect(grants).toBe('anon:UPDATE,authenticated:UPDATE')
+    expect(grants).toBe('')
   })
 })
 
