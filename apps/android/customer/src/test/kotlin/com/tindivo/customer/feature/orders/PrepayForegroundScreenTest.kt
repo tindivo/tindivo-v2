@@ -1,12 +1,17 @@
 package com.tindivo.customer.feature.orders
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.ClientInfo
@@ -33,9 +38,9 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * C1-002 (Ronda 2), en la pantalla: el detalle en `awaiting_payment` con «Te quedan 2 min», la actividad pasa a segundo
  * plano, el aparato duerme 200 s y vuelve, sin un `currentWait` nuevo (la consulta del detalle se retiene o falla) y SIN
- * tocar «Enviar». Al volver a primer plano desaparecen los minutos de antes y la sección dice que el plazo venció. Se
- * monta como `OrderDetailDestination` (el ViewModel de pago real, `collectAsStateWithLifecycle` y el mismo reloj
- * monótono), sin Hilt ni los demás ViewModels del detalle.
+ * tocar «Enviar». Al volver (a RESUMED, o solo a STARTED: visible sin foco) desaparecen los minutos de antes y la
+ * sección dice que el plazo venció. Se monta como `OrderDetailDestination` (el ViewModel de pago real,
+ * `collectAsStateWithLifecycle` y el mismo reloj monótono), sin Hilt ni los demás ViewModels del detalle.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -115,42 +120,107 @@ class PrepayForegroundScreenTest {
         substring: Boolean = false,
     ) = compose.onAllNodesWithText(text, substring = substring)
 
-    @Test
-    fun `C1-002 al volver a primer plano tras vencer el plazo dormido la pantalla dice que vencio sin tocar Enviar`() {
-        val viewModel = prepayViewModel()
+    /**
+     * El ciclo de vida que ve la pantalla, movido a mano: como el de la entrada de navegación, que puede quedarse en
+     * STARTED (sin foco, o mientras dura la transición de regreso) con la actividad a la vista.
+     */
+    private class ScreenLifecycle : LifecycleOwner {
+        val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+        override val lifecycle: Lifecycle get() = registry
+    }
+
+    /**
+     * Monta el detalle como `OrderDetailDestination` y lo deja con «Te quedan 2 min» a la vista. Con [screen], la
+     * pantalla ve ese ciclo de vida en lugar del de la actividad.
+     */
+    private fun mountWithTwoMinutes(
+        viewModel: PrepayViewModel,
+        screen: ScreenLifecycle? = null,
+    ) {
         val order = awaitingPayment(CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 120, nanos))
         compose.setContent {
-            TindivoTheme {
-                // Como `OrderDetailDestination`: el plazo del detalle va al ViewModel y la pantalla lee su estado.
-                LaunchedEffect(order.currentWait) { viewModel.onPaymentWait(order.currentWait) }
-                val prepay = viewModel.state.collectAsStateWithLifecycle().value
-                OrderDetailScreen(
-                    state = OrderDetailUiState.Loaded(order),
-                    onRetry = {},
-                    onOpenLink = {},
-                    onBack = {},
-                    prepay = prepay,
-                    prepayActions =
-                        PrepayActions(
-                            load = viewModel::load,
-                            retryInfo = viewModel::load,
-                            onPhotoPicked = viewModel::onPhotoPicked,
-                            send = viewModel::send,
-                            onForeground = viewModel::onForeground,
-                        ),
-                    nanoClock = clock::nanos,
-                )
+            val owner = screen ?: LocalLifecycleOwner.current
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                DetailWithPrepay(order, viewModel)
             }
         }
         compose.waitForIdle()
         count("Te quedan 2 min").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(1)
         count("Se acabó el tiempo para pagar").assertCountEquals(0)
+    }
 
+    @Composable
+    private fun DetailWithPrepay(
+        order: OrderDetailUi,
+        viewModel: PrepayViewModel,
+    ) {
+        TindivoTheme {
+            // Como `OrderDetailDestination`: el plazo del detalle va al ViewModel y la pantalla lee su estado.
+            LaunchedEffect(order.currentWait) { viewModel.onPaymentWait(order.currentWait) }
+            val prepay = viewModel.state.collectAsStateWithLifecycle().value
+            OrderDetailScreen(
+                state = OrderDetailUiState.Loaded(order),
+                onRetry = {},
+                onOpenLink = {},
+                onBack = {},
+                prepay = prepay,
+                prepayActions =
+                    PrepayActions(
+                        load = viewModel::load,
+                        retryInfo = viewModel::load,
+                        onPhotoPicked = viewModel::onPhotoPicked,
+                        send = viewModel::send,
+                        onForeground = viewModel::onForeground,
+                    ),
+                nanoClock = clock::nanos,
+            )
+        }
+    }
+
+    /** A segundo plano, el aparato duerme más allá del plazo y la actividad vuelve a [back]; nadie toca «Enviar». */
+    private fun sleepPastDeadlineAndReturnTo(back: Lifecycle.State) {
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         nanos += SLEPT_NANOS
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.activityRule.scenario.moveToState(back)
+        var current: Lifecycle.State? = null
+        compose.activityRule.scenario.onActivity { current = it.lifecycle.currentState }
+        assertEquals(back, current)
+    }
+
+    @Test
+    fun `C1-002 al volver a primer plano tras vencer el plazo dormido la pantalla dice que vencio sin tocar Enviar`() {
+        val viewModel = prepayViewModel()
+        mountWithTwoMinutes(viewModel)
+
+        sleepPastDeadlineAndReturnTo(Lifecycle.State.RESUMED)
         compose.waitForIdle()
+
+        count("Te quedan", substring = true).assertCountEquals(0)
+        count("Te queda ", substring = true).assertCountEquals(0)
+        count("Se acabó el tiempo para pagar").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+        assertEquals(PrepayCountdown.Expired, viewModel.state.value.countdown)
+        assertEquals(SendState.Idle, viewModel.state.value.send)
+    }
+
+    /**
+     * Visible pero sin foco: en pantalla dividida con Yape al lado (Android 8–9), o durante la transición de regreso
+     * desde otra pantalla, la pantalla llega a STARTED sin pasar a RESUMED. Los minutos de antes tampoco pueden quedar
+     * a la vista. (`ActivityScenario.moveToState(STARTED)` desde CREATED pasa por RESUMED y no lo prueba: por eso el
+     * ciclo de vida de la pantalla se mueve a mano.)
+     */
+    @Test
+    fun `C1-002 visible sin foco tras vencer el plazo dormido la pantalla dice que vencio sin tocar Enviar`() {
+        val viewModel = prepayViewModel()
+        val screen = ScreenLifecycle()
+        mountWithTwoMinutes(viewModel, screen)
+
+        screen.registry.currentState = Lifecycle.State.CREATED
+        nanos += SLEPT_NANOS
+        screen.registry.currentState = Lifecycle.State.STARTED
+        compose.waitForIdle()
+        assertEquals(Lifecycle.State.STARTED, screen.lifecycle.currentState)
 
         count("Te quedan", substring = true).assertCountEquals(0)
         count("Te queda ", substring = true).assertCountEquals(0)

@@ -54,7 +54,7 @@ class PrepaySectionUiTest {
                 PrepaySection(
                     state = PrepayUiState(info = PrepayInfoState.Ready(details), photo = photo, send = send),
                     amount = "S/ 43.50",
-                    actions = PrepayActions(),
+                    actions = PrepayActions(onForeground = {}),
                 )
             }
         }

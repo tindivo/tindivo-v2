@@ -166,8 +166,11 @@ internal data class PrepayActions(
     val retryInfo: () -> Unit = {},
     val onPhotoPicked: (String?) -> Unit = {},
     val send: () -> Unit = {},
-    /** La pantalla volvió a primer plano: la cuenta del plazo se vuelve a mirar con el reloj de ahora. */
-    val onForeground: () -> Unit = {},
+    /**
+     * La pantalla volvió a la vista (STARTED o RESUMED): la cuenta del plazo se vuelve a mirar con el reloj de ahora.
+     * Sin valor por defecto a propósito: quien arma las acciones tiene que decir qué hace (C1-002).
+     */
+    val onForeground: () -> Unit,
 )
 
 private const val AWAITING_PAYMENT = "awaiting_payment"

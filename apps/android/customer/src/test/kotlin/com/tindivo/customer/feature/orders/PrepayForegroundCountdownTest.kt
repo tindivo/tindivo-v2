@@ -35,6 +35,8 @@ class PrepayForegroundCountdownTest : PrepayHarness() {
             env.nanos.sleep(200_000)
             env.startObserving()
             env.viewModel.onForeground()
+            // Ya, sin esperar a ninguna corrutina: la pantalla no puede pintar un cuadro con los minutos de antes.
+            assertEquals(PrepayCountdown.Expired, env.state.countdown)
             runCurrent()
 
             assertEquals(PrepayCountdown.Expired, env.state.countdown)
@@ -58,6 +60,7 @@ class PrepayForegroundCountdownTest : PrepayHarness() {
             env.nanos.sleep(90_000)
             env.startObserving()
             env.viewModel.onForeground()
+            assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
             runCurrent()
             assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
 

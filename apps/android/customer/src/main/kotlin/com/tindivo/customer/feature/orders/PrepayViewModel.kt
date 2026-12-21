@@ -118,10 +118,11 @@ internal class PrepayViewModel
         }
 
         /**
-         * La pantalla volvió a primer plano (C1-002). Si el aparato durmió, la espera de la cuenta no despertó, y el
-         * detalle puede no traer un plazo nuevo (la consulta tarda o falla): la cuenta se mira ya con el reloj monótono
-         * de ahora, sin esperar a ningún toque, y la siguiente espera se cuenta desde aquí. Así no se invita a pagar con
-         * minutos de antes de dormir.
+         * La pantalla volvió a la vista, en STARTED o en RESUMED (C1-002). Si el aparato durmió, la espera de la cuenta
+         * no despertó, y el detalle puede no traer un plazo nuevo (la consulta tarda o falla): la cuenta se publica ya,
+         * en esta misma llamada, con el reloj monótono de ahora, sin esperar a ningún toque ni a ninguna corrutina, y la
+         * siguiente espera se cuenta desde aquí. Así no se invita a pagar con minutos de antes de dormir. Llamarla dos
+         * veces seguidas no cambia nada.
          */
         fun onForeground() {
             if (ended) return
