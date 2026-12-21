@@ -9,12 +9,19 @@
  * (:3001) levantadas.
  */
 import { type APIRequestContext, expect, test } from '@playwright/test'
+import { createClient } from '@supabase/supabase-js'
 
 const SB = 'http://127.0.0.1:54321'
 const API = 'http://localhost:3001/api/v1'
 const ANON =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0'
+const SERVICE_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
 const PREFIX = 'ZZ Test Store'
+
+const db = createClient(SB, SERVICE_KEY, {
+  auth: { persistSession: false, autoRefreshToken: false },
+})
 
 test.use({ viewport: { width: 390, height: 844 } })
 
@@ -130,15 +137,16 @@ test.beforeAll(async ({ playwright }) => {
   await request.dispose()
 })
 
-test.afterAll(async ({ playwright }) => {
-  const request = await playwright.request.newContext()
-  // Sin endpoint de borrado para publicados: se limpian por REST con el JWT admin.
+test.afterAll(async () => {
+  // Sin endpoint de borrado para publicados: se limpian con service_role (desde la
+  // 0307 el JWT admin ya no escribe directo en las tablas). Un borrado que falla o
+  // que no toca ninguna fila rompe la suite: dejaría basura que tuerce otras specs.
   for (const id of created) {
-    await request.delete(`${SB}/rest/v1/store_products?id=eq.${id}`, {
-      headers: { apikey: ANON, authorization: `Bearer ${token}` },
-    })
+    const { data, error } = await db.from('store_products').delete().eq('id', id).select('id')
+    if (error) throw new Error(`limpieza: borrar store_products ${id} falló: ${error.message}`)
+    if (!data?.length)
+      throw new Error(`limpieza: borrar store_products ${id} no borró ninguna fila`)
   }
-  await request.dispose()
 })
 
 /** Espera a que React hidrate (los handlers existen), no solo a que haya HTML. */
