@@ -1026,7 +1026,11 @@ class ReviewViewModelTest {
             runCurrent()
             io.awaitDone()
             runCurrent()
-            assertEquals(ORDER_ID, viewModel.state.value.pending?.orderId)
+            assertEquals(
+                ORDER_ID,
+                viewModel.state.value.pending
+                    ?.orderId,
+            )
             viewModel.enableAutoPrompt()
             runCurrent()
             assertEquals(listOf(userId), marks.reads)

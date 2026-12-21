@@ -29,7 +29,12 @@ internal class DeletedAccountCourierLedgerTest : DeleteAccountHarness() {
 
     private fun assertOnlyB() {
         assertEquals(setOf(B), courierStore.ledger.attempts.keys)
-        assertEquals(B_COURIER_KEY, courierStore.ledger.attempts.getValue(B).key)
+        assertEquals(
+            B_COURIER_KEY,
+            courierStore.ledger.attempts
+                .getValue(B)
+                .key,
+        )
         assertEquals(setOf(B), courierStore.ledger.acknowledged)
     }
 

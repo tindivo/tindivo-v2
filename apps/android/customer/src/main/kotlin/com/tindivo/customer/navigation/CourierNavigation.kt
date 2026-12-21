@@ -1,6 +1,5 @@
 package com.tindivo.customer.navigation
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
@@ -8,35 +7,13 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.tindivo.customer.config.COURIER_IN_LAUNCH
-import com.tindivo.customer.feature.courier.CourierDetailDestination
 import com.tindivo.customer.feature.courier.CourierDetailNav
 import com.tindivo.customer.feature.courier.CourierDetailRoute
 import com.tindivo.customer.feature.courier.CourierHomeActions
-import com.tindivo.customer.feature.courier.CourierHomeDestination
 import com.tindivo.customer.feature.courier.CourierHomeRoute
-import com.tindivo.customer.feature.courier.CourierRequestDestination
 import com.tindivo.customer.feature.courier.CourierRequestNav
 import com.tindivo.customer.feature.courier.CourierRequestRoute
 import com.tindivo.customer.feature.profile.PROFILE_COMPLETED_KEY
-
-/**
- * Las tres pantallas de Entregas. En la app son las de verdad (con Hilt); una prueba de navegación las cambia por
- * pantallas vacías para medir la pila y lo que se ofrece, no el contenido.
- */
-internal class CourierScreens(
-    val home: @Composable (listOnly: Boolean, actions: CourierHomeActions) -> Unit = { listOnly, actions ->
-        CourierHomeDestination(listOnly = listOnly, actions = actions)
-    },
-    val request: @Composable (nav: CourierRequestNav, profileCompleted: Boolean, onHandled: () -> Unit) -> Unit =
-        { nav, profileCompleted, onHandled ->
-            CourierRequestDestination(
-                nav = nav,
-                profileCompleted = profileCompleted,
-                onProfileCompletedHandled = onHandled,
-            )
-        },
-    val detail: @Composable (nav: CourierDetailNav) -> Unit = { nav -> CourierDetailDestination(nav = nav) },
-)
 
 /**
  * Tindivo Entregas: la portada (estado del servicio y «Mis entregas»), la solicitud y el seguimiento. El 426 lo

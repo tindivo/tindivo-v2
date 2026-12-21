@@ -29,7 +29,18 @@ class CourierRequestAgainTest {
         composeRule.setContent {
             TindivoTheme {
                 Tracking(
-                    tracking = tracking(status, cancelReason = if (status == "cancelled") "customer_cancelled" else null),
+                    tracking =
+                        tracking(
+                            status,
+                            cancelReason =
+                                if (status ==
+                                    "cancelled"
+                                ) {
+                                    "customer_cancelled"
+                                } else {
+                                    null
+                                },
+                        ),
                     cancel = CancelUiState(),
                     countdown = null,
                     nav = CourierDetailNav(onBack = {}, onRequestAgain = onRequestAgain),

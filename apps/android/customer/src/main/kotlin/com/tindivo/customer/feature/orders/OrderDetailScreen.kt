@@ -79,7 +79,7 @@ internal fun OrderDetailDestination(
     val currentWait = (state as? OrderDetailUiState.Loaded)?.order?.currentWait
     LaunchedEffect(currentWait) { prepayViewModel.onPaymentWait(currentWait) }
     val prepay = prepayViewModel.state.collectAsStateWithLifecycle().value
-    val cancel =cancelViewModel.state.collectAsStateWithLifecycle().value
+    val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
     val customerPhone = nameViewModel.phone.collectAsStateWithLifecycle().value
