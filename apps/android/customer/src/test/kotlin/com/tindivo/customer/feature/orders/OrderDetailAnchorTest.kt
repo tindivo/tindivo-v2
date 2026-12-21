@@ -77,7 +77,18 @@ class OrderDetailAnchorTest : OrderDetailHarness() {
             assertEquals(beforeSecond, anchorOf(viewModel.state.value))
         }
 
+    @Test
+    fun `el ancla sale del mismo reloj monotono inyectado que usa la cuenta`() =
+        runTest {
+            slowServer(remainingSeconds = 20)
+            val viewModel = viewModel(nanoClock = MonotonicClock { INJECTED_NOW })
+            backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
+
+            assertEquals(INJECTED_NOW, anchorOf(viewModel.state.value))
+        }
+
     private companion object {
+        const val INJECTED_NOW = 42_000_000_000L
         val TRANSPORT: Duration = Duration.ofSeconds(10)
         const val BETWEEN_POLLS_SECONDS = 8L
     }

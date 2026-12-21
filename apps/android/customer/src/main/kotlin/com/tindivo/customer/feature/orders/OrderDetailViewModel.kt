@@ -83,6 +83,8 @@ internal class OrderDetailViewModel
         private val sessionStore: SessionStore,
         private val configService: ConfigService,
         private val pollingDelay: PollingDelay,
+        /** El mismo reloj monótono con el que la pantalla cuenta: el ancla y la cuenta comparten base. */
+        private val nanoClock: MonotonicClock,
     ) : ViewModel() {
         // La ruta tipada `OrderDetailRoute(id)` guarda el argumento bajo la clave "id".
         private val orderId: UUID? = parseOrderId(savedStateHandle.get<String>("id"))
@@ -156,7 +158,7 @@ internal class OrderDetailViewModel
                     } else {
                         // El reloj del plazo se ancla ANTES de enviar: el servidor calcula `remainingSeconds` al responder
                         // y lo que tarda la respuesta en llegar ya corrió. Así el transporte nunca regala tiempo.
-                        val sentAt = monotonicNanos()
+                        val sentAt = nanoClock.nanos()
                         reduce(customer.order(id, account), account, sentAt)
                     }
                 }

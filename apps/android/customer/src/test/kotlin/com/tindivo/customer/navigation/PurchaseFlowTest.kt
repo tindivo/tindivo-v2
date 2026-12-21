@@ -62,10 +62,12 @@ import com.tindivo.customer.feature.checkout.SessionTokens
 import com.tindivo.customer.feature.checkout.addressesJson
 import com.tindivo.customer.feature.checkout.profileJson
 import com.tindivo.customer.feature.checkout.sessionJwt
+import com.tindivo.customer.feature.orders.MonotonicClock
 import com.tindivo.customer.feature.orders.OrderDetailRoute
 import com.tindivo.customer.feature.orders.OrderDetailScreen
 import com.tindivo.customer.feature.orders.OrderDetailViewModel
 import com.tindivo.customer.feature.orders.PollingDelay
+import com.tindivo.customer.feature.orders.monotonicNanos
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -430,6 +432,7 @@ class PurchaseFlowTest {
                     session,
                     configService,
                     PollingDelay { awaitCancellation() },
+                    MonotonicClock { monotonicNanos() },
                 )
             }
         val state by viewModel.state.collectAsState()
