@@ -227,8 +227,12 @@ private fun OrderBody(
     waitEnv: WaitEnv,
 ) {
     KeepScreenOn(keepOn = !order.phase.isTerminal())
-    LaunchedEffect(order.awaitingPrepayment || order.offersOptionalProof) {
-        if (order.awaitingPrepayment || order.offersOptionalProof) prepay.actions.load()
+    // También con otro intento en `awaiting_payment`: si la relectura tras enviar falló y el negocio rechazó antes de la
+    // siguiente lectura buena, el detalle nunca ve `validando` y solo cambia el intento. Sin esto, «Captura enviada» se
+    // quedaba mientras el servidor espera otra.
+    val needsPrepay = order.awaitingPrepayment || order.offersOptionalProof
+    LaunchedEffect(needsPrepay, order.payment.proofAttempts.takeIf { order.awaitingPrepayment }) {
+        if (needsPrepay) prepay.actions.load()
     }
     val countdown = prepay.state.countdown.takeIf { order.awaitingPrepayment && prepay.state.send !is SendState.Sent }
     Column(modifier = Modifier.fillMaxSize()) {
