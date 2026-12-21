@@ -131,7 +131,8 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
     setBusy(true)
     setError(null)
     try {
-      await sendStep(order.id, body)
+      // La sesión cambió mientras se enviaba: ni sonido, ni «Entrega completada», ni navegación.
+      if ((await sendStep(order.id, body)) === 'stale') return false
       sound?.()
       if (body.step === 'deliver') {
         notifyDriverSuccess('Entrega completada')

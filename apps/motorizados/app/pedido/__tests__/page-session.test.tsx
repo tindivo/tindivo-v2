@@ -43,6 +43,14 @@ vi.mock('@/components/driver-toast', () => ({
   notifyDriverSuccess: (m: string) => notifyDriverSuccess(m),
 }))
 vi.mock('@/lib/sound', () => ({ createDriverAudioTrigger: () => () => {} }))
+/** El GPS de «¡He llegado al domicilio!»: se queda esperando hasta `soltarGps()`. */
+let soltarGps: () => void = () => {}
+vi.mock('@/lib/geo', () => ({
+  quickPosition: () =>
+    new Promise((r) => {
+      soltarGps = () => r({ lat: -9.1, lng: -78.1, accuracy_m: 5 })
+    }),
+}))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }))
@@ -219,5 +227,64 @@ describe('punto 3 · la ficha: una lectura que salió con A no se pinta con B', 
     await act(async () => lecturas[1]?.resolve(detalle('AAAA2345', 'Ana')))
 
     expect(document.body.textContent).not.toMatch(DE_A)
+  })
+})
+
+describe('D-005, R3 · la ficha: la llegada de A no sale a nombre de B mientras espera el GPS', () => {
+  function enCamino() {
+    return new Response(
+      JSON.stringify({
+        data: {
+          order: {
+            id: 'ord-1',
+            shortId: 'AAAA2345',
+            customerName: 'Ana',
+            status: 'picked_up',
+            arrivedAtCustomerAt: null,
+            isManual: false,
+            paymentIntent: 'pending_cash',
+            orderAmount: 20,
+            deliveryFee: 5,
+            cashAmount: null,
+            deliveryCoordinatesLat: -9.1,
+            deliveryCoordinatesLng: -78.1,
+          },
+          business: { name: 'Pollería' },
+          isPreview: false,
+        },
+      }),
+    )
+  }
+
+  it.each([
+    ['responde bien', async () => new Response('{"data":{}}')],
+    ['sin red', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)('A pulsa «¡He llegado al domicilio!», entra B y el GPS llega (%s): ni POST ni cola', async (_caso, respuesta) => {
+    entraDirecto('driver-a')
+    alEnviar = respuesta
+    render(<PedidoPage params={params} />)
+    await vi.waitFor(() => expect(lecturas).toHaveLength(1))
+    await act(async () => lecturas[0]?.resolve(enCamino()))
+
+    fireEvent.click(screen.getByRole('button', { name: /He llegado al domicilio/ }))
+    act(() => entraDirecto('driver-b'))
+    await act(async () => soltarGps())
+    await act(async () => {})
+
+    expect(enviados).toEqual([])
+    expect(peekAll()).toEqual([])
+    expect(notifyDriverSuccess).not.toHaveBeenCalled()
+  })
+
+  it('sin cambio de cuenta, la llegada sale (control)', async () => {
+    entraDirecto('driver-a')
+    render(<PedidoPage params={params} />)
+    await vi.waitFor(() => expect(lecturas).toHaveLength(1))
+    await act(async () => lecturas[0]?.resolve(enCamino()))
+
+    fireEvent.click(screen.getByRole('button', { name: /He llegado al domicilio/ }))
+    await act(async () => soltarGps())
+    await vi.waitFor(() => expect(enviados).toHaveLength(1))
+    expect(enviados[0]).toContain('/driver/orders/ord-1/transition')
   })
 })

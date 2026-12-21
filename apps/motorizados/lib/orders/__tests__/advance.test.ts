@@ -14,7 +14,10 @@ vi.mock('@/hooks/use-driver-orders', () => ({
 }))
 vi.mock('@/lib/orders/detail-cache', () => ({ invalidateOrderDetail: vi.fn() }))
 const postTransition = vi.fn(async (..._a: unknown[]): Promise<string> => 'ok')
-vi.mock('@/lib/transitions', () => ({ postTransition: (...a: unknown[]) => postTransition(...a) }))
+vi.mock('@/lib/transitions', () => ({
+  captureTouch: () => ({ epoch: 0, owner: null }),
+  postTransition: (...a: unknown[]) => postTransition(...a),
+}))
 
 const { advanceOrder } = await import('../advance')
 

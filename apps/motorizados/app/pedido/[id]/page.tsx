@@ -28,7 +28,7 @@ import { prematureMinutes } from '@/lib/orders/phase'
 import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
-import { postTransition } from '@/lib/transitions'
+import { captureTouch, postTransition, type Touch } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
 import { isOverdue } from '@/lib/urgency'
 import { WA_TEMPLATES } from '@/lib/whatsapp-templates'
@@ -162,7 +162,11 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
                   : 'lost'
 
   /** `true` si salió bien: las hojas se cierran solo entonces. */
-  async function run(action: string, params: Record<string, unknown> = {}): Promise<boolean> {
+  async function run(
+    action: string,
+    params: Record<string, unknown> = {},
+    touch?: Touch,
+  ): Promise<boolean> {
     const triggerTakenSound = action === 'take' ? createDriverAudioTrigger('orderTaken') : null
     const triggerDeliveredSound =
       action === 'deliver' ? createDriverAudioTrigger('orderDelivered') : null
@@ -171,6 +175,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
     try {
       const result = await postTransition(id, action, params, {
         shortId: detail?.order.shortId,
+        touch,
       })
       // La sesión cambió mientras se enviaba: ni sonido, ni «entregado · Cobraste S/ …», ni nada del pedido.
       if (result === 'stale') return false
@@ -475,12 +480,15 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
                 className="w-full"
                 disabled={busy}
                 onClick={async () => {
+                  // De quién es el toque, ANTES de esperar el GPS (D-005, R3):
+                  // si entra otra cuenta durante la espera, no sale nada.
+                  const touch = captureTouch()
                   setBusy(true)
                   setActionError(null)
                   // Hasta 2 s de GPS, no 5: ver `quickPosition`. Sin fix la
                   // llegada se registra igual, con coordenadas nulas.
                   const coords = await quickPosition()
-                  await run('arrived_customer', coords)
+                  await run('arrived_customer', coords, touch)
                 }}
               >
                 {busy ? 'Registrando llegada…' : '¡He llegado al domicilio!'}
