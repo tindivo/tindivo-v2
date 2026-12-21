@@ -1,6 +1,7 @@
 'use client'
 
 import { api } from '@/lib/api'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import type { OrderDetailResponse } from '@/lib/types'
 
 /**
@@ -18,16 +19,29 @@ import type { OrderDetailResponse } from '@/lib/types'
  */
 const TTL_MS = 15_000
 
-const cache = new Map<string, { at: number; promise: Promise<OrderDetailResponse> }>()
+/**
+ * ES DE LA SESIÓN QUE LO LEYÓ (D-005, R2 de la versión final). Antes se guardaba solo por pedido: si A lo leía y
+ * entraba B en el mismo teléfono, B recibía hasta 15 s el detalle de A (teléfono y dirección del cliente) de un pedido
+ * que quizá no es suyo. Cada entrada lleva el `epoch` con que salió la lectura y solo la reutiliza esa misma sesión;
+ * al cambiar de dueño o de época se vacía. Una lectura que sale con A y responde con B dentro queda con la época de A:
+ * B no la recibe.
+ */
+const cache = new Map<
+  string,
+  { at: number; epoch: number; promise: Promise<OrderDetailResponse> }
+>()
+
+subscribeSessionScope(() => cache.clear())
 
 export function fetchOrderDetail(orderId: string, opts: { fresh?: boolean } = {}) {
+  const epoch = sessionEpoch()
   const hit = cache.get(orderId)
-  if (!opts.fresh && hit && Date.now() - hit.at < TTL_MS) return hit.promise
+  if (!opts.fresh && hit && hit.epoch === epoch && Date.now() - hit.at < TTL_MS) return hit.promise
 
   const promise = api
     .get<{ data: OrderDetailResponse }>(`/driver/orders/${orderId}`)
     .then((res) => res.data)
-  cache.set(orderId, { at: Date.now(), promise })
+  cache.set(orderId, { at: Date.now(), epoch, promise })
   // Un fallo no se cachea: el siguiente intento vuelve a preguntar.
   promise.catch(() => {
     if (cache.get(orderId)?.promise === promise) cache.delete(orderId)
