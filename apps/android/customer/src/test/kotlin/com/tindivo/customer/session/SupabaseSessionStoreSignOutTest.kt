@@ -1,6 +1,7 @@
 package com.tindivo.customer.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -16,7 +17,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreSignOutTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     @Test
     fun `signOut cancelado mientras espera el candado igual cierra la sesion`() =

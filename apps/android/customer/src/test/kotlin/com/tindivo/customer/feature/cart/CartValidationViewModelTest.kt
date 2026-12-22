@@ -6,6 +6,8 @@ import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.di.CatalogCartMenuSource
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +83,7 @@ class CartValidationViewModelTest {
                     scope = CoroutineScope(dispatcher),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
+                NO_ACCOUNT_SESSION,
             )
     }
 
@@ -124,8 +127,8 @@ class CartValidationViewModelTest {
         "items":[${dishes.joinToString(",")}]}],"schedule":$schedule,"opening_confirmed":null}}"""
 
     private suspend fun TestScope.openBag(vararg lines: CartLine): CartViewModel {
-        lines.forEach { store.add(BUSINESS, "Don Lucho", it, accountId = null) }
-        val viewModel = CartViewModel(store, CatalogCartMenuSource(catalog), clock())
+        lines.forEach { store.add(BUSINESS, "Don Lucho", it) }
+        val viewModel = CartViewModel(store, NO_ACCOUNT_SESSION_STORE, CatalogCartMenuSource(catalog), clock())
         // Mantiene viva la suscripción: el estado se calcula solo mientras alguien lo mira.
         backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
         return viewModel

@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -10,7 +11,8 @@ import org.junit.Test
 /** [SupabaseSessionStore.signInGeneration]: sube con cada entrada y con nada más. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreGenerationTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     @Test
     fun `restaurar, refrescar y cerrar no la mueven - entrar si, tambien con la misma cuenta`() =

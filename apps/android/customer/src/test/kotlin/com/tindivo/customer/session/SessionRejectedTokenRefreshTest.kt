@@ -3,6 +3,7 @@ package com.tindivo.customer.session
 import com.tindivo.core.network.AccessTokenSource
 import com.tindivo.core.network.TokenRefreshGate
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
@@ -45,7 +46,7 @@ class SessionRejectedTokenRefreshTest {
                     clearErasesStored = true
                     refreshResult = { error("Auth rechaza") }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             val source = PausedAfterToken(store)
             val gate = TokenRefreshGate(source)
@@ -77,7 +78,7 @@ class SessionRejectedTokenRefreshTest {
     fun `sin sesion un refresco atado a un token viejo no hace nada`() =
         runTest {
             val backend = FakeBackend().apply { refreshResult = { error("no debe llamarse") } }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             assertNull(store.refresh("tokenA"))
@@ -93,7 +94,7 @@ class SessionRejectedTokenRefreshTest {
                     stored = testSnapshot("tokenA")
                     refreshResult = { error("Auth rechaza") }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             assertNull(store.refresh("tokenA"))

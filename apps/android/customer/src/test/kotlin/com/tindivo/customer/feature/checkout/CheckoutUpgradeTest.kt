@@ -52,7 +52,7 @@ class CheckoutUpgradeTest : CheckoutHarness() {
             assertNotNull(firstKey)
             // El intento sigue guardado con su clave: no se olvidó ni se cambió.
             assertEquals(firstKey, ledgerStore.ledger.attempts["user-1"]?.key)
-            assertEquals(false, cartStore.cart.first()?.isEmpty())
+            assertEquals(false, cartStore.current()?.isEmpty())
 
             // Ya actualizada, la persona confirma otra vez: se consulta la clave y, sin pedido, se reenvía con la MISMA.
             handlers["POST /customer/orders"] = { reply(201, CREATED_JSON) }

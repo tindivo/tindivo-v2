@@ -9,10 +9,13 @@ import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -39,16 +42,20 @@ class BusinessCartViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        store =
-            CartStore(
-                testDataStore(
-                    serializer = CartSerializer,
-                    corruptionHandler = ReplaceFileCorruptionHandler<CartSnapshot?>(produceNewData = { null }),
-                    scope = CoroutineScope(dispatcher),
-                    produceFile = { File(folder.root, "tindivo_cart.json") },
-                ),
-            )
+        store = openStore(NO_ACCOUNT_SESSION)
     }
+
+    /** La bolsa con [session] como cuenta vigente (el archivo se abre recién al usarla). */
+    private fun openStore(session: StateFlow<SessionState>) =
+        CartStore(
+            testDataStore(
+                serializer = CartSerializer,
+                corruptionHandler = ReplaceFileCorruptionHandler<CartSnapshot?>(produceNewData = { null }),
+                scope = CoroutineScope(dispatcher),
+                produceFile = { File(folder.root, "tindivo_cart.json") },
+            ),
+            session,
+        )
 
     @After
     fun tearDown() {
@@ -73,12 +80,12 @@ class BusinessCartViewModelTest {
     @Test
     fun `agregar guarda el plato, avisa y la barra suma unidades y subtotal`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedOut))
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
 
             val outcome = viewModel.addAwait("n", "Pollería", line(quantity = 2))
 
             assertEquals(AddOutcome.Added(capped = false), outcome)
-            val bar = cartBarFor(store.cart.first(), "N")
+            val bar = cartBarFor(store.current(), "N")
             assertEquals(2, bar?.count)
             assertEquals("S/ 25.00", bar?.subtotal?.replace('\u00A0', ' '))
             viewModel.consumeOutcome()
@@ -88,20 +95,20 @@ class BusinessCartViewModelTest {
     @Test
     fun `pasarse de 50 avisa que se topo`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedOut))
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line(quantity = 40))
             viewModel.consumeOutcome()
 
             val outcome = viewModel.addAwait("n", "Pollería", line(quantity = 20))
 
             assertEquals(AddOutcome.Added(capped = true), outcome)
-            assertEquals(50, store.cart.first()?.count)
+            assertEquals(50, store.current()?.count)
         }
 
     @Test
     fun `un plato de otro restaurante pide decidir y mantener no toca la bolsa`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedOut))
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line())
             viewModel.consumeOutcome()
 
@@ -109,17 +116,17 @@ class BusinessCartViewModelTest {
 
             assertEquals(AddOutcome.OtherBusiness("Pollería", "Chifa"), outcome)
             viewModel.consumeOutcome()
-            assertEquals("n", store.cart.first()?.businessId)
+            assertEquals("n", store.current()?.businessId)
             // Sin plato pendiente, confirmar no hace nada.
             viewModel.replaceWithPending()
             assertNull(viewModel.outcome.value)
-            assertEquals("n", store.cart.first()?.businessId)
+            assertEquals("n", store.current()?.businessId)
         }
 
     @Test
     fun `vaciar y empezar reemplaza la bolsa por el plato pendiente`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedOut))
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             viewModel.addAwait("n", "Pollería", line())
             viewModel.consumeOutcome()
             viewModel.addAwait("m", "Chifa", line("arroz", quantity = 3))
@@ -130,7 +137,7 @@ class BusinessCartViewModelTest {
                 AddOutcome.Added(capped = false),
                 checkNotNull(viewModel.outcome.first { it is AddOutcome.Added }),
             )
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals("Chifa", cart.businessName)
             assertEquals(3, cart.count)
         }
@@ -138,34 +145,38 @@ class BusinessCartViewModelTest {
     @Test
     fun `la barra solo sale si la bolsa es de este negocio`() =
         runTest {
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedOut))
+            val viewModel = BusinessCartViewModel(store, NO_ACCOUNT_SESSION_STORE)
             assertNull(cartBarFor(null, "n"))
             viewModel.addAwait("n", "Pollería", line())
 
-            assertNull(cartBarFor(store.cart.first(), "otro"))
-            assertEquals(1, cartBarFor(store.cart.first(), "n")?.count)
+            assertNull(cartBarFor(store.current(), "otro"))
+            assertEquals(1, cartBarFor(store.current(), "n")?.count)
         }
 
     @Test
     fun `con la bolsa reservada por otra cuenta, agregar pregunta y no mezcla`() =
         runTest {
-            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
+            val session = FakeSessionStore(SessionState.SignedIn("A"))
+            store = openStore(session.state)
+            val first = store.add("n", "Pollería", line("a"), accountId = "A") as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
-            val before = store.cart.first()
-            val viewModel = BusinessCartViewModel(store, FakeSessionStore(SessionState.SignedIn("B")))
+            session.switchTo("B")
+            val before = store.current()
+            val viewModel = BusinessCartViewModel(store, session)
 
             val outcome = viewModel.addAwait("n", "Pollería", line("b"))
 
             assertEquals(AddOutcome.ReservedByOtherAccount, outcome)
-            assertEquals(before, store.cart.first())
+            assertEquals(before, store.current())
         }
 
     @Test
     fun `la cuenta dueña de la bolsa reservada no se ve ajena mientras la sesion aun se lee`() =
         runTest {
-            val first = store.add("n", "Pollería", line("a"), accountId = "A") as AddResult.Added
-            store.reserve("A", first.cart.fingerprint()) { true }
             val session = FakeSessionStore(SessionState.Unknown)
+            store = openStore(session.state)
+            val first = store.add("n", "Pollería", line("a")) as AddResult.Added
+            store.reserve("A", first.cart.fingerprint()) { true }
             val viewModel = BusinessCartViewModel(store, session)
 
             viewModel.add("n", "Pollería", line("b"))
@@ -174,6 +185,6 @@ class BusinessCartViewModelTest {
             session.switchTo("A")
 
             assertEquals(AddOutcome.Added(capped = false), checkNotNull(viewModel.outcome.first { it != null }))
-            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(2, checkNotNull(store.current()).lines.size)
         }
 }

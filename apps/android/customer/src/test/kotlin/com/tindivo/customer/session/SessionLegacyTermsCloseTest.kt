@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -83,6 +84,7 @@ class SessionLegacyTermsCloseTest {
             ),
             clock,
             backgroundScope,
+            publisher = Dispatchers.Unconfined,
         )
 
     private fun legacy() =

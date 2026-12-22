@@ -91,7 +91,7 @@ abstract class CheckoutHarness {
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
             )
-        cartStore = CartStore(cartDisk)
+        cartStore = CartStore(cartDisk, session.state)
         happyPath()
     }
 

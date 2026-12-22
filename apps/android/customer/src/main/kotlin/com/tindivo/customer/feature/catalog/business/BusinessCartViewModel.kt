@@ -7,8 +7,10 @@ import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.requireAmountText
+import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.openedFor
 import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -71,13 +73,23 @@ class BusinessCartViewModel
         private val store: CartStore,
         private val sessionStore: SessionStore,
     ) : ViewModel() {
-        val cart: StateFlow<Cart?> =
-            store.cart.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+        // La caché lleva el sello de la cuenta; lo público lo abre con la cuenta vigente en cada entrega.
+        private val cached: StateFlow<ForAccount<Cart?>?> =
+            store.cart.stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
+                null,
+            )
 
-        private val _outcome = MutableStateFlow<AddOutcome?>(null)
-        val outcome: StateFlow<AddOutcome?> = _outcome.asStateFlow()
+        val cart: StateFlow<Cart?> = cached.openedFor(sessionStore.state, null) { it }
 
-        private var pending: PendingAdd? = null
+        // El resultado y el plato pendiente llevan el sello de la cuenta que tocó «Agregar»: el nombre del negocio de la
+        // bolsa de A no se le entrega a B ni a un invitado, y «Reemplazar» de B no pisa la bolsa de A.
+        private val _outcome = MutableStateFlow<ForAccount<AddOutcome>?>(null)
+        val outcome: StateFlow<AddOutcome?> =
+            _outcome.openedFor(sessionStore.state, null) { it }
+
+        private var pending: ForAccount<PendingAdd>? = null
         private var job: Job? = null
 
         /** Un segundo toque mientras se guarda el primero no suma otra vez. */
@@ -86,27 +98,34 @@ class BusinessCartViewModel
             businessName: String,
             line: CartLine,
         ) = launchOnce {
-            val request = PendingAdd(businessId, businessName, line)
-            when (val result = store.add(businessId, businessName, line, knownAccount())) {
+            val account = knownAccount()
+            val request = ForAccount.seal(account, PendingAdd(businessId, businessName, line))
+            // La bolsa se consulta con la MISMA cuenta que sella el resultado; si dejó de ser la vigente, no hay resultado.
+            when (val result = store.add(businessId, businessName, line, account)) {
+                null -> {
+                    pending = null
+                }
+
                 is AddResult.Added -> {
                     pending = null
-                    _outcome.value = AddOutcome.Added(result.capped)
+                    _outcome.value = ForAccount.seal(account, AddOutcome.Added(result.capped))
                 }
 
                 is AddResult.OtherBusiness -> {
                     pending = request
-                    _outcome.value = AddOutcome.OtherBusiness(result.currentBusinessName, businessName)
+                    _outcome.value =
+                        ForAccount.seal(account, AddOutcome.OtherBusiness(result.currentBusinessName, businessName))
                 }
 
                 // Reservada por otra cuenta: un texto propio (el restaurante puede ser el mismo), sin dar un motivo falso.
                 is AddResult.Foreign -> {
                     pending = request
-                    _outcome.value = AddOutcome.ReservedByOtherAccount
+                    _outcome.value = ForAccount.seal(account, AddOutcome.ReservedByOtherAccount)
                 }
 
                 AddResult.Full -> {
                     pending = null
-                    _outcome.value = AddOutcome.Full
+                    _outcome.value = ForAccount.seal(account, AddOutcome.Full)
                 }
             }
         }
@@ -123,17 +142,17 @@ class BusinessCartViewModel
         /** La persona aceptó vaciar la bolsa del otro restaurante y empezar con el plato pendiente. */
         fun replaceWithPending() =
             launchOnce {
-                val request = pending ?: return@launchOnce
+                val account = sessionStore.state.value.signedInAccount()
+                val request = pending?.openFor(account) ?: return@launchOnce
                 store.replace(request.businessId, request.businessName, request.line)
                 pending = null
-                _outcome.value = AddOutcome.Added(capped = false)
+                _outcome.value = ForAccount.seal(account, AddOutcome.Added(capped = false))
             }
 
         /** La pantalla ya mostró el resultado (o la persona eligió «Mantener»). */
         fun consumeOutcome() {
-            if (_outcome.value is AddOutcome.OtherBusiness || _outcome.value is AddOutcome.ReservedByOtherAccount) {
-                pending = null
-            }
+            // El plato pendiente sellado puede ser de otra cuenta: quien consume no lo deja vivo.
+            pending = null
             _outcome.value = null
         }
 
@@ -144,7 +163,7 @@ class BusinessCartViewModel
                     try {
                         block()
                     } catch (ignored: IOException) {
-                        _outcome.value = AddOutcome.Failed
+                        _outcome.value = ForAccount.seal(sessionStore.state.value.signedInAccount(), AddOutcome.Failed)
                     }
                 }
         }

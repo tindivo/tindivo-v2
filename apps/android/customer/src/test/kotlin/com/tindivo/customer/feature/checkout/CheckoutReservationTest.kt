@@ -146,7 +146,7 @@ class CheckoutReservationTest : CheckoutHarness() {
 
             assertEquals(CheckoutPhase.EmptyBag, vm.state.value.phase)
             assertFalse(vm.state.value.cta.canConfirm)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             val before = requests.size
             vm.confirm()
             advanceUntilIdle()
@@ -166,13 +166,13 @@ class CheckoutReservationTest : CheckoutHarness() {
             confirmWithPostHeld(vm)
             switchToB()
             advanceUntilIdle()
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
 
             fillCart(quantity = 3) // la edición de B: una bolsa nueva, sin la reserva de A
             release.countDown() // A termina: su consume lleva la huella de la bolsa de 2 platos
             settle()
 
-            assertEquals(3, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(3, checkNotNull(cartStore.current()).count)
             assertEquals(CheckoutPhase.Form, vm.state.value.phase)
             assertTrue(vm.state.value.cta.canConfirm)
             vm.confirm()
@@ -197,7 +197,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertTrue(orders().isEmpty())
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             assertEquals(CheckoutPhase.EmptyBag, vm.state.value.phase)
             assertFalse(vm.state.value.sending)
         }
@@ -219,7 +219,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             assertEquals(CheckoutMessage.StillProcessing, failed.message)
             assertNull(failed.createdOrderId)
             assertFalse(failed.sending)
-            assertNotNull(cartStore.cart.first())
+            assertNotNull(cartStore.current())
 
             cartDisk.failClears = false
             lookup.next = createdOrder()
@@ -230,7 +230,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             assertEquals(1, lookup.asked.size)
             assertEquals(CheckoutPhase.Opening, vm.state.value.phase)
             assertEquals(ORDER_ID, vm.state.value.createdOrderId)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             assertTrue(ledgerStore.ledger.attempts.isEmpty())
         }
 
@@ -245,8 +245,27 @@ class CheckoutReservationTest : CheckoutHarness() {
             settle()
 
             assertEquals(1, orders().size)
-            assertNull("la bolsa se vacía igual que en el camino normal", cartStore.cart.first())
+            assertNull("la bolsa se vacía igual que en el camino normal", cartStore.current())
             assertTrue(ledgerStore.ledger.attempts.isEmpty())
+        }
+
+    @Test
+    fun `si entra B con el pedido de A en vuelo, la bolsa repuesta de A se vacia y A no puede repetir el pedido`() =
+        runTest(dispatcher) {
+            val vm = formOfA()
+            // La bolsa pasa a ser de A, como la deja «Volver a pedir»: con B abierta queda oculta.
+            cartStore.addAll(BUSINESS_ID, "Pollería Don Lucho", listOf(line()), true, USER_A) { true }
+            settle()
+            confirmWithPostHeld(vm)
+
+            switchToB()
+            release.countDown()
+            settle()
+
+            assertEquals(1, orders().size)
+            assertTrue(ledgerStore.ledger.attempts.isEmpty())
+            switchToA()
+            assertNull("el pedido ya existe: la bolsa no puede volver llena", cartStore.current())
         }
 
     @Test
@@ -283,7 +302,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             settle()
 
             assertEquals(1, orders().size)
-            assertNull("la bolsa se consume una sola vez", cartStore.cart.first())
+            assertNull("la bolsa se consume una sola vez", cartStore.current())
             // Con la bolsa ya vacía, la segunda pantalla pasa a «bolsa vacía», sin ningún aviso.
             assertEquals(CheckoutPhase.EmptyBag, second.state.value.phase)
             assertNull(second.state.value.message)
@@ -298,7 +317,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             vm.confirm()
             advanceUntilIdle()
             assertEquals(1, orders().size)
-            assertNotNull(cartStore.cart.first())
+            assertNotNull(cartStore.current())
             vm.viewModelScope.cancel() // el proceso muere con el intento InFlight y la bolsa viva
 
             cartDisk.failClears = false
@@ -312,7 +331,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             assertEquals(1, orders().size)
             assertEquals(CheckoutPhase.Opening, reopened.state.value.phase)
             assertEquals(ORDER_ID, reopened.state.value.createdOrderId)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
         }
 
     @Test
@@ -331,7 +350,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertEquals(CheckoutPhase.EmptyBag, reopened.state.value.phase)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             val before = requests.size
             reopened.confirm()
             advanceUntilIdle()
@@ -354,7 +373,7 @@ class CheckoutReservationTest : CheckoutHarness() {
 
             assertEquals(phases.toString(), CheckoutPhase.Opening, phases.last())
             assertFalse(phases.toString(), phases.contains(CheckoutPhase.EmptyBag))
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             assertEquals(1, orders().size)
         }
 
@@ -396,7 +415,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertEquals(1, orders().size)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             assertEquals(CheckoutPhase.EmptyBag, vm.state.value.phase)
             assertFalse(vm.state.value.sending)
             assertNull(vm.state.value.createdOrderId)
@@ -409,7 +428,7 @@ class CheckoutReservationTest : CheckoutHarness() {
         runTest(dispatcher) {
             fillCart()
             assertEquals(ReserveResult.Reserved, cartStore.reserve(USER_A, cart().fingerprint()) { true })
-            val signature = checkNotNull(cartStore.cart.first()).lines.single().signature
+            val signature = checkNotNull(cartStore.current()).lines.single().signature
             cartStore.setQuantity(signature, 3)
             cartStore.setQuantity(signature, 2)
             switchToB()
@@ -418,7 +437,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertEquals(CheckoutPhase.EmptyBag, vm.state.value.phase)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             vm.confirm()
             advanceUntilIdle()
             assertTrue(orders().isEmpty())
@@ -429,7 +448,7 @@ class CheckoutReservationTest : CheckoutHarness() {
         runTest(dispatcher) {
             fillCart()
             cartStore.reserve(USER_A, cart().fingerprint()) { true }
-            val signature = checkNotNull(cartStore.cart.first()).lines.single().signature
+            val signature = checkNotNull(cartStore.current()).lines.single().signature
             cartStore.setQuantity(signature, 3)
             switchToB()
 
@@ -456,7 +475,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             confirmWithPostHeld(vm)
             switchToB()
             advanceUntilIdle()
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
 
             fillCart() // B arma una bolsa idéntica a la de A, sin reserva
 
@@ -464,7 +483,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             settle()
 
             assertEquals(1, orders().size)
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertEquals(CheckoutPhase.Form, vm.state.value.phase)
             vm.confirm()
             settle()
@@ -472,7 +491,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             val posts = orders()
             assertEquals(2, posts.size)
             assertTrue(posts.last().headers["Authorization"]?.endsWith(sessionJwt(USER_B)) == true)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
             assertEquals(CheckoutPhase.Opening, vm.state.value.phase)
         }
 
@@ -487,7 +506,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             vm.confirm()
             advanceUntilIdle()
             assertTrue("B no llegó a decidir", gate.reached.isCompleted)
-            assertNull("la misma escritura de Foreign vació la bolsa", cartStore.cart.first())
+            assertNull("la misma escritura de Foreign vació la bolsa", cartStore.current())
 
             switchToA()
             fillCart() // la bolsa nueva Y de A, idéntica a la de antes
@@ -496,7 +515,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertTrue(orders().isEmpty())
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertEquals(USER_A, reservationOwner())
             assertFalse(vm.state.value.sending)
             assertNull(vm.state.value.message)
@@ -520,7 +539,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             advanceUntilIdle()
 
             assertTrue(orders().isEmpty())
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertEquals(USER_A, reservationOwner())
             assertEquals(CheckoutPhase.Form, vm.state.value.phase)
             assertFalse(vm.state.value.sending)
@@ -544,7 +563,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             gate.open()
             advanceUntilIdle()
 
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertEquals(USER_A, reservationOwner())
             assertTrue(orders().isEmpty())
             val profiles = sent("GET", "/customer/profile")
@@ -565,7 +584,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             val vm = viewModel()
             advanceUntilIdle()
 
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertEquals(USER_A, reservationOwner())
             assertTrue(orders().isEmpty())
             assertEquals(CheckoutPhase.Form, vm.state.value.phase)
@@ -585,7 +604,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             gate.open()
             advanceUntilIdle()
 
-            assertEquals(3, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(3, checkNotNull(cartStore.current()).count)
             assertNull(reservationOwner())
             assertEquals(CheckoutPhase.Form, vm.state.value.phase)
             assertFalse(vm.state.value.sending)
@@ -609,7 +628,7 @@ class CheckoutReservationTest : CheckoutHarness() {
 
             assertTrue(orders().isEmpty())
             assertTrue("libro: ${ledgerStore.ledger}", ledgerStore.ledger.attempts.isEmpty())
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
         }
 
     @Test
@@ -625,7 +644,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             assertEquals(CheckoutMessage.StillProcessing, vm.state.value.message)
             assertFalse(vm.state.value.sending)
             assertTrue(orders().isEmpty())
-            assertEquals(2, checkNotNull(cartStore.cart.first()).count)
+            assertEquals(2, checkNotNull(cartStore.current()).count)
             assertNull(reservationOwner())
         }
 

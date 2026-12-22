@@ -48,7 +48,7 @@ class PushPresenterThreadsTest {
                 signInResult = { TokenSnapshot("t-b", "user-b", TEST_NOW + 3600) }
             }
         val publishLock = SessionPublishLock()
-        val store = SupabaseSessionStore(backend, testClock, scope, publishLock)
+        val store = SupabaseSessionStore(backend, testClock, scope, Dispatchers.Unconfined, publishLock)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val sessionAtShow = mutableListOf<SessionState>()

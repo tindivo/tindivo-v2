@@ -1,8 +1,13 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.DataStore
+import com.tindivo.customer.session.ForAccount
+import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.session.signedInAccount
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 /** Qué pasó al reservar la bolsa para el envío de una cuenta. */
 enum class ReserveResult {
@@ -44,41 +49,73 @@ sealed interface AddAllResult {
  * La bolsa del cliente, guardada en el teléfono (KT-9). Cada operación es un único `updateData`: leer, cambiar y
  * escribir no se intercalan con otra. Lo guardado que no cuadra con las reglas de la bolsa se trata como «sin bolsa»
  * (ver [toCartOrNull]) y la siguiente escritura lo reemplaza.
+ *
+ * La bolsa repuesta con «Volver a pedir» lleva dueño ([CartSnapshot.owner]): [session] dice quién es la cuenta vigente y
+ * una bolsa con otro dueño es, para quien lee o escribe, «no hay bolsa» (se lee `null`, se parte de vacío al
+ * escribir y las demás operaciones no la tocan). La sesión se lee en el momento de cada lectura y de cada escritura.
+ * Solo dos operaciones actúan sobre una bolsa ajena a la sesión vigente, y las dos la vacían a nombre de su dueño:
+ * [purgeOwnedBy] (se borró su cuenta) y [consume] (su pedido ya se creó).
  */
 class CartStore(
     private val store: DataStore<CartSnapshot?>,
+    private val session: StateFlow<SessionState>,
 ) {
-    /** La bolsa vigente, o `null` si no hay ninguna. */
-    val cart: Flow<Cart?> = store.data.map { it?.toCartOrNull() }
+    /**
+     * La bolsa, SELLADA con la cuenta con la que se calculó (la sesión que llega al `combine`, no una lectura posterior).
+     * Nadie la lee sin decir para quién: [ForAccount.openFor] al entregarla. Una caché que la guarde no puede
+     * entregársela a otra cuenta.
+     */
+    val cart: Flow<ForAccount<Cart?>> =
+        combine(store.data, session) { snapshot, state ->
+            val viewer = state.signedInAccount()
+            ForAccount.seal(viewer, snapshot.visibleTo(viewer)?.toCartOrNull())
+        }
+
+    /** La bolsa vigente para la cuenta vigente EN ESTE MOMENTO (una sola lectura, sin caché), o `null`. */
+    suspend fun current(): Cart? = cart.first().openFor(currentAccount())
+
+    private fun currentAccount(): String? = session.value.signedInAccount()
+
+    /** Hay una bolsa guardada con dueño y es de otra cuenta que la vigente: las demás operaciones no la tocan. */
+    private fun CartSnapshot?.isForeign(): Boolean = this != null && visibleTo(currentAccount()) == null
 
     /**
-     * Añade [line] a la bolsa. Con la bolsa reservada por una cuenta distinta de [accountId] (la vigente, o `null` sin
-     * sesión) no la mezcla: da [AddResult.Foreign] y no toca nada, igual que [addAll].
+     * Añade [line] a la bolsa de [accountId], la cuenta que pidió (por defecto, la vigente al llamar). La bolsa se lee
+     * con ESA cuenta y, si dentro de la escritura ya no es la vigente, no se toca nada y devuelve `null`: nunca se
+     * calcula con la bolsa de otra cuenta un resultado que quien llamó sellará con la suya (CAX-004 de N6).
+     *
+     * Con la bolsa reservada por una cuenta distinta de [accountId] no la mezcla: da [AddResult.Foreign] y no toca
+     * nada, igual que [addAll].
      */
     suspend fun add(
         businessId: String,
         businessName: String,
         line: CartLine,
-        accountId: String?,
-    ): AddResult {
+        accountId: String? = currentAccount(),
+    ): AddResult? {
         var result: AddResult? = null
-        store.updateData { current ->
+        store.updateData { raw ->
+            result = null
+            // Una sola lectura de la cuenta: la comprobación y el cálculo usan la misma, sin hueco entre ambos.
+            val vigente = currentAccount()
+            if (vigente != accountId) return@updateData raw
+            val current = raw.visibleTo(vigente)
             val cart = current?.toCartOrNull()
             val reservation = current?.reservation
             if (cart != null && reservation != null && reservation.accountId != accountId &&
                 reservation.fingerprint == cart.fingerprint()
             ) {
                 result = AddResult.Foreign(cart.businessName)
-                return@updateData current
+                return@updateData raw
             }
             val outcome = addToCart(cart, businessId, businessName, line)
             result = outcome
             when (outcome) {
-                is AddResult.Added -> outcome.cart.toSnapshot()?.keepingReservationOf(current)
-                is AddResult.OtherBusiness, AddResult.Full, is AddResult.Foreign -> current
+                is AddResult.Added -> outcome.cart.toSnapshot()?.keepingOf(current)
+                is AddResult.OtherBusiness, AddResult.Full, is AddResult.Foreign -> raw
             }
         }
-        return checkNotNull(result)
+        return result
     }
 
     /** Empieza una bolsa nueva con [line]: solo después de que la persona aceptó vaciar la del otro negocio. */
@@ -106,7 +143,9 @@ class CartStore(
         stillValid: () -> Boolean,
     ): AddAllResult {
         var result: AddAllResult = AddAllResult.Added
-        store.updateData { current ->
+        store.updateData { raw ->
+            // Para quien repone, una bolsa con otro dueño no existe: se parte de vacío y se reemplaza.
+            val current = raw.visibleTo(accountId)
             val reservation = current?.reservation
             val cart: Cart? = current?.toCartOrNull()
             val foreign =
@@ -120,7 +159,7 @@ class CartStore(
                 }
             if (refused != null) {
                 result = refused
-                return@updateData current
+                return@updateData raw
             }
             var next: Cart? = if (replace) null else cart
             for (line in lines) {
@@ -128,29 +167,29 @@ class CartStore(
                     is AddResult.Added -> {
                         if (outcome.capped) {
                             result = AddAllResult.Capped
-                            return@updateData current
+                            return@updateData raw
                         }
                         next = outcome.cart
                     }
 
                     is AddResult.OtherBusiness -> {
                         result = AddAllResult.OtherBusiness(outcome.currentBusinessName)
-                        return@updateData current
+                        return@updateData raw
                     }
 
                     AddResult.Full -> {
                         result = AddAllResult.Full
-                        return@updateData current
+                        return@updateData raw
                     }
 
                     // `addToCart` no mira la reserva (la mira quien llama); si algún día la devolviera, no se mezcla.
                     is AddResult.Foreign -> {
                         result = AddAllResult.Foreign(outcome.currentBusinessName)
-                        return@updateData current
+                        return@updateData raw
                     }
                 }
             }
-            val snapshot = next?.toSnapshot()
+            val snapshot = next?.toSnapshot()?.copy(owner = accountId)
             if (replace) snapshot else snapshot?.keepingReservationOf(current)
         }
         return result
@@ -160,12 +199,16 @@ class CartStore(
         signature: String,
         quantity: Int,
     ) {
-        store.updateData { current ->
-            current
-                ?.toCartOrNull()
-                ?.setQuantity(signature, quantity)
-                ?.toSnapshot()
-                ?.keepingReservationOf(current)
+        store.updateData { raw ->
+            if (raw.isForeign()) {
+                raw
+            } else {
+                raw
+                    ?.toCartOrNull()
+                    ?.setQuantity(signature, quantity)
+                    ?.toSnapshot()
+                    ?.keepingOf(raw)
+            }
         }
     }
 
@@ -174,27 +217,45 @@ class CartStore(
         signature: String,
         delta: Int,
     ) {
-        store.updateData { current ->
-            current
-                ?.toCartOrNull()
-                ?.changeQuantity(signature, delta)
-                ?.toSnapshot()
-                ?.keepingReservationOf(current)
+        store.updateData { raw ->
+            if (raw.isForeign()) {
+                raw
+            } else {
+                raw
+                    ?.toCartOrNull()
+                    ?.changeQuantity(signature, delta)
+                    ?.toSnapshot()
+                    ?.keepingOf(raw)
+            }
         }
     }
 
     suspend fun remove(signature: String) {
-        store.updateData { current ->
-            current
-                ?.toCartOrNull()
-                ?.removeLine(signature)
-                ?.toSnapshot()
-                ?.keepingReservationOf(current)
+        store.updateData { raw ->
+            if (raw.isForeign()) {
+                raw
+            } else {
+                raw
+                    ?.toCartOrNull()
+                    ?.removeLine(signature)
+                    ?.toSnapshot()
+                    ?.keepingOf(raw)
+            }
         }
     }
 
     suspend fun clear() {
-        store.updateData { null }
+        store.updateData { raw -> if (raw.isForeign()) raw else null }
+    }
+
+    /**
+     * Vacía la bolsa si la repuso [accountId] con «Volver a pedir» ([CartSnapshot.owner]); con otro dueño, o sin él, no
+     * toca nada. Actúa sobre una bolsa ajena a la sesión vigente, y por eso no mira la
+     * sesión, ni la huella, ni ninguna generación: lo que borra es de esa cuenta, esté quien esté en el aparato. Es lo que
+     * usa el borrado de la cuenta.
+     */
+    suspend fun purgeOwnedBy(accountId: String) {
+        store.updateData { current -> if (current?.owner == accountId) null else current }
     }
 
     /**
@@ -208,7 +269,7 @@ class CartStore(
         var cleared = false
         store.updateData { current ->
             val same = fingerprint == null || current?.toCartOrNull()?.fingerprint() == fingerprint
-            if (same && stillValid()) {
+            if (!current.isForeign() && same && stillValid()) {
                 cleared = true
                 null
             } else {
@@ -240,7 +301,8 @@ class CartStore(
         store.updateData { current ->
             val reservation = current?.reservation
             when {
-                !stillValid() || current == null || current.toCartOrNull()?.fingerprint() != fingerprint -> {
+                !stillValid() || current == null || current.isForeign() ||
+                    current.toCartOrNull()?.fingerprint() != fingerprint -> {
                     result = ReserveResult.Changed
                     current
                 }
@@ -262,14 +324,17 @@ class CartStore(
     /**
      * Vacía la bolsa solo si la vigente es la de huella [fingerprint] Y está reservada por [accountId]: la que generó
      * el pedido de esa cuenta, no una editada después ni una idéntica que armó otra cuenta.
+     *
+     * No mira la sesión vigente: el envío termina aunque la persona salga o entre otra cuenta, y el libro olvida el
+     * intento justo después. Si la bolsa oculta de [accountId] se quedara, al volver podría pedir lo mismo otra vez.
      */
     suspend fun consume(
         accountId: String,
         fingerprint: String,
     ) {
         store.updateData { current ->
-            val own = current?.reservation?.accountId == accountId
-            if (own && current?.toCartOrNull()?.fingerprint() == fingerprint) null else current
+            val own = current.visibleTo(accountId)?.takeIf { it.reservation?.accountId == accountId }
+            if (own != null && own.toCartOrNull()?.fingerprint() == fingerprint) null else current
         }
     }
 
@@ -287,6 +352,7 @@ class CartStore(
             val reservation = current?.reservation
             val foreign =
                 stillValid() &&
+                    !current.isForeign() &&
                     reservation != null &&
                     reservation.accountId != accountId &&
                     reservation.fingerprint == current?.toCartOrNull()?.fingerprint()
@@ -303,3 +369,11 @@ class CartStore(
 
 private fun CartSnapshot.keepingReservationOf(previous: CartSnapshot?): CartSnapshot =
     copy(reservation = previous?.reservation)
+
+/** Editar la bolsa propia conserva la reserva y el dueño. */
+private fun CartSnapshot.keepingOf(previous: CartSnapshot?): CartSnapshot =
+    copy(reservation = previous?.reservation, owner = previous?.owner)
+
+/** Lo que [account] ve de lo guardado: la bolsa con otro dueño (o con dueño y sin cuenta) no es suya. */
+private fun CartSnapshot?.visibleTo(account: String?): CartSnapshot? =
+    if (this?.owner != null && owner != account) null else this

@@ -59,7 +59,7 @@ class SessionRefreshStalledInterceptorTest {
                     testSnapshot("nuevo")
                 }
             }
-        val store = SupabaseSessionStore(backend, testClock, scope)
+        val store = SupabaseSessionStore(backend, testClock, scope, Dispatchers.Unconfined)
         val client =
             OkHttpClient
                 .Builder()

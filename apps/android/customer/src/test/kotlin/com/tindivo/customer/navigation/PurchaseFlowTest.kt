@@ -200,6 +200,7 @@ class PurchaseFlowTest {
                     scope = CoroutineScope(io + scopesJob),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
+                session.state,
             )
         handlers["GET /public/businesses"] = { json(200, """{"data":[$BUSINESS_LIST_ITEM]}""") }
         handlers["GET /public/businesses/$BUSINESS_ID"] = { json(200, MENU_JSON) }
@@ -344,7 +345,7 @@ class PurchaseFlowTest {
 
     /** La bolsa se vació al crear el pedido y no hubo peticiones sin manejador fuera de las declaradas. */
     private fun assertBagEmptyAndNothingUnhandled() {
-        compose.waitUntil(WAIT_MS) { runBlocking { cartStore.cart.first() } == null }
+        compose.waitUntil(WAIT_MS) { runBlocking { cartStore.current() } == null }
         assertEquals("peticiones sin manejador", EXPECTED_UNHANDLED, unhandled.distinct().sorted())
     }
 
@@ -365,7 +366,7 @@ class PurchaseFlowTest {
                     onOpenAddresses = {},
                     onSignIn = {},
                     viewModel = home,
-                    bag = remember { HomeBagViewModel(cartStore) },
+                    bag = remember { HomeBagViewModel(cartStore, session) },
                     addressViewModel = remember { HomeAddressViewModel(addresses, session) },
                 )
             }
@@ -383,7 +384,7 @@ class PurchaseFlowTest {
                                 Clock.systemUTC(),
                             )
                         },
-                    cartViewModel = remember { BusinessCartViewModel(cartStore, FakeSessionStore()) },
+                    cartViewModel = remember { BusinessCartViewModel(cartStore, session) },
                 )
             }
             composable<CartRoute> {
@@ -396,6 +397,7 @@ class PurchaseFlowTest {
                         remember {
                             CartViewModel(
                                 cartStore,
+                                session,
                                 CatalogCartMenuSource(catalog),
                                 Clock.systemUTC(),
                             )

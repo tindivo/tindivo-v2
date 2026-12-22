@@ -1,13 +1,16 @@
 package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.session.FakeSessionStore
+import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -28,15 +31,18 @@ class CartStoreTest {
 
     private fun file() = File(folder.root, "tindivo_cart.json")
 
-    private fun TestScope.store(file: File = file()) =
-        CartStore(
-            testDataStore(
-                serializer = CartSerializer,
-                corruptionHandler = ReplaceFileCorruptionHandler<CartSnapshot?>(produceNewData = { null }),
-                scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
-                produceFile = { file },
-            ),
-        )
+    private fun TestScope.store(
+        session: StateFlow<SessionState> = NO_ACCOUNT_SESSION,
+        file: File = file(),
+    ) = CartStore(
+        testDataStore(
+            serializer = CartSerializer,
+            corruptionHandler = ReplaceFileCorruptionHandler<CartSnapshot?>(produceNewData = { null }),
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            produceFile = { file },
+        ),
+        session,
+    )
 
     private fun line(
         itemId: String = "plato",
@@ -53,13 +59,13 @@ class CartStoreTest {
     @Test
     fun `sin nada guardado no hay bolsa`() =
         runTest {
-            assertNull(store().cart.first())
+            assertNull(store().current())
         }
 
     @Test
     fun `agregar escribe los importes del archivo como cadena`() =
         runTest {
-            val result = store().add("n", "Pollería", line(quantity = 2), accountId = null)
+            val result = store().add("n", "Pollería", line(quantity = 2))
 
             assertTrue(result is AddResult.Added)
             val text = file().readText()
@@ -70,12 +76,12 @@ class CartStoreTest {
     fun `la misma firma suma y un plato de otro negocio no toca la bolsa`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(quantity = 2), accountId = null)
-            store.add("n", "Pollería", line(quantity = 3), accountId = null)
-            val other = store.add("m", "Chifa", line(itemId = "arroz"), accountId = null)
+            store.add("n", "Pollería", line(quantity = 2))
+            store.add("n", "Pollería", line(quantity = 3))
+            val other = store.add("m", "Chifa", line(itemId = "arroz"))
 
             assertEquals(AddResult.OtherBusiness("Pollería"), other)
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals(5, cart.count)
             assertEquals("n", cart.businessId)
         }
@@ -84,10 +90,10 @@ class CartStoreTest {
     fun `replace empieza una bolsa nueva del otro negocio`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(), accountId = null)
+            store.add("n", "Pollería", line())
             store.replace("m", "Chifa", line(itemId = "arroz"))
 
-            val cart = checkNotNull(store.cart.first())
+            val cart = checkNotNull(store.current())
             assertEquals("Chifa", cart.businessName)
             assertEquals(listOf("arroz"), cart.lines.map { it.itemId })
         }
@@ -96,31 +102,31 @@ class CartStoreTest {
     fun `cambiar la cantidad, quitar y vaciar`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line("a"), accountId = null)
-            store.add("n", "Pollería", line("b"), accountId = null)
-            val signature = checkNotNull(store.cart.first()).lines[0].signature
+            store.add("n", "Pollería", line("a"))
+            store.add("n", "Pollería", line("b"))
+            val signature = checkNotNull(store.current()).lines[0].signature
 
             store.setQuantity(signature, 4)
-            assertEquals(5, checkNotNull(store.cart.first()).count)
+            assertEquals(5, checkNotNull(store.current()).count)
 
             store.remove(signature)
-            assertEquals(listOf("b"), checkNotNull(store.cart.first()).lines.map { it.itemId })
+            assertEquals(listOf("b"), checkNotNull(store.current()).lines.map { it.itemId })
 
-            store.remove(checkNotNull(store.cart.first()).lines.single().signature)
-            assertNull(store.cart.first())
+            store.remove(checkNotNull(store.current()).lines.single().signature)
+            assertNull(store.current())
 
-            store.add("n", "Pollería", line(), accountId = null)
+            store.add("n", "Pollería", line())
             store.clear()
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
     fun `dos agregados a la vez no se pisan`() =
         runTest {
             val store = store()
-            List(10) { async { store.add("n", "Pollería", line(), accountId = null) } }.awaitAll()
+            List(10) { async { store.add("n", "Pollería", line()) } }.awaitAll()
 
-            assertEquals(10, checkNotNull(store.cart.first()).count)
+            assertEquals(10, checkNotNull(store.current()).count)
         }
 
     @Test
@@ -129,9 +135,9 @@ class CartStoreTest {
             file().writeText("{ esto no es json")
             val store = store()
 
-            assertNull(store.cart.first())
-            store.add("n", "Pollería", line(), accountId = null)
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertNull(store.current())
+            store.add("n", "Pollería", line())
+            assertEquals(1, checkNotNull(store.current()).count)
         }
 
     @Test
@@ -144,9 +150,9 @@ class CartStoreTest {
             )
             val store = store()
 
-            assertNull(store.cart.first())
-            store.add("m", "Chifa", line(), accountId = null)
-            assertEquals("m", checkNotNull(store.cart.first()).businessId)
+            assertNull(store.current())
+            store.add("m", "Chifa", line())
+            assertEquals("m", checkNotNull(store.current()).businessId)
         }
 
     @Test
@@ -155,10 +161,10 @@ class CartStoreTest {
             val store = store()
             val top = "99999999.99"
             val options = List(MAX_MODIFIERS) { CartModifier("o$it", "Extras", "Opción $it", BigDecimal(top)) }
-            repeat(MAX_LINES) { store.add("n", "Pollería", line("p$it", top, MAX_QUANTITY, options), accountId = null) }
+            repeat(MAX_LINES) { store.add("n", "Pollería", line("p$it", top, MAX_QUANTITY, options)) }
 
-            assertEquals(AddResult.Full, store.add("n", "Pollería", line("otro"), accountId = null))
-            val cart = checkNotNull(store.cart.first())
+            assertEquals(AddResult.Full, store.add("n", "Pollería", line("otro")))
+            val cart = checkNotNull(store.current())
             assertEquals(MAX_LINES, cart.lines.size)
             assertEquals(BigDecimal("5249999999475.00"), cart.subtotal)
             val ui = cart.toUi() as CartUiState.Filled
@@ -174,88 +180,90 @@ class CartStoreTest {
             val bad = good.copy(itemId = "b", modifiers = listOf(queso, queso.copy(optionId = "QUESO")))
             writeSnapshot(CartSnapshot(businessId = "n", businessName = "Pollería", lines = listOf(good, bad)))
 
-            assertNull(store().cart.first())
+            assertNull(store().current())
         }
 
     @Test
     fun `clearIf vacia la bolsa solo si la condicion se cumple dentro de la escritura`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(), accountId = null)
+            store.add("n", "Pollería", line())
 
             assertEquals(false, store.clearIf { false })
-            assertEquals(1, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(1, checkNotNull(store.current()).lines.size)
 
             assertTrue(store.clearIf { true })
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
     fun `clearIf con huella vacia solo la bolsa de esa huella`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(), accountId = null)
-            val before = checkNotNull(store.cart.first()).fingerprint()
-            store.add("n", "Pollería", line(itemId = "otro"), accountId = null)
+            store.add("n", "Pollería", line())
+            val before = checkNotNull(store.current()).fingerprint()
+            store.add("n", "Pollería", line(itemId = "otro"))
 
             assertEquals(false, store.clearIf(before) { true })
-            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(2, checkNotNull(store.current()).lines.size)
 
-            val now = checkNotNull(store.cart.first()).fingerprint()
+            val now = checkNotNull(store.current()).fingerprint()
             assertTrue(store.clearIf(now) { true })
-            assertNull(store.cart.first())
+            assertNull(store.current())
         }
 
     @Test
     fun `dos cambios de cantidad a la vez suman los dos`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(quantity = 2), accountId = null)
-            val signature = checkNotNull(store.cart.first()).lines.single().signature
+            store.add("n", "Pollería", line(quantity = 2))
+            val signature = checkNotNull(store.current()).lines.single().signature
 
             coroutineScope {
                 launch { store.changeQuantity(signature, 1) }
                 launch { store.changeQuantity(signature, 1) }
             }
 
-            assertEquals(4, checkNotNull(store.cart.first()).count)
+            assertEquals(4, checkNotNull(store.current()).count)
         }
 
     @Test
     fun `el cambio de cantidad se queda dentro de 1 a MAX_QUANTITY`() =
         runTest {
             val store = store()
-            store.add("n", "Pollería", line(quantity = 1), accountId = null)
-            val signature = checkNotNull(store.cart.first()).lines.single().signature
+            store.add("n", "Pollería", line(quantity = 1))
+            val signature = checkNotNull(store.current()).lines.single().signature
 
             store.changeQuantity(signature, -1)
-            assertEquals(1, checkNotNull(store.cart.first()).count)
+            assertEquals(1, checkNotNull(store.current()).count)
             store.changeQuantity(signature, MAX_QUANTITY + 5)
-            assertEquals(MAX_QUANTITY, checkNotNull(store.cart.first()).count)
+            assertEquals(MAX_QUANTITY, checkNotNull(store.current()).count)
         }
 
     @Test
     fun `una bolsa reservada por otra cuenta no admite un plato suelto y queda intacta`() =
         runTest {
-            val store = store()
-            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
+            val session = FakeSessionStore(SessionState.SignedIn("A"))
+            val store = store(session.state)
+            val first = store.add("n", "Pollería", line("a"), accountId = "A") as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
-            val before = store.cart.first()
+            session.switchTo("B")
+            val before = store.current()
 
             val result = store.add("n", "Pollería", line("b"), accountId = "B")
 
             assertEquals(AddResult.Foreign("Pollería"), result)
-            assertEquals(before, store.cart.first())
+            assertEquals(before, store.current())
         }
 
     @Test
     fun `la cuenta que reservo si puede agregar un plato`() =
         runTest {
-            val store = store()
-            val first = store.add("n", "Pollería", line("a"), accountId = null) as AddResult.Added
+            val store = store(FakeSessionStore(SessionState.SignedIn("A")).state)
+            val first = store.add("n", "Pollería", line("a"), accountId = "A") as AddResult.Added
             store.reserve("A", first.cart.fingerprint()) { true }
 
             assertTrue(store.add("n", "Pollería", line("b"), accountId = "A") is AddResult.Added)
-            assertEquals(2, checkNotNull(store.cart.first()).lines.size)
+            assertEquals(2, checkNotNull(store.current()).lines.size)
         }
 }

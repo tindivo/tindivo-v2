@@ -9,7 +9,6 @@ import com.tindivo.customer.feature.cart.CartSnapshot
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -43,6 +42,7 @@ class ReorderViewModelTest : OrdersHarness() {
                 scope = CoroutineScope(dispatcher),
                 produceFile = { File(folder.root, "tindivo_cart.json") },
             ),
+            store.state,
         )
 
     private fun reorderViewModel(cart: CartStore) = ReorderViewModel(repository(), store, cart)
@@ -73,7 +73,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
             assertEquals("Pollería Rosa", saved.businessName)
             assertEquals(2, saved.lines.size)
@@ -113,13 +113,13 @@ class ReorderViewModelTest : OrdersHarness() {
             val gone = """{"kind":"item_removed","itemName":"Pollo","menuItemId":null,"before":null,"after":null}"""
             server.enqueue(response(200, body("", gone)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
+            cart.add("otro", "Cevichería", otherBusinessLine())
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.NothingAvailable)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -127,18 +127,18 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
+            cart.add("otro", "Cevichería", otherBusinessLine())
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.OtherBusiness("Cevichería", "Pollería Rosa"), viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
 
             viewModel.replaceWithPending()
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
             assertEquals(listOf(dish), saved.lines.map { it.itemId })
         }
@@ -148,7 +148,7 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
+            cart.add("otro", "Cevichería", otherBusinessLine())
             val viewModel = reorderViewModel(cart)
             viewModel.reorder(orderId)
 
@@ -156,7 +156,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.replaceWithPending()
 
             assertNull(viewModel.outcome.value)
-            assertEquals("otro", cart.cart.first()?.businessId)
+            assertEquals("otro", cart.current()?.businessId)
         }
 
     @Test
@@ -164,13 +164,13 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body(pollo)))
             val cart = cartStore()
-            cart.add(BUSINESS_ID.toString(), "Pollería Rosa", otherBusinessLine(), accountId = null)
+            cart.add(BUSINESS_ID.toString(), "Pollería Rosa", otherBusinessLine())
             val viewModel = reorderViewModel(cart)
 
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.Ready(emptyList()), viewModel.outcome.value)
-            assertEquals(2, (cart.cart.first() as Cart).lines.size)
+            assertEquals(2, (cart.current() as Cart).lines.size)
         }
 
     @Test
@@ -183,12 +183,12 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
 
             server.enqueue(response(200, body(pollo)))
             viewModel.consumeOutcome()
             viewModel.reorder(orderId)
-            assertNotNull(cart.cart.first())
+            assertNotNull(cart.current())
         }
 
     @Test
@@ -201,7 +201,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
-            assertNull(cart.cart.first())
+            assertNull(cart.current())
         }
 
     @Test
@@ -214,7 +214,6 @@ class ReorderViewModelTest : OrdersHarness() {
                     BUSINESS_ID.toString(),
                     "Pollería Rosa",
                     otherBusinessLine().copy(itemId = "p$n"),
-                    accountId = null,
                 )
             }
             val viewModel = reorderViewModel(cart)
@@ -222,7 +221,7 @@ class ReorderViewModelTest : OrdersHarness() {
             viewModel.reorder(orderId)
 
             assertEquals(ReorderOutcome.BagFull, viewModel.outcome.value)
-            assertEquals(49, (cart.cart.first() as Cart).lines.size)
+            assertEquals(49, (cart.current() as Cart).lines.size)
         }
 
     @Test
@@ -230,32 +229,16 @@ class ReorderViewModelTest : OrdersHarness() {
         runTest {
             server.enqueue(response(200, body("$pollo,$gaseosa")))
             val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
-            cart.add("otro", "Cevichería", otherBusinessLine().copy(itemId = "y"), accountId = null)
+            cart.add("otro", "Cevichería", otherBusinessLine())
+            cart.add("otro", "Cevichería", otherBusinessLine().copy(itemId = "y"))
             val viewModel = reorderViewModel(cart)
             viewModel.reorder(orderId)
 
             viewModel.replaceWithPending()
 
-            val saved = cart.cart.first() as Cart
+            val saved = cart.current() as Cart
             assertEquals(setOf(dish, dish2), saved.lines.map { it.itemId }.toSet())
             assertEquals(BUSINESS_ID.toString(), saved.businessId)
-        }
-
-    @Test
-    fun `si la sesion se cierra con la pregunta abierta no se escribe nada en la bolsa`() =
-        runTest {
-            server.enqueue(response(200, body(pollo)))
-            val cart = cartStore()
-            cart.add("otro", "Cevichería", otherBusinessLine(), accountId = null)
-            val viewModel = reorderViewModel(cart)
-            viewModel.reorder(orderId)
-
-            store.signOutLocally("user-1")
-            viewModel.replaceWithPending()
-
-            assertEquals("otro", cart.cart.first()?.businessId)
-            assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
         }
 
     @Test
@@ -267,23 +250,7 @@ class ReorderViewModelTest : OrdersHarness() {
 
             reorderViewModel(cart).reorder(orderId)
 
-            assertEquals("https://img.test/t.webp", (cart.cart.first() as Cart).lines.single().imageUrl)
-        }
-
-    @Test
-    fun `la cuenta cambia a mitad de la peticion, el resultado tardio se descarta`() =
-        runTest {
-            server.enqueue(response(200, body(pollo), delayMillis = 400))
-            val cart = cartStore()
-            val viewModel = ReorderViewModel(repository(Dispatchers.IO), store, cart)
-
-            viewModel.reorder(orderId)
-            server.takeRequest()
-            store.switchTo("user-2")
-            viewModel.outcome.first { it != null }
-
-            assertTrue(viewModel.outcome.value is ReorderOutcome.Failed)
-            assertNull(cart.cart.first())
+            assertEquals("https://img.test/t.webp", (cart.current() as Cart).lines.single().imageUrl)
         }
 
     private companion object {

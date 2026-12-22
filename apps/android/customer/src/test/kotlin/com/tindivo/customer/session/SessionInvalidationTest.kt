@@ -5,6 +5,7 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.aead.AeadConfig
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -108,6 +109,8 @@ class SessionInvalidationTest {
             clock = testClock,
             scope = backgroundScope,
             io = StandardTestDispatcher(testScheduler),
+            // La sesión se publica en línea: estas pruebas no tienen hilo principal (ver SessionPublishOnMainTest).
+            publisher = Dispatchers.Unconfined,
         )
 
     private fun signInResponse() =

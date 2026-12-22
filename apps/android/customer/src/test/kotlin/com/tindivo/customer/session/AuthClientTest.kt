@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -35,6 +36,8 @@ class AuthClientTest {
             clock = testClock,
             scope = backgroundScope,
             io = StandardTestDispatcher(testScheduler),
+            // La sesión se publica en línea: estas pruebas no tienen hilo principal (ver SessionPublishOnMainTest).
+            publisher = Dispatchers.Unconfined,
         )
 
     private fun signIn(expiresIn: Long) =

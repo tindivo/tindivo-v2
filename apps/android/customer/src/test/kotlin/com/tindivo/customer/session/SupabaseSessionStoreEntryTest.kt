@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -10,7 +11,8 @@ import org.junit.Test
 /** La `entry` que publica el almacén (PS202-001): el `session_id` del token guardado, estable entre refrescos. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreEntryTest {
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, testClock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     private fun snapshot(
         token: String,

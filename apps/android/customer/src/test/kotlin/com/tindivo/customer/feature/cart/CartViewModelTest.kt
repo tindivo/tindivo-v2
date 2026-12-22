@@ -6,6 +6,8 @@ import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.di.CatalogCartMenuSource
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION
+import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,7 @@ class CartViewModelTest {
                     scope = CoroutineScope(dispatcher),
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
+                NO_ACCOUNT_SESSION,
             )
     }
 
@@ -62,6 +65,14 @@ class CartViewModelTest {
             "http://127.0.0.1:1/api/v1",
             createOkHttpClient(ClientInfo("customer", "0.1.0", "1"), retry = RetryInterceptor(sleeper = { _, _ -> })),
             dispatcher,
+        )
+
+    private fun viewModel() =
+        CartViewModel(
+            store,
+            NO_ACCOUNT_SESSION_STORE,
+            CatalogCartMenuSource(unreachableCatalog()),
+            Clock.systemUTC(),
         )
 
     private fun line(
@@ -127,8 +138,8 @@ class CartViewModelTest {
     @Test
     fun `sumar y restar unidades cambia la linea y se detiene en 1`() =
         runTest {
-            store.add("n", "Pollería", line(quantity = 2), accountId = null)
-            val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
+            store.add("n", "Pollería", line(quantity = 2))
+            val viewModel = viewModel()
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val signature =
                 viewModel
@@ -146,15 +157,15 @@ class CartViewModelTest {
 
             // Con 1 unidad el «−» no hace nada: para sacar el plato está quitar.
             viewModel.changeQuantity(signature, -1)
-            assertEquals(1, store.cart.first()?.count)
+            assertEquals(1, store.current()?.count)
         }
 
     @Test
     fun `quitar una linea y vaciar la bolsa`() =
         runTest {
-            store.add("n", "Pollería", line("a"), accountId = null)
-            store.add("n", "Pollería", line("b"), accountId = null)
-            val viewModel = CartViewModel(store, CatalogCartMenuSource(unreachableCatalog()), Clock.systemUTC())
+            store.add("n", "Pollería", line("a"))
+            store.add("n", "Pollería", line("b"))
+            val viewModel = viewModel()
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
             val first =
                 viewModel

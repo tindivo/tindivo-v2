@@ -1,6 +1,7 @@
 package com.tindivo.customer.session
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
@@ -30,7 +31,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     stored = testSnapshot("t1")
                     markTermsGate = { gate.await() }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             val confirm = async { store.confirmTerms("user-1") }
@@ -64,7 +65,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     markClosePendingGate = { closeNoteGate.await() }
                     signInResult = { testSnapshot("nuevo") }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             val out = async { store.signOut() }
@@ -93,7 +94,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     stored = testSnapshot("t1")
                     clearGate = { CompletableDeferred<Unit>().await() }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
 
             val start = currentTime
@@ -120,7 +121,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     this.clearGate = { clearGate.await() }
                     signInResult = { testSnapshot("nuevo") }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             assertTrue(store.closePending.value)
 
@@ -150,7 +151,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     stored = testSnapshot("t1")
                     clearGate = { CompletableDeferred<Unit>().await() }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             val first = async { store.signOut() }
             advanceTimeBy(past)
@@ -179,7 +180,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     clearGate = { CompletableDeferred<Unit>().await() }
                     this.revokeGate = { revokeGate.await() }
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             val out = async { store.signOut() }
             advanceTimeBy(past)
             runCurrent()
@@ -214,7 +215,7 @@ class SupabaseSessionStoreAbandonedIoTest {
                     restoreGate = { gate.await() }
                     revokeFails = true
                 }
-            val store = SupabaseSessionStore(backend, testClock, backgroundScope)
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
             val out = async { store.signOut() }
             advanceTimeBy(past)
             runCurrent()

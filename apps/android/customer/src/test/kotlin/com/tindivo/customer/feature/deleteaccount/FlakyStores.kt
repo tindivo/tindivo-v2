@@ -15,6 +15,9 @@ internal class FlakyDataStore<T>(
 
     @Volatile var failWrites = false
 
+    /** Las próximas escrituras que fallan (una a una); después vuelve a escribir. */
+    @Volatile var failNextWrites = 0
+
     override val data: Flow<T> =
         flow {
             if (failReads) throw IOException("no se pudo leer")
@@ -23,6 +26,10 @@ internal class FlakyDataStore<T>(
 
     override suspend fun updateData(transform: suspend (t: T) -> T): T {
         if (failWrites) throw IOException("no se pudo escribir")
+        if (failNextWrites > 0) {
+            failNextWrites--
+            throw IOException("no se pudo escribir")
+        }
         return delegate.updateData(transform)
     }
 }

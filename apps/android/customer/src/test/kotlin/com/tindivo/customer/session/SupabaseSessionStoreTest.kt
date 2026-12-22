@@ -1,5 +1,6 @@
 package com.tindivo.customer.session
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,7 +25,8 @@ class SupabaseSessionStoreTest {
         expiresIn: Long = 3600,
     ) = TokenSnapshot(token, "user-1", now + expiresIn)
 
-    private fun TestScope.store(backend: FakeBackend) = SupabaseSessionStore(backend, clock, backgroundScope)
+    private fun TestScope.store(backend: FakeBackend) =
+        SupabaseSessionStore(backend, clock, backgroundScope, publisher = Dispatchers.Unconfined)
 
     @Test
     fun `al arrancar restaura lo guardado y publica SignedIn`() =

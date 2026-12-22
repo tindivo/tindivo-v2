@@ -13,15 +13,17 @@ import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.MAX_LINES
 import com.tindivo.customer.feature.cart.MAX_QUANTITY
 import com.tindivo.customer.feature.cart.normalizeNote
+import com.tindivo.customer.session.ForAccount
+import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.SessionWatch
 import com.tindivo.customer.session.isSignedInAs
+import com.tindivo.customer.session.openedFor
 import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.math.BigDecimal
@@ -85,36 +87,80 @@ internal class ReorderViewModel
         private val sessionStore: SessionStore,
         private val cartStore: CartStore,
     ) : ViewModel() {
-        private val _outcome = MutableStateFlow<ReorderOutcome?>(null)
-        val outcome: StateFlow<ReorderOutcome?> = _outcome.asStateFlow()
+        // Lo que se guarda lleva el sello de la cuenta que pidió; lo que se publica lo abre con la cuenta vigente EN CADA
+        // entrega. No hay una comprobación previa que pueda quedar vieja entre leer y asignar.
+        private val _outcome = MutableStateFlow<ForAccount<ReorderOutcome>?>(null)
+        val outcome: StateFlow<ReorderOutcome?> =
+            _outcome.openedFor(sessionStore.state, null) { it }
 
-        private val accountId: String? = sessionStore.signedInAccount()
-        private var pending: Plan? = null
+        private var accountId: String? = null
+        private var ended = false
+        private var pending: ForAccount<Plan>? = null
         private var job: Job? = null
+
+        init {
+            val watch = SessionWatch()
+            viewModelScope.launch {
+                sessionStore.state.collect { session ->
+                    if (watch.ended(session)) {
+                        end()
+                    } else if (session is SessionState.SignedIn && accountId == null) {
+                        accountId = session.userId
+                    }
+                }
+            }
+        }
 
         /** Un segundo toque mientras se pide o se guarda no lanza otra petición. */
         fun reorder(orderId: UUID) {
-            if (job?.isActive == true || _outcome.value != null) return
+            // Bloquea solo lo que la persona con sesión ve: un resultado sellado para otra cuenta no le quita el botón.
+            if (ended || job?.isActive == true || outcome.value != null) return
             val account = accountId
             if (account == null) {
-                _outcome.value = ReorderOutcome.Failed(unreadableOrderError())
+                _outcome.value = ForAccount.seal(null, ReorderOutcome.Failed(unreadableOrderError()))
                 return
             }
-            job = viewModelScope.launch { _outcome.value = load(orderId, account) }
+            job = viewModelScope.launch { publish(account, load(orderId, account)) }
         }
 
         /** La persona aceptó vaciar la bolsa del otro negocio y empezar con la del pedido. */
         fun replaceWithPending() {
-            if (job?.isActive == true) return
-            val plan = pending ?: return
+            val account = accountId
+            if (ended || account == null || job?.isActive == true) return
+            val plan = pending?.openFor(sessionStore.state.value.signedInAccount()) ?: return
             pending = null
             // El diálogo se cierra al aceptar: mientras se guarda no queda una pregunta ya contestada a la vista.
             _outcome.value = null
-            job = viewModelScope.launch { _outcome.value = save(plan, replace = true) }
+            job = viewModelScope.launch { publish(account, save(plan, replace = true)) }
         }
 
         /** La pantalla ya mostró el resultado (o la persona eligió «Mantener»). */
         fun consumeOutcome() {
+            pending = null
+            _outcome.value = null
+        }
+
+        /**
+         * La única puerta por la que algo llega a [outcome]: asigna el resultado SELLADO con la cuenta que pidió. No
+         * comprueba la cuenta vigente: quien lo recibe lo abre con la suya, y para otra cuenta no sale nada. Solo se
+         * descarta si la pantalla ya terminó.
+         */
+        private fun publish(
+            account: String,
+            result: ReorderOutcome,
+        ) {
+            if (ended) {
+                pending = null
+                return
+            }
+            _outcome.value = ForAccount.seal(account, result)
+        }
+
+        /** Terminó la sesión de esta pantalla: se cancela lo que vuele y se olvida todo, también lo ya publicado. */
+        private fun end() {
+            ended = true
+            job?.cancel()
+            accountId = null
             pending = null
             _outcome.value = null
         }
@@ -169,12 +215,12 @@ internal class ReorderViewModel
                     }
 
                     is AddAllResult.OtherBusiness -> {
-                        pending = plan
+                        pending = ForAccount.seal(account, plan)
                         ReorderOutcome.OtherBusiness(result.currentBusinessName, plan.businessName)
                     }
 
                     is AddAllResult.Foreign -> {
-                        pending = plan
+                        pending = ForAccount.seal(account, plan)
                         ReorderOutcome.OtherBusiness(result.currentBusinessName, plan.businessName)
                     }
                 }

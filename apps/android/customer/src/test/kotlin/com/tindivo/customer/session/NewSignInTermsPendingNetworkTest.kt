@@ -59,7 +59,7 @@ class NewSignInTermsPendingNetworkTest {
             FakeBackend().apply {
                 signInResult = { TokenSnapshot("acceso", "user-1", 2_000_000L, termsPending = true) }
             }
-        return SupabaseSessionStore(backend, clock, scope)
+        return SupabaseSessionStore(backend, clock, scope, publisher = Dispatchers.Unconfined)
     }
 
     private fun client(
@@ -209,7 +209,7 @@ class NewSignInTermsPendingNetworkTest {
                 signInResult = { TokenSnapshot("acceso", "user-1", 2_000_000L, termsPending = false) }
                 if (refreshed != null) refreshResult = { refreshed }
             }
-        val store = SupabaseSessionStore(backend, clock, scope)
+        val store = SupabaseSessionStore(backend, clock, scope, publisher = Dispatchers.Unconfined)
         runBlocking { store.signInWithGoogle("id", "nonce", termsPending = false) }
         val first = CountDownLatch(1)
         val release = CountDownLatch(1)

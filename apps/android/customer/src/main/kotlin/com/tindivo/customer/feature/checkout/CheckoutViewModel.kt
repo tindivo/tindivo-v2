@@ -15,6 +15,7 @@ import com.tindivo.customer.feature.cart.ReserveResult
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -55,6 +56,9 @@ class CheckoutViewModel
         val state: StateFlow<CheckoutUiState> = mutableState.asStateFlow()
 
         private var cart: Cart? = null
+
+        // La cuenta con la que se abrió el sello de [cart] (`null`, un invitado).
+        private var cartOpenedFor: String? = null
         private var accountId: String? = null
         private var lastIntent: String? = null
         private var loadedFor: String? = null
@@ -84,7 +88,15 @@ class CheckoutViewModel
 
         init {
             viewModelScope.launch { sessionStore.state.collect { onSession(it) } }
-            viewModelScope.launch { cartStore.cart.collect { onCart(it) } }
+            viewModelScope.launch {
+                cartStore.cart.collect { sealed ->
+                    // El sello se abre aquí, con la cuenta vigente en este momento: una bolsa calculada para otra cuenta no
+                    // es la de esta, y se trata como «sin bolsa» hasta que llegue la que sí lo es.
+                    val account = sessionStore.state.value.signedInAccount()
+                    cartOpenedFor = account
+                    onCart(sealed.openFor(account))
+                }
+            }
         }
 
         private fun onSession(session: SessionState) {
@@ -140,6 +152,8 @@ class CheckoutViewModel
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
             gps.reset()
+            // La bolsa que se abrió para otra cuenta no es de esta: no se carga ni se arranca nada con ella.
+            if (cartOpenedFor != sessionStore.state.value.signedInAccount()) cart = null
             val empty = cart?.isEmpty() != false
             mutableState.update {
                 CheckoutUiState(
@@ -149,7 +163,9 @@ class CheckoutViewModel
                             empty -> CheckoutPhase.EmptyBag
                             else -> CheckoutPhase.Loading
                         },
-                    lines = if (empty) emptyList() else it.lines,
+                    // Solo quedan las líneas de una bolsa abierta para la cuenta vigente (si su entrega llegó antes que
+                    // este cierre); si no, las trae la bolsa de la nueva.
+                    lines = cart?.takeIf { !it.isEmpty() }?.toBagLines().orEmpty(),
                 )
             }
         }
@@ -157,7 +173,9 @@ class CheckoutViewModel
         private fun onCart(current: Cart?) {
             cart = current
             if (current == null || current.isEmpty()) {
-                if (mutableState.value.phase != CheckoutPhase.Opening) {
+                val phase = mutableState.value.phase
+                // Sin sesión se sigue pidiendo que entre: que la bolsa quede vacía no lo cambia.
+                if (phase != CheckoutPhase.Opening && phase != CheckoutPhase.SignInRequired) {
                     // Sin bolsa no hay nada que cargar ni cotizar: lo que esté en vuelo sería de una bolsa que ya no existe.
                     loadJob?.cancel()
                     loadJob = null
@@ -168,7 +186,13 @@ class CheckoutViewModel
                     // Al enviar, la bolsa se vacía dentro del libro ANTES de abrir el pedido: no debe parpadear.
                     // Sin bolsa tampoco queda hoja abierta: lo que traiga ya no tiene a qué aplicarse.
                     if (!mutableState.value.sending) {
-                        mutableState.update { it.copy(phase = CheckoutPhase.EmptyBag, sheet = null) }
+                        mutableState.update {
+                            it.copy(
+                                phase = CheckoutPhase.EmptyBag,
+                                sheet = null,
+                                lines = emptyList(),
+                            )
+                        }
                     }
                 }
                 return

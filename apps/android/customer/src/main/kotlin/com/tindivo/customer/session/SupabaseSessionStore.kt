@@ -5,6 +5,7 @@ import com.tindivo.core.network.RetryAfterShieldInterceptor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -79,11 +80,19 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * E/S acotada de [boundedIo] arranca en ese alcance y quien llama sigue hasta instalar el plazo; con un despachador que
  * ejecuta en línea, una E/S bloqueante volvería a correr en el hilo de quien llama antes del plazo y a retener el
  * candado (CAX-001). En las pruebas, un despachador en línea solo sirve con un `AuthBackend` que no bloquea.
+ *
+ * [state] se publica SOLO en [publisher]; en la app es el hilo principal (ver [createSupabaseSessionStore]), el mismo en
+ * el que las pantallas abren cada sello ([ForAccount]) y entregan lo abierto sin suspenderse en medio. Así abrir con A y
+ * entregar no se puede intercalar con la publicación de B desde otro hilo (CAX-003 de N6): mientras el principal entrega,
+ * B espera; cuando B se publica, ninguna apertura con A está a medio entregar. Quien cambia la sesión espera (bajo el
+ * candado) a que el principal la publique.
+ * No tiene valor por defecto: quien lo construye elige el hilo a propósito (las pruebas sin principal, en línea).
  */
 internal class SupabaseSessionStore(
     private val backend: AuthBackend,
     private val clock: Clock,
     private val scope: CoroutineScope,
+    private val publisher: CoroutineDispatcher,
     private val publishLock: SessionPublishLock = SessionPublishLock(),
 ) : SessionStore {
     private val mutex = Mutex()
@@ -215,9 +224,14 @@ internal class SupabaseSessionStore(
                 // destruir sus claves al despertar. (Refrescar y confirmar solo escriben con una sesión en memoria, y esa
                 // sesión nace aquí, después de esta comprobación.)
                 if (abandonedAlive()) return@withLock SignInResult.Failed
-                adopt(backend.signInWithGoogle(idToken, rawNonce, termsPending), entering = true)
-                // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
-                mutableClosePending.value = false
+                val snapshot = backend.signInWithGoogle(idToken, rawNonce, termsPending)
+                // Publicar, la generación y la marca de cierre van juntas y sin cancelación: `adopt` espera al hilo de
+                // publicación, y cancelarse ahí dejaría la cuenta nueva publicada con el cierre anterior pendiente.
+                withContext(NonCancellable) {
+                    adopt(snapshot, entering = true)
+                    // La sesión nueva reemplazó a la que quedó pendiente de cerrar (el archivo lo escribe el backend).
+                    mutableClosePending.value = false
+                }
                 SignInResult.Success
             } catch (e: CancellationException) {
                 throw e
@@ -396,11 +410,7 @@ internal class SupabaseSessionStore(
             return
         }
         mutableClosePending.value = outcome.closePending
-        if (snapshot != null) {
-            adopt(snapshot, countsAsChange = false)
-        } else {
-            publishLock.withLock { mutableState.value = SessionState.SignedOut }
-        }
+        if (snapshot != null) adopt(snapshot, countsAsChange = false) else publish(SessionState.SignedOut)
     }
 
     // Corre la E/S bloqueante en su propia corrutina y espera como mucho [RESTORE_TIMEOUT_MILLIS]: esperar dentro de
@@ -483,22 +493,40 @@ internal class SupabaseSessionStore(
 
     private fun TokenSnapshot.secondsLeft(): Long = expiresAtEpochSeconds - clock.instant().epochSecond
 
-    // Todo cambio de la cuenta visible va dentro de `publishLock` (CAX-001): bloque corto y sin suspensiones, que se toma
-    // con `mutex` ya tomado (orden: mutex → publishLock). [entering] = entrar a una cuenta: sube `signInGeneration`
-    // DESPUÉS del estado (ver SessionStore.signInGeneration), en el mismo bloque.
-    private fun adopt(
+    // Todo cambio de la cuenta visible corre en [publisher] (CAX-003 de N6) y, ya en ese hilo, dentro de `publishLock`
+    // (CAX-001 de los avisos): son dos exclusiones distintas, contra las pantallas y contra el servicio de avisos. Solo
+    // bajo `mutex` (orden: mutex → publishLock); lo de dentro es corto y no suspende. Se completa aunque quien llama se
+    // cancele: una sesión adoptada y no publicada dejaría la UI en otra cuenta. Si el valor no cambia (un refresco de la
+    // misma entrada), no salta de hilo.
+    private suspend fun publish(
+        next: SessionState,
+        afterState: () -> Unit = {},
+        change: () -> Unit = {},
+    ) {
+        val apply = {
+            publishLock.withLock {
+                change()
+                mutableState.value = next
+                afterState()
+            }
+        }
+        if (mutableState.value == next) apply() else withContext(NonCancellable + publisher) { apply() }
+    }
+
+    // [entering] = entrar a una cuenta: sube `signInGeneration` DESPUÉS del estado (ver SessionStore.signInGeneration),
+    // en el mismo bloque.
+    private suspend fun adopt(
         snapshot: TokenSnapshot,
         countsAsChange: Boolean = true,
         entering: Boolean = false,
     ): TokenSnapshot {
-        publishLock.withLock {
+        val next = SessionState.SignedIn(snapshot.userId, sessionEntry(snapshot.accessToken))
+        publish(next, afterState = { if (entering) signIns.value += 1 }) {
             current = snapshot
             mutableTermsRequired.value = snapshot.termsUnknown
             termsRestricted = snapshot.termsUnknown || snapshot.termsPending
             termsPending.value = snapshot.termsPending
             if (countsAsChange) generation.incrementAndGet()
-            mutableState.value = SessionState.SignedIn(snapshot.userId, sessionEntry(snapshot.accessToken))
-            if (entering) signIns.value += 1
         }
         return snapshot
     }
@@ -558,7 +586,7 @@ internal class SupabaseSessionStore(
         mutableClosePending.value = !cleared
         // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y la
         // limpieza del cierre lo retira) o ya ve esta sesión cerrada y no se pinta.
-        publishLock.withLock { mutableState.value = SessionState.SignedOut }
+        publish(SessionState.SignedOut)
         return cleared
     }
 }
@@ -580,7 +608,8 @@ private const val AUTH_CALL_TIMEOUT_SECONDS = 20L
  * Arma el almacén de sesión real: Auth por REST ([GoTrueAuthBackend]) con un cliente HTTP propio, sin el token de la
  * API, sin reintentos ni redirecciones, y la sesión cifrada en [file]. Lleva el mismo escudo que el cliente de la API
  * (`TindivoHttp.kt`): sin autenticadores (401 y 407) y con [RetryAfterShieldInterceptor], porque OkHttp reenvía solo
- * un 503 con `Retry-After: 0` y un refresh token solo vale una vez.
+ * un 503 con `Retry-After: 0` y un refresh token solo vale una vez. La sesión se publica en [publisher], por defecto el
+ * hilo principal: el de las pantallas que abren los sellos (CAX-003 de N6, ver [SupabaseSessionStore]).
  */
 internal fun createSupabaseSessionStore(
     url: String,
@@ -589,6 +618,7 @@ internal fun createSupabaseSessionStore(
     clock: Clock,
     scope: CoroutineScope,
     io: CoroutineDispatcher,
+    publisher: CoroutineDispatcher = Dispatchers.Main.immediate,
     publishLock: SessionPublishLock = SessionPublishLock(),
 ): SessionStore {
     val client =
@@ -606,5 +636,5 @@ internal fun createSupabaseSessionStore(
             .addNetworkInterceptor(RetryAfterShieldInterceptor())
             .build()
     val backend = GoTrueAuthBackend("${url.trimEnd('/')}/auth/v1/".toHttpUrl(), publishableKey, client, file, clock, io)
-    return SupabaseSessionStore(backend, clock, scope, publishLock)
+    return SupabaseSessionStore(backend, clock, scope, publisher, publishLock)
 }

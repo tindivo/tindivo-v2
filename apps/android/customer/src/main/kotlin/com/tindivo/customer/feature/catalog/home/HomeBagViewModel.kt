@@ -3,6 +3,10 @@ package com.tindivo.customer.feature.catalog.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.session.ForAccount
+import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.openedFor
+import com.tindivo.customer.session.signedInAccount
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,11 +20,19 @@ class HomeBagViewModel
     @Inject
     constructor(
         cartStore: CartStore,
+        sessionStore: SessionStore,
     ) : ViewModel() {
-        val count: StateFlow<Int> =
+        // La caché lleva el sello de la cuenta; lo público lo abre con la cuenta vigente en cada entrega.
+        private val cached: StateFlow<ForAccount<Int>?> =
             cartStore.cart
-                .map { it?.count ?: 0 }
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), 0)
+                .map { sealed -> sealed.map { it?.count ?: 0 } }
+                .stateIn(
+                    viewModelScope,
+                    SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS, replayExpirationMillis = 0),
+                    null,
+                )
+
+        val count: StateFlow<Int> = cached.openedFor(sessionStore.state, 0) { it }
 
         private companion object {
             const val STOP_TIMEOUT_MS = 5_000L

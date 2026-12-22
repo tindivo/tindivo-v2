@@ -50,10 +50,12 @@ import com.tindivo.customer.feature.profile.GoogleNameHint
 import com.tindivo.customer.feature.profile.ProfileOutcome
 import com.tindivo.customer.feature.profile.ProfileViewModel
 import com.tindivo.customer.feature.profile.RepositoryProfileGateway
+import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -274,6 +276,7 @@ class CheckoutSheetDeliveryTest {
                     scope = diskScope,
                     produceFile = { cartFile },
                 ),
+                MutableStateFlow<SessionState>(SessionState.SignedOut),
             )
         val line = CartLine(SHEET_ITEM, "1/4 de pollo", BigDecimal("12.50"), emptyList(), null, 2, null)
         runBlocking { cartStore.replace(SHEET_BUSINESS, "Pollería Don Lucho", line) }

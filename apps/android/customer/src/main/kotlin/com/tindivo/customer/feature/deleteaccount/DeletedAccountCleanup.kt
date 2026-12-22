@@ -51,16 +51,19 @@ enum class CleanupOutcome {
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
  * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
  *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
- * - la bolsa ([CartStore.clearIf]): es del aparato, no de una cuenta; se vacía solo si nadie entró desde que se
- *   confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es la misma
- *   bolsa que había al borrar (su huella).
+ * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir» es de la cuenta y
+ *   se borra siempre, también al retomar en otro proceso y aunque entretanto haya entrado otra persona. Después
+ *   [CartStore.clearIf], para la bolsa sin dueño, que es del aparato, no de una cuenta: se vacía solo si nadie entró
+ *   desde que se confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es
+ *   la misma bolsa que había al borrar (su huella).
  *
  * Antes de empezar se apunta en [journal] la cuenta (solo la cuenta, nunca la bolsa). Si una etapa falla, las demás se
  * intentan igual, nada sale como excepción y la cuenta queda pendiente: [start] la retoma al arrancar la app y cada vez
- * que alguien entra. Las etapas de la cuenta son solo suyas y se repiten sin riesgo. La bolsa se intenta vaciar
- * solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si ahí falla, se conserva: no hay forma
- * durable de demostrar que nadie entró entre un proceso y otro, así que tras reabrir la app la bolsa no se toca (un
- * registro escrito por una versión anterior con su bolsa se retoma igual, sin ella).
+ * que alguien entra. Las etapas de la cuenta y el primer paso de la bolsa son solo suyos y se repiten sin riesgo.
+ * La bolsa sin dueño se intenta vaciar solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si
+ * ahí falla, se conserva: no hay forma durable de demostrar que nadie entró entre un proceso y otro, así que tras
+ * reabrir la app esa bolsa no se toca (un registro escrito por una versión anterior con su bolsa se retoma igual, sin
+ * ella). La repuesta con «Volver a pedir» sí se borra al retomar: su dueño está grabado en ella.
  *
  * Lo demás que depende de la cuenta vive en memoria (ViewModels) y se suelta al ver la sesión cerrada.
  */
@@ -98,7 +101,7 @@ class DeletedAccountCleanup
             withContext(NonCancellable) {
                 mutex.withLock {
                     // Si no se pudo leer la bolsa, se vacía la que haya (con la misma condición de que nadie entró).
-                    val read = attempt { cartStore.cart.first()?.fingerprint() }
+                    val read = attempt { cartStore.current()?.fingerprint() }
                     val target =
                         when {
                             read.isFailure -> CartTarget(null, generation)
@@ -178,15 +181,18 @@ class DeletedAccountCleanup
                     .map { data ->
                         attempt { data.forgetAccount(accountId) }.isSuccess
                     }.all { it }
+            // La bolsa repuesta por esta cuenta es suya: se borra siempre, sin mirar la sesión ni si hay bolsa apuntada.
+            val purged = attempt { cartStore.purgeOwnedBy(accountId) }.isSuccess
             val target = pending[accountId]
-            val cartDone =
+            // Los dos pasos por separado: que uno falle no impide intentar el otro en esta misma pasada.
+            val cleared =
                 target == null ||
                     attempt {
                         cartStore.clearIf(target.fingerprint) { isDeviceOf(accountId, target.generation) }
                     }.isSuccess
-            // Vaciada o no (porque ya no era de esa cuenta): la bolsa no se vuelve a intentar.
-            if (cartDone) pending[accountId] = null
-            val done = ledgerDone && reviewDone && accountDataDone && sessionDone && cartDone
+            // Vaciada o no (porque ya no era de esa cuenta): la bolsa sin dueño no se vuelve a intentar.
+            if (cleared) pending[accountId] = null
+            val done = ledgerDone && reviewDone && accountDataDone && sessionDone && purged && cleared
             if (done) {
                 pending.remove(accountId)
                 attempt { journal.update { entries -> entries.filter { it.accountId != accountId } } }

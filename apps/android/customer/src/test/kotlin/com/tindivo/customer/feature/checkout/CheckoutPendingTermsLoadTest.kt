@@ -5,6 +5,7 @@ import com.tindivo.core.network.AccessTokenSource
 import com.tindivo.customer.session.FakeBackend
 import com.tindivo.customer.session.SupabaseSessionStore
 import com.tindivo.customer.session.TokenSnapshot
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -42,7 +43,7 @@ class CheckoutPendingTermsLoadTest : CheckoutHarness() {
                     signInResult = { TokenSnapshot(sessionJwt("user-1"), "user-1", 2_000_000L, termsPending = true) }
                 }
             val clock = Clock.fixed(Instant.ofEpochSecond(1_000_000L), ZoneOffset.UTC)
-            val real = SupabaseSessionStore(backend, clock, backgroundScope)
+            val real = SupabaseSessionStore(backend, clock, backgroundScope, publisher = Dispatchers.Unconfined)
             real.signInWithGoogle("id", "nonce", termsPending = true)
             val reachedInterceptor = CountDownLatch(1)
             wire(io, SignalingSource(real, reachedInterceptor))

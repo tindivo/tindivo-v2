@@ -93,7 +93,7 @@ internal abstract class DeleteAccountHarness {
                     produceFile = { File(folder.root, "tindivo_cart.json") },
                 ),
             )
-        cartStore = CartStore(cartData)
+        cartStore = CartStore(cartData, session.state)
         // Nunca se llama: solo está para que el 426 tenga dónde avisarse.
         val unused =
             SystemRepository(
@@ -175,11 +175,10 @@ internal abstract class DeleteAccountHarness {
             "negocio",
             "Pollería",
             CartLine("plato", "Lomo", BigDecimal("12.50"), emptyList(), null, 1, null),
-            null,
         )
     }
 
-    protected suspend fun cart(): Cart? = cartStore.cart.first()
+    protected suspend fun cart(): Cart? = cartStore.current()
 
     private fun attempt(key: String) =
         Attempt(key, "huella", AttemptPhase.Uncertain, sentAtEpochMs = 1L, lastResponseDefinitive = false)

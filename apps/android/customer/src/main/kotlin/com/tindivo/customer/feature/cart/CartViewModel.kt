@@ -2,6 +2,10 @@ package com.tindivo.customer.feature.cart
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tindivo.customer.session.ForAccount
+import com.tindivo.customer.session.SessionStore
+import com.tindivo.customer.session.openedFor
+import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -161,20 +165,33 @@ class CartViewModel
     @Inject
     constructor(
         private val store: CartStore,
+        private val sessionStore: SessionStore,
         private val menuSource: CartMenuSource,
         private val clock: Clock,
     ) : ViewModel() {
         private val menu = MutableStateFlow<MenuCheck>(MenuCheck.Loading(null))
         private var menuJob: Job? = null
 
+        // Lo que se guarda en caché lleva el sello de la cuenta, y `replayExpirationMillis = 0` suelta la copia al quedarse
+        // sin suscriptores. Lo que se publica ([state]) abre el sello con la cuenta vigente en cada entrega, también la
+        // repetición al volver a suscribirse dentro de los 5 s.
+        private val cached: StateFlow<ForAccount<CartUiState>?> =
+            combine(store.cart, menu) { sealed, check ->
+                sealed.map { it.toUi().checkedAgainst(it, check, clock.instant()) }
+            }.stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
+                null,
+            )
+
         val state: StateFlow<CartUiState> =
-            combine(store.cart, menu) { cart, check -> cart.toUi().checkedAgainst(cart, check, clock.instant()) }
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CartUiState.Loading)
+            cached.openedFor(sessionStore.state, CartUiState.Loading) { it }
 
         init {
             // La validación no se guarda: se pide la carta al abrir la bolsa y cuando cambia el negocio de la bolsa.
             viewModelScope.launch {
                 store.cart
+                    .map { it.openFor(sessionStore.state.value.signedInAccount()) }
                     .map { cart -> cart?.takeUnless { it.isEmpty() }?.businessId }
                     .distinctUntilChanged()
                     .collect { businessId -> if (businessId != null) loadMenu(businessId) else resetMenu() }

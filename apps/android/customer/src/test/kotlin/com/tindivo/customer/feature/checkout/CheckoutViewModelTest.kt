@@ -180,7 +180,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
             assertNotNull(request.headers["Idempotency-Key"])
             assertEquals(CheckoutPhase.Opening, vm.state.value.phase)
             assertEquals(ORDER_ID, vm.state.value.createdOrderId)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
         }
 
     @Test
@@ -591,7 +591,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
 
             assertTrue(orders().isEmpty())
             assertEquals(ORDER_ID, vm.state.value.createdOrderId)
-            assertNull(cartStore.cart.first())
+            assertNull(cartStore.current())
         }
 
     @Test

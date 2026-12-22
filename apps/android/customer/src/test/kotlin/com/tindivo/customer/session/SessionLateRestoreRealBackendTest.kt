@@ -129,7 +129,7 @@ class SessionLateRestoreRealBackendTest {
                     """"expiresAtEpochSeconds":9999999999,"termsAccepted":true}"""
             val file = BlockingFile(content = old)
             server.enqueue(MockResponse.Builder().code(204).build())
-            val store = SupabaseSessionStore(backend(file), clock, backgroundScope)
+            val store = SupabaseSessionStore(backend(file), clock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             settle { file.started.count == 0L }
 
@@ -196,7 +196,7 @@ class SessionLateRestoreRealBackendTest {
     fun `salir con la lectura colgada y luego entrar no deja que la lectura tardia borre la sesion nueva`() =
         runTest {
             val file = BlockingFile()
-            val store = SupabaseSessionStore(backend(file), clock, backgroundScope)
+            val store = SupabaseSessionStore(backend(file), clock, backgroundScope, publisher = Dispatchers.Unconfined)
             runCurrent()
             settle { file.started.count == 0L }
 

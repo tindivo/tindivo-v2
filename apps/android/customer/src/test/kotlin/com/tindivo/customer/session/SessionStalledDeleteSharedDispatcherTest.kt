@@ -127,7 +127,7 @@ class SessionStalledDeleteSharedDispatcherTest {
         scope: CoroutineScope,
     ): SupabaseSessionStore {
         val backend = GoTrueAuthBackend(server.url("/auth/v1/"), "pk", client, file, clock, Dispatchers.IO)
-        return SupabaseSessionStore(backend, clock, scope)
+        return SupabaseSessionStore(backend, clock, scope, publisher = Dispatchers.Unconfined)
     }
 
     private fun runStalled(
