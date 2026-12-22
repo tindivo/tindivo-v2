@@ -24,8 +24,8 @@ async function stillSameAccount(touch: Touch): Promise<boolean> {
  * «Cerrar sesión» en ESTE dispositivo: primero la baja del push (`dropPush`), después la sesión.
  *
  * La identidad se fija al pulsar. Si durante la baja entró otra cuenta, no se cierra nada: `signOutLocal` actúa sobre
- * la sesión vigente, que ya sería la de la otra. Un fallo de la baja (sin red, sin service worker) NO bloquea la
- * salida: quien pulsa «cerrar sesión» tiene que salir.
+ * la sesión vigente, que ya sería la de la otra. Un fallo de la baja (sin red, sin service worker) NO bloquea el
+ * intento de salir. Si lo que falla es el cierre mismo, devuelve `error`.
  */
 export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promise<SignOutResult> {
   const touch = captureTouch()
@@ -36,7 +36,8 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
   }
   if (!(await stillSameAccount(touch))) return 'stale'
   const { error } = await signOutLocal(getSupabaseBrowser())
-  if (error) return 'error'
+  // Si entró otra cuenta mientras respondía, el aviso saldría en su pantalla: es `stale`.
+  if (error) return (await stillSameAccount(touch)) ? 'error' : 'stale'
   return 'ok'
 }
 
@@ -81,6 +82,9 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
   // `supabase-js` devuelve el error en vez de lanzarlo, y sin red NO cierra la sesión (H-1). Se lanza para que
   // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada.
   const { error } = await signOutEverywhere(getSupabaseBrowser())
-  if (error) throw error
+  if (error) {
+    if (!(await stillSameAccount(touch))) return 'stale'
+    throw error
+  }
   return 'ok'
 }

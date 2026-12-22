@@ -29,9 +29,9 @@ export interface SignOutCapableClient {
  * Y el scope es por USUARIO, no por app: como Tindivo es multi-rol desde el día
  * 1, un global le tiraría además la sesión de cliente al mismo tiempo.
  *
- * Devuelve el error en lugar de lanzarlo, igual que supabase-js: quien cierra
- * sesión casi siempre quiere seguir adelante (limpiar estado, redirigir) aunque
- * la llamada de red haya fallado. El estado local se limpia igual.
+ * Devuelve el error en lugar de lanzarlo, igual que supabase-js. OJO: con error
+ * (sin red, 5xx) la sesión local NO se borra (medido con auth-js 2.106.2). Quien
+ * llama tiene que mirar `error` antes de dar la sesión por cerrada.
  */
 export async function signOutLocal(
   client: SignOutCapableClient,

@@ -304,6 +304,31 @@ describe('«Cerrar sesión en todos los dispositivos» de A no revoca las de B',
     expect(await salida).toBe('error')
   })
 
+  it('R-2 local: el cierre de A falla cuando ya entró B: es «stale», el aviso no sale en la pantalla de B', async () => {
+    entra('a')
+    signOutLocal.mockImplementationOnce(async () => {
+      entra('b')
+      return { error: { message: 'Failed to fetch' } as never }
+    })
+
+    expect(await signOutThisDevice(async () => true)).toBe('stale')
+  })
+
+  it('R-2 global: la revocación de A falla cuando ya entró B: es «stale», no se lanza', async () => {
+    entra('a')
+    signOutEverywhere.mockImplementationOnce(async () => {
+      entra('b')
+      return { error: { message: 'Failed to fetch' } as never }
+    })
+    const salida = signOutEverywhereDevice()
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1))
+    deletes()[0]?.resolve(new Response(null, { status: 204 }))
+    await vi.waitFor(() => expect(dropLocalPushSubscription).toHaveBeenCalledTimes(1))
+    soltarDrop()
+
+    expect(await salida).toBe('stale')
+  })
+
   it('con la misma cuenta y el DELETE sin red, sale igual: A quiere salir (control)', async () => {
     entra('a')
     const salida = signOutEverywhereDevice()

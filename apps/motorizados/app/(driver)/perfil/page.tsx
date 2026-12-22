@@ -168,8 +168,8 @@ export default function PerfilPage() {
    * teléfono seguiría sonando con pedidos que este motorizado ya no puede
    * abrir, hasta que el navegador rotara el endpoint.
    *
-   * Un fallo de la baja NO bloquea el logout — quien pulsa «cerrar sesión»
-   * tiene que salir aunque no haya red. La fila huérfana que quede se recicla
+   * Un fallo de la baja NO bloquea el logout. Si falla el cierre mismo (sin
+   * red o 5xx), la sesión sigue y se avisa. La fila huérfana que quede se recicla
    * sola: el siguiente que entre en este dispositivo reclama el endpoint en el
    * POST (`cleanup-foreign`), y si nadie entra el proveedor acaba dando 410.
    */
@@ -188,9 +188,9 @@ export default function PerfilPage() {
     )
     // `stale`: entró otra cuenta mientras tanto y la pantalla ya es suya; no se la echa ni se navega (D-005).
     if (result === 'ok') router.replace('/')
-    // `error`: sin red no se cerró nada. Se avisa en vez de navegar con la sesión viva.
+    // `error`: sin red o con un fallo del servidor no se cerró nada. Se avisa en vez de navegar con la sesión viva.
     if (result === 'error')
-      alert('No se pudo cerrar la sesión sin conexión. Vuelve a intentarlo con señal.')
+      alert('No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.')
   }
 
   /**
