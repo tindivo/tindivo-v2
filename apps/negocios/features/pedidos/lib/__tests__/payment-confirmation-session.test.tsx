@@ -21,8 +21,8 @@ import {
 let soltarSesion: () => void = () => {}
 vi.mock('@tindivo/supabase', () => ({
   signOutLocal: () =>
-    new Promise<void>((resolve) => {
-      soltarSesion = resolve
+    new Promise<{ error: null }>((resolve) => {
+      soltarSesion = () => resolve({ error: null })
     }),
 }))
 vi.mock('@tindivo/ui', async (importOriginal) => ({

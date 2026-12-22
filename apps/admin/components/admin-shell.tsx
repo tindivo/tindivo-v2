@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import { api } from '@/lib/api'
 import { NAV_SECTIONS } from '@/lib/nav'
-import { signOutDevice } from '@/lib/sign-out'
+import { SIGN_OUT_ERROR, signOutDevice } from '@/lib/sign-out'
 import { AlertsBell } from './admin/alerts-bell'
 import { Ico } from './admin/icons'
 
@@ -106,9 +106,10 @@ function SignOutButton() {
   // para que un fallo no se pierda en una promesa sin dueño.
   async function handleSignOut() {
     try {
-      await signOutDevice()
+      if ((await signOutDevice()) === 'error') alert(SIGN_OUT_ERROR)
     } catch (err) {
       console.error('[admin] fallo al cerrar sesión', err)
+      alert(SIGN_OUT_ERROR)
     }
   }
 

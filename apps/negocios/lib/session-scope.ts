@@ -37,6 +37,10 @@ export function endSession(): void {
   emit()
 }
 
+export function sessionOwner(): string | null {
+  return owner
+}
+
 export function sessionEpoch(): number {
   return epoch
 }
