@@ -165,14 +165,26 @@ internal data class PrepayUiState(
 
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
- * «Paga ahora» no puede quedarse con el plazo vencido ni con la captura ya enviada (C1-007).
+ * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
+ * espera el pago (C1-007).
  */
 internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
     when {
-        this != OrderHeadline.Progress(OrderHero.PayNow) -> this
-        prepay.send is SendState.Sent -> OrderHeadline.Progress(OrderHero.VerifyingProof)
-        prepay.expiredUnpaid -> OrderHeadline.Progress(OrderHero.PaymentExpired)
-        else -> this
+        this != OrderHeadline.Progress(OrderHero.PayNow) -> {
+            this
+        }
+
+        prepay.send is SendState.Sent -> {
+            OrderHeadline.Progress(OrderHero.VerifyingProof)
+        }
+
+        prepay.expiredUnpaid || prepay.info is PrepayInfoState.NotAwaiting -> {
+            OrderHeadline.Progress(OrderHero.PaymentExpired)
+        }
+
+        else -> {
+            this
+        }
     }
 
 /** El servidor deja subir captura, y no hay ya una en revisión ni el pago confirmado. */

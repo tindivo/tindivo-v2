@@ -1,6 +1,11 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import com.tindivo.core.designsystem.TindivoTheme
@@ -167,6 +172,46 @@ class PrepayTitleTest {
         assertEquals(OrderHeadline.Progress(OrderHero.PaymentExpired), payNow.withPrepay(vencido))
         assertEquals(OrderHeadline.Progress(OrderHero.VerifyingProof), payNow.withPrepay(enviada))
         assertEquals(preparando, preparando.withPrepay(vencido))
+    }
+
+    @Test
+    fun `C1-007 si el servidor ya no espera el pago la cabecera y la seccion no ordenan pagar`() {
+        val cerrado = PrepayUiState(info = PrepayInfoState.NotAwaiting, send = SendState.Failed(SendProblem.Generic))
+        assertEquals(
+            OrderHeadline.Progress(OrderHero.PaymentExpired),
+            OrderHeadline.Progress(OrderHero.PayNow).withPrepay(cerrado),
+        )
+        composeRule.setContent {
+            TindivoTheme {
+                PrepaySection(state = cerrado, amount = "S/ 43.50", actions = PrepayActions(onForeground = {}))
+            }
+        }
+        composeRule.waitForIdle()
+        count("Paga", substring = true).assertCountEquals(0)
+        count("Tu pedido ya no está esperando el pago. Estamos actualizando su estado.").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1-007 vencido con la captura subiendo se sigue viendo que sube, sin ordenar pagar`() {
+        show(details(optional = false), send = SendState.Sending, countdown = PrepayCountdown.Expired)
+        assertExpiredWithoutPayment()
+        count("Subiendo…").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1-007 el pago opcional no tiene plazo, asi que una cuenta vencida no lo retira`() {
+        show(details(), countdown = PrepayCountdown.Expired)
+        count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+        count("987654321", substring = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1-007 el aviso de vencido es encabezado y se anuncia solo`() {
+        show(details(optional = false), countdown = PrepayCountdown.Expired)
+        composeRule.onAllNodes(hasText("Se acabó el tiempo para pagar") and isHeading()).assertCountEquals(1)
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        composeRule.onAllNodes(polite).assertCountEquals(1)
     }
 
     @Test

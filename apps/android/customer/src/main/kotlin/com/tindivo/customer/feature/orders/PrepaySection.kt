@@ -53,10 +53,11 @@ internal fun PrepaySection(
             // Vencido no se manda pagar ni se deja a la vista con qué: la transferencia se hace fuera de la app y nadie
             // la pararía. El detalle se vuelve a consultar solo y dirá en qué quedó el pedido (C1-007).
             if (state.expiredUnpaid) {
-                ExpiredNotice()
+                ExpiredNotice(sending = state.send is SendState.Sending)
                 return@Column
             }
-            PrepayTitle(state)
+            // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
+            if (state.info !is PrepayInfoState.NotAwaiting) PrepayTitle(state)
             when (val info = state.info) {
                 PrepayInfoState.Idle, PrepayInfoState.Loading -> {
                     OrdersLoading()
@@ -199,8 +200,9 @@ internal fun PrepayCountdownPill(countdown: PrepayCountdown) {
     }
 }
 
+/** El plazo venció. Con [sending], la captura que ya iba en camino sigue subiendo y el servidor aún puede aceptarla. */
 @Composable
-private fun ExpiredNotice() {
+private fun ExpiredNotice(sending: Boolean) {
     Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         Text(
             text = stringResource(R.string.prepay_expired_title),
@@ -210,6 +212,7 @@ private fun ExpiredNotice() {
             modifier = Modifier.semantics { heading() },
         )
         Text(text = stringResource(R.string.prepay_expired_body), style = MaterialTheme.typography.bodyMedium)
+        if (sending) Text(text = stringResource(R.string.prepay_sending), style = MaterialTheme.typography.bodyLarge)
     }
 }
 
