@@ -106,6 +106,7 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `create_customer_order` | función | sin asignar |  |
 | `create_fallback_appeal_review` | función | sin asignar |  |
 | `create_fraud_claim` | función | sin asignar |  |
+| `create_manual_order_idempotently` | función | sin asignar |  |
 | `create_order_idempotently` | función | sin asignar |  |
 | `create_order_review` | función | sin asignar |  |
 | `create_report_for_strike` | función | sin asignar |  |

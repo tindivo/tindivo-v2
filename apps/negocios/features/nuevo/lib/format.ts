@@ -10,39 +10,39 @@ export function isReferenceValid(reference: string, deliveryMethod: string): boo
   return reference.trim().length >= 5
 }
 
-export function getOrCreateIdempotencyKey(): string {
-  if (typeof window === 'undefined') return ''
-  let key = sessionStorage.getItem('tindivo:new-order-key')
-  if (!key) {
-    key =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `key-${Date.now()}-${Math.random()}`
-    sessionStorage.setItem('tindivo:new-order-key', key)
-  }
-  return key
+const KEY_STORAGE = 'tindivo:new-order-attempt'
+
+/** Pasado este rato desde el último envío, ya no se puede suponer que el siguiente es su reintento. */
+const RETRY_WINDOW_MS = 10 * 60_000
+
+export type Attempt =
+  /** `isRetry`: hay un envío anterior con esta clave del que no se sabe si entró. */
+  | { stale: false; key: string; isRetry: boolean }
+  /** Quedó un envío sin confirmar de hace rato: hay que mirar el tablero antes de enviar. */
+  | { stale: true }
+
+/**
+ * Empieza un envío y deja su clave guardada ANTES de que salga: sobrevive a un corte de red y a
+ * recargar la página. Lo guardado significa «envío sin confirmar»; quien envía llama a
+ * `clearAttempt` en cuanto el servidor da una respuesta definitiva.
+ */
+export function beginAttempt(): Attempt {
+  const [stored, at] = (sessionStorage.getItem(KEY_STORAGE) ?? '').split('|')
+  if (stored && Date.now() - Number(at) >= RETRY_WINDOW_MS) return { stale: true }
+  const key = stored || crypto.randomUUID()
+  sessionStorage.setItem(KEY_STORAGE, `${key}|${Date.now()}`)
+  return { stale: false, key, isRetry: Boolean(stored) }
 }
 
-export function clearIdempotencyKey(): void {
-  if (typeof window !== 'undefined') {
-    sessionStorage.removeItem('tindivo:new-order-key')
-  }
-}
-
-export function regenerateIdempotencyKey(): string {
-  clearIdempotencyKey()
-  return getOrCreateIdempotencyKey()
+export function clearAttempt(): void {
+  sessionStorage.removeItem(KEY_STORAGE)
 }
 
 export function mapFormError(err: unknown): string {
-  if (!(err instanceof ApiError)) {
-    if (
-      err instanceof Error &&
-      (err.message.includes('fetch') || err.message.includes('network'))
-    ) {
-      return 'Error de conexión con el servidor. Tu borrador se mantiene intacto. Vuelve a intentar.'
-    }
-    return 'No se pudo crear el pedido. Intenta nuevamente.'
+  // Sin respuesta (corte, plazo agotado) o con un 5xx no se sabe si el pedido entró: no se afirma
+  // que falló. Reintentar es seguro porque viaja la misma clave (0311).
+  if (!(err instanceof ApiError) || err.status >= 500) {
+    return 'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
   }
 
   const detail = (err.problem?.detail ?? err.message ?? '').toLowerCase()

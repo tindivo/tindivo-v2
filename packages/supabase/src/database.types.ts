@@ -3864,6 +3864,15 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      create_manual_order_idempotently: {
+        Args: {
+          p_args: Json
+          p_business_user_id: string
+          p_key: string
+          p_request_hash: string
+        }
+        Returns: Json
+      }
       create_order_idempotently: {
         Args: {
           p_args: Json

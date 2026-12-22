@@ -6,13 +6,7 @@ import { useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
 import { createKitchenSoundTrigger } from '@/lib/sound'
-import {
-  clearIdempotencyKey,
-  getOrCreateIdempotencyKey,
-  mapFormError,
-  num,
-  regenerateIdempotencyKey,
-} from '../lib/format'
+import { beginAttempt, clearAttempt, mapFormError, num } from '../lib/format'
 import type { Payment } from '../types'
 
 /** Banda de distancia. `null` = la cajera todavía no eligió. */
@@ -95,7 +89,6 @@ export function useCreateOrder() {
     const isCashish = payload.payment === 'pending_cash' || payload.payment === 'pending_mixed'
     const cleanPhone = payload.phone.replace(/\D/g, '')
 
-    const idempotencyKey = getOrCreateIdempotencyKey()
     const orderPayload = {
       deliveryMethod,
       paymentIntent: payload.payment === 'pending_wallet' ? 'pending_yape' : payload.payment,
@@ -114,10 +107,27 @@ export function useCreateOrder() {
       addressDirectoryId: payload.addressDirectoryId ?? undefined,
     }
 
+    /** No se envía nada: el tablero queda al día y la cajera decide si hace falta otro pedido. */
+    const pedirRevision = async (mensaje: string) => {
+      clearAttempt()
+      await refetchOrders({ force: true })
+      setError(mensaje)
+      setBusy(false)
+      submittingRef.current = false
+    }
+
+    const attempt = beginAttempt()
+    if (attempt.stale) {
+      await pedirRevision(
+        'Un envío anterior quedó sin confirmar. Revisa en Pedidos si ya entró. Si no está, o si este es otro pedido, vuelve a tocar el botón.',
+      )
+      return
+    }
+
     try {
-      await api.post('/business/orders', orderPayload, idempotencyKey)
+      await api.post('/business/orders', orderPayload, attempt.key)
       triggerKitchenSound()
-      clearIdempotencyKey()
+      clearAttempt()
       // `force` porque el cooldown de 1s no aplica aquí: acabamos de escribir y
       // sabemos que el servidor ya lo tiene. `refetchOrders` no rechaza nunca
       // —`usePolledQuery` se traga sus propios errores—, así que un fallo de red
@@ -125,33 +135,18 @@ export function useCreateOrder() {
       await refetchOrders({ force: true })
       router.replace('/')
     } catch (err) {
-      if (err instanceof ApiError) {
-        if (
-          err.code === 'idempotency_conflict' ||
-          (err.status === 409 && err.message.toLowerCase().includes('idempotency'))
-        ) {
-          const freshKey = regenerateIdempotencyKey()
-          try {
-            await api.post('/business/orders', orderPayload, freshKey)
-            triggerKitchenSound()
-            clearIdempotencyKey()
-            await refetchOrders({ force: true })
-            router.replace('/')
-            return
-          } catch (retryErr) {
-            if (retryErr instanceof ApiError && retryErr.status >= 400 && retryErr.status < 500) {
-              regenerateIdempotencyKey()
-            }
-            setError(mapFormError(retryErr))
-            setBusy(false)
-            submittingRef.current = false
-            return
-          }
-        }
-        if (err.status >= 400 && err.status < 500) {
-          regenerateIdempotencyKey()
-        }
+      if (err instanceof ApiError && err.code === 'idempotency_conflict') {
+        // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
+        // reenviaba solo con otra clave: eso era el duplicado.
+        await pedirRevision(
+          'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+        )
+        return
       }
+      // Un 4xx al PRIMER envío es definitivo: nada quedó sin confirmar. En un reintento no dice nada
+      // del envío que se perdió (p. ej. un 401 por sesión vencida), así que la clave se conserva; es
+      // seguro corregir y reenviar con ella porque un rechazo no la consume en el servidor (0311).
+      if (err instanceof ApiError && err.status < 500 && !attempt.isRetry) clearAttempt()
       setError(mapFormError(err))
       setBusy(false)
       submittingRef.current = false

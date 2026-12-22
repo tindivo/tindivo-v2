@@ -161,6 +161,32 @@ export async function createIdempotently(
 }
 
 /**
+ * Igual que `createIdempotently`, para el pedido manual de la cajera
+ * (`create_manual_order_idempotently`, 0311). El dueño es siempre el usuario de la sesión.
+ */
+export async function createManualOrderIdempotently(
+  supabase: TypedSupabaseClient,
+  args: {
+    businessUserId: string
+    key: string
+    requestHash: string
+    args: Record<string, unknown>
+  },
+): Promise<{
+  data: { replayed: boolean; data: unknown } | null
+  error: { code: string; message: string } | null
+}> {
+  const { data, error } = await supabase.rpc('create_manual_order_idempotently', {
+    p_business_user_id: args.businessUserId,
+    p_key: args.key,
+    p_request_hash: args.requestHash,
+    p_args: args.args as never,
+  })
+  if (error) return { data: null, error }
+  return { data: data as { replayed: boolean; data: unknown }, error: null }
+}
+
+/**
  * ¿El error es un rechazo determinista en el que NADA se guardó? Una RPC que lanza hace rollback,
  * así que P0001, P0002, 42501, 22P02 y 23xxx dejan la base como estaba y repetir la clave es
  * seguro. Un fallo de red, un timeout o un error desconocido puede venir de una escritura que sí

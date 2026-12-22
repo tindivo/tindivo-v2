@@ -3,7 +3,9 @@ import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
-import { handleError, ok } from '@/lib/http/problem'
+import { sha256Hex } from '@/lib/http/hash'
+import { createManualOrderIdempotently, isIdempotencyKey } from '@/lib/http/idempotency'
+import { handleError, problem } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
 
@@ -80,34 +82,62 @@ export function OPTIONS(req: Request): Response {
   return handleOptions(req)
 }
 
-/** El negocio crea un pedido manual (por teléfono). 403 si está bloqueado. */
+/**
+ * El negocio crea un pedido manual (por teléfono). 403 si está bloqueado.
+ *
+ * Exige `Idempotency-Key` (0311): el pedido y su clave se guardan en una transacción, así que
+ * reintentar tras un corte devuelve el mismo pedido en vez de crear otro.
+ */
 export async function POST(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
     const { user } = await requireRole(req, 'business')
+    const key = req.headers.get('idempotency-key')
+    if (!key || !isIdempotencyKey(key)) {
+      return problem('validation_error', {
+        detail: 'No se pudo identificar este envío. Recarga la página e intenta de nuevo.',
+        requestId,
+        headers: corsHeaders(req),
+      })
+    }
     const body = Schema.parse(await req.json())
-    const service = createServiceClient()
-    const { data, error } = await service.rpc('create_business_manual_order', {
-      p_business_user_id: user.id,
-      p_delivery_method: body.deliveryMethod,
-      p_payment_intent: body.paymentIntent,
-      p_customer_name: body.customerName ?? undefined,
-      p_customer_phone: body.customerPhone ?? undefined,
-      p_total_amount: body.totalAmount,
-      p_prep_time_minutes: body.prepTimeMinutes,
-      p_delivery_reference: body.deliveryReference ?? undefined,
-      p_delivery_distance_band: body.deliveryDistanceBand,
-      p_client_pays_with: body.clientPaysWith ?? undefined,
-      p_yape_amount: body.yapeAmount ?? undefined,
-      p_cash_amount: body.cashAmount ?? undefined,
-      p_address_directory_id: body.addressDirectoryId ?? undefined,
+    const { data, error } = await createManualOrderIdempotently(createServiceClient(), {
+      businessUserId: user.id,
+      key,
+      requestHash: await sha256Hex(JSON.stringify(body)),
+      args: {
+        p_delivery_method: body.deliveryMethod,
+        p_payment_intent: body.paymentIntent,
+        p_customer_name: body.customerName ?? undefined,
+        p_customer_phone: body.customerPhone ?? undefined,
+        p_total_amount: body.totalAmount,
+        p_prep_time_minutes: body.prepTimeMinutes,
+        p_delivery_reference: body.deliveryReference ?? undefined,
+        p_delivery_distance_band: body.deliveryDistanceBand,
+        p_client_pays_with: body.clientPaysWith ?? undefined,
+        p_yape_amount: body.yapeAmount ?? undefined,
+        p_cash_amount: body.cashAmount ?? undefined,
+        p_address_directory_id: body.addressDirectoryId ?? undefined,
+      },
     })
     if (error) {
+      if (error.code === 'IK409') {
+        throw new DomainError(
+          'Idempotency-Key ya usada: otro payload o un pedido cancelado',
+          'idempotency_conflict',
+        )
+      }
       if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')
       if (error.code === 'P0001') throw new DomainError(error.message, 'forbidden')
       throw new Error(error.message)
     }
-    return ok(data, { status: 201, headers: corsHeaders(req) })
+    return Response.json(
+      { data: data?.data },
+      {
+        status: 201,
+        headers: { ...corsHeaders(req), 'idempotency-replayed': String(data?.replayed === true) },
+      },
+    )
   } catch (err) {
     return handleError(err, requestId, req)
   }
