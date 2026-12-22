@@ -1632,6 +1632,9 @@ function AuthedChrome({ children, onSignOut }: { children: ReactNode; onSignOut:
 export function DashboardChrome({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   const [authed, setAuthed] = useState(false)
+  // La cuenta con sesión. Es la `key` del panel: si pasa de A a B sin quedar sin sesión, todo se monta de nuevo y B no
+  // hereda el negocio ni los pedidos de A (D-005). Un refresco de token no cambia la cuenta y no remonta.
+  const [cuenta, setCuenta] = useState<string | null>(null)
 
   useEffect(() => {
     const supabase = getSupabaseBrowser()
@@ -1658,6 +1661,7 @@ export function DashboardChrome({ children }: { children: ReactNode }) {
       .getSession()
       .then(({ data }) => {
         bindSessionOwner(data.session?.user.id ?? null)
+        setCuenta(data.session?.user.id ?? null)
         setAuthed(!!data.session)
       })
       .catch(() => {
@@ -1667,6 +1671,7 @@ export function DashboardChrome({ children }: { children: ReactNode }) {
       .finally(() => setReady(true))
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
       bindSessionOwner(session?.user.id ?? null)
+      setCuenta(session?.user.id ?? null)
       setAuthed(!!session)
     })
     return () => sub.subscription.unsubscribe()
@@ -1675,7 +1680,7 @@ export function DashboardChrome({ children }: { children: ReactNode }) {
   if (!ready) return <DashboardSkeleton />
   if (!authed) return <Login onAuthed={() => setAuthed(true)} />
   return (
-    <AuthedChrome onSignOut={() => void closeSession(() => setAuthed(false))}>
+    <AuthedChrome key={cuenta} onSignOut={() => void closeSession(() => setAuthed(false))}>
       {children}
     </AuthedChrome>
   )

@@ -11,8 +11,8 @@ import { sessionOwner, subscribeSessionScope } from './session-scope'
  * la 0303 niega la entrega (`payment_already_confirmed`) y el pedido vuelve a «recogido» sin que nadie se lo diga.
  *
  * Por eso se guardan aquí, en `localStorage` (sobreviven a una recarga y a cerrar la app), con el texto que mandó el
- * servidor, hasta que el motorizado cierra el aviso. Solo `deliver`: es dinero y es la única acción cuyo rechazo
- * deja al motorizado creyendo que terminó.
+ * servidor, hasta que el motorizado cierra el aviso. Solo `deliver` y `no_show`: son las acciones que cierran
+ * el pedido, y su rechazo deja al motorizado creyendo que terminó.
  *
  * DOS GARANTÍAS MÁS (R1 de la versión final, lote D):
  *
@@ -33,6 +33,8 @@ export interface DiscardedDelivery {
   detail: string
   /** Cuándo se descartó (ms epoch). */
   at: number
+  /** Presente solo si lo descartado no fue una entrega, sino «el cliente no apareció». */
+  action?: 'no_show'
   /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */
   ownerId: string | null
 }

@@ -326,7 +326,10 @@ export function DetailScreen({
     ((order.payment === 'prepaid' && order.proofStatus === 'verified') ||
       (pagoUnico != null && order.yaCobrado))
       ? `Ya confirmaste este pago: al cancelar se registra la devolución de ${soles(order.total)} en tu cuenta con Tindivo, y se la devuelves al cliente.`
-      : null
+      : // «Sí, me llegó» quedó sin respuesta: el servidor pudo guardarlo, y entonces cancelar sí registra la devolución.
+        order.total > 0 && pagoUnico != null && order.confirmacionIncierta
+        ? `No sabemos si tu confirmación del pago quedó guardada. Si quedó, al cancelar se registra la devolución de ${soles(order.total)} en tu cuenta con Tindivo, y se la devuelves al cliente.`
+        : null
   const acceptDisabled = busy || isLoadingActions
   const isPrepaidAwaitingProof =
     isPrepaid && !proofUrl && !isLoadingActions && order.status === 'pending_acceptance'

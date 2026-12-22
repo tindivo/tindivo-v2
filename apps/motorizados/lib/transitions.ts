@@ -6,10 +6,12 @@ import { recordDiscardedDelivery } from './discarded-deliveries'
 import {
   adoptLegacy,
   clearOptimistic,
+  countFailure,
   enqueue,
   legacyToCheck,
   markLegacyChecked,
   peekAll,
+  type QueuedTransition,
   reconcileOptimistic,
   remove,
   setOptimistic,
@@ -76,9 +78,9 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
  *   - la sesión cambió y falló por red: encolada a nombre de quien tocó, que la reenvía al volver;
  *   - la sesión cambió y el servidor la RECHAZÓ (4xx/5xx), o falló por red una acción que no se encola (`take`) o sin
- *     dueño: no quedó hecha ni encolada. Si era una entrega rechazada y hay dueño, queda el aviso de D-004 a nombre de
- *     quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como lo tiene
- *     el servidor.
+ *     dueño: no quedó hecha ni encolada. Si era una entrega o un «no apareció» y hay dueño, queda el aviso de D-004 a
+ *     nombre de quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como
+ *     lo tiene el servidor.
  */
 export type TransitionResult = 'ok' | 'queued' | 'stale'
 
@@ -105,8 +107,31 @@ const NEXT_STATUS: Record<string, string> = {
 const NEVER_QUEUED = new Set(['take'])
 
 /**
+ * Acciones que cierran el pedido: si no quedan registradas, el motorizado cree que terminó y el pedido sigue abierto.
+ * Nunca se pierden en silencio (D-004).
+ */
+const CLOSES_ORDER = new Set(['deliver', 'no_show'])
+
+/** Deja el aviso de una acción que cierra el pedido y no quedó registrada. Las demás no avisan. */
+function noticeIfClosing(item: Omit<QueuedTransition, 'params' | 'ts'>, detail: string): void {
+  if (!CLOSES_ORDER.has(item.action) || !item.ownerId) return
+  recordDiscardedDelivery({
+    key: item.key,
+    orderId: item.orderId,
+    shortId: item.shortId ?? null,
+    detail,
+    at: Date.now(),
+    ownerId: item.ownerId,
+    ...(item.action === 'no_show' ? { action: 'no_show' as const } : {}),
+  })
+}
+
+const NOT_SAVED = 'no había señal y el teléfono no pudo guardarla. Regístrala de nuevo.'
+
+/**
  * Postea una transición. Si falla por RED (no por validación del servidor),
  * la encola con su Idempotency-Key y devuelve 'queued' — la UI avanza optimista.
+ * Si el teléfono no puede guardarla, relanza el fallo de red: no se da por hecho lo que nadie va a enviar.
  * Los ApiError (4xx/5xx) se relanzan: son errores reales del dominio, y las
  * acciones de `NEVER_QUEUED` relanzan también los fallos de red. Si la sesión
  * cambió entretanto, devuelve 'stale' en vez de resultado o error (ver
@@ -153,16 +178,10 @@ export async function postTransition(
       if (!stale()) throw err
       // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
       // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
-      if (action === 'deliver' && owner) {
-        recordDiscardedDelivery({
-          key,
-          orderId,
-          shortId: meta.shortId ?? null,
-          detail: err.problem.detail ?? err.message,
-          at: Date.now(),
-          ownerId: owner,
-        })
-      }
+      noticeIfClosing(
+        { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
+        err.problem.detail ?? err.message,
+      )
       return 'stale'
     }
     if (NEVER_QUEUED.has(action) || !owner) {
@@ -170,7 +189,7 @@ export async function postTransition(
       // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
       throw err
     }
-    enqueue({
+    const saved = enqueue({
       key,
       orderId,
       action,
@@ -179,6 +198,11 @@ export async function postTransition(
       ...(meta.shortId ? { shortId: meta.shortId } : {}),
       ownerId: owner,
     })
+    if (!saved) {
+      if (!stale()) throw err
+      noticeIfClosing({ key, orderId, action, shortId: meta.shortId, ownerId: owner }, NOT_SAVED)
+      return 'stale'
+    }
     const next = NEXT_STATUS[action]
     if (next) setOptimistic(orderId, next, owner)
     return stale() ? 'stale' : 'queued'
@@ -187,13 +211,67 @@ export async function postTransition(
 
 let flushing = false
 
+/** Fallos pasajeros que se aguantan antes de avisar: con el sondeo de 15 s, algo más de un minuto. */
+const MAX_TRANSIENT_FAILURES = 5
+
+/** Lo que el servidor contesta cuando no ha juzgado la acción: sesión por renovar, demasiadas peticiones o caída. */
+function isTransient(status: number): boolean {
+  return status === 401 || status === 408 || status === 429 || status >= 500
+}
+
+type AfterRejection =
+  | { outcome: 'done' | 'retry' | 'stop' }
+  | { outcome: 'discard'; detail?: string }
+
 /**
- * Reintenta la cola en orden FIFO. Un 4xx/5xx descarta el item (ya aplicado o
- * inválido); otro fallo de red detiene el flush hasta el próximo 'online'.
+ * El servidor negó un reenvío: ¿es que ya lo había registrado? Pasa si la primera petición llegó y se perdió la
+ * respuesta: la ruta de transición no es idempotente y al segundo envío contesta 409. Se le pregunta por el pedido
+ * antes de decirle al motorizado que no quedó.
  *
- * Una ENTREGA descartada no se pierde en silencio: queda apuntada con el texto
- * del servidor (`discarded-deliveries.ts`) y el motorizado ve un aviso hasta que
- * lo cierra. El pedido sigue abierto en el servidor y alguien tiene que saberlo.
+ * - `done`: ya está como pedía la acción.
+ * - `discard`: no lo está, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es más preciso.
+ * - `retry`: el servidor falló de forma pasajera al preguntarle.
+ * - `stop`: no hay red o cambió la sesión.
+ */
+async function afterRejection(
+  item: QueuedTransition,
+  token: string | null,
+  epoch: number,
+): Promise<AfterRejection> {
+  try {
+    const { data } = await apiWithToken(token).get<{ data: OrderDetailResponse }>(
+      `/driver/orders/${item.orderId}`,
+    )
+    if (sessionEpoch() !== epoch) return { outcome: 'stop' }
+    if (legacyVerdict(item.action, data) !== 'done') return { outcome: 'discard' }
+    const sent = item.params.paymentReal
+    const saved = data.order.paymentReal
+    // Un prepago se registra como `paid_prepaid` mande lo que mande la app: ahí no hay nada que comparar.
+    if (item.action === 'deliver' && sent != null && saved !== sent && saved !== 'paid_prepaid') {
+      return {
+        outcome: 'discard',
+        detail: 'ya figura entregado con otra forma de pago. Avísale al restaurante.',
+      }
+    }
+    return { outcome: 'done' }
+  } catch (err) {
+    if (!(err instanceof ApiError) || sessionEpoch() !== epoch) return { outcome: 'stop' }
+    return { outcome: isTransient(err.status) ? 'retry' : 'discard' }
+  }
+}
+
+/**
+ * Reintenta la cola en orden FIFO. Un fallo de red detiene el flush hasta el
+ * próximo intento. Un fallo pasajero del servidor (`isTransient`) deja el item
+ * en la cola, y lo que venga detrás del MISMO pedido espera con él; a los
+ * `MAX_TRANSIENT_FAILURES` se descarta con aviso. Un rechazo de verdad lo
+ * descarta, después de comprobar que no estuviera ya registrado
+ * (`afterRejection`).
+ *
+ * Una ENTREGA (o un «no apareció») descartada no se pierde en silencio: queda
+ * apuntada con el texto del servidor (`discarded-deliveries.ts`) y el motorizado
+ * ve un aviso hasta que lo cierra. El pedido sigue abierto en el servidor y
+ * alguien tiene que saberlo.
  *
  * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. El JWT decide a nombre de quién
  * sale: lo que encoló A, enviado con B dentro, saldría a nombre de B.
@@ -217,8 +295,9 @@ export async function flushQueue(): Promise<void> {
   flushing = true
   try {
     await resolveLegacy(owner, epoch)
+    const waiting = new Set<string>()
     for (const item of peekAll()) {
-      if (item.ownerId !== owner) continue
+      if (item.ownerId !== owner || waiting.has(item.orderId)) continue
       if (sessionEpoch() !== epoch) break
       const signer = await readSigner()
       if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch) break
@@ -232,19 +311,20 @@ export async function flushQueue(): Promise<void> {
         clearOptimistic(item.orderId, owner)
       } catch (err) {
         if (err instanceof ApiError) {
-          // El servidor lo rechazó (o ya se aplicó en un intento previo): descartar.
-          // El aviso de una entrega va ANTES de retirarla de la cola, y queda en
-          // memoria aunque no se pueda guardar (D-004). Es de quien la encoló, no
-          // de quien tenga la sesión cuando llega la respuesta (D-005).
-          if (item.action === 'deliver') {
-            recordDiscardedDelivery({
-              key: item.key,
-              orderId: item.orderId,
-              shortId: item.shortId ?? null,
-              detail: err.problem.detail ?? err.message,
-              at: Date.now(),
-              ownerId: item.ownerId,
-            })
+          const after: AfterRejection = isTransient(err.status)
+            ? { outcome: 'retry' }
+            : await afterRejection(item, signer.token, epoch)
+          if (after.outcome === 'stop') break
+          if (after.outcome === 'retry' && (item.fails ?? 0) + 1 < MAX_TRANSIENT_FAILURES) {
+            countFailure(item.key)
+            waiting.add(item.orderId)
+            continue
+          }
+          // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
+          // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
+          if (after.outcome !== 'done') {
+            const precise = after.outcome === 'discard' ? after.detail : undefined
+            noticeIfClosing(item, precise ?? err.problem.detail ?? err.message)
           }
           remove(item.key)
           clearOptimistic(item.orderId, owner)

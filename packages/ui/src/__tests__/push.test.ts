@@ -104,6 +104,28 @@ describe('unsubscribeFromPush', () => {
     expect(orden).toEqual(['del:https://push.example/abc', 'unsubscribe'])
   })
 
+  it('con la guarda en false no toca ni el backend ni el navegador (entró otra cuenta)', async () => {
+    const sub = suscripcion()
+    montarNavegador({ sub })
+    const del = vi.fn()
+
+    expect(await unsubscribeFromPush(del, async () => false)).toBe('nothing-to-do')
+    expect(del).not.toHaveBeenCalled()
+    expect(sub.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('si la otra cuenta entra durante el DELETE, no le suelta la suscripción', async () => {
+    const sub = suscripcion()
+    montarNavegador({ sub })
+    let sigue = true
+    const del = vi.fn(async () => {
+      sigue = false
+    })
+
+    expect(await unsubscribeFromPush(del, async () => sigue)).toBe('nothing-to-do')
+    expect(sub.unsubscribe).not.toHaveBeenCalled()
+  })
+
   it('si el DELETE falla NO se suelta la suscripción local', async () => {
     // El caso que justifica el orden. Soltarla igual dejaría una fila viva
     // apuntando a un endpoint muerto: el backend seguiría enviando avisos de

@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * Lo que cierra un pedido (entregar, «no apareció») nunca se pierde ni se niega en falso:
+ *
+ * - si el teléfono no puede guardar la acción sin señal, no se dice «entregado»;
+ * - si el servidor ya la había registrado y se perdió la respuesta, no se dice «no se registró»;
+ * - un fallo pasajero del servidor no la saca de la cola, pero tampoco se reintenta para siempre;
+ * - un «no apareció» rechazado avisa igual que una entrega.
+ *
+ * Corre el `api.ts` real y se mira cada `fetch`.
+ */
+
+type Sesion = { user: { id: string }; access_token: string } | null
+let sesionActual: Sesion = null
+vi.mock('../supabase/client', () => ({
+  getSupabaseBrowser: () => ({
+    auth: { getSession: async () => ({ data: { session: sesionActual } }) },
+  }),
+}))
+
+const envios: { path: string; key: string | null }[] = []
+let alLeer: () => Promise<Response> = async () => new Response('{}', { status: 500 })
+let alEnviar: (path: string) => Promise<Response> = async () => new Response('{"data":{}}')
+vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+  const path = new URL(url).pathname.replace('/api/v1', '')
+  if ((init.method ?? 'GET') === 'GET') return alLeer()
+  envios.push({ path, key: new Headers(init.headers).get('idempotency-key') })
+  return alEnviar(path)
+})
+
+const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
+const { flushQueue, postTransition } = await import('../transitions')
+const { getOptimistic, peekAll } = await import('../offline-queue')
+const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
+  '../discarded-deliveries'
+)
+const { DiscardedDeliveriesNotice } = await import('@/components/discarded-deliveries-notice')
+
+const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
+const problema = (status: number, detail: string) =>
+  new Response(JSON.stringify({ type: 'about:blank', title: 'x', status, code: 'x', detail }), {
+    status,
+  })
+const detalle = (status: string, paymentReal: string | null = null) =>
+  new Response(
+    JSON.stringify({
+      data: {
+        order: {
+          id: 'order-1',
+          shortId: 'ABCD2345',
+          status,
+          arrivedAtCustomerAt: null,
+          paymentReal,
+        },
+        isPreview: false,
+      },
+    }),
+  )
+
+function entra(id: string) {
+  sesionActual = { user: { id }, access_token: `tok-${id}` }
+  bindSessionOwner(null)
+  bindSessionOwner(id)
+}
+
+async function encolar(action: string, params: Record<string, unknown> = {}, order = 'order-1') {
+  alEnviar = sinRed
+  expect(await postTransition(order, action, params, { shortId: 'ABCD2345' })).toBe('queued')
+  envios.length = 0
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  envios.length = 0
+  resetSessionScopeForTests()
+  resetDiscardedDeliveriesMemoryForTests()
+  entra('driver-a')
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  resetSessionScopeForTests()
+})
+
+describe('sin señal y el teléfono no puede guardar', () => {
+  const sinEspacio = () =>
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('lleno', 'QuotaExceededError')
+    })
+
+  it('no dice que quedó en cola: lanza el fallo de red, como cualquier acción que no salió', async () => {
+    sinEspacio()
+    alEnviar = sinRed
+    await expect(
+      postTransition('order-1', 'deliver', { paymentReal: 'paid_cash' }),
+    ).rejects.toThrow('Failed to fetch')
+    expect(peekAll()).toEqual([])
+    expect(getOptimistic()).toEqual({})
+  })
+
+  it('si mientras tanto entró otra cuenta, queda el aviso para quien tocó y no para la otra', async () => {
+    sinEspacio()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fallar: () => void = () => {}
+    alEnviar = () =>
+      new Promise((_, rej) => {
+        fallar = () => rej(new TypeError('Failed to fetch'))
+      })
+    const resultado = postTransition('order-1', 'deliver', {}, { shortId: 'ABCD2345' })
+    await vi.waitFor(() => expect(envios).toHaveLength(1))
+    entra('driver-b')
+    fallar()
+
+    expect(await resultado).toBe('stale')
+    expect(listDiscardedDeliveries()).toEqual([])
+    entra('driver-a')
+    expect(listDiscardedDeliveries()).toEqual([
+      expect.objectContaining({ shortId: 'ABCD2345', persisted: false }),
+    ])
+  })
+})
+
+describe('el servidor niega el reenvío', () => {
+  const noRecogido = async () => problema(409, 'El pedido no esta recogido')
+
+  it.each([
+    'paid_cash',
+    'paid_prepaid',
+  ])('ya estaba entregado (se perdió la respuesta; registrado %s): se retira sin avisar', async (registrado) => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = noRecogido
+    alLeer = async () => detalle('delivered', registrado)
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('ya estaba entregado, pero con otra forma de pago: lo dice', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = noRecogido
+    alLeer = async () => detalle('delivered', 'paid_yape')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()[0]?.detail).toContain('otra forma de pago')
+  })
+
+  it('no estaba entregado: se retira y avisa con el texto del servidor', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(409, 'El restaurante ya confirmó el pago')
+    alLeer = async () => detalle('picked_up')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()[0]?.detail).toBe('El restaurante ya confirmó el pago')
+  })
+
+  it('se cae la red al preguntar: se queda en la cola, sin aviso', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = noRecogido
+    alLeer = sinRed
+    await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('un «no apareció» rechazado avisa, y no lo llama entrega', async () => {
+    await encolar('no_show')
+    alEnviar = async () => problema(409, 'Espera 5 minutos')
+    alLeer = async () => detalle('picked_up')
+    await flushQueue()
+    render(<DiscardedDeliveriesNotice />)
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Tu reporte de «no apareció» de #ABCD2345 no se registró: Espera 5 minutos',
+    )
+  })
+})
+
+describe('el servidor falla de forma pasajera', () => {
+  it.each([
+    401, 429, 500, 503,
+  ])('%i: se queda en la cola y sale después con la misma clave', async (status) => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(status, 'pasajero')
+    await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    expect(getOptimistic()).toEqual({ 'order-1': 'delivered' })
+    expect(listDiscardedDeliveries()).toEqual([])
+
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(envios).toHaveLength(2)
+    expect(envios[1]?.key).toBe(envios[0]?.key)
+  })
+
+  it('no adelanta lo que va detrás del mismo pedido, y sí lo de otro', async () => {
+    await encolar('pickup')
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    await encolar('pickup', {}, 'order-2')
+    alEnviar = async (path) =>
+      path.includes('order-1') ? problema(503, 'caído') : new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios.map((e) => e.path)).toEqual([
+      '/driver/orders/order-1/transition',
+      '/driver/orders/order-2/transition',
+    ])
+    expect(peekAll().map((i) => i.action)).toEqual(['pickup', 'deliver'])
+  })
+
+  it('no reintenta para siempre: al quinto fallo se retira y avisa', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(500, 'Error interno')
+    for (let i = 0; i < 4; i++) await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    expect(listDiscardedDeliveries()).toEqual([])
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()[0]?.detail).toBe('Error interno')
+  })
+})

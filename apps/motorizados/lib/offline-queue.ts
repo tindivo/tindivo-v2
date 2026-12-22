@@ -26,6 +26,8 @@ export interface QueuedTransition {
   shortId?: string
   /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
   ownerId?: string
+  /** Cuántas veces el servidor contestó con un fallo pasajero (5xx, 401, 429…) al reenviarla. */
+  fails?: number
   /** Heredado de la versión anterior y adoptado tras confirmarlo el servidor (D-006): avisa hasta reenviarse. */
   legacy?: true
 }
@@ -49,19 +51,22 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-function write(key: string, value: unknown) {
+/** `false`: `localStorage` está lleno o bloqueado y no se guardó nada. No hay copia en memoria. */
+function write(key: string, value: unknown): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value))
+    return true
   } catch {
-    // localStorage lleno o bloqueado: la cola degrada a memoria de la sesión.
+    return false
   }
 }
 
 const queueListeners = new Set<() => void>()
 
-function writeQueue(list: QueuedTransition[]) {
-  write(OUTBOX_KEY, list)
+function writeQueue(list: QueuedTransition[]): boolean {
+  const saved = write(OUTBOX_KEY, list)
   for (const l of queueListeners) l()
+  return saved
 }
 
 /** Avisa de cada cambio de la cola: el aviso de lo heredado se repinta al resolverse. */
@@ -72,10 +77,16 @@ export function subscribeQueue(listener: () => void): () => void {
   }
 }
 
-export function enqueue(item: QueuedTransition) {
+/** Devuelve si quedó guardada. Con `false` no se va a reenviar nunca: quien llama no puede decir que está hecha. */
+export function enqueue(item: QueuedTransition): boolean {
   const list = read<QueuedTransition[]>(OUTBOX_KEY, [])
   list.push(item)
-  writeQueue(list)
+  return writeQueue(list)
+}
+
+/** Apunta un fallo pasajero del servidor sobre un elemento que se queda en la cola. */
+export function countFailure(key: string): void {
+  writeQueue(peekAll().map((i) => (i.key === key ? { ...i, fails: (i.fails ?? 0) + 1 } : i)))
 }
 
 export function peekAll(): QueuedTransition[] {

@@ -183,10 +183,15 @@ export type UnsubscribeResult = 'unsubscribed' | 'nothing-to-do' | 'failed' | 'u
  * que el proveedor devolviera 410. Ante un DELETE fallido no se toca nada local:
  * devuelve `'failed'` y la verdad sigue siendo "suscrito".
  *
+ * `seguir` (opcional) se consulta justo antes de cada baja: si devuelve `false`, no se toca nada más. El DELETE sale con
+ * la sesión de ese momento, así que sin ella se le quitarían los avisos a la cuenta que entró durante la espera al
+ * service worker (D-005).
+ *
  * Nunca lanza: cerrar sesión tiene que funcionar aunque no haya red.
  */
 export async function unsubscribeFromPush(
   del: (endpoint: string) => Promise<unknown>,
+  seguir?: () => Promise<boolean>,
 ): Promise<UnsubscribeResult> {
   if (!pushSupported()) return 'unsupported'
   try {
@@ -195,7 +200,9 @@ export async function unsubscribeFromPush(
     const sub = await reg.pushManager.getSubscription()
     if (!sub) return 'nothing-to-do'
 
+    if (seguir && !(await seguir())) return 'nothing-to-do'
     await del(sub.endpoint)
+    if (seguir && !(await seguir())) return 'nothing-to-do'
     await sub.unsubscribe()
     return 'unsubscribed'
   } catch {

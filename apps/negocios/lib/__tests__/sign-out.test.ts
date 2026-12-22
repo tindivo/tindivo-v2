@@ -9,6 +9,7 @@ let resultado: 'ok' | 'error' = 'ok'
 const cerrar = vi.fn()
 let alCerrar: () => void | Promise<void> = () => {}
 let alDarDeBaja: () => void = () => {}
+let sigue: boolean | undefined
 const olvidarApagado = vi.fn()
 vi.mock('@tindivo/supabase', () => ({
   closeLocalSession: async () => {
@@ -18,8 +19,9 @@ vi.mock('@tindivo/supabase', () => ({
   },
 }))
 vi.mock('@tindivo/ui', () => ({
-  unsubscribeFromPush: async () => {
+  unsubscribeFromPush: async (_del: unknown, seguir?: () => Promise<boolean>) => {
     alDarDeBaja()
+    sigue = await seguir?.()
     return 'unsubscribed'
   },
 }))
@@ -68,6 +70,16 @@ describe('signOutDevice del panel del negocio', () => {
 
     expect(await signOutDevice()).toBe('stale')
     expect(sessionOwner()).toBe('cajera-b')
+  })
+
+  it('la baja del push sigue con la misma cajera y se corta si entró otra', async () => {
+    await signOutDevice()
+    expect(sigue).toBe(true)
+
+    bindSessionOwner('cajera-a')
+    alDarDeBaja = () => bindSessionOwner('cajera-b')
+    await signOutDevice()
+    expect(sigue).toBe(false)
   })
 
   it('si entró otra cajera antes de cerrar, no le cierra la sesión', async () => {

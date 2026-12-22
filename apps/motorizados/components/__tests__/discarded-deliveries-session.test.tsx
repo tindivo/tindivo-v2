@@ -17,7 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
 vi.mock('@/lib/api', () => ({
-  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+  apiWithToken: () => ({
+    post: (...a: [string, unknown, string?]) => post(...a),
+    // Tras una negativa se consulta el pedido: sigue recogido.
+    get: async () => ({ data: { isPreview: false, order: { status: 'picked_up' } } }),
+  }),
 }))
 // La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
 // con una lectura de sesión cuyo dueño coincide con el del elemento (D-005).
@@ -162,6 +166,9 @@ describe('D-005 · el aviso es del motorizado que encoló la entrega', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     act(() => bindSessionOwner(null))
     act(() => bindSessionOwner('driver-a'))
+    // Sigue en la cola a nombre de A: al volver se reenvía y ahí se resuelve.
+    post.mockRejectedValueOnce(rechazoDeGuardia())
+    await act(async () => flushQueue())
     expect(screen.getByRole('alert').textContent).toContain('#ABCD2345')
   })
 })

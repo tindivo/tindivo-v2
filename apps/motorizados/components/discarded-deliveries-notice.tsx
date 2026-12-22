@@ -72,7 +72,8 @@ export function DiscardedDeliveriesNotice() {
           >
             <Icon name="error" size={20} filled className="mt-px shrink-0" />
             <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
-              Tu entrega {which}no se registró: {d.detail}
+              {d.action === 'no_show' ? 'Tu reporte de «no apareció» ' : 'Tu entrega '}
+              {which}no se registró: {d.detail}
               {/* No se pudo guardar en el teléfono (D-004): que lo sepa antes de cerrar la app. */}
               {!d.persisted && (
                 <span className="mt-1 block font-medium">

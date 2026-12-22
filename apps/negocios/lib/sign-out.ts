@@ -37,8 +37,10 @@ export async function signOutDevice(): Promise<SignOutResult> {
   // esperar a la red: lo que responda el servidor a partir de aquí es de una
   // sesión que se está cerrando y no se le apunta a la siguiente (D-005).
   endSession()
-  const baja = await unsubscribeFromPush((endpoint) =>
-    api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+  const baja = await unsubscribeFromPush(
+    (endpoint) =>
+      api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+    async () => !entroOtra(cuenta),
   )
   // Un fallo de la baja NO impide salir: quien pulsa «cerrar sesión» tiene que
   // poder intentarlo igual. La fila que quede se recicla sola — el siguiente

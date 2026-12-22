@@ -239,6 +239,31 @@ describe('DetailScreen · cancelar un pago ya confirmado avisa de la devolución
     expect(screen.getByText(/se registra la devolución de S\/ 25/)).toBeTruthy()
   })
 
+  it('confirmación sin respuesta: avisa de que la devolución puede registrarse, sin darla por hecha', async () => {
+    const inciertas = new Proxy(
+      { onConfirmDeliveryPayment: async () => 'uncertain' as const },
+      { get: (t, k) => (k in t ? t[k as keyof typeof t] : () => {}) },
+    ) as unknown as DetailActions
+    render(
+      <DetailScreen
+        order={pedidoViejo()}
+        items={[]}
+        proofUrl={null}
+        paymentQrs={[]}
+        busy={false}
+        actions={inciertas}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Ya me llegó el pago' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, me llegó' }))
+    await waitFor(() => expect(confirmationOutcome('row-a')).toBe('uncertain'))
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar este pedido/ }))
+    expect(
+      screen.getByText(/Si quedó, al cancelar se registra la devolución de S\/ 25/),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Ya confirmaste este pago/)).toBeNull()
+  })
+
   it('prepago verificado: avisa', () => {
     abrirCancelar({ ...pedidoViejo(), payment: 'prepaid', proofStatus: 'verified' })
     expect(screen.getByText(/se registra la devolución/)).toBeTruthy()

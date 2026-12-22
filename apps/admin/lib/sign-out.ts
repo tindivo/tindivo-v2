@@ -5,10 +5,21 @@ import { getSupabaseBrowser } from './supabase/client'
 
 /**
  * `error`: la sesión sigue abierta (sin red o un 5xx). Quien pulsó NO ha salido: se le dice y no se enseña el login.
+ * `stale`: mientras se cerraba entró otra cuenta en este navegador; no se le cierra ni se le avisa de lo ajeno.
  */
-export type SignOutResult = 'ok' | 'error'
+export type SignOutResult = 'ok' | 'error' | 'stale'
 
 export const SIGN_OUT_ERROR = 'No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.'
+
+/** La cuenta con sesión ahora mismo; `null` si no hay o no se pudo leer. */
+async function cuentaActual(): Promise<string | null> {
+  try {
+    const { data } = await getSupabaseBrowser().auth.getSession()
+    return data.session?.user.id ?? null
+  } catch {
+    return null
+  }
+}
 
 /**
  * Única salida de sesión del panel de administración: desengancha el
@@ -19,15 +30,25 @@ export const SIGN_OUT_ERROR = 'No se pudo cerrar la sesión. Revisa tu conexión
  * navegador seguiría recibiendo avisos de una cuenta de la que ya se salió.
  */
 export async function signOutDevice(): Promise<SignOutResult> {
-  const baja = await unsubscribeFromPush((endpoint) =>
-    api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+  const cuenta = await cuentaActual()
+  const entroOtra = async () => {
+    const ahora = await cuentaActual()
+    return cuenta !== null && ahora !== null && ahora !== cuenta
+  }
+  const baja = await unsubscribeFromPush(
+    (endpoint) =>
+      api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+    async () => !(await entroOtra()),
   )
   // Un fallo de la baja NO impide salir: se intenta cerrar igual. La fila que
   // quede se recicla sola.
   if (baja === 'failed') {
     console.error('[auth] no se pudo dar de baja el push al cerrar sesión')
   }
-  return closeLocalSession(getSupabaseBrowser())
+  // La sesión del navegador es una sola: si ya es de otra cuenta, cerrarla la echaría a ella.
+  if (await entroOtra()) return 'stale'
+  const cierre = await closeLocalSession(getSupabaseBrowser())
+  return cierre === 'error' && (await entroOtra()) ? 'stale' : cierre
 }
 
 let cerrando = false

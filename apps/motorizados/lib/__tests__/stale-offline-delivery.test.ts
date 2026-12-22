@@ -27,7 +27,10 @@ vi.stubGlobal('crypto', { randomUUID: () => `key-${Math.random().toString(16).sl
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
 vi.mock('../api', () => ({
-  apiWithToken: () => ({ post: (...a: [string, unknown, string?]) => post(...a) }),
+  apiWithToken: () => ({
+    post: (...a: [string, unknown, string?]) => post(...a),
+    get: async () => ({ data: { isPreview: false, order: { status: 'picked_up' } } }),
+  }),
 }))
 // La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
 // con una lectura de sesión cuyo dueño coincide con el del elemento (D-005).
