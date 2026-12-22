@@ -43,7 +43,7 @@ import {
   toOrderVM,
 } from '@/lib/orders/view-model'
 import { bindSessionOwner } from '@/lib/session-scope'
-import { SIGN_OUT_ERROR, signOutDevice } from '@/lib/sign-out'
+import { closeSession } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import {
   audioIsBlocked,
@@ -1675,12 +1675,7 @@ export function DashboardChrome({ children }: { children: ReactNode }) {
   if (!ready) return <DashboardSkeleton />
   if (!authed) return <Login onAuthed={() => setAuthed(true)} />
   return (
-    <AuthedChrome
-      onSignOut={async () => {
-        if ((await signOutDevice()) === 'ok') setAuthed(false)
-        else alert(SIGN_OUT_ERROR)
-      }}
-    >
+    <AuthedChrome onSignOut={() => void closeSession(() => setAuthed(false))}>
       {children}
     </AuthedChrome>
   )

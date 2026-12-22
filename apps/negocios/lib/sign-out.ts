@@ -1,4 +1,4 @@
-import { signOutLocal } from '@tindivo/supabase'
+import { closeLocalSession } from '@tindivo/supabase'
 import { unsubscribeFromPush } from '@tindivo/ui'
 import { olvidarApagado } from '@/hooks/use-push-status'
 import { api } from './api'
@@ -6,12 +6,18 @@ import { bindSessionOwner, endSession, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
- * `error`: el servidor no confirmó el cierre (sin red o un 5xx) y `supabase-js` conservó la sesión. Quien pulsó NO ha
- * salido: quien llama lo dice y no enseña el login.
+ * `error`: la sesión sigue abierta (sin red o un 5xx). Quien pulsó NO ha salido: se le dice y no se enseña el login.
+ * `stale`: mientras se cerraba entró otra cuenta en este navegador; no se le cierra ni se le avisa de lo ajeno.
  */
-export type SignOutResult = 'ok' | 'error'
+export type SignOutResult = 'ok' | 'error' | 'stale'
 
 export const SIGN_OUT_ERROR = 'No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.'
+
+/** `endSession` dejó la sesión sin dueña: si ahora hay una y no es quien pulsó, entró otra cuenta. */
+function entroOtra(cuenta: string | null): boolean {
+  const ahora = sessionOwner()
+  return ahora !== null && ahora !== cuenta
+}
 
 /**
  * Única salida de sesión del panel: desengancha el dispositivo de los avisos y
@@ -40,11 +46,15 @@ export async function signOutDevice(): Promise<SignOutResult> {
   if (baja === 'failed') {
     console.error('[auth] no se pudo dar de baja el push al cerrar sesión')
   }
-  const { error } = await signOutLocal(getSupabaseBrowser())
-  if (error) {
-    console.error('[auth] no se pudo cerrar la sesión', error)
-    // La cajera sigue dentro: su estado local vuelve a ser suyo, salvo que ya haya entrado otra.
-    if (sessionOwner() === null) bindSessionOwner(cuenta)
+  // La sesión del navegador es una sola: si ya es de otra cuenta, cerrarla la echaría a ella.
+  if (entroOtra(cuenta)) return 'stale'
+  const cierre = await closeLocalSession(getSupabaseBrowser())
+  if (cierre === 'error') {
+    console.error('[auth] no se pudo cerrar la sesión')
+    if (entroOtra(cuenta)) return 'stale'
+    // La cajera sigue dentro y vuelve a ser la dueña de lo que haga desde ahora. Lo de antes de pulsar no se recupera:
+    // si dejó un «Sí, me llegó» sin respuesta, la tarjeta ya no recuerda la duda, igual que al recargar.
+    bindSessionOwner(cuenta)
     return 'error'
   }
   // El «apagué los avisos en esta tablet» es de quien lo decidió, no del
@@ -52,5 +62,23 @@ export async function signOutDevice(): Promise<SignOutResult> {
   // arrancaría mudo sin que nadie pueda saber por qué: el estado se vería
   // exactamente igual que un equipo recién estrenado. Ver `APAGADO_KEY`.
   olvidarApagado()
-  return 'ok'
+  return entroOtra(cuenta) ? 'stale' : 'ok'
+}
+
+let cerrando = false
+
+/**
+ * Lo que hace el botón «Cerrar sesión»: sale (`alSalir`) o avisa. Una segunda pulsación mientras se cierra no
+ * hace nada: sin red el cierre tarda unos 25 s y saldrían dos avisos.
+ */
+export async function closeSession(alSalir: () => void): Promise<void> {
+  if (cerrando) return
+  cerrando = true
+  try {
+    const cierre = await signOutDevice()
+    if (cierre === 'ok') alSalir()
+    if (cierre === 'error') alert(SIGN_OUT_ERROR)
+  } finally {
+    cerrando = false
+  }
 }
