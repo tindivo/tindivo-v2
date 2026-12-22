@@ -241,6 +241,36 @@ class PrepayForegroundScreenTest {
         assertEquals(SendState.Idle, viewModel.state.value.send)
     }
 
+    private fun mountCancelled(copy: CancelCopy) {
+        val order =
+            awaitingPayment(CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 0, nanos)).copy(
+                phase = OrderPhase.Cancelled("prepay_timeout"),
+                headline = OrderHeadline.Cancelled(copy, prepaid = true),
+                awaitingPrepayment = false,
+                currentWait = null,
+            )
+        compose.setContent {
+            TindivoTheme {
+                OrderDetailScreen(state = OrderDetailUiState.Loaded(order), onRetry = {}, onOpenLink = {}, onBack = {})
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `cancelado por no pagar a tiempo, a quien ya pago se le dice que escriba`() {
+        mountCancelled(CancelCopy.PrepayTimeout)
+        count("Si ya pagaste, escríbenos").assertCountEquals(1)
+        count("Ayuda con este pedido").assertCountEquals(0)
+    }
+
+    @Test
+    fun `cancelado por otro motivo la ayuda sigue siendo la de siempre`() {
+        mountCancelled(CancelCopy.BusinessCancelled)
+        count("Si ya pagaste, escríbenos").assertCountEquals(0)
+        count("Ayuda con este pedido").assertCountEquals(1)
+    }
+
     /** El plazo vence con la pantalla a la vista. */
     private fun expire(viewModel: PrepayViewModel) {
         nanos += SLEPT_NANOS

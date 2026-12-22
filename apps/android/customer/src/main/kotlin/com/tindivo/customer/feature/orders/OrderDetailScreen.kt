@@ -323,10 +323,14 @@ private fun OrderScrollBody(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (order.awaitingPrepayment) {
-            PrepaySection(state = prepay.state, amount = order.total, actions = prepay.actions)
-        } else if (order.offersOptionalProof && prepay.state.showsOptionalCard) {
-            PrepaySection(state = prepay.state, amount = order.total, actions = prepay.actions)
+        if (order.awaitingPrepayment || (order.offersOptionalProof && prepay.state.showsOptionalCard)) {
+            PrepaySection(
+                state = prepay.state,
+                amount = order.total,
+                actions = prepay.actions,
+                supportLink = supportLink,
+                onOpenLink = onOpenLink,
+            )
         } else if (prepay.state.send is SendState.Sent &&
             order.headline == OrderHeadline.Progress(OrderHero.VerifyingProof)
         ) {

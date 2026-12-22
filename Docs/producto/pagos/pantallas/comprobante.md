@@ -44,7 +44,7 @@ Es la pantalla de la **captura obligatoria**: la del cliente no confiable, o la 
 | Enviado | «Recibimos tu comprobante. El negocio lo está revisando.» | CUS-PAY-004 |
 | Comprobante inválido, primer intento | «Tu comprobante no fue válido. Revisa e intenta de nuevo. Te queda 1 intento.» | CUS-PAY-005 |
 | Comprobante inválido, segundo intento | Pedido cancelado por comprobante rechazado en firme: «No pudimos validar tu pago» y la vía de «Ayuda con este pedido» | CUS-PAY-005, CUS-PAY-009 |
-| Plazo vencido | «Se acabó el tiempo para pagar» y «Estamos revisando en qué quedó tu pedido.» | CUS-PAY-001 |
+| Plazo vencido | «Se acabó el tiempo para pagar», «Estamos revisando en qué quedó tu pedido.» y el enlace de ayuda «Si ya pagaste, escríbenos», que sigue en el pedido ya cancelado por no pagar a tiempo (Jesús, 2026-12-22) | CUS-PAY-001 |
 | Sin conexión al enviar | «No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.» | CUS-PAY-004 |
 | Imagen ilegible o muy pesada | «No pudimos leer esa imagen. Elige otra captura.» o «La imagen es demasiado pesada. Elige otra captura.» y «Elegir otra captura» | CUS-PAY-003 |
 | Android 8 con una foto HEIC | «No pudimos leer esa foto. Haz una captura de pantalla del pago y súbela de nuevo.» | CUS-PAY-003 |

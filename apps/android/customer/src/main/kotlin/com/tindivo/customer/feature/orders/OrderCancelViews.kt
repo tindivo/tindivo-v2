@@ -239,7 +239,13 @@ internal fun CancelledBody(
             Text(text = stringResource(R.string.order_back_to_menu))
         }
         if (!order.appealViaSupport) {
-            SupportLink(link = supportLink, onOpenLink = onOpenLink)
+            // Cancelado por no pagar a tiempo: quien ya transfirió tiene que escribir, no pagar otro pedido.
+            val unpaid = (order.headline as? OrderHeadline.Cancelled)?.copy == CancelCopy.PrepayTimeout
+            SupportLink(
+                link = supportLink,
+                onOpenLink = onOpenLink,
+                label = if (unpaid) R.string.prepay_expired_paid_help else R.string.order_help_with_order,
+            )
         }
     }
 }

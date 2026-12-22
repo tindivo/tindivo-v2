@@ -748,6 +748,8 @@
     </plurals>
     <string name="prepay_expired_title">Se acabó el tiempo para pagar</string>
     <string name="prepay_expired_body">Estamos revisando en qué quedó tu pedido.</string>
+    <!-- Quien transfirió y no alcanzó a subir la captura escribe en vez de pagar otro pedido (Jesús, 2026-12-22). -->
+    <string name="prepay_expired_paid_help">Si ya pagaste, escríbenos</string>
     <string name="prepay_amount_label">Transfiere exacto</string>
     <string name="prepay_wallet_yape">Yape</string>
     <string name="prepay_wallet_plin">Plin</string>

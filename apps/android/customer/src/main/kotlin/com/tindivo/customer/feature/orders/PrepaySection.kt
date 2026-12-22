@@ -40,13 +40,16 @@ import com.tindivo.customer.ui.NumberedStep
 
 /**
  * «Paga tu pedido»: cuánto y a quién pagar, el tiempo que queda y la subida de la captura. [amount] es el total del
- * pedido tal como lo mandó el servidor, ya con «S/»: la app no calcula ningún importe.
+ * pedido tal como lo mandó el servidor, ya con «S/»: la app no calcula ningún importe. [supportLink] es la ayuda de este
+ * pedido por WhatsApp: con el plazo vencido, quien ya transfirió escribe por ahí.
  */
 @Composable
 internal fun PrepaySection(
     state: PrepayUiState,
     amount: String,
     actions: PrepayActions,
+    supportLink: String?,
+    onOpenLink: (String) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -54,6 +57,7 @@ internal fun PrepaySection(
             // la pararía. El detalle se vuelve a consultar solo y dirá en qué quedó el pedido (C1-007).
             if (state.expiredUnpaid) {
                 ExpiredNotice(sending = state.send is SendState.Sending)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_expired_paid_help)
                 return@Column
             }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.

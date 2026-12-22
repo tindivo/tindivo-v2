@@ -8,6 +8,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.tindivo.core.designsystem.TindivoTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,6 +31,8 @@ import org.robolectric.annotation.GraphicsMode
 class PrepayTitleTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    private val opened = mutableListOf<String>()
 
     private fun details(
         proofInReview: Boolean = false,
@@ -55,6 +59,8 @@ class PrepayTitleTest {
                     state = PrepayUiState(info = PrepayInfoState.Ready(details), send = send, countdown = countdown),
                     amount = "S/ 43.50",
                     actions = PrepayActions(onForeground = {}),
+                    supportLink = HELP,
+                    onOpenLink = { opened += it },
                 )
             }
         }
@@ -153,6 +159,8 @@ class PrepayTitleTest {
                     state = PrepayUiState(info = PrepayInfoState.Loading, countdown = PrepayCountdown.Expired),
                     amount = "S/ 43.50",
                     actions = PrepayActions(onForeground = {}),
+                    supportLink = HELP,
+                    onOpenLink = { opened += it },
                 )
             }
         }
@@ -183,7 +191,13 @@ class PrepayTitleTest {
         )
         composeRule.setContent {
             TindivoTheme {
-                PrepaySection(state = cerrado, amount = "S/ 43.50", actions = PrepayActions(onForeground = {}))
+                PrepaySection(
+                    state = cerrado,
+                    amount = "S/ 43.50",
+                    actions = PrepayActions(onForeground = {}),
+                    supportLink = HELP,
+                    onOpenLink = { opened += it },
+                )
             }
         }
         composeRule.waitForIdle()
@@ -207,6 +221,19 @@ class PrepayTitleTest {
     }
 
     @Test
+    fun `vencido, quien ya pago tiene como escribir a soporte`() {
+        show(details(optional = false), countdown = PrepayCountdown.Expired)
+        composeRule.onNodeWithText("Si ya pagaste, escríbenos").performClick()
+        assertEquals(listOf(HELP), opened)
+    }
+
+    @Test
+    fun `con el plazo vivo no se ofrece escribir por un pago hecho`() {
+        show(details(optional = false))
+        count("Si ya pagaste, escríbenos").assertCountEquals(0)
+    }
+
+    @Test
     fun `C1-007 el aviso de vencido es encabezado y se anuncia solo`() {
         show(details(optional = false), countdown = PrepayCountdown.Expired)
         composeRule.onAllNodes(hasText("Se acabó el tiempo para pagar") and isHeading()).assertCountEquals(1)
@@ -227,5 +254,9 @@ class PrepayTitleTest {
         show(details())
         count("Paga a Pollería Rosa").assertCountEquals(1)
         count("Con Yape o Plin").assertCountEquals(1)
+    }
+
+    private companion object {
+        const val HELP = "https://wa.me/51900000000"
     }
 }
