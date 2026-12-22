@@ -97,7 +97,7 @@ class PrepayForegroundScreenTest {
             shortId = "ABCD2345",
             businessName = "Pollería Rosa",
             phase = OrderPhase.Active(TrackingStep.Preparing),
-            headline = OrderHeadline.Progress(OrderHero.Preparing),
+            headline = OrderHeadline.Progress(OrderHero.PayNow),
             isPickup = false,
             lines = emptyList(),
             deliveryFee = "S/ 4.00",
@@ -147,6 +147,7 @@ class PrepayForegroundScreenTest {
         compose.waitForIdle()
         count("Te quedan 2 min").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(1)
+        count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
         count("Se acabó el tiempo para pagar").assertCountEquals(0)
     }
 
@@ -200,6 +201,7 @@ class PrepayForegroundScreenTest {
         count("Te queda ", substring = true).assertCountEquals(0)
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
+        assertNothingToPayWith()
         assertEquals(PrepayCountdown.Expired, viewModel.state.value.countdown)
         assertEquals(SendState.Idle, viewModel.state.value.send)
     }
@@ -226,8 +228,17 @@ class PrepayForegroundScreenTest {
         count("Te queda ", substring = true).assertCountEquals(0)
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
+        assertNothingToPayWith()
         assertEquals(PrepayCountdown.Expired, viewModel.state.value.countdown)
         assertEquals(SendState.Idle, viewModel.state.value.send)
+    }
+
+    /** C1-007: vencido, la pantalla entera (cabecera y sección) deja de mandar pagar y retira la cuenta. */
+    private fun assertNothingToPayWith() {
+        count("Paga", substring = true).assertCountEquals(0)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(0)
+        count("Copia el número").assertCountEquals(0)
+        count("Transfiere exacto").assertCountEquals(0)
     }
 
     private companion object {

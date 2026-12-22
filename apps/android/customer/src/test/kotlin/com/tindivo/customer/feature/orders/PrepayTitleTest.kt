@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import com.tindivo.core.designsystem.TindivoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -105,6 +106,67 @@ class PrepayTitleTest {
         count("Transfiere exacto").assertCountEquals(0)
         count("S/ 43.50", substring = true).assertCountEquals(0)
         count("Recibimos tu comprobante. El negocio lo está revisando.").assertCountEquals(1)
+    }
+
+    /** Ni una orden de pagar ni nada con qué hacerlo: el cliente transfiere fuera de la app y nadie lo pararía. */
+    private fun assertExpiredWithoutPayment() {
+        count("Se acabó el tiempo para pagar").assertCountEquals(1)
+        count("Estamos revisando en qué quedó tu pedido.").assertCountEquals(1)
+        count("Paga", substring = true).assertCountEquals(0)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(0)
+        count("987654321").assertCountEquals(0)
+        count("S/ 43.50", substring = true).assertCountEquals(0)
+        count("Copia el número").assertCountEquals(0)
+        count("Copiar").assertCountEquals(0)
+        count("Ver QR").assertCountEquals(0)
+        count("Enviar comprobante").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1-007 vencido y sin captura no se ordena pagar ni quedan el numero, el monto o el QR`() {
+        val conQr = PrepayPayee(PayWallet.Yape, "987654321", "Rosa P.", "https://ejemplo.test/qr.png")
+        show(details(optional = false).copy(payee = conQr, lastTry = true), countdown = PrepayCountdown.Expired)
+        assertExpiredWithoutPayment()
+        count("Te queda 1 intento", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1-007 si la captura no se pudo enviar y ya vencio tampoco se ordena pagar`() {
+        show(
+            details(optional = false),
+            send = SendState.Failed(SendProblem.Offline),
+            countdown = PrepayCountdown.Expired,
+        )
+        assertExpiredWithoutPayment()
+    }
+
+    @Test
+    fun `C1-007 vencido con los datos de pago sin cargar el titulo no dice Paga tu pedido`() {
+        composeRule.setContent {
+            TindivoTheme {
+                PrepaySection(
+                    state = PrepayUiState(info = PrepayInfoState.Loading, countdown = PrepayCountdown.Expired),
+                    amount = "S/ 43.50",
+                    actions = PrepayActions(onForeground = {}),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertExpiredWithoutPayment()
+    }
+
+    @Test
+    fun `C1-007 la cabecera solo dice Paga ahora mientras se puede pagar`() {
+        val payNow = OrderHeadline.Progress(OrderHero.PayNow)
+        val vivo = PrepayUiState(countdown = PrepayCountdown.Remaining(2))
+        val vencido = PrepayUiState(countdown = PrepayCountdown.Expired)
+        val enviada = PrepayUiState(countdown = PrepayCountdown.Expired, send = SendState.Sent)
+        val preparando = OrderHeadline.Progress(OrderHero.Preparing)
+
+        assertEquals(payNow, payNow.withPrepay(vivo))
+        assertEquals(OrderHeadline.Progress(OrderHero.PaymentExpired), payNow.withPrepay(vencido))
+        assertEquals(OrderHeadline.Progress(OrderHero.VerifyingProof), payNow.withPrepay(enviada))
+        assertEquals(preparando, preparando.withPrepay(vencido))
     }
 
     @Test

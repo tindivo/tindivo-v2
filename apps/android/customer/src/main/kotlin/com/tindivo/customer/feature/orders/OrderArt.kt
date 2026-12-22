@@ -56,7 +56,12 @@ private fun artOf(
         OrderHero.Accepted,
         -> OrderArt.Waiting
 
-        OrderHero.PayNow, OrderHero.VerifyingProof, OrderHero.PaymentVerified, OrderHero.Preparing -> OrderArt.Preparing
+        OrderHero.PayNow,
+        OrderHero.PaymentExpired,
+        OrderHero.VerifyingProof,
+        OrderHero.PaymentVerified,
+        OrderHero.Preparing,
+        -> OrderArt.Preparing
 
         OrderHero.OnTheWay -> if (driverAtDoor) OrderArt.AtDoor else OrderArt.OnTheWay
 

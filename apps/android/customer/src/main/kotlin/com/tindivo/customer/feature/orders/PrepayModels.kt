@@ -143,6 +143,16 @@ internal data class PrepayUiState(
                 send !is SendState.Sent &&
                 countdown != PrepayCountdown.Expired
 
+    /**
+     * El plazo venció sin una captura enviada: ya no se manda pagar ni se enseña a quién (C1-007). El pago opcional no
+     * tiene plazo, así que nunca vence.
+     */
+    val expiredUnpaid: Boolean
+        get() =
+            countdown == PrepayCountdown.Expired &&
+                send !is SendState.Sent &&
+                (info as? PrepayInfoState.Ready)?.details?.optional != true
+
     /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
     val showsOptionalCard: Boolean
         get() = info is PrepayInfoState.Failed || (info is PrepayInfoState.Ready && info.details.optional)
@@ -152,6 +162,18 @@ internal data class PrepayUiState(
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
             "refreshRequests=$refreshRequests, reconciling=$reconciling)"
 }
+
+/**
+ * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
+ * «Paga ahora» no puede quedarse con el plazo vencido ni con la captura ya enviada (C1-007).
+ */
+internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
+    when {
+        this != OrderHeadline.Progress(OrderHero.PayNow) -> this
+        prepay.send is SendState.Sent -> OrderHeadline.Progress(OrderHero.VerifyingProof)
+        prepay.expiredUnpaid -> OrderHeadline.Progress(OrderHero.PaymentExpired)
+        else -> this
+    }
 
 /** El servidor deja subir captura, y no hay ya una en revisión ni el pago confirmado. */
 private val PrepayDetails.allowsProof: Boolean
