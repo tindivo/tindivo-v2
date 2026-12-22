@@ -1,5 +1,5 @@
 /**
- * Ensayo de las migraciones 0302–0309 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1 y R2).
+ * Ensayo de las migraciones 0302–0310 de la versión final y de sus rollbacks (CAX-004, Codex lote A R1 y R2).
  *
  * CÓMO
  *   Cada escenario es UNA sesión `psql` dentro de una transacción que termina en `ROLLBACK`: la base
@@ -77,6 +77,7 @@ const MIGRACIONES = [
   '0307_client_roles_lose_direct_writes_on_server_owned_tables',
   '0308_balance_recalc_locks_the_business_first',
   '0309_an_approved_fraud_claim_does_not_refund_twice',
+  '0310_an_appeal_and_a_coverage_do_not_refund_twice',
 ]
 
 const migracion = (n: string) => readFileSync(join(SUPABASE_DIR, 'migrations', `${n}.sql`), 'utf8')
@@ -535,7 +536,7 @@ function guardaDe(n: string) {
   return sql.slice(inicio, fin)
 }
 
-describe('ensayo de aplicar y revertir 0302–0309', () => {
+describe('ensayo de aplicar y revertir 0302–0310', () => {
   it('S1. con valores propios, revertir devuelve 6 y 48 y la instantánea coincide', async () => {
     const e = await ensayo(`
       update public.app_settings set value = jsonb_set(value, '{validationMinutes}', '6'::jsonb, true)
@@ -705,6 +706,34 @@ describe('ensayo de aplicar y revertir 0302–0309', () => {
     expect(conEtiqueta(t.preimagen ?? [], 'TBL').length).toBeGreaterThan(50)
     expect(conEtiqueta(t.preimagen ?? [], 'DACL')).not.toEqual(['SIN_PREIMAGEN'])
     expect(tablas('base')).toEqual(tablas('preimagen'))
+  })
+
+  it('S6b. revertir la 0310 devuelve los cuerpos de la 0071, la 0124 y la 0309, con los mismos permisos', async () => {
+    const nombres = ['resolve_appeal', 'register_appeal_refund', 'resolve_fraud_claim']
+    const r = await sesion(
+      [
+        marca('viva'),
+        funciones(nombres),
+        rollback('0310_an_appeal_and_a_coverage_do_not_refund_twice'),
+        marca('revertida'),
+        funciones(nombres),
+        // CREATE OR REPLACE conserva la ACL: solo se compara el cuerpo de cada predecesora.
+        definicionEn('0071', 'resolve_appeal'),
+        definicionEn('0124', 'register_appeal_refund'),
+        definicionEn('0309', 'resolve_fraud_claim'),
+        marca('esperada'),
+        funciones(nombres),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    const fn = (k: string) => conEtiqueta(t[k] ?? [], 'FN')
+    const acl = (k: string) => fn(k).map((l) => l.split('|')[2])
+
+    expect(fn('viva')).toHaveLength(3)
+    expect(fn('revertida')).toEqual(fn('esperada'))
+    expect(fn('revertida')).not.toEqual(fn('viva'))
+    expect(acl('revertida')).toEqual(acl('viva'))
   })
 
   it('S7. sin su preimagen, el rollback de la 0307 se niega', async () => {
