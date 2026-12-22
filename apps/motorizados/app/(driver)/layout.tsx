@@ -27,6 +27,10 @@ export default function DriverLayout({ children }: { children: React.ReactNode }
     // seguía montada enseñando pedidos viejos mientras cada petición caía en
     // 401, y el motorizado no tenía forma de saber que ya no estaba dentro
     // hasta recargar a mano. Es lo que hacen admin y negocios desde siempre.
+    //
+    // De A a B DIRECTAMENTE este estado no cambia (sigue habiendo sesión): ese
+    // caso lo resuelve `SessionBoundary` en el layout raíz, que remonta este
+    // layout y todo lo que cuelga de él con cada cuenta (D-005).
     const { data: sub } = sb.auth.onAuthStateChange((_e, session) => setAuthed(!!session))
     return () => sub.subscription.unsubscribe()
   }, [])

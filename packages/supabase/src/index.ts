@@ -6,5 +6,11 @@ export {
   sessionVerdict,
   shouldClearStaleSession,
 } from './session-verdict'
-export { type SignOutCapableClient, signOutEverywhere, signOutLocal } from './sign-out-local'
+export {
+  type CloseSessionCapableClient,
+  closeLocalSession,
+  type SignOutCapableClient,
+  signOutEverywhere,
+  signOutLocal,
+} from './sign-out-local'
 export type { Database, Enums, Tables, TablesInsert, TablesUpdate } from './types'

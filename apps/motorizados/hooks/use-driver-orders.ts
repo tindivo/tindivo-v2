@@ -6,7 +6,12 @@ import { isToday } from '@/lib/format'
 import { getOptimistic, hasQueuedWork } from '@/lib/offline-queue'
 import { boardConfirmedByBusiness } from '@/lib/orders/card-view-model'
 import { markDoorConfirmedMany } from '@/lib/orders/door-confirmations'
-import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
+import {
+  sessionAccount,
+  sessionEpoch,
+  subscribeAccountChange,
+  subscribeSessionScope,
+} from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { flushQueue } from '@/lib/transitions'
 import type { BoardOrder, DriverBusiness } from '@/lib/types'
@@ -146,6 +151,23 @@ subscribeSessionScope(() => {
   emit({ ...snapshot, orders: recombine() })
 })
 
+// OTRA CUENTA, OTRA BANDEJA (D-005, R3 de Codex). Al pasar de A a B directamente el layout seguía montado y aquí
+// quedaban las filas, el `myDriverId` y el nombre de A: B veía cliente, referencia e importe de A hasta el siguiente
+// refetch, y una lectura de A en vuelo podía volver a publicarlos. Se vacía TODO el snapshot en el mismo instante y,
+// si alguien sigue leyendo el board, se arranca de nuevo para que cargue la identidad de B.
+subscribeAccountChange(() => {
+  loadedForUserId = null
+  rawOrders = []
+  businesses = {}
+  patches.clear()
+  dropQueueBroadcast()
+  emit(EMPTY)
+  if (refCount > 0) {
+    stop()
+    start()
+  }
+})
+
 /**
  * Cruza los pedidos con su local y aplica la cola offline.
  *
@@ -207,12 +229,15 @@ export async function releaseOrderPatch(orderId: string, reload = true): Promise
 async function refetch(): Promise<void> {
   // La sesión en que SALE la lectura: si responde en otra, lo que traiga no se apunta como visto (D-002).
   const epoch = sessionEpoch()
+  const account = sessionAccount()
   const supabase = getSupabaseBrowser()
   const { data, error } = await supabase
     .from('orders')
     .select(BOARD_COLUMNS)
     .order('created_at', { ascending: false })
     .limit(50)
+  // UNA LECTURA DE OTRA CUENTA NO SE PUBLICA (D-005, R3): ni sus filas ni su error, antes de tocar nada.
+  if (sessionAccount() !== account) return
   // Un error tampoco deja el board en "cargando": un spinner eterno miente
   // igual que un vacío falso. Se sale de `loading` y `lastSyncOk` cuenta la
   // otra mitad de la verdad.

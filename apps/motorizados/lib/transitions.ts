@@ -39,13 +39,40 @@ async function readSigner(): Promise<Signer | null> {
 }
 
 /**
+ * De quién es un gesto y en qué sesión se hizo. SE FIJA AL TOCAR, antes del primer `await` del gesto (D-005, R3 de
+ * Codex): la llegada a la puerta espera el GPS, y si la identidad se leía después, un toque de A con B ya dentro salía
+ * a nombre de B.
+ */
+export interface Touch {
+  readonly epoch: number
+  readonly owner: string | null
+}
+
+export function captureTouch(): Touch {
+  return { epoch: sessionEpoch(), owner: sessionOwner() }
+}
+
+/**
+ * Con qué firmar lo que se tocó con `touch`, o `'stale'` si la sesión ya no es la de ese toque: cambió de época (otra
+ * cuenta, o la misma tras salir y volver), o la lectura de la sesión devuelve otra cuenta. `null` si no hay sesión
+ * legible (sin señal y con el token vencido, p. ej.): entonces el dueño es el del toque.
+ */
+export async function signerForTouch(touch: Touch): Promise<Signer | null | 'stale'> {
+  const signer = await readSigner()
+  if (sessionEpoch() !== touch.epoch) return 'stale'
+  if (signer && touch.owner != null && signer.ownerId !== touch.owner) return 'stale'
+  return signer
+}
+
+/**
  * Lo que devuelve una transición:
  *
  * - `ok`: el servidor la registró.
  * - `queued`: falló por red y quedó en la cola, a nombre de quien tocó.
  * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
  *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
- *   - la lectura de la sesión ya devolvía otra cuenta al tocar: no se envió nada;
+ *   - la sesión ya no era la del toque al ir a enviar (otra época, o la lectura devuelve otra cuenta): no se envió
+ *     nada, ni se encoló;
  *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
  *   - la sesión cambió y falló por red: encolada a nombre de quien tocó, que la reenvía al volver;
  *   - la sesión cambió y el servidor la RECHAZÓ (4xx/5xx), o falló por red una acción que no se encola (`take`) o sin
@@ -86,26 +113,30 @@ const NEVER_QUEUED = new Set(['take'])
  * `TransitionResult`).
  *
  * `meta.shortId` viaja con el item encolado para poder nombrar el pedido si al reconectar el servidor lo niega.
+ *
+ * `meta.touch` es la identidad del gesto (`captureTouch`), fijada al tocar. Quien espere algo antes de llamar (el GPS
+ * de la llegada) la captura ANTES de esa espera y la pasa aquí. Sin ella, se fija al entrar.
  */
 export async function postTransition(
   orderId: string,
   action: string,
   params: Record<string, unknown> = {},
-  meta: { shortId?: string } = {},
+  meta: { shortId?: string; touch?: Touch } = {},
 ): Promise<TransitionResult> {
   const key = crypto.randomUUID()
   // LO QUE SE FIJA AL TOCAR ES EL DUEÑO (D-005), y la época con que se tocó. El encolado y la resolución usan ese
   // dueño, no el vigente: si A toca, entra B mientras la petición espera y falla por red, el elemento sigue siendo de
   // A. Este envío firma con el token de la misma lectura de sesión que dio el dueño; el reenvío desde la cola vuelve a
   // leer la sesión y solo envía si es la de ese dueño (`flushQueue`).
-  const epoch = sessionEpoch()
-  const expected = sessionOwner()
-  const signer = await readSigner()
-  // La lectura devolvió OTRA cuenta: no se firma a su nombre lo que tocó la anterior, ni se le enseña nada.
-  if (signer && expected != null && signer.ownerId !== expected) return 'stale'
+  const touch = meta.touch ?? captureTouch()
+  const { epoch } = touch
+  const signer = await signerForTouch(touch)
+  // La sesión ya no es la del toque: no se firma a nombre de otra cuenta lo que tocó la anterior, ni se encola, ni se
+  // le enseña nada.
+  if (signer === 'stale') return 'stale'
   // Sin lectura (sin señal y con el token vencido, p. ej.), el dueño es quien tocó: el que ya estaba resuelto. Sin
   // ninguno de los dos no hay a nombre de quién encolar.
-  const owner = signer?.ownerId ?? expected
+  const owner = signer?.ownerId ?? touch.owner
   /** La sesión cambió mientras tanto: quien llama no pinta nada del pedido de quien tocó. */
   const stale = () => sessionEpoch() !== epoch
   try {

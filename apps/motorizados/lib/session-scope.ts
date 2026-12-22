@@ -12,18 +12,31 @@
  * - `epoch`: sube en cada cambio de dueño, también al salir y volver a entrar la misma cuenta. Una respuesta que
  *   salió con un `epoch` y vuelve con otro es de una sesión anterior y no se aplica.
  *
+ * - `account`: sube cada vez que la cuenta que había DEJA de estar (A→B directamente, o A→sin sesión). No sube en el
+ *   primer `null`→A del arranque: lo que se pidió antes de saber el dueño ya salió con la sesión de A. Es la llave de
+ *   lo que es de una cuenta y no de una sesión concreta: los stores de módulo (`subscribeAccountChange`) y el
+ *   subárbol de la app (`SessionBoundary`, que se remonta entero con cada cuenta).
+ *
  * Lo alimenta `SessionScopeBinder` (layout raíz) con la sesión de Supabase.
  */
 
 let owner: string | null = null
 let epoch = 0
+let account = 0
 const listeners = new Set<() => void>()
 
 export function bindSessionOwner(userId: string | null): void {
   if (userId === owner) return
+  const previous = owner
   owner = userId
   epoch++
+  if (previous != null) account++
   for (const l of listeners) l()
+}
+
+/** Cuántas veces dejó de estar la cuenta que había. Ver `account` arriba. */
+export function sessionAccount(): number {
+  return account
 }
 
 export function sessionOwner(): string | null {
@@ -58,8 +71,23 @@ export function subscribeSessionScope(listener: () => void): () => void {
   }
 }
 
+/**
+ * EL ÚNICO MECANISMO con que un store de módulo suelta lo de la cuenta anterior (D-005, R3 de Codex). Se llama
+ * cuando cambia `account`, de forma síncrona y antes de que React vuelva a pintar: quien se suscribe vacía su
+ * snapshot, olvida sus lecturas en vuelo y, si alguien lo sigue leyendo, vuelve a cargar para la cuenta nueva.
+ */
+export function subscribeAccountChange(listener: () => void): () => void {
+  let seen = account
+  return subscribeSessionScope(() => {
+    if (account === seen) return
+    seen = account
+    listener()
+  })
+}
+
 export function resetSessionScopeForTests(): void {
   owner = null
   epoch++
+  account++
   for (const l of listeners) l()
 }

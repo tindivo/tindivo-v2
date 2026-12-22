@@ -64,7 +64,9 @@ export function CourierAvailableItem({
         icon: 'check_circle',
         tone: 'green',
         armSound: () => createDriverAudioTrigger('orderTaken'),
-        commit: () => sendStep(order.id, { step: 'accept' }),
+        // Con 'stale' la sesión cambió: ni «Es tuya» ni se refresca la bandeja de otra cuenta.
+        commit: async () =>
+          (await sendStep(order.id, { step: 'accept' })) === 'stale' ? false : undefined,
         onDone: onChanged,
         failure: (err) => {
           if (!(err instanceof ApiError)) return null
@@ -111,12 +113,16 @@ export function CourierMineItem({
   const order = patched ? { ...fromBoard, status: patched } : fromBoard
   const picked = isPicked(order)
 
-  /** Recogido sin cobro: se pinta ya y el POST corre detrás. Lanza si falla. */
-  async function pickUpNow() {
+  /**
+   * Recogido sin cobro: se pinta ya y el POST corre detrás. Lanza si falla; con la
+   * sesión cambiada devuelve `false` y el gesto no celebra.
+   */
+  async function pickUpNow(): Promise<false | undefined> {
     setPatched('picked_up')
     try {
-      await sendStep(order.id, { step: 'pick_up' })
+      if ((await sendStep(order.id, { step: 'pick_up' })) === 'stale') return false
       await onChanged()
+      return undefined
     } finally {
       setPatched(null)
     }
@@ -127,8 +133,8 @@ export function CourierMineItem({
     setBusy(true)
     setError(null)
     try {
-      await sendStep(order.id, body)
-      return true
+      // La sesión cambió: la hoja no se cierra como si hubiera salido bien.
+      return (await sendStep(order.id, body)) === 'ok'
     } catch (err) {
       setError(errorText(err, 'No se pudo guardar. Intenta de nuevo.'))
       return false
@@ -182,7 +188,8 @@ export function CourierMineItem({
           done: 'Entregada',
           icon: 'check_circle',
           tone: 'green',
-          commit: () => sendStep(order.id, { step: 'deliver' }),
+          commit: async () =>
+            (await sendStep(order.id, { step: 'deliver' })) === 'stale' ? false : undefined,
           onDone: () => void onChanged(),
         }
 

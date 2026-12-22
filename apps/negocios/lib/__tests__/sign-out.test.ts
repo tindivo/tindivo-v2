@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * `supabase-js` devuelve el error de `signOut` en vez de lanzarlo y, sin red o con un 5xx, conserva la sesión. El panel
+ * lo ignoraba: la cajera veía el login, pero al recargar volvía a estar dentro (R-5 de la revisión de cf84aefb).
+ */
+
+let resultado: 'ok' | 'error' = 'ok'
+const cerrar = vi.fn()
+let alCerrar: () => void | Promise<void> = () => {}
+let alDarDeBaja: () => void = () => {}
+const olvidarApagado = vi.fn()
+vi.mock('@tindivo/supabase', () => ({
+  closeLocalSession: async () => {
+    cerrar()
+    await alCerrar()
+    return resultado
+  },
+}))
+vi.mock('@tindivo/ui', () => ({
+  unsubscribeFromPush: async () => {
+    alDarDeBaja()
+    return 'unsubscribed'
+  },
+}))
+vi.mock('@/hooks/use-push-status', () => ({ olvidarApagado: () => olvidarApagado() }))
+vi.mock('../api', () => ({ api: { request: vi.fn() } }))
+vi.mock('../supabase/client', () => ({ getSupabaseBrowser: () => ({}) }))
+
+const { bindSessionOwner, sessionEpoch, sessionOwner } = await import('../session-scope')
+const { closeSession, SIGN_OUT_ERROR, signOutDevice } = await import('../sign-out')
+
+const avisar = vi.fn()
+
+beforeEach(() => {
+  resultado = 'ok'
+  alCerrar = () => {}
+  alDarDeBaja = () => {}
+  cerrar.mockClear()
+  avisar.mockClear()
+  vi.stubGlobal('alert', avisar)
+  olvidarApagado.mockClear()
+  bindSessionOwner(null)
+  bindSessionOwner('cajera-a')
+})
+
+describe('signOutDevice del panel del negocio', () => {
+  it('si el servidor confirma, la sesión queda cerrada y se olvida el apagado de avisos', async () => {
+    expect(await signOutDevice()).toBe('ok')
+    expect(sessionOwner()).toBeNull()
+    expect(olvidarApagado).toHaveBeenCalledTimes(1)
+  })
+
+  it('si falla, lo dice y la cajera sigue siendo la dueña de su estado local', async () => {
+    resultado = 'error'
+    const antes = sessionEpoch()
+
+    expect(await signOutDevice()).toBe('error')
+    expect(sessionOwner()).toBe('cajera-a')
+    // Lo que estaba en vuelo antes de pulsar no se recupera: la época no vuelve atrás.
+    expect(sessionEpoch()).toBeGreaterThan(antes)
+    expect(olvidarApagado).not.toHaveBeenCalled()
+  })
+
+  it('si entró otra cajera mientras fallaba, no le quita su estado ni le toca el aviso', async () => {
+    resultado = 'error'
+    alCerrar = () => bindSessionOwner('cajera-b')
+
+    expect(await signOutDevice()).toBe('stale')
+    expect(sessionOwner()).toBe('cajera-b')
+  })
+
+  it('si entró otra cajera antes de cerrar, no le cierra la sesión', async () => {
+    alDarDeBaja = () => bindSessionOwner('cajera-b')
+
+    expect(await signOutDevice()).toBe('stale')
+    expect(cerrar).not.toHaveBeenCalled()
+  })
+})
+
+describe('closeSession, lo que hace el botón', () => {
+  it('cerrada: sigue al login y no avisa', async () => {
+    const alSalir = vi.fn()
+    await closeSession(alSalir)
+    expect(alSalir).toHaveBeenCalledTimes(1)
+    expect(avisar).not.toHaveBeenCalled()
+  })
+
+  it('si falla: avisa y NO enseña el login', async () => {
+    resultado = 'error'
+    const alSalir = vi.fn()
+    await closeSession(alSalir)
+    expect(alSalir).not.toHaveBeenCalled()
+    expect(avisar).toHaveBeenCalledExactlyOnceWith(SIGN_OUT_ERROR)
+  })
+
+  it('si ya entró otra cajera: ni login ni aviso', async () => {
+    alDarDeBaja = () => bindSessionOwner('cajera-b')
+    const alSalir = vi.fn()
+    await closeSession(alSalir)
+    expect(alSalir).not.toHaveBeenCalled()
+    expect(avisar).not.toHaveBeenCalled()
+  })
+
+  it('pulsar dos veces cierra y avisa una sola; después se puede reintentar', async () => {
+    resultado = 'error'
+    let soltar: () => void = () => {}
+    alCerrar = () =>
+      new Promise<void>((resolve) => {
+        soltar = resolve
+      })
+    const primera = closeSession(vi.fn())
+    await closeSession(vi.fn())
+    await vi.waitFor(() => expect(cerrar).toHaveBeenCalledTimes(1))
+    soltar()
+    await primera
+    expect(avisar).toHaveBeenCalledTimes(1)
+
+    resultado = 'ok'
+    alCerrar = () => {}
+    const alSalir = vi.fn()
+    await closeSession(alSalir)
+    expect(alSalir).toHaveBeenCalledTimes(1)
+  })
+})

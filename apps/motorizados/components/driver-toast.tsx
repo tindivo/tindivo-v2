@@ -2,10 +2,20 @@
 
 import { cn, Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
+import { subscribeAccountChange } from '@/lib/session-scope'
 
 const STORAGE_KEY = 'tindivo:driver:toast'
 
 let listener: ((text: string) => void) | null = null
+
+// El aviso pendiente es de quien lo provocó (D-005): con otra cuenta en medio, no se le enseña a la nueva.
+subscribeAccountChange(() => {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY)
+  } catch {
+    /* fail-open */
+  }
+})
 
 /** Dispara un toast de éxito en la app del motorizado (persistente a través de redirecciones). */
 export function notifyDriverSuccess(text: string): void {

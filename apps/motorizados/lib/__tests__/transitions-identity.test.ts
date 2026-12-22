@@ -36,7 +36,7 @@ vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
 })
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
-const { flushQueue, postTransition } = await import('../transitions')
+const { captureTouch, flushQueue, postTransition } = await import('../transitions')
 const { getOptimistic, peekAll, queueSize } = await import('../offline-queue')
 
 function entra(id: string) {
@@ -282,5 +282,40 @@ describe('revisión ajena, segunda pasada, punto 3 · ramas de «stale» sin pru
     responder = sinRed
     await expect(postTransition('order-a', 'pickup', {})).rejects.toBeInstanceOf(TypeError)
     expect(peekAll()).toEqual([])
+  })
+})
+
+describe('D-005, R3 · la identidad se fija al tocar, antes del primer await', () => {
+  it.each([
+    ['responde bien', async (): Promise<Response> => new Response('{"data":{}}')],
+    ['sin red', sinRed],
+  ] as const)('A toca, entra B antes del envío (%s): «stale», sin POST y sin cola', async (_caso, respuesta) => {
+    entra('driver-a')
+    responder = respuesta
+    const toque = captureTouch()
+    entra('driver-b')
+
+    expect(await postTransition('order-a', 'arrived_customer', { lat: 1 }, { touch: toque })).toBe(
+      'stale',
+    )
+    expect(enviadas).toEqual([])
+    expect(peekAll()).toEqual([])
+  })
+
+  it('A toca, sale y vuelve a entrar A antes del envío: también «stale» (otra época)', async () => {
+    entra('driver-a')
+    const toque = captureTouch()
+    entra('driver-a')
+
+    expect(await postTransition('order-a', 'pickup', {}, { touch: toque })).toBe('stale')
+    expect(enviadas).toEqual([])
+  })
+
+  it('con la misma sesión, la identidad del toque firma con A (control)', async () => {
+    entra('driver-a')
+    const toque = captureTouch()
+
+    expect(await postTransition('order-a', 'pickup', {}, { touch: toque })).toBe('ok')
+    expect(enviadas).toEqual([expect.objectContaining({ auth: 'Bearer tok-driver-a' })])
   })
 })

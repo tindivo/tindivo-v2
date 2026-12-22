@@ -1,4 +1,4 @@
-import type { AuthError } from '@supabase/supabase-js'
+import { type AuthError, isAuthRetryableFetchError } from '@supabase/supabase-js'
 
 /**
  * Lo mínimo que `signOutLocal` necesita del cliente, tipado por estructura.
@@ -29,14 +29,48 @@ export interface SignOutCapableClient {
  * Y el scope es por USUARIO, no por app: como Tindivo es multi-rol desde el día
  * 1, un global le tiraría además la sesión de cliente al mismo tiempo.
  *
- * Devuelve el error en lugar de lanzarlo, igual que supabase-js: quien cierra
- * sesión casi siempre quiere seguir adelante (limpiar estado, redirigir) aunque
- * la llamada de red haya fallado. El estado local se limpia igual.
+ * Devuelve el error en lugar de lanzarlo, igual que supabase-js. OJO: con error
+ * (sin red, 5xx) la sesión local NO se borra (medido con auth-js 2.106.2); con un
+ * refresh inválido hay error y además se borra. Quien
+ * llama tiene que mirar `error` antes de dar la sesión por cerrada.
  */
 export async function signOutLocal(
   client: SignOutCapableClient,
 ): Promise<{ error: AuthError | null }> {
   return client.auth.signOut({ scope: 'local' })
+}
+
+/** Lo de `SignOutCapableClient` más leer la sesión, para saber si de verdad quedó cerrada. */
+export interface CloseSessionCapableClient extends SignOutCapableClient {
+  auth: SignOutCapableClient['auth'] & {
+    getSession(): Promise<{ data: { session: unknown }; error: unknown }>
+  }
+}
+
+/**
+ * `signOutLocal` con la respuesta que le sirve a un botón: `ok` si ya no hay sesión en este dispositivo, `error` si
+ * quien pulsó sigue dentro.
+ *
+ * Con un refresh inválido auth-js devuelve error Y borra la sesión: eso es `ok`, no «no se pudo cerrar». Se relee la
+ * sesión solo si el fallo no es de red: sin red la conserva siempre, y releer sumaría otros 25 s de espera. Una
+ * excepción (otra pestaña le quitó el candado a auth-js) se trata como cualquier otro error.
+ */
+export async function closeLocalSession(
+  client: CloseSessionCapableClient,
+): Promise<'ok' | 'error'> {
+  try {
+    const { error } = await signOutLocal(client)
+    if (!error) return 'ok'
+    if (isAuthRetryableFetchError(error)) return 'error'
+  } catch {
+    // Se decide abajo, leyendo si la sesión sigue ahí.
+  }
+  try {
+    const { data, error } = await client.auth.getSession()
+    return !error && !data.session ? 'ok' : 'error'
+  } catch {
+    return 'error'
+  }
 }
 
 /**

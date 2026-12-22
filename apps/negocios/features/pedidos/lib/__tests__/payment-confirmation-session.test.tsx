@@ -20,9 +20,9 @@ import {
 
 let soltarSesion: () => void = () => {}
 vi.mock('@tindivo/supabase', () => ({
-  signOutLocal: () =>
-    new Promise<void>((resolve) => {
-      soltarSesion = resolve
+  closeLocalSession: () =>
+    new Promise<'ok'>((resolve) => {
+      soltarSesion = () => resolve('ok')
     }),
 }))
 vi.mock('@tindivo/ui', async (importOriginal) => ({

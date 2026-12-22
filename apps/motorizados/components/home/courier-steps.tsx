@@ -8,7 +8,9 @@ import type {
   DriverCourierStepRequest,
 } from '@tindivo/contracts'
 import { BottomSheet, Button, Icon } from '@tindivo/ui'
-import { api } from '@/lib/api'
+import { apiWithToken } from '@/lib/api'
+import { sessionEpoch } from '@/lib/session-scope'
+import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
 import { isPicked } from './courier-card'
 
 /**
@@ -24,8 +26,28 @@ const FAIL_REASONS: { value: DriverCourierFailReason; label: string }[] = [
   { value: 'other', label: 'Otro motivo' },
 ]
 
-export async function sendStep(id: string, body: DriverCourierStepRequest): Promise<void> {
-  await api.post(`/driver/courier-orders/${id}/step`, body)
+/**
+ * Un paso de una entrega. `ok` si el servidor lo registró; `stale` si la sesión ya no es la del toque.
+ *
+ * DE QUIÉN ES EL PASO se fija al tocar (D-005, R3): `touch` se evalúa al llamar, antes de cualquier `await`, y el
+ * token sale de una lectura de sesión que tiene que ser la de ese toque. Si entra otra cuenta antes del envío no sale
+ * nada (un «Aceptar» de A firmado por B le daría la entrega a B). Si entra mientras el servidor contesta, tampoco se
+ * le enseña a la nueva el resultado ni el error: `stale`, y quien llama no pinta nada.
+ */
+export async function sendStep(
+  id: string,
+  body: DriverCourierStepRequest,
+  touch: Touch = captureTouch(),
+): Promise<'ok' | 'stale'> {
+  const signer = await signerForTouch(touch)
+  if (signer === 'stale') return 'stale'
+  try {
+    await apiWithToken(signer?.token ?? null).post(`/driver/courier-orders/${id}/step`, body)
+  } catch (err) {
+    if (sessionEpoch() !== touch.epoch) return 'stale'
+    throw err
+  }
+  return sessionEpoch() !== touch.epoch ? 'stale' : 'ok'
 }
 
 export function errorText(err: unknown, fallback: string): string {

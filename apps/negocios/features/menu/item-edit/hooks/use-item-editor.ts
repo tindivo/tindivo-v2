@@ -3,7 +3,7 @@ import { compressImage, UPLOAD_CACHE_CONTROL, validateImageInput } from '@tindiv
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { notifySuccess } from '@/components/dashboard/toast'
-import { signOutDevice } from '@/lib/sign-out'
+import { closeSession } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import {
   type ItemImageUrls,
@@ -1024,8 +1024,7 @@ export function useItemEditor() {
   }
 
   async function signOut() {
-    await signOutDevice()
-    router.replace('/')
+    await closeSession(() => router.replace('/'))
   }
 
   /**

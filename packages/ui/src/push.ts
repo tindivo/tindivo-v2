@@ -146,15 +146,19 @@ export async function subscribeToPush(
  * por endpoint además del masivo sería una petición de más contra una fila que
  * ya no existe.
  *
+ * `seguir` (opcional) se consulta justo antes de dar de baja: si devuelve `false`, no se toca nada. Quien llama la usa
+ * para no quitar la suscripción de otra cuenta que haya entrado mientras se esperaba al service worker (D-005).
+ *
  * Nunca lanza.
  */
-export async function dropLocalPushSubscription(): Promise<boolean> {
+export async function dropLocalPushSubscription(seguir?: () => Promise<boolean>): Promise<boolean> {
   if (!pushSupported()) return false
   try {
     const reg = await registroListo()
     if (!reg) return false
     const sub = await reg.pushManager.getSubscription()
     if (!sub) return false
+    if (seguir && !(await seguir())) return false
     return await sub.unsubscribe()
   } catch {
     return false

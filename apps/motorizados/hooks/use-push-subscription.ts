@@ -3,8 +3,9 @@
 import { ApiError } from '@tindivo/api-client'
 import { getInstallId } from '@tindivo/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/api'
+import { api, apiWithToken } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
+import { captureTouch, signerForTouch } from '@/lib/transitions'
 
 export type PushStatus = 'unsupported' | 'default' | 'granted' | 'denied' | 'subscribed'
 
@@ -369,17 +370,24 @@ export function usePushSubscription() {
    * `false` y el estado sigue siendo `subscribed`, que es la verdad.
    */
   const unsubscribe = useCallback(async (): Promise<boolean> => {
+    // La identidad se fija al pulsar (D-005): las esperas de abajo dan tiempo a que entre otra cuenta, y entonces ni
+    // el DELETE (saldría con su sesión) ni la baja local (la suscripción del equipo ya sería suya).
+    const touch = captureTouch()
     setLoading(true)
     try {
       const reg = await navigator.serviceWorker.ready
       const sub = await reg.pushManager.getSubscription()
       if (sub) {
-        // `api.delete` no envía body; el endpoint espera `{ endpoint }`, así
-        // que se usa `request`, que es lo que hace también el v1.
-        await api.request<void>('/push/subscriptions', {
+        const signer = await signerForTouch(touch)
+        if (signer === 'stale') return false
+        // `delete` no envía body; el endpoint espera `{ endpoint }`, así
+        // que se usa `request`, que es lo que hace también el v1. Va firmado
+        // con el token de la misma lectura que confirmó la cuenta.
+        await apiWithToken(signer?.token ?? null).request<void>('/push/subscriptions', {
           method: 'DELETE',
           body: { endpoint: sub.endpoint },
         })
+        if ((await signerForTouch(touch)) === 'stale') return false
         await sub.unsubscribe()
       }
       forgetSentEndpoint()

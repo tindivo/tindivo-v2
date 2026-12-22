@@ -2,7 +2,7 @@
 
 import { holdOrderPatch, releaseOrderPatch } from '@/hooks/use-driver-orders'
 import { invalidateOrderDetail } from '@/lib/orders/detail-cache'
-import { postTransition, type TransitionResult } from '@/lib/transitions'
+import { captureTouch, postTransition, type TransitionResult } from '@/lib/transitions'
 import type { BoardOrder } from '@/lib/types'
 
 /**
@@ -18,6 +18,10 @@ import type { BoardOrder } from '@/lib/types'
  *   4. Devuelve el resultado: con `'stale'` la sesión cambió mientras tanto, el
  *      parche se suelta sin pedir la verdad y el gesto NO pasa a hecho.
  *
+ * DE QUIÉN ES EL GESTO se fija al tocar, antes de esperar el GPS (D-005, R3 de
+ * Codex): si entra otra cuenta durante esa espera, la transición es `stale` y no
+ * sale nada.
+ *
  * Solo para acciones del DUEÑO del pedido (`arrived`, `pickup`,
  * `arrived_customer`): no compiten con nadie, por eso pintar antes es honesto.
  * `take` compite y NO pasa por aquí. `deliver` es dinero y `delivered` es
@@ -29,10 +33,11 @@ export async function advanceOrder(
   patch: Partial<BoardOrder>,
   params: Record<string, unknown> | (() => Promise<Record<string, unknown>>) = {},
 ): Promise<TransitionResult> {
+  const touch = captureTouch()
   holdOrderPatch(orderId, patch)
   try {
     const resolved = typeof params === 'function' ? await params() : params
-    const result = await postTransition(orderId, action, resolved)
+    const result = await postTransition(orderId, action, resolved, { touch })
     invalidateOrderDetail(orderId)
     await releaseOrderPatch(orderId, result === 'ok')
     return result

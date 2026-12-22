@@ -1,6 +1,5 @@
 'use client'
 
-import { signOutLocal } from '@tindivo/supabase'
 import { Button, Card, Icon, Skeleton } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
@@ -8,7 +7,7 @@ import { ToggleSwitch } from '@/components/toggle-switch'
 import { useAvailability } from '@/hooks/use-availability'
 import type { PushDevice, SubscribeFailReason } from '@/hooks/use-push-subscription'
 import { usePushSubscription } from '@/hooks/use-push-subscription'
-import { signOutEverywhereDevice } from '@/lib/sign-out'
+import { signOutEverywhereDevice, signOutThisDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -169,28 +168,29 @@ export default function PerfilPage() {
    * teléfono seguiría sonando con pedidos que este motorizado ya no puede
    * abrir, hasta que el navegador rotara el endpoint.
    *
-   * Un fallo de la baja NO bloquea el logout — quien pulsa «cerrar sesión»
-   * tiene que salir aunque no haya red. La fila huérfana que quede se recicla
+   * Un fallo de la baja NO bloquea el logout. Si falla el cierre mismo (sin
+   * red o 5xx), la sesión sigue y se avisa. La fila huérfana que quede se recicla
    * sola: el siguiente que entre en este dispositivo reclama el endpoint en el
    * POST (`cleanup-foreign`), y si nadie entra el proveedor acaba dando 410.
    */
   async function handleLogout() {
     if (!confirm('¿Cerrar sesión?')) return
-    try {
-      // La carrera contra el reloj NO es paranoia: `unsubscribe()` espera a
-      // `navigator.serviceWorker.ready`, que no resuelve NUNCA —no rechaza— si
-      // el service worker no llegó a registrarse (404 de `/sw.js`, modo
-      // privado, un navegador sin soporte). Sin este límite, ese caso deja al
-      // motorizado pulsando «cerrar sesión» sin que pase nada.
-      await Promise.race([
+    // La carrera contra el reloj NO es paranoia: `unsubscribe()` espera a
+    // `navigator.serviceWorker.ready`, que no resuelve NUNCA —no rechaza— si
+    // el service worker no llegó a registrarse (404 de `/sw.js`, modo
+    // privado, un navegador sin soporte). Sin este límite, ese caso deja al
+    // motorizado pulsando «cerrar sesión» sin que pase nada.
+    const result = await signOutThisDevice(() =>
+      Promise.race([
         push.unsubscribe(),
         new Promise((resolve) => setTimeout(resolve, PUSH_CLEANUP_TIMEOUT_MS)),
-      ])
-    } catch (err) {
-      console.error('[perfil] no se pudo dar de baja el push al salir', err)
-    }
-    await signOutLocal(getSupabaseBrowser())
-    router.replace('/')
+      ]),
+    )
+    // `stale`: entró otra cuenta mientras tanto y la pantalla ya es suya; no se la echa ni se navega (D-005).
+    if (result === 'ok') router.replace('/')
+    // `error`: sin red o con un fallo del servidor no se cerró nada. Se avisa en vez de navegar con la sesión viva.
+    if (result === 'error')
+      alert('No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.')
   }
 
   /**
@@ -210,8 +210,8 @@ export default function PerfilPage() {
     if (!ok) return
     setLoggingOutEverywhere(true)
     try {
-      await signOutEverywhereDevice()
-      router.replace('/')
+      // `stale`: entró otra cuenta mientras tanto y no se revocó nada; la pantalla ya es suya (D-005).
+      if ((await signOutEverywhereDevice()) === 'ok') router.replace('/')
     } catch (err) {
       console.error('[perfil] no se pudo cerrar sesión en todos los dispositivos', err)
       setLoggingOutEverywhere(false)
