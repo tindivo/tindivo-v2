@@ -9,21 +9,27 @@ import com.tindivo.customer.session.TEST_NOW
 import com.tindivo.customer.session.TokenSnapshot
 import com.tindivo.customer.session.testClock
 import com.tindivo.customer.session.testJwtWithEntry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 
 /**
  * CAX-001 con HILOS reales (no corrutinas de prueba): el servicio de FCM pinta desde un hilo suyo y la sesión cambia
@@ -34,13 +40,40 @@ import kotlin.concurrent.thread
 class PushPresenterThreadsTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val main = MainLike()
+
     @After
     fun tearDown() {
         scope.cancel()
+        main.close()
+    }
+
+    /**
+     * El hilo principal como `Dispatchers.Main.immediate`: un solo hilo real, y quien ya está en él sigue en línea sin
+     * volver a la cola. Así los colectores de la sesión corren dentro de `SessionPublishLock`, como en la app.
+     */
+    private class MainLike : CoroutineDispatcher() {
+        private val executor = Executors.newSingleThreadExecutor { Thread(it, NAME) }
+
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = Thread.currentThread().name != NAME
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) = executor.execute(block)
+
+        fun close() {
+            executor.shutdownNow()
+        }
+
+        private companion object {
+            const val NAME = "principal-de-prueba"
+        }
     }
 
     private class Rig(
         scope: CoroutineScope,
+        publisher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) {
         val backend =
             FakeBackend().apply {
@@ -48,7 +81,7 @@ class PushPresenterThreadsTest {
                 signInResult = { TokenSnapshot("t-b", "user-b", TEST_NOW + 3600) }
             }
         val publishLock = SessionPublishLock()
-        val store = SupabaseSessionStore(backend, testClock, scope, Dispatchers.Unconfined, publishLock)
+        val store = SupabaseSessionStore(backend, testClock, scope, publisher, publishLock)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val sessionAtShow = mutableListOf<SessionState>()
@@ -81,9 +114,16 @@ class PushPresenterThreadsTest {
             install = install,
         )
 
-    private fun run(change: SessionChange) {
-        val rig = Rig(scope)
+    private fun run(
+        publisher: CoroutineDispatcher = Dispatchers.Unconfined,
+        changeOn: CoroutineContext = Dispatchers.Default,
+        change: SessionChange,
+    ) {
+        val rig = Rig(scope, publisher)
         runBlocking { rig.store.state.first { it != SessionState.Unknown } }
+        // Un lector de la pantalla: con el principal de verdad corre en línea, dentro del candado de la publicación.
+        val seen = Collections.synchronizedList(mutableListOf<SessionState>())
+        scope.launch(publisher) { rig.store.state.collect { seen += rig.store.state.value } }
         val install =
             runBlocking {
                 rig.installations
@@ -95,7 +135,7 @@ class PushPresenterThreadsTest {
 
         val pushing = thread { pushed.set(runBlocking { rig.presenter.onPush(payload(install)) }) }
         assertTrue("el pintado no se alcanzó", rig.entered.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        val changing = thread { runBlocking { change.run(rig.store) } }
+        val changing = thread { runBlocking { withContext(changeOn) { change.run(rig.store) } } }
 
         // Mientras el aviso está a medias, el otro hilo NO puede haber cambiado la cuenta visible.
         Thread.sleep(HOLD_MS)
@@ -105,6 +145,11 @@ class PushPresenterThreadsTest {
         rig.release.countDown()
         pushing.join(JOIN_MS)
         changing.join(JOIN_MS)
+        assertFalse("el cambio de sesión quedó trabado", changing.isAlive)
+        // El lector recibe el cambio (puede tardar un instante en su hilo).
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+        while (seen.lastOrNull() != rig.store.state.value && System.nanoTime() < deadline) Thread.sleep(POLL_MS)
+        assertEquals(rig.store.state.value, seen.lastOrNull())
 
         // Se pintó antes del cambio (con la cuenta de A todavía abierta), nunca después de él.
         assertEquals(true, pushed.get())
@@ -129,6 +174,23 @@ class PushPresenterThreadsTest {
     @Test
     fun `cambiar de cuenta desde otro hilo no se cuela entre la comprobacion y el pintado (CAX-001)`() {
         run { store ->
+            assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
+        }
+    }
+
+    @Test
+    fun `con la sesion publicada en el principal, cerrarla desde otro hilo espera al aviso y no se traba`() {
+        run(publisher = main) { store -> store.signOutLocally("user-1") }
+    }
+
+    @Test
+    fun `con la sesion publicada en el principal, cerrarla desde el mismo principal espera al aviso y no se traba`() {
+        run(publisher = main, changeOn = main) { store -> store.signOutLocally("user-1") }
+    }
+
+    @Test
+    fun `con la sesion publicada en el principal, entrar con B espera al aviso de A y no se traba`() {
+        run(publisher = main, changeOn = main) { store ->
             assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
         }
     }
@@ -174,6 +236,7 @@ class PushPresenterThreadsTest {
     private companion object {
         const val WAIT_SECONDS = 20L
         const val HOLD_MS = 400L
+        const val POLL_MS = 5L
         const val JOIN_MS = 20_000L
     }
 }
