@@ -107,25 +107,32 @@ export function useCreateOrder() {
       addressDirectoryId: payload.addressDirectoryId ?? undefined,
     }
 
-    /** No se envía nada: el tablero queda al día y la cajera decide si hace falta otro pedido. */
-    const pedirRevision = async (mensaje: string) => {
+    /** El servidor confirmó que el envío anterior entró. La cajera decide si este es otro pedido. */
+    const avisarYaRegistrado = () => {
       clearAttempt()
-      await refetchOrders({ force: true })
-      setError(mensaje)
+      setError(
+        'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+      )
       setBusy(false)
       submittingRef.current = false
+      // Sin esperarlo: el aviso no depende de que el tablero alcance a refrescarse.
+      void refetchOrders({ force: true })
     }
 
     const attempt = beginAttempt()
-    if (attempt.stale) {
-      await pedirRevision(
-        'Un envío anterior quedó sin confirmar. Revisa en Pedidos si ya entró. Si no está, o si este es otro pedido, vuelve a tocar el botón.',
-      )
-      return
-    }
 
     try {
-      await api.post('/business/orders', orderPayload, attempt.key)
+      const res = await api.post<{ data?: { replayed?: boolean } }>(
+        '/business/orders',
+        orderPayload,
+        attempt.key,
+      )
+      // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
+      // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
+      if (attempt.isOld && res?.data?.replayed) {
+        avisarYaRegistrado()
+        return
+      }
       triggerKitchenSound()
       clearAttempt()
       // `force` porque el cooldown de 1s no aplica aquí: acabamos de escribir y
@@ -138,9 +145,7 @@ export function useCreateOrder() {
       if (err instanceof ApiError && err.code === 'idempotency_conflict') {
         // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
         // reenviaba solo con otra clave: eso era el duplicado.
-        await pedirRevision(
-          'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
-        )
+        avisarYaRegistrado()
         return
       }
       // Un 4xx al PRIMER envío es definitivo: nada quedó sin confirmar. En un reintento no dice nada

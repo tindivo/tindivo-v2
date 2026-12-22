@@ -81,7 +81,7 @@ async function enviar(body: unknown, key: string | null, token = tokens.a) {
     }),
   )
   const json = (await res.json()) as {
-    data?: { id: string; shortId: string }
+    data?: { id: string; shortId: string; replayed: boolean }
     code?: string
     detail?: string
   }
@@ -134,7 +134,8 @@ describe('POST /business/orders · reintentos de la cajera', () => {
     expect(primero.replayed).toBe('false')
     expect(reintento.status, reintento.detail).toBe(201)
     expect(reintento.replayed).toBe('true')
-    expect(reintento.data).toEqual(primero.data)
+    expect(primero.data?.replayed).toBe(false)
+    expect(reintento.data).toEqual({ ...primero.data, replayed: true })
 
     // Tampoco se repiten el aviso ni el uso de la dirección.
     const { data: eventos } = await db

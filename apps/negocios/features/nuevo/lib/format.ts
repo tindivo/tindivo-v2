@@ -12,26 +12,32 @@ export function isReferenceValid(reference: string, deliveryMethod: string): boo
 
 const KEY_STORAGE = 'tindivo:new-order-attempt'
 
-/** Pasado este rato desde el último envío, ya no se puede suponer que el siguiente es su reintento. */
+/** Pasado este rato desde el primer envío sin confirmar, ya no se puede suponer que el siguiente es su reintento. */
 const RETRY_WINDOW_MS = 10 * 60_000
 
-export type Attempt =
-  /** `isRetry`: hay un envío anterior con esta clave del que no se sabe si entró. */
-  | { stale: false; key: string; isRetry: boolean }
-  /** Quedó un envío sin confirmar de hace rato: hay que mirar el tablero antes de enviar. */
-  | { stale: true }
+export interface Attempt {
+  key: string
+  /** Hay un envío anterior con esta clave del que no se sabe si entró. */
+  isRetry: boolean
+  /** Ese envío es de hace rato: si el servidor lo repite, hay que decirlo en vez de darlo por nuevo. */
+  isOld: boolean
+}
 
 /**
  * Empieza un envío y deja su clave guardada ANTES de que salga: sobrevive a un corte de red y a
  * recargar la página. Lo guardado significa «envío sin confirmar»; quien envía llama a
- * `clearAttempt` en cuanto el servidor da una respuesta definitiva.
+ * `clearAttempt` en cuanto el servidor da una respuesta definitiva. La clave no caduca aquí: solo
+ * el servidor sabe si aquel envío entró, y cambiarla a ciegas es lo que duplicaba.
  */
 export function beginAttempt(): Attempt {
   const [stored, at] = (sessionStorage.getItem(KEY_STORAGE) ?? '').split('|')
-  if (stored && Date.now() - Number(at) >= RETRY_WINDOW_MS) return { stale: true }
   const key = stored || crypto.randomUUID()
-  sessionStorage.setItem(KEY_STORAGE, `${key}|${Date.now()}`)
-  return { stale: false, key, isRetry: Boolean(stored) }
+  if (!stored) sessionStorage.setItem(KEY_STORAGE, `${key}|${Date.now()}`)
+  return {
+    key,
+    isRetry: Boolean(stored),
+    isOld: Boolean(stored) && Date.now() - Number(at) >= RETRY_WINDOW_MS,
+  }
 }
 
 export function clearAttempt(): void {

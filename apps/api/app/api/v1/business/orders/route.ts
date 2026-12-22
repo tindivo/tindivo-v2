@@ -131,11 +131,13 @@ export async function POST(req: Request): Promise<Response> {
       if (error.code === 'P0001') throw new DomainError(error.message, 'forbidden')
       throw new Error(error.message)
     }
+    // `replayed` va también en el cuerpo: CORS no expone la cabecera y el panel la necesita.
+    const replayed = data?.replayed === true
     return Response.json(
-      { data: data?.data },
+      { data: { ...(data?.data as Record<string, unknown>), replayed } },
       {
         status: 201,
-        headers: { ...corsHeaders(req), 'idempotency-replayed': String(data?.replayed === true) },
+        headers: { ...corsHeaders(req), 'idempotency-replayed': String(replayed) },
       },
     )
   } catch (err) {

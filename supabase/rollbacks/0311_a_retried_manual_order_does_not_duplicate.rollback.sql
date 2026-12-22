@@ -1,7 +1,9 @@
 -- Rollback de 0311.
 --
--- ORDEN: primero vuelve la API anterior (la nueva llama a `create_manual_order_idempotently` y
--- sin ella no crea pedidos manuales); después, esto.
+-- ORDEN: primero el panel de negocios, después la API y al final esto. Con la API anterior la clave
+-- se ignora y el panel nuevo seguiría diciendo «si ya entró, no se duplica», que dejaría de ser
+-- cierto (las pestañas abiertas lo muestran hasta recargar). Y la API nueva llama a
+-- `create_manual_order_idempotently`: sin ella no crea pedidos manuales.
 -- QUÉ SE PIERDE: las claves de los pedidos manuales. Los pedidos no se tocan, pero un reintento
 -- pendiente vuelve a poder duplicarse, como antes de la 0311.
 
