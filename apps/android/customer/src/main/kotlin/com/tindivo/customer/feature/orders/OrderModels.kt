@@ -14,6 +14,9 @@ internal enum class OrderHero {
     /** El restaurante ya aceptó un pedido de pago al recibir (`confirmed`): ya no se «está confirmando». */
     Accepted,
     PayNow,
+
+    /** El plazo para pagar venció y el servidor aún no dice en qué quedó: no se manda pagar (C1-007). */
+    PaymentExpired,
     VerifyingProof,
     PaymentVerified,
     Preparing,

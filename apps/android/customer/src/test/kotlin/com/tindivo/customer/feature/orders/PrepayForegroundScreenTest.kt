@@ -5,8 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -14,6 +17,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.network.ApiErrorCode
+import com.tindivo.core.network.ApiResult
+import com.tindivo.core.network.AppError
 import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
@@ -61,7 +67,10 @@ class PrepayForegroundScreenTest {
         scopeJob.cancel()
     }
 
-    private fun prepayViewModel(): PrepayViewModel {
+    private fun prepayViewModel(
+        gates: StepGates = StepGates(),
+        gateway: FakePrepayGateway = FakePrepayGateway(gates),
+    ): PrepayViewModel {
         // La sección solo le avisa un 426 a `ConfigService`; nunca lee `/config`, así que el servidor no hace falta.
         val client =
             createOkHttpClient(
@@ -79,10 +88,9 @@ class PrepayForegroundScreenTest {
                 "0.1.0",
                 CoroutineScope(Dispatchers.Unconfined + scopeJob),
             )
-        val gates = StepGates()
         return PrepayViewModel(
             SavedStateHandle(mapOf("id" to ORDER_ID.toString())),
-            FakePrepayGateway(gates),
+            gateway,
             FakeProofEncoder(gates),
             FakeSessionStore(SessionState.SignedIn(PREPAY_ACCOUNT)),
             configService,
@@ -97,7 +105,7 @@ class PrepayForegroundScreenTest {
             shortId = "ABCD2345",
             businessName = "Pollería Rosa",
             phase = OrderPhase.Active(TrackingStep.Preparing),
-            headline = OrderHeadline.Progress(OrderHero.Preparing),
+            headline = OrderHeadline.Progress(OrderHero.PayNow),
             isPickup = false,
             lines = emptyList(),
             deliveryFee = "S/ 4.00",
@@ -147,6 +155,7 @@ class PrepayForegroundScreenTest {
         compose.waitForIdle()
         count("Te quedan 2 min").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(1)
+        count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
         count("Se acabó el tiempo para pagar").assertCountEquals(0)
     }
 
@@ -200,6 +209,7 @@ class PrepayForegroundScreenTest {
         count("Te queda ", substring = true).assertCountEquals(0)
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
+        assertNothingToPayWith()
         assertEquals(PrepayCountdown.Expired, viewModel.state.value.countdown)
         assertEquals(SendState.Idle, viewModel.state.value.send)
     }
@@ -226,8 +236,79 @@ class PrepayForegroundScreenTest {
         count("Te queda ", substring = true).assertCountEquals(0)
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
+        assertNothingToPayWith()
         assertEquals(PrepayCountdown.Expired, viewModel.state.value.countdown)
         assertEquals(SendState.Idle, viewModel.state.value.send)
+    }
+
+    /** El plazo vence con la pantalla a la vista. */
+    private fun expire(viewModel: PrepayViewModel) {
+        nanos += SLEPT_NANOS
+        compose.runOnUiThread { viewModel.onForeground() }
+        compose.waitForIdle()
+    }
+
+    /**
+     * C1-007: el plazo vence mientras la captura sube, el servidor ya canceló el pedido y responde 409. El detalle
+     * todavía es el de antes, y aun así ni la cabecera ni la sección vuelven a mandar pagar.
+     */
+    @Test
+    fun `C1-007 un 409 con el plazo vencido durante el envio no vuelve a ordenar pagar`() {
+        val gates = StepGates().apply { hold("confirm") }
+        val gateway = FakePrepayGateway(gates)
+        gateway.confirmResults +=
+            ApiResult.Failure(
+                AppError.Known(ApiErrorCode.InvalidStateTransition, 409, "El pedido ya no espera el pago"),
+            )
+        val viewModel = prepayViewModel(gates, gateway)
+        mountWithTwoMinutes(viewModel)
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        expire(viewModel)
+        count("Subiendo…").assertCountEquals(1)
+        assertNothingToPayWith()
+
+        compose.runOnUiThread { gates.release("confirm") }
+        compose.waitForIdle()
+
+        assertEquals(PrepayInfoState.NotAwaiting, viewModel.state.value.info)
+        count("Tu pedido ya no está esperando el pago. Estamos actualizando su estado.").assertCountEquals(1)
+        assertNothingToPayWith()
+    }
+
+    /** C1-007: el QR ampliado vive en su propia ventana; al vencer también se cierra. */
+    @Test
+    fun `C1-007 al vencer se cierra el QR ampliado`() {
+        val gateway = FakePrepayGateway(StepGates())
+        val info = prepayInfo()
+        gateway.infoResult =
+            ApiResult.Success(
+                info.copy(paymentQr = requireNotNull(info.paymentQr).copy(qrUrl = "https://ejemplo.test/qr.png")),
+            )
+        val viewModel = prepayViewModel(gateway = gateway)
+        mountWithTwoMinutes(viewModel)
+        compose.onAllNodesWithText("Ver QR")[0].performScrollTo().performClick()
+        compose
+            .onAllNodes(hasContentDescription("Código QR de Yape. Toca para agrandarlo."))[0]
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
+        count("Cerrar").assertCountEquals(1)
+
+        expire(viewModel)
+
+        count("Cerrar").assertCountEquals(0)
+        assertNothingToPayWith()
+    }
+
+    /** C1-007: vencido, la pantalla entera (cabecera y sección) deja de mandar pagar y retira la cuenta. */
+    private fun assertNothingToPayWith() {
+        count("Paga", substring = true).assertCountEquals(0)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(0)
+        count("Copia el número").assertCountEquals(0)
+        count("Transfiere exacto").assertCountEquals(0)
     }
 
     private companion object {

@@ -50,7 +50,14 @@ internal fun PrepaySection(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PrepayTitle(state)
+            // Vencido no se manda pagar ni se deja a la vista con qué: la transferencia se hace fuera de la app y nadie
+            // la pararía. El detalle se vuelve a consultar solo y dirá en qué quedó el pedido (C1-007).
+            if (state.expiredUnpaid) {
+                ExpiredNotice(sending = state.send is SendState.Sending)
+                return@Column
+            }
+            // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
+            if (state.info !is PrepayInfoState.NotAwaiting) PrepayTitle(state)
             when (val info = state.info) {
                 PrepayInfoState.Idle, PrepayInfoState.Loading -> {
                     OrdersLoading()
@@ -99,8 +106,7 @@ private fun ReadyContent(
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
     if (details.lastTry) LastTryNotice()
-    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); aquí solo se avisa si ya venció.
-    if (state.countdown == PrepayCountdown.Expired) ExpiredNotice()
+    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, PrepaySection no llega aquí.
     PrepayPayeeCard(amount = amount, payee = details.payee)
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions)
 }
@@ -194,15 +200,19 @@ internal fun PrepayCountdownPill(countdown: PrepayCountdown) {
     }
 }
 
+/** El plazo venció. Con [sending], la captura que ya iba en camino sigue subiendo y el servidor aún puede aceptarla. */
 @Composable
-private fun ExpiredNotice() {
+private fun ExpiredNotice(sending: Boolean) {
     Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
         Text(
             text = stringResource(R.string.prepay_expired_title),
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { heading() },
         )
         Text(text = stringResource(R.string.prepay_expired_body), style = MaterialTheme.typography.bodyMedium)
+        if (sending) Text(text = stringResource(R.string.prepay_sending), style = MaterialTheme.typography.bodyLarge)
     }
 }
 

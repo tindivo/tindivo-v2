@@ -305,7 +305,7 @@ private fun OrderScrollBody(
                         nanoClock = waitEnv.nanoClock,
                     )
                 } else {
-                    OrderHeadlineBlock(headline = order.headline, driver = order.driver)
+                    OrderHeadlineBlock(headline = order.headline.withPrepay(prepay.state), driver = order.driver)
                 }
                 if (order.phase is OrderPhase.Active || order.phase is OrderPhase.Delivered) {
                     OrderSteps(phase = order.phase, isPickup = order.isPickup)
