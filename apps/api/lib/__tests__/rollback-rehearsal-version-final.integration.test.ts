@@ -736,6 +736,31 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     expect(acl('revertida')).toEqual(acl('viva'))
   })
 
+  it('S6c. con una apelación aprobada y el reembolso pendiente, la 0310 no se revierte y nada cambia', async () => {
+    const nombres = ['resolve_appeal', 'register_appeal_refund', 'resolve_fraud_claim']
+    const r = await sesion(
+      [
+        `insert into public.reports (type, status, appeal_status, refund_status, description)
+         values ('rejected_proof_disputed', 'resolved', 'approved', 'pending', 'S6c')`,
+        marca('viva'),
+        funciones(nombres),
+        'savepoint s6c',
+        `do $s6c$ begin
+           execute $rb$${rollback('0310_an_appeal_and_a_coverage_do_not_refund_twice')}$rb$;
+           raise exception 'se revirtió';
+         exception when raise_exception then
+           if sqlerrm not like 'No se revierte: 1 apelación%' then raise; end if;
+         end $s6c$`,
+        marca('despues'),
+        funciones(nombres),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    expect(conEtiqueta(t.viva ?? [], 'FN')).toHaveLength(3)
+    expect(t.despues).toEqual(t.viva)
+  })
+
   it('S7. sin su preimagen, el rollback de la 0307 se niega', async () => {
     const r = await sesion(
       [

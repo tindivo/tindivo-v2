@@ -1,10 +1,40 @@
 -- Rollback de 0310: `resolve_appeal` vuelve al cuerpo de la 0071, `register_appeal_refund` al de la 0124 y
 -- `resolve_fraud_claim` al de la 0309. Mismas firmas y mismos permisos.
 -- Reabre CAX-006 (cobertura y apelación del mismo pedido) y vuelve a impedir que se registre el reembolso de una
--- apelación aprobada. ANTES de revertir, registra los reembolsos pendientes:
+-- apelación aprobada.
+--
+-- GUARDA: se NIEGA si queda una apelación aprobada con el reembolso pendiente. El admin pudo haber enviado ya el
+-- dinero y con el cuerpo de la 0124 no podría anotarlo. Regístralas primero y reintenta. Bloquea `reports` en modo
+-- EXCLUSIVE para esperar a las aprobaciones en curso y contarlas; si no entra en 10 s falla (55P03) sin cambiar nada.
+-- Lo que no cubre: una aprobación que quedó en cola detrás de ese bloqueo termina después del rollback con el cuerpo
+-- nuevo. Por eso, al acabar, vuelve a contar:
 --   select id, order_id from public.reports where appeal_status = 'approved' and refund_status = 'pending';
+-- Es una sola sentencia: si la guarda se niega no corre nada más.
+--
 -- Lo que permanece: los cargos, las apelaciones y las reclamaciones ya escritos. No hay datos que deshacer.
+DO $rollback$
+DECLARE
+  v_n int;
+  v_ids text;
+  v_lock_timeout text := current_setting('lock_timeout');
+BEGIN
+  -- El conteo necesita su propia instantánea, tomada con el bloqueo ya conseguido.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'No se revierte: este rollback exige READ COMMITTED y la transacción está en %.',
+      current_setting('transaction_isolation') USING errcode = 'P0001';
+  END IF;
+  PERFORM set_config('lock_timeout', '10s', true);
+  LOCK TABLE public.reports IN EXCLUSIVE MODE;
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
+  SELECT count(*), string_agg(id::text, ', ') INTO v_n, v_ids
+    FROM public.reports
+   WHERE appeal_status = 'approved' AND refund_status = 'pending';
+  IF v_n > 0 THEN
+    RAISE EXCEPTION 'No se revierte: % apelación(es) aprobada(s) con el reembolso pendiente (%). Registra primero esos reembolsos y reintenta.', v_n, v_ids
+      USING errcode = 'P0001';
+  END IF;
 
+  EXECUTE $ddl$
 CREATE OR REPLACE FUNCTION public.resolve_appeal(
   p_report_id uuid,
   p_resolution text,
@@ -88,7 +118,9 @@ $$;
 
 REVOKE ALL ON FUNCTION public.resolve_appeal(uuid, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.resolve_appeal(uuid, text, text) TO authenticated, service_role;
+$ddl$;
 
+  EXECUTE $ddl$
 CREATE OR REPLACE FUNCTION public.register_appeal_refund(
   p_report_id uuid,
   p_amount numeric,
@@ -194,7 +226,9 @@ REVOKE ALL ON FUNCTION public.register_appeal_refund(uuid, numeric, text, uuid)
   FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.register_appeal_refund(uuid, numeric, text, uuid)
   TO authenticated;
+$ddl$;
 
+  EXECUTE $ddl$
 CREATE OR REPLACE FUNCTION public.resolve_fraud_claim(
   p_claim_id uuid,
   p_resolver uuid,
@@ -271,3 +305,6 @@ END $$;
 
 REVOKE ALL ON FUNCTION public.resolve_fraud_claim(uuid, uuid, boolean, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.resolve_fraud_claim(uuid, uuid, boolean, text) TO service_role;
+$ddl$;
+END
+$rollback$;

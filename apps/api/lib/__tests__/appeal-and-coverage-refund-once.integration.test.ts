@@ -16,6 +16,8 @@
  *   A7 · con la apelación rechazada, la cobertura se aprueba.
  *   A8 · registrar dos veces el mismo reembolso se niega y no carga otro.
  *   A9 · en REPEATABLE READ, aprobar la apelación se niega.
+ *   A10 · con otra devolución ya en el libro, registrar lo que el admin envió NO se niega.
+ *   A11 · sin aprobar o rechazada, el reembolso no se registra.
  * Ninguna puede terminar en interbloqueo (40P01).
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -249,6 +251,33 @@ describe('apelación y cobertura: una sola devolución por pedido (CAX-006)', ()
     expect(otra.error?.code).toBe('P0001')
     expect(otra.error?.message).toContain('ya fue completada')
     expect((await foto(e)).cargos).toEqual([TOTAL])
+  })
+
+  it('A10. registrar una transferencia ya enviada no se niega porque exista otra devolución', async () => {
+    const e = await escenario()
+    expect((await resolverApelacion(e, 'favor_cliente')).error).toBeNull()
+    // Hoy ninguna función llega aquí; una fila anterior a la 0310, sí. El dinero ya salió: tiene que quedar escrito.
+    const { error } = await db.from('business_charges').insert({
+      business_id: e.seed.businessId,
+      order_id: e.seed.orderId,
+      charge_type: 'refund_charge',
+      amount: 10,
+      description: 'A10: devolución anterior',
+    })
+    expect(error, JSON.stringify(error)).toBeNull()
+
+    expect((await registrarReembolso(e)).error).toBeNull()
+    const f = await foto(e)
+    expect(f.cargos.sort((a, b) => a - b)).toEqual([10, TOTAL])
+    expect(f.reembolso).toBe('completed')
+  })
+
+  it('A11. sin aprobar o rechazada, el reembolso no se registra', async () => {
+    const e = await escenario()
+    expect((await registrarReembolso(e)).error?.code).toBe('P0001')
+    expect((await resolverApelacion(e, 'favor_restaurante')).error).toBeNull()
+    expect((await registrarReembolso(e)).error?.code).toBe('P0001')
+    expect(await foto(e)).toMatchObject({ cargos: [], apelacion: 'rejected', saldo: 0 })
   })
 
   it('A9. en REPEATABLE READ, aprobar la apelación se niega', async () => {
