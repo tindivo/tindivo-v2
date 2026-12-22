@@ -51,14 +51,14 @@ vi.mock('@tindivo/supabase', async (importOriginal) => ({
 /** La baja local del push en este navegador: espera hasta `soltarDrop()`. */
 let soltarDrop: () => void = () => {}
 const dropLocalPushSubscription = vi.fn(
-  () =>
+  (_seguir?: () => Promise<boolean>) =>
     new Promise<boolean>((r) => {
       soltarDrop = () => r(true)
     }),
 )
 vi.mock('@tindivo/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tindivo/ui')>()),
-  dropLocalPushSubscription: () => dropLocalPushSubscription(),
+  dropLocalPushSubscription: (seguir?: () => Promise<boolean>) => dropLocalPushSubscription(seguir),
 }))
 
 type Pendiente = {
@@ -260,6 +260,48 @@ describe('«Cerrar sesión en todos los dispositivos» de A no revoca las de B',
 
     expect(await salida).toBe('stale')
     expect(signOutEverywhere).not.toHaveBeenCalled()
+  })
+
+  it('H-1: el servidor no confirma la revocación (sin red o 5xx): se lanza, no se da por cerrada', async () => {
+    entra('a')
+    signOutEverywhere.mockImplementationOnce(async () => ({
+      error: { message: 'Failed to fetch' } as never,
+    }))
+    const salida = signOutEverywhereDevice()
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1))
+    deletes()[0]?.resolve(new Response(null, { status: 204 }))
+    await vi.waitFor(() => expect(dropLocalPushSubscription).toHaveBeenCalledTimes(1))
+    soltarDrop()
+
+    await expect(salida).rejects.toMatchObject({ message: 'Failed to fetch' })
+  })
+
+  it('H-3: la guarda de la baja local corta si entra B durante la espera (no se quita su push)', async () => {
+    entra('a')
+    const salida = signOutEverywhereDevice()
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1))
+    deletes()[0]?.resolve(new Response(null, { status: 204 }))
+    await vi.waitFor(() => expect(dropLocalPushSubscription).toHaveBeenCalledTimes(1))
+    // La guarda que recibe la baja local debe responder «ya no es A».
+    const guarda = dropLocalPushSubscription.mock.calls[0]?.[0] as
+      | (() => Promise<boolean>)
+      | undefined
+    entra('b')
+    expect(await guarda?.()).toBe(false)
+    soltarDrop()
+
+    expect(await salida).toBe('stale')
+    expect(signOutEverywhere).not.toHaveBeenCalled()
+  })
+
+  it('H-1 local: sin red el cierre de este dispositivo devuelve error y no se da por hecho', async () => {
+    entra('a')
+    signOutLocal.mockImplementationOnce(async () => ({
+      error: { message: 'Failed to fetch' } as never,
+    }))
+    const salida = signOutThisDevice(async () => true)
+
+    expect(await salida).toBe('error')
   })
 
   it('con la misma cuenta y el DELETE sin red, sale igual: A quiere salir (control)', async () => {

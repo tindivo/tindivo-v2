@@ -160,6 +160,22 @@ describe('dropLocalPushSubscription', () => {
     expect(await dropLocalPushSubscription()).toBe(false)
   })
 
+  it('con la guarda en false no da de baja nada (H-3: la cuenta cambió durante la espera)', async () => {
+    const sub = suscripcion()
+    montarNavegador({ sub })
+
+    expect(await dropLocalPushSubscription(async () => false)).toBe(false)
+    expect(sub.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('con la guarda en true da de baja', async () => {
+    const sub = suscripcion()
+    montarNavegador({ sub })
+
+    expect(await dropLocalPushSubscription(async () => true)).toBe(true)
+    expect(sub.unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
   it('no lanza si el navegador falla', async () => {
     montarNavegador({ getSubscriptionLanza: true })
     expect(await dropLocalPushSubscription()).toBe(false)

@@ -188,6 +188,9 @@ export default function PerfilPage() {
     )
     // `stale`: entró otra cuenta mientras tanto y la pantalla ya es suya; no se la echa ni se navega (D-005).
     if (result === 'ok') router.replace('/')
+    // `error`: sin red no se cerró nada. Se avisa en vez de navegar con la sesión viva.
+    if (result === 'error')
+      alert('No se pudo cerrar la sesión sin conexión. Vuelve a intentarlo con señal.')
   }
 
   /**

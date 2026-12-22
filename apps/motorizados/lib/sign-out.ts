@@ -10,8 +10,10 @@ import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
  * - `ok`: se cerró la sesión de quien pulsó.
  * - `stale`: mientras se esperaba, entró otra cuenta, y no se cerró nada: cerrar «la sesión vigente» habría echado a
  *   quien entró, no a quien pulsó (D-005). Quien llama no navega ni pinta nada: la pantalla ya es de la otra cuenta.
+ * - `error`: el servidor no confirmó el cierre (sin red o un 5xx). `supabase-js` conserva la sesión en ese caso, así que
+ *   quien pulsó NO ha salido: quien llama lo dice y no navega.
  */
-export type SignOutResult = 'ok' | 'stale'
+export type SignOutResult = 'ok' | 'stale' | 'error'
 
 /** ¿Sigue siendo la cuenta que pulsó? Compara la época y, además, la sesión que se lee ahora. */
 async function stillSameAccount(touch: Touch): Promise<boolean> {
@@ -33,7 +35,8 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
     console.error('[perfil] no se pudo dar de baja el push al salir', err)
   }
   if (!(await stillSameAccount(touch))) return 'stale'
-  await signOutLocal(getSupabaseBrowser())
+  const { error } = await signOutLocal(getSupabaseBrowser())
+  if (error) return 'error'
   return 'ok'
 }
 
@@ -71,8 +74,13 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
     console.error('[auth] no se pudieron borrar las suscripciones push de todos los equipos', err)
   }
   if (!(await stillSameAccount(touch))) return 'stale'
-  await dropLocalPushSubscription()
+  // La guarda se consulta justo antes de dar de baja: entre la comprobación anterior y la baja hay una espera al
+  // service worker, y B podría entrar ahí (H-3 de la sexta pasada).
+  await dropLocalPushSubscription(() => stillSameAccount(touch))
   if (!(await stillSameAccount(touch))) return 'stale'
-  await signOutEverywhere(getSupabaseBrowser())
+  // `supabase-js` devuelve el error en vez de lanzarlo, y sin red NO cierra la sesión (H-1). Se lanza para que
+  // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada.
+  const { error } = await signOutEverywhere(getSupabaseBrowser())
+  if (error) throw error
   return 'ok'
 }
