@@ -1,6 +1,7 @@
 import { signOutEverywhere, signOutLocal } from '@tindivo/supabase'
 import { dropLocalPushSubscription } from '@tindivo/ui'
 import { api, StaleSessionError } from '@/lib/api'
+import { sessionOwner } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
 
@@ -42,6 +43,16 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
 }
 
 /**
+ * La cuenta que pulsó ya no está. Si entró otra, es `stale` y no se pinta nada en su pantalla. Si no hay nadie dentro,
+ * la sesión murió a medias (p. ej. el refresh ya no vale): se lanza para que `/perfil` avise, porque quien perdió el
+ * teléfono vería el login y creería que cerró todo, cuando no se revocó nada (S-1).
+ */
+function staleOrLost(): 'stale' {
+  if (sessionOwner() !== null) return 'stale'
+  throw new Error('La sesión terminó sin revocar los otros dispositivos')
+}
+
+/**
  * Cierra la sesión en TODOS los dispositivos del motorizado y borra TODAS sus
  * suscripciones push.
  *
@@ -68,22 +79,22 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
   try {
     await api.request<void>('/push/subscriptions', { method: 'DELETE', body: { all: true } })
   } catch (err) {
-    if (err instanceof StaleSessionError) return 'stale'
+    if (err instanceof StaleSessionError) return staleOrLost()
     // No bloquea: si esto falla, revocar la sesión sigue siendo lo urgente.
     // Queda registrado porque el usuario creerá que apagó los avisos del
     // equipo perdido y hay que poder saber que no fue así.
     console.error('[auth] no se pudieron borrar las suscripciones push de todos los equipos', err)
   }
-  if (!(await stillSameAccount(touch))) return 'stale'
+  if (!(await stillSameAccount(touch))) return staleOrLost()
   // La guarda se consulta justo antes de dar de baja: entre la comprobación anterior y la baja hay una espera al
   // service worker, y B podría entrar ahí (H-3 de la sexta pasada).
   await dropLocalPushSubscription(() => stillSameAccount(touch))
-  if (!(await stillSameAccount(touch))) return 'stale'
+  if (!(await stillSameAccount(touch))) return staleOrLost()
   // `supabase-js` devuelve el error en vez de lanzarlo, y sin red NO cierra la sesión (H-1). Se lanza para que
   // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada.
   const { error } = await signOutEverywhere(getSupabaseBrowser())
   if (error) {
-    if (!(await stillSameAccount(touch))) return 'stale'
+    if (!(await stillSameAccount(touch)) && sessionOwner() !== null) return 'stale'
     throw error
   }
   return 'ok'

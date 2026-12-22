@@ -329,6 +329,47 @@ describe('«Cerrar sesión en todos los dispositivos» de A no revoca las de B',
     expect(await salida).toBe('stale')
   })
 
+  it('S-1: la sesión de A muere durante la revocación y no entra nadie: se lanza, para que A lo sepa', async () => {
+    entra('a')
+    signOutEverywhere.mockImplementationOnce(async () => {
+      sesionActual = null
+      bindSessionOwner(null)
+      return { error: { message: 'Invalid Refresh Token' } as never }
+    })
+    const salida = signOutEverywhereDevice()
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1))
+    deletes()[0]?.resolve(new Response(null, { status: 204 }))
+    await vi.waitFor(() => expect(dropLocalPushSubscription).toHaveBeenCalledTimes(1))
+    soltarDrop()
+
+    await expect(salida).rejects.toMatchObject({ message: 'Invalid Refresh Token' })
+  })
+
+  it('S-1: la sesión de A muere mientras responde el DELETE y no entra nadie: se lanza, no se revocó nada', async () => {
+    entra('a')
+    const salida = signOutEverywhereDevice()
+    await vi.waitFor(() => expect(deletes()).toHaveLength(1))
+    sesionActual = null
+    bindSessionOwner(null)
+    deletes()[0]?.resolve(new Response(null, { status: 204 }))
+
+    await expect(salida).rejects.toThrow('sin revocar')
+    expect(signOutEverywhere).not.toHaveBeenCalled()
+  })
+
+  it('S-1: la sesión de A muere antes de que salga el DELETE y no entra nadie: se lanza', async () => {
+    entra('a')
+    const soltarLectura = lecturaDiferida()
+    const salida = signOutEverywhereDevice()
+    sesionActual = null
+    bindSessionOwner(null)
+    soltarLectura()
+
+    await expect(salida).rejects.toThrow('sin revocar')
+    expect(deletes()).toHaveLength(0)
+    expect(signOutEverywhere).not.toHaveBeenCalled()
+  })
+
   it('con la misma cuenta y el DELETE sin red, sale igual: A quiere salir (control)', async () => {
     entra('a')
     const salida = signOutEverywhereDevice()

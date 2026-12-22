@@ -30,7 +30,8 @@ export interface SignOutCapableClient {
  * 1, un global le tiraría además la sesión de cliente al mismo tiempo.
  *
  * Devuelve el error en lugar de lanzarlo, igual que supabase-js. OJO: con error
- * (sin red, 5xx) la sesión local NO se borra (medido con auth-js 2.106.2). Quien
+ * (sin red, 5xx) la sesión local NO se borra (medido con auth-js 2.106.2); con un
+ * refresh inválido hay error y además se borra. Quien
  * llama tiene que mirar `error` antes de dar la sesión por cerrada.
  */
 export async function signOutLocal(
