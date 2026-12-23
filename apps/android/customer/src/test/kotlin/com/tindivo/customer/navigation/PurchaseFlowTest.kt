@@ -1,6 +1,7 @@
 package com.tindivo.customer.navigation
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -56,6 +58,8 @@ import com.tindivo.customer.feature.checkout.CheckoutGps
 import com.tindivo.customer.feature.checkout.CheckoutLoader
 import com.tindivo.customer.feature.checkout.CheckoutViewModel
 import com.tindivo.customer.feature.checkout.FakeAttemptLookup
+import com.tindivo.customer.feature.checkout.LocalAccountName
+import com.tindivo.customer.feature.checkout.LocalSupportNumber
 import com.tindivo.customer.feature.checkout.MemoryLedgerStore
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
 import com.tindivo.customer.feature.checkout.QuoteDebounce
@@ -245,6 +249,31 @@ class PurchaseFlowTest {
         assertBagEmptyAndNothingUnhandled()
     }
 
+    @Test
+    fun `bloqueado por un pago abre ese pedido y al volver ya puede pedir`() {
+        handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo = false)) }
+        handlers["POST /customer/orders"] = { json(409, PAYMENT_BLOCKED) }
+        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, fill(ORDER_DETAIL_TEMPLATE, promo = false)) }
+        compose.setContent {
+            // La vista de bloqueo arma su enlace de ayuda con estos dos datos; sin ellos los pide a Hilt.
+            CompositionLocalProvider(LocalSupportNumber provides "51987654321", LocalAccountName provides "Rosa") {
+                TindivoTheme { PurchaseGraph() }
+            }
+        }
+        buyFromHome(promo = false)
+
+        compose.waitForText("Ver el pedido #ABCD2345")
+        compose.onNodeWithText("Ver el pedido #ABCD2345", useUnmergedTree = true).performClick()
+        compose.waitForText("#TDV-ABCD2345")
+        handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo = false)) }
+        compose.runOnUiThread { nav.popBackStack() }
+
+        // Sin tocar nada: el checkout se volvió a leer y vuelve el formulario, con la bolsa intacta.
+        payInAdvance(promo = false)
+        compose.waitForText("#TDV-ABCD2345")
+        assertBagEmptyAndNothingUnhandled()
+    }
+
     private fun comprar(promo: Boolean) {
         handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo)) }
         handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo)) }
@@ -302,7 +331,11 @@ class PurchaseFlowTest {
         val next = hasContentDescription("Continuar, ", substring = true) and isEnabled()
         compose.waitUntil(WAIT_MS) { compose.onAllNodes(next).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(next).performClick()
+        payInAdvance(promo)
+    }
 
+    /** En el checkout: elige el pago adelantado y confirma con el total del servidor. */
+    private fun payInAdvance(promo: Boolean) {
         // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma. Con dos
         // filas (CUS-CHK-024) la de Yape o Plin solo es «por adelantado» cuando el servidor no deja pagar al recibir.
         compose.waitForText("Yape o Plin por adelantado")
@@ -419,8 +452,10 @@ class PurchaseFlowTest {
                             onOpenOrders = {},
                             onSignIn = {},
                             onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
+                            onOpenOrder = nav::openOrder,
                         ),
-                    viewModel = remember { checkoutViewModel() },
+                    // Como `hiltViewModel()`: vive en la entrada de la pila y sobrevive a tener otra pantalla encima.
+                    viewModel = viewModel { checkoutViewModel() },
                     sessionSignedIn = { true },
                 )
             }
@@ -469,6 +504,9 @@ class PurchaseFlowTest {
         val EXPECTED_UNHANDLED = listOf("GET /customer/orders", "GET /customer/payment-options")
 
         const val DISH_ADD = "dish_add"
+        const val PAYMENT_BLOCKED =
+            """{"type":"about:blank","title":"x","status":409,"code":"conflict","reason":"payment_blocked",""" +
+                """"blockingShortId":"ABCD2345","blockingOrderId":"$ORDER_ID","detail":"Tienes un pago pendiente."}"""
         const val PROBLEM_404 = """{"type":"about:blank","title":"x","status":404,"code":"not_found"}"""
     }
 }

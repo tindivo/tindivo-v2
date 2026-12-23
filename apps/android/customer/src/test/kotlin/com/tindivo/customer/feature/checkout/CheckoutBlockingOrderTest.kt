@@ -99,6 +99,59 @@ class CheckoutBlockingOrderTest : CheckoutHarness() {
         }
 
     @Test
+    fun `al volver del pedido el checkout se vuelve a leer y ya se puede pedir`() =
+        runTest(dispatcher) {
+            val vm = blockedByPayment(blockedWithId)
+            vm.findBlockingOrder()
+            vm.blockingOrderHandled()
+            advanceUntilIdle()
+            assertEquals("todavía no volvió", CheckoutPhase.Blocked, vm.state.value.phase)
+
+            vm.onReturn()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Form, vm.state.value.phase)
+            assertNull(vm.state.value.blockedShortId)
+            assertEquals(cart(), cartStore.current())
+
+            handlers["POST /customer/orders"] = { reply(201, CREATED_JSON) }
+            vm.selectPay(PayMethod.Prepaid)
+            vm.confirm()
+            advanceUntilIdle()
+            assertEquals(ORDER_ID, vm.state.value.createdOrderId)
+        }
+
+    @Test
+    fun `si sigue sin resolverse, el servidor lo vuelve a decir al confirmar`() =
+        runTest(dispatcher) {
+            val vm = blockedByPayment(blockedWithId)
+            vm.findBlockingOrder()
+            vm.blockingOrderHandled()
+            vm.onReturn()
+            advanceUntilIdle()
+
+            vm.selectPay(PayMethod.Prepaid)
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+            assertEquals(SHORT_ID, vm.state.value.blockedShortId)
+            assertEquals(cart(), cartStore.current())
+        }
+
+    @Test
+    fun `volver sin haber ido al pedido no recarga nada`() =
+        runTest(dispatcher) {
+            val vm = blockedByPayment()
+
+            vm.onReturn()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+            assertEquals(0, requests.size)
+        }
+
+    @Test
     fun `si no aparece o no se puede leer se va a Mis pedidos`() =
         runTest(dispatcher) {
             val vm = blockedByPayment()
