@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
+import { notifyPaymentChanged } from '@/lib/payment-change-bus'
 import { StaleSessionError, sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import { mapFormError, num } from '../lib/format'
@@ -119,6 +120,7 @@ export function useCreateOrder() {
     const account = sessionOwner()
     /** No se envía nada más: la cajera mira el tablero y decide si este es otro pedido. */
     const avisar = (mensaje: string) => {
+      askedAtRef.current = Date.now()
       setError(mensaje)
       setBusy(false)
       submittingRef.current = false
@@ -128,7 +130,6 @@ export function useCreateOrder() {
 
     const attempt = beginAttempt(account, orderPayload, attemptRef.current)
     if (!attempt) {
-      askedAtRef.current = Date.now()
       avisar(
         'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
       )
@@ -155,27 +156,30 @@ export function useCreateOrder() {
         attempt.key,
       )
       // El servidor devolvió el pedido de otro formulario con los mismos datos. Puede ser su reintento o un
-      // segundo pedido igual: no se da por creado, y el siguiente toque lleva clave nueva.
-      if (attempt.isFromOtherForm && res?.data?.replayed) {
-        soltar()
-        avisar('Este pedido ya estaba registrado. Si es otro igual, créalo de nuevo.')
-        return
-      }
+      // segundo pedido igual: va al tablero con un aviso, no con el sonido de creado. Quedarse aquí con el botón
+      // activo haría que un toque de más creara el doble.
+      const yaEstaba = attempt.isFromOtherForm && res?.data?.replayed === true
       // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
       // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
-      if (attempt.isOld && res?.data?.replayed) {
+      if (!yaEstaba && attempt.isOld && res?.data?.replayed) {
         avisarYaRegistrado()
         return
       }
       soltar()
       // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
       if (sessionOwner() !== account) return
-      triggerKitchenSound()
+      if (!yaEstaba) triggerKitchenSound()
       // `force` porque el cooldown de 1s no aplica aquí: acabamos de escribir y
       // sabemos que el servidor ya lo tiene. `refetchOrders` no rechaza nunca
       // —`usePolledQuery` se traga sus propios errores—, así que un fallo de red
       // deja el tablero como estaba pero NO atrapa a la cajera en el formulario.
       await refetchOrders({ force: true })
+      if (yaEstaba) {
+        // El aviso ámbar del panel: vive en el armazón, así que se sigue viendo en el tablero.
+        notifyPaymentChanged(
+          'Este pedido ya estaba registrado: no se creó otro. Si el cliente pidió dos iguales, crea el segundo desde Nuevo pedido.',
+        )
+      }
       router.replace('/')
     } catch (err) {
       if (err instanceof ApiError && String(err.code).startsWith('idempotency')) {

@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
 import { ApiError, ApiTimeoutError } from '@tindivo/api-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PaymentChangeAlertHost } from '@/components/dashboard/payment-change-alert'
 import { bindSessionOwner } from '@/lib/session-scope'
 import { type CreateOrderPayload, useCreateOrder } from '../use-create-order'
 
-const { post, refetchOrders, replace } = vi.hoisted(() => ({
+const { post, refetchOrders, replace, sonar } = vi.hoisted(() => ({
+  sonar: vi.fn(),
   post: vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>(),
   refetchOrders: vi.fn(async () => {}),
   replace: vi.fn(),
 }))
 vi.mock('@/lib/api', () => ({ api: { post } }))
-vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => () => {} }))
+vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => sonar }))
 vi.mock('@/components/dashboard/chrome', () => ({ useDashboard: () => ({ refetchOrders }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 
@@ -42,6 +44,7 @@ beforeEach(() => {
   post.mockReset()
   refetchOrders.mockClear()
   replace.mockClear()
+  sonar.mockClear()
 })
 afterEach(() => {
   cleanup()
@@ -55,6 +58,9 @@ async function enviar(hook: { current: ReturnType<typeof useCreateOrder> }, extr
     await hook.current.submit({ ...pedido, ...extra }, true)
   })
 }
+
+/** Pasa el rato que se tarda en leer un aviso: antes, otro toque no cuenta. */
+const leerAviso = () => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
 
 describe('useCreateOrder · un corte no duplica el pedido', () => {
   it('tras un corte de red, el reintento lleva la misma clave', async () => {
@@ -99,7 +105,12 @@ describe('useCreateOrder · un corte no duplica el pedido', () => {
     expect(result.current.busy).toBe(false)
     expect(result.current.error).toContain('ya quedó registrado')
 
+    // Un toque de más no responde al aviso.
+    await enviar(result, { amount: '45' })
+    expect(post).toHaveBeenCalledTimes(2)
+
     // Si la cajera decide que es otro pedido, lo envía con una clave nueva.
+    leerAviso()
     await enviar(result, { amount: '45' })
     expect(claveDe(2)).not.toBe(claveDe(0))
   })
@@ -141,6 +152,9 @@ describe('useCreateOrder · un corte no duplica el pedido', () => {
     await enviar(result)
     expect(replace).not.toHaveBeenCalled()
     expect(result.current.error).toContain('ya quedó registrado')
+    await enviar(result)
+    expect(post).toHaveBeenCalledTimes(2)
+    leerAviso()
     await enviar(result)
     expect(claveDe(2)).not.toBe(claveDe(0))
     expect(replace).toHaveBeenCalledWith('/')
@@ -289,7 +303,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(1)
 
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
+    leerAviso()
     await enviar(otro.result, { name: 'Otro vecino' })
     expect(claveDe(1)).not.toBe(claveDe(0))
     otro.unmount()
@@ -363,6 +377,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(result, { amount: '45' })
     expect(post).toHaveBeenCalledTimes(2)
     expect(result.current.error).toContain('ya quedó registrado')
+    leerAviso()
     await enviar(result, { amount: '45' })
     expect(claveDe(2)).not.toBe(claveDe(0))
   })
@@ -413,7 +428,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     const otro = abrir()
     await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(1)
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
+    leerAviso()
     await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(2)
     expect(claveDe(1)).not.toBe(claveDe(0))
@@ -447,6 +462,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(otro.result, { phone: '987654002' })
     expect(claveDe(1)).toBe(claveDe(0))
     expect(otro.result.current.error).toContain('ya quedó registrado')
+    leerAviso()
     await enviar(otro.result, { phone: '987654002' })
     expect(claveDe(2)).not.toBe(claveDe(0))
   })
@@ -454,27 +470,42 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
   it.each([
     ['a la primera', false],
     ['tras otro corte en el formulario nuevo', true],
-  ])('formulario nuevo con los mismos datos y el primero ya registrado (%s): avisa, no lo da por creado', async (_c, otroCorte) => {
+  ])('corte → formulario nuevo con lo mismo → ya registrado (%s): un toque de más no crea otro, y el aviso queda en el tablero', async (_c, otroCorte) => {
+    // El host vive en el armazón del panel, que no se desmonta al navegar.
+    render(<PaymentChangeAlertHost />)
     post.mockRejectedValueOnce(corte())
     if (otroCorte) post.mockRejectedValueOnce(corte())
     post
       .mockResolvedValueOnce({ data: { replayed: true } })
-      .mockResolvedValueOnce({ data: { replayed: false } })
+      .mockResolvedValue({ data: { replayed: false } })
     const antes = abrir()
     await enviar(antes.result)
     antes.unmount()
 
     const nuevo = abrir()
-    await enviar(nuevo.result)
     if (otroCorte) await enviar(nuevo.result)
-    expect(replace).not.toHaveBeenCalled()
-    expect(nuevo.result.current.busy).toBe(false)
-    expect(nuevo.result.current.error).toBe(
-      'Este pedido ya estaba registrado. Si es otro igual, créalo de nuevo.',
-    )
-
     await enviar(nuevo.result)
+    const envios = post.mock.calls.length
+    await enviar(nuevo.result)
+    leerAviso()
+    await enviar(nuevo.result)
+    expect(post).toHaveBeenCalledTimes(envios)
+    expect(new Set(post.mock.calls.map((c) => c[2])).size).toBe(1)
+
+    expect(sonar).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/')
+    nuevo.unmount()
+    expect(
+      screen.getByText(
+        'Este pedido ya estaba registrado: no se creó otro. Si el cliente pidió dos iguales, crea el segundo desde Nuevo pedido.',
+      ),
+    ).toBeTruthy()
+
+    // El segundo pedido igual, desde otro formulario, sí se crea.
+    await enviar(abrir().result)
+    expect(post).toHaveBeenCalledTimes(envios + 1)
     expect(post.mock.lastCall?.[2]).not.toBe(claveDe(0))
-    expect(replace).toHaveBeenCalledWith('/')
+    expect(sonar).toHaveBeenCalledTimes(1)
+    expect(replace).toHaveBeenCalledTimes(2)
   })
 })
