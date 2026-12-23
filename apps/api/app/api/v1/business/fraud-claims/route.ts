@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { assertOwnBusinessOrder } from '@/lib/business/own-order'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { sha256Hex } from '@/lib/http/hash'
@@ -37,6 +38,7 @@ export async function POST(req: Request): Promise<Response> {
     const body = CreateSchema.parse(await req.json())
     const requestHash = await sha256Hex(JSON.stringify(body))
     const service = createServiceClient()
+    await assertOwnBusinessOrder(service, body.orderId, user.id)
     const result = await withIdempotency(
       service,
       { key: idempotencyKey, scope: 'create_fraud_claim', userId: user.id, requestHash },

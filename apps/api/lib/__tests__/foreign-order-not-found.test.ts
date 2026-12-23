@@ -1,6 +1,7 @@
 /**
  * Un pedido ajeno responde el mismo 404 que uno inexistente al validar, pedir validación, corregir, extender la
- * preparación y avisar el recojo (negocio) y al cancelar (cliente): la regla de CAX-003 (`Docs/planes/movil/contrato-rest.md`). `validate_order` mira
+ * preparación, avisar el recojo y reclamar cobertura (negocio) y al cancelar (cliente): la regla de CAX-003
+ * (`Docs/planes/movil/contrato-rest.md`). `validate_order` mira
  * el estado antes que el dueño y las demás distinguen «No autorizado», así que la ruta comprueba la propiedad
  * antes de llamarlas.
  * Sin base: se simulan la autenticación y PostgREST. Contra la base: `foreign-order-not-found.integration.test.ts`.
@@ -36,15 +37,23 @@ vi.mock('@/lib/supabase/service', () => ({
           data: ORDERS.find((o) => filters.every(([c, v]) => o[c] === v)) ?? null,
           error: null,
         }),
+        // La clave de idempotencia de la reclamación: siempre nueva.
+        upsert: () => ({ select: async () => ({ data: [{ key: 'k' }], error: null }) }),
+        update: () => builder,
+        delete: () => builder,
       }
       return builder
     },
-    // Lo que responde la base (0225, 0169, 0019 y 0221).
+    // Lo que responde la base (0038, 0225, 0169, 0019 y 0221).
     rpc: async (name: string, args: { p_order_id: string }): Promise<Reply> => {
       state.rpc.push(name)
       if (args.p_order_id === MISSING)
         return { data: null, error: { code: 'P0002', message: 'Pedido no existe' } }
       if (state.reply) return state.reply
+      if (name === 'create_fraud_claim')
+        return args.p_order_id === MINE
+          ? { data: { id: 'reclamo' }, error: null }
+          : { data: null, error: { code: '42501', message: 'Pedido de otro negocio' } }
       if (name === 'validate_order')
         return { data: { ok: false, status: 'preparing' }, error: null }
       const message = 'No autorizado sobre este pedido'
@@ -53,6 +62,7 @@ vi.mock('@/lib/supabase/service', () => ({
   }),
 }))
 
+import { POST as claimFraud } from '../../app/api/v1/business/fraud-claims/route'
 import { POST as extendPrep } from '../../app/api/v1/business/orders/[id]/extend-prep/route'
 import { POST as notifyPickup } from '../../app/api/v1/business/orders/[id]/notify-pickup/route'
 import { POST as requestValidation } from '../../app/api/v1/business/orders/[id]/request-validation/route'
@@ -60,18 +70,27 @@ import { PATCH as editOrder } from '../../app/api/v1/business/orders/[id]/route'
 import { POST as validate } from '../../app/api/v1/business/orders/[id]/validate/route'
 import { POST as cancel } from '../../app/api/v1/customer/orders/[id]/cancel/route'
 
-/** Un cuerpo que vale para todas las rutas: cada una toma lo suyo. */
-const BODY = JSON.stringify({
-  pass: true,
-  expectedUpdatedAt: '2026-12-23T00:00:00Z',
-  totalAmount: 30,
-  paymentIntent: 'pending_cash',
-})
+/** Un cuerpo que vale para todas las rutas: cada una toma lo suyo. La reclamación lleva el pedido en el cuerpo. */
+const bodyFor = (orderId: string) =>
+  JSON.stringify({
+    pass: true,
+    expectedUpdatedAt: '2026-12-23T00:00:00Z',
+    totalAmount: 30,
+    paymentIntent: 'pending_cash',
+    orderId,
+    amount: 30,
+    reason: 'No pagó',
+  })
 
 async function call(route: typeof validate, id: string) {
-  const res = await route(new Request('http://localhost/x', { method: 'POST', body: BODY }), {
-    params: Promise.resolve({ id }),
-  })
+  const res = await route(
+    new Request('http://localhost/x', {
+      method: 'POST',
+      headers: { 'idempotency-key': crypto.randomUUID() },
+      body: bodyFor(id),
+    }),
+    { params: Promise.resolve({ id }) },
+  )
   const { requestId: _r, ...body } = (await res.json()) as Record<string, unknown>
   return { status: res.status, body }
 }
@@ -87,6 +106,7 @@ describe.each([
   ['PATCH /business/orders/{id}', editOrder],
   ['POST /business/orders/{id}/extend-prep', extendPrep],
   ['POST /business/orders/{id}/notify-pickup', notifyPickup],
+  ['POST /business/fraud-claims', claimFraud],
   ['POST /customer/orders/{id}/cancel', cancel],
 ])('%s', (_name, route) => {
   it('un pedido ajeno responde lo mismo que uno inexistente y no llega a la función', async () => {
@@ -99,6 +119,11 @@ describe.each([
 })
 
 describe('el dueño sigue viendo lo mismo', () => {
+  it('reclamar cobertura de su pedido llega a la función', async () => {
+    expect(await call(claimFraud, MINE)).toEqual({ status: 200, body: { data: { id: 'reclamo' } } })
+    expect(state.rpc).toEqual(['create_fraud_claim'])
+  })
+
   it('validar un pedido que ya avanzó devuelve su estado', async () => {
     expect(await call(validate, MINE)).toEqual({
       status: 200,

@@ -1,5 +1,5 @@
 /**
- * Validar, extender la preparación y avisar el recojo (negocio) y cancelar (cliente) un pedido ajeno responde el mismo
+ * Validar, extender la preparación, avisar el recojo y reclamar cobertura (negocio) y cancelar (cliente) un pedido ajeno responde el mismo
  * 404 que uno inexistente (misma clase que CAX-003), por la capa HTTP real: handler + JWT de usuarios del seed e2e + base local.
  *
  * QUÉ AMARRA
@@ -8,6 +8,7 @@
  *  · P1, M1 · pedir validación o corregir un pedido de otro negocio: antes, 403 y 409 (CAX-B-005).
  *  · E1, N1 · extender o avisar un pedido de otro negocio: antes, 409 `invalid_state_transition`.
  *  · E2, N2 · el dueño no cambia: extiende y avisa; fuera de tiempo recibe 409.
+ *  · F1 · reclamar cobertura por fraude de un pedido de otro negocio: antes, 403. F2 · el dueño reclama igual que antes.
  *  · C1 · cancelar un pedido de otro cliente, en cualquier estado: antes, 409 `order_not_cancellable`.
  *  · C2 · el dueño no cambia: cancela a tiempo, y tarde recibe 409 `order_not_cancellable`.
  *  · Un pedido ajeno no se escribe.
@@ -29,6 +30,7 @@ vi.mock('@/lib/inngest/client', () => ({
   sendOrderPaymentTimeout: vi.fn(async () => ({})),
 }))
 
+import { POST as claimFraud } from '../../app/api/v1/business/fraud-claims/route'
 import { POST as extendPrep } from '../../app/api/v1/business/orders/[id]/extend-prep/route'
 import { POST as notifyPickup } from '../../app/api/v1/business/orders/[id]/notify-pickup/route'
 import { POST as requestValidation } from '../../app/api/v1/business/orders/[id]/request-validation/route'
@@ -67,6 +69,7 @@ afterEach(async () => {
     const s = sembrados.pop()
     if (!s) continue
     await db.from('order_event_log').delete().eq('order_id', s.orderId)
+    await db.from('fraud_coverage_claims').delete().eq('order_id', s.orderId)
     await cleanup(s)
   }
 })
@@ -91,13 +94,21 @@ async function llamar(ruta: typeof validate, token: string, id: string) {
   const res = await ruta(
     new Request(`${LOCAL_URL}/api/v1/x`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        'idempotency-key': crypto.randomUUID(),
+      },
       body: JSON.stringify({
         pass: true,
         prepTimeMinutes: 20,
         expectedUpdatedAt: '2026-12-23T00:00:00Z',
         totalAmount: 30,
         paymentIntent: 'pending_cash',
+        // La reclamación lleva el pedido en el cuerpo.
+        orderId: id,
+        amount: 30,
+        reason: 'No pagó',
       }),
     }),
     { params: Promise.resolve({ id }) },
@@ -111,6 +122,7 @@ const pedirValidacion = (id: string) => llamar(requestValidation, tokens.negocio
 const corregir = (id: string) => llamar(editOrder, tokens.negocio, id)
 const extender = (id: string) => llamar(extendPrep, tokens.negocio, id)
 const avisar = (id: string) => llamar(notifyPickup, tokens.negocio, id)
+const reclamar = (id: string) => llamar(claimFraud, tokens.negocio, id)
 const cancelar = (id: string) => llamar(cancel, tokens.cliente, id)
 
 async function huella(id: string) {
@@ -127,6 +139,7 @@ describe('un pedido ajeno responde igual que uno inexistente', () => {
     ['M1. corregir', corregir],
     ['E1. extender', extender],
     ['N1. avisar', avisar],
+    ['F1. reclamar cobertura', reclamar],
     ['C1. cancelar', cancelar],
   ])('%s, en cualquier estado', async (_nombre, accion) => {
     const inexistente = await accion(crypto.randomUUID())
@@ -187,6 +200,14 @@ describe('el dueño ve lo mismo que antes', () => {
         code: 'invalid_state_transition',
         detail: 'Esta accion es solo para pedidos de recojo',
       },
+    })
+  })
+
+  it('F2. el negocio reclama cobertura de su pedido', async () => {
+    const id = await pedido('delivered', true)
+    expect(await reclamar(id)).toMatchObject({
+      status: 200,
+      body: { data: { order_id: id, status: 'pending' } },
     })
   })
 
