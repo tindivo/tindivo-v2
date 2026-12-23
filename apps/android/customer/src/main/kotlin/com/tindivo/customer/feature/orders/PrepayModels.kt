@@ -60,6 +60,15 @@ internal sealed interface PrepayCountdown {
     data object Expired : PrepayCountdown
 }
 
+/**
+ * En qué va el pedido respecto al pago: su `status` y cuántos comprobantes lleva. Un plazo vencido solo habla de la vez en
+ * que venció: si esto cambia, ya no cuenta (C1-007).
+ */
+internal data class PaymentTurn(
+    val status: String,
+    val proofAttempts: Int,
+)
+
 private const val URGENT_BELOW_MINUTES = 3
 
 /** Se ve «Te quedan 2 min» o menos: la pastilla se pone roja. El tiempo vencido tiene su propio aviso. */

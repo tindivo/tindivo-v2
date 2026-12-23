@@ -81,8 +81,12 @@ internal class PrepayViewModel
         private var appliedSeq = 0
         private var floorSeq = 0
 
-        /** El `currentWait` de tipo `payment` del último detalle leído, o `null`: sin él no hay cuenta regresiva. */
+        /**
+         * El `currentWait` de tipo `payment` del último detalle leído, o el que ya venció y nada levantó todavía
+         * ([onPaymentWait]); `null`: sin él no hay cuenta regresiva.
+         */
         private var paymentWait: CurrentWait? = null
+        private var paymentTurn: PaymentTurn? = null
         private var loadJob: Job? = null
         private var sendJob: Job? = null
         private var countdownJob: Job? = null
@@ -110,12 +114,22 @@ internal class PrepayViewModel
          * El plazo que trae el detalle del pedido en cada lectura ([CurrentWait], ya anclado al reloj monótono de antes
          * de la consulta). Solo cuenta uno de tipo `payment`: cualquier otro, o ninguno, quita la cuenta regresiva (no
          * se inventa otra). Uno que llega vencido se ve vencido y no deja enviar.
+         *
+         * Lo vencido no se deshace con un detalle sin plazo de pago (C1-007): la transferencia se hace fuera de la app y
+         * nadie la pararía. Lo levanta un plazo nuevo y vigente, o que el pedido pase a otro [turn].
          */
-        fun onPaymentWait(wait: CurrentWait?) {
+        fun onPaymentWait(
+            wait: CurrentWait?,
+            turn: PaymentTurn? = null,
+        ) {
             if (ended) return
-            paymentWait = wait?.takeIf { it.kind == WaitKind.Payment }
+            val expired = paymentWait?.takeIf { turn == paymentTurn && it.isExpired() }
+            paymentTurn = turn
+            paymentWait = wait?.takeIf { it.kind == WaitKind.Payment } ?: expired
             startCountdown()
         }
+
+        private fun CurrentWait.isExpired(): Boolean = countdownAt(this, nanoClock.nanos()) == PrepayCountdown.Expired
 
         /**
          * La pantalla volvió a la vista, en STARTED o en RESUMED (C1-002). Si el aparato durmió, la espera de la cuenta
@@ -474,7 +488,8 @@ internal class PrepayViewModel
                 loadJob?.cancel()
                 dropReadsInFlight()
                 countdownJob?.cancel()
-                paymentWait = null
+                // Si la oferta vuelve ([load]), un plazo que ya venció sigue vencido.
+                paymentWait = paymentWait?.takeIf { it.isExpired() }
                 sender.forget()
             }
             mutableState.update {

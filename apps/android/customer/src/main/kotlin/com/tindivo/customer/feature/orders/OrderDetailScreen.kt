@@ -77,9 +77,7 @@ internal fun OrderDetailDestination(
     val orderStatus = (state as? OrderDetailUiState.Loaded)?.order?.status.orEmpty()
     LaunchedEffect(orderStatus) { notifications.onOrderStatus(orderStatus) }
     PushOfferSheet(visible = push.sheetVisible, onAccept = notifications::accept, onDecline = notifications::decline)
-    // El plazo de pago lo manda el detalle (`currentWait`) y se refresca con cada lectura; sin él, no hay cuenta.
-    val currentWait = (state as? OrderDetailUiState.Loaded)?.order?.currentWait
-    LaunchedEffect(currentWait) { prepayViewModel.onPaymentWait(currentWait) }
+    PaymentWaitEffect((state as? OrderDetailUiState.Loaded)?.order, prepayViewModel::onPaymentWait)
     val prepay = prepayViewModel.state.collectAsStateWithLifecycle().value
     val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
@@ -148,6 +146,22 @@ internal fun OrderDetailDestination(
             )
         },
     )
+}
+
+/**
+ * El plazo de pago lo manda el detalle (`currentWait`) y se refresca con cada lectura; sin él, no hay cuenta. Va con el
+ * turno del pedido, que dice si un plazo vencido de antes sigue valiendo. Sin [order] (cargando o con error) no hay
+ * lectura que contar: no se avisa nada.
+ */
+@Composable
+internal fun PaymentWaitEffect(
+    order: OrderDetailUi?,
+    onPaymentWait: (CurrentWait?, PaymentTurn) -> Unit,
+) {
+    val turn = order?.let { PaymentTurn(it.status, it.proofAttempts) }
+    LaunchedEffect(order?.currentWait, turn) {
+        if (order != null && turn != null) onPaymentWait(order.currentWait, turn)
+    }
 }
 
 @Composable
