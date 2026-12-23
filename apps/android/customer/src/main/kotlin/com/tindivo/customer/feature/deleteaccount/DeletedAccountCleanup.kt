@@ -51,8 +51,9 @@ enum class CleanupOutcome {
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
  * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
  *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
- * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir» es de la cuenta y
- *   se borra siempre, también al retomar en otro proceso y aunque entretanto haya entrado otra persona. Después
+ * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir», y la que esa cuenta
+ *   intentó enviar (su reserva lleva el identificador), son de la cuenta y se borran siempre, también al retomar en otro
+ *   proceso y aunque entretanto haya entrado otra persona. Después
  *   [CartStore.clearIf], para la bolsa sin dueño, que es del aparato, no de una cuenta: se vacía solo si nadie entró
  *   desde que se confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es
  *   la misma bolsa que había al borrar (su huella).
@@ -63,7 +64,7 @@ enum class CleanupOutcome {
  * La bolsa sin dueño se intenta vaciar solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si
  * ahí falla, se conserva: no hay forma durable de demostrar que nadie entró entre un proceso y otro, así que tras
  * reabrir la app esa bolsa no se toca (un registro escrito por una versión anterior con su bolsa se retoma igual, sin
- * ella). La repuesta con «Volver a pedir» sí se borra al retomar: su dueño está grabado en ella.
+ * ella). La repuesta con «Volver a pedir» y la que intentó enviar sí se borran al retomar: la cuenta está grabada en ellas.
  *
  * Lo demás que depende de la cuenta vive en memoria (ViewModels) y se suelta al ver la sesión cerrada.
  */

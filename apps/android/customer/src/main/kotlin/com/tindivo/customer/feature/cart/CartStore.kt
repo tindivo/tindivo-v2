@@ -268,13 +268,23 @@ class CartStore(
     }
 
     /**
-     * Vacía la bolsa si la repuso [accountId] con «Volver a pedir» ([CartSnapshot.owner]); con otro dueño, o sin él, no
-     * toca nada. Actúa sobre una bolsa ajena a la sesión vigente, y por eso no mira la
-     * sesión, ni la huella, ni ninguna generación: lo que borra es de esa cuenta, esté quien esté en el aparato. Es lo que
-     * usa el borrado de la cuenta.
+     * Quita del archivo todo lo que es de [accountId]; es lo que usa el borrado de la cuenta, así que al terminar su
+     * identificador no queda ahí. Actúa esté quien esté en el aparato: no mira la sesión ni ninguna generación.
+     * - La bolsa que repuso con «Volver a pedir» ([CartSnapshot.owner]) se vacía.
+     * - La bolsa sin dueño con la que intentó enviar su pedido ([CartSnapshot.reservation] con la huella vigente) también:
+     *   a cualquier otra cuenta ya se le descartaría ([discardForeign]).
+     * - De cualquier otra bolsa solo se quita su reserva; la bolsa se conserva.
      */
     suspend fun purgeOwnedBy(accountId: String) {
-        store.updateData { current -> if (current?.owner == accountId) null else current }
+        store.updateData { current ->
+            val reservation = current?.reservation?.takeIf { it.accountId == accountId }
+            when {
+                current?.owner == accountId -> null
+                reservation == null -> current
+                current.owner == null && current.toCartOrNull()?.fingerprint() == reservation.fingerprint -> null
+                else -> current.copy(reservation = null)
+            }
+        }
     }
 
     /**
