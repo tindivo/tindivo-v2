@@ -18,6 +18,11 @@ export interface DeliverPayment {
   cashAmount?: number
   yapeAmount?: number
   clientPaysWith?: number
+  /**
+   * El reparto de un mixto «tal cual lo planeado», el que se le enseñó al motorizado. NO SE ENVÍA (`transitions.ts`): el
+   * servidor registra el plan que tenga él. Se guarda para avisar si, al reintentar, resulta que registró otro.
+   */
+  planned?: { cashAmount: number; yapeAmount: number }
 }
 
 /**
@@ -173,6 +178,9 @@ export function DeliverSheet({
           : 'paid_cash'
     return onConfirm({
       paymentReal: asPlanned,
+      ...(asPlanned === 'paid_mixed' && order.cashAmount != null && order.yapeAmount != null
+        ? { planned: { cashAmount: order.cashAmount, yapeAmount: order.yapeAmount } }
+        : {}),
       ...(kind === 'cash_exact'
         ? { clientPaysWith: asPlanned === 'paid_mixed' ? (order.cashAmount ?? total) : total }
         : {}),

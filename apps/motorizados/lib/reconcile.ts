@@ -85,11 +85,16 @@ export function reconcileWithOrder(
 
 /** ¿Lo registrado es lo que se cobró? Solo se compara lo que la acción declaró. */
 function samePayment(params: Record<string, unknown>, order: Order): boolean {
-  const { paymentReal, cashAmount, yapeAmount } = params
+  const { paymentReal } = params
+  // «Tal cual lo planeado» no declara importes: los del plan que vio el motorizado van aparte (`planned`). Lo encolado
+  // antes de guardarlos no los trae, y entonces no se puede comparar el reparto.
+  const { cashAmount, yapeAmount } = { ...(params.planned as object | undefined), ...params } as {
+    cashAmount?: unknown
+    yapeAmount?: unknown
+  }
   // Un prepago se registra como `paid_prepaid` mande lo que mande la app.
   if (paymentReal == null || order.paymentReal === 'paid_prepaid') return true
   if (order.paymentReal !== paymentReal) return false
-  // «Tal cual lo planeado» no manda importes: el servidor usó los del plan.
   return (
     paymentReal !== 'paid_mixed' ||
     ((cashAmount == null || sameCents(cashAmount, order.cashAmount)) &&

@@ -206,6 +206,38 @@ describe('el servidor niega el reenvío', () => {
     expect(listDiscardedDeliveries()).toEqual([])
   })
 
+  const planeado = { paymentReal: 'paid_mixed', planned: { cashAmount: 10, yapeAmount: 40 } }
+
+  it.each([
+    ['otro reparto del que cobró: lo dice', { cashAmount: 20, yapeAmount: 30 }, 1],
+    ['el reparto que cobró: nada que avisar (control)', { cashAmount: 10, yapeAmount: 40 }, 0],
+  ])('un mixto «tal cual lo planeado» ya registrado con %s', async (_caso, registrado, avisos) => {
+    await encolar('deliver', planeado)
+    alEnviar = async () => problema(409, 'El pedido no esta recogido')
+    alLeer = async () => detalle('delivered', 'paid_mixed', registrado)
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toHaveLength(avisos)
+  })
+
+  it('el reparto del plan no viaja: el servidor registra lo mismo que antes', async () => {
+    const cuerpos: unknown[] = []
+    const enviar = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (init.body) cuerpos.push(JSON.parse(String(init.body)))
+      return enviar(url, init)
+    })
+    try {
+      await encolar('deliver', planeado)
+      alEnviar = async () => new Response('{"data":{}}')
+      await flushQueue()
+    } finally {
+      vi.stubGlobal('fetch', enviar)
+    }
+    const cuerpo = { action: 'deliver', paymentReal: 'paid_mixed' }
+    expect(cuerpos).toEqual([cuerpo, cuerpo])
+  })
+
   it('ya estaba entregado, pero con otra forma de pago: lo dice', async () => {
     await encolar('deliver', { paymentReal: 'paid_cash' })
     alEnviar = noRecogido

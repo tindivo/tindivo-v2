@@ -104,6 +104,12 @@ const NEVER_QUEUED = new Set(['take'])
  */
 const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
+/** El cuerpo de la petición. `planned` es solo para comparar al reconciliar (`DeliverPayment`): no viaja. */
+function requestBody(action: string, params: Record<string, unknown>): Record<string, unknown> {
+  const { planned: _planned, ...sent } = params
+  return { action, ...sent }
+}
+
 /** Lo que aguanta un «soltar» en la cola: un corte corto. */
 const RELEASE_TTL_MS = 10 * 60_000
 
@@ -183,7 +189,7 @@ export async function postTransition(
   try {
     await apiWithToken(signer?.token ?? null).post(
       `/driver/orders/${orderId}/transition`,
-      { action, ...params },
+      requestBody(action, params),
       key,
     )
     return stale() ? 'stale' : 'ok'
@@ -364,7 +370,7 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
     try {
       await apiWithToken(signer.token).post(
         `/driver/orders/${item.orderId}/transition`,
-        { action: item.action, ...item.params },
+        requestBody(item.action, item.params),
         item.key,
       )
       remove(item.key)

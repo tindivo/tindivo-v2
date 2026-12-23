@@ -265,3 +265,28 @@ describe('DeliverSheet (el cliente no apareció)', () => {
     expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
   })
 })
+
+describe('un mixto «tal cual lo planeado» guarda el reparto que se le enseñó al motorizado', () => {
+  const mixto = (over: Partial<Order> = {}) =>
+    orden({ paymentIntent: 'pending_mixed', cashAmount: 10, yapeAmount: 15, ...over })
+  async function entregar(order: Order) {
+    const { onConfirm } = hoja(order)
+    await act(async () => lecturas[0]?.resolve(detalle(order)))
+    fireEvent.click(confirmar())
+    await flush()
+    return onConfirm.mock.calls[0]?.[0]
+  }
+
+  it('aparte de lo que se cobra: sirve para compararlo con lo registrado', async () => {
+    expect(await entregar(mixto())).toStrictEqual({
+      paymentReal: 'paid_mixed',
+      planned: { cashAmount: 10, yapeAmount: 15 },
+    })
+  })
+
+  it('sin reparto en el pedido no inventa uno (control)', async () => {
+    expect(await entregar(mixto({ cashAmount: null, yapeAmount: null }))).toStrictEqual({
+      paymentReal: 'paid_mixed',
+    })
+  })
+})
