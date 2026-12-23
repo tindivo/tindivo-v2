@@ -8,9 +8,16 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ''
 
+/** Los registros van de uno en uno: el servidor se queda con el último, que tiene que ser el de la última cuenta. */
+let lastRegistration: Promise<unknown> = Promise.resolve()
+
 /** El alta espera al permiso y al service worker: se registra a nombre de quien la empezó, o no se registra (CAX-D-009). */
 function subscribeAs(account: string | null) {
-  return subscribeToPush(VAPID, (s) => apiFor(account).post('/push/subscriptions', s))
+  return subscribeToPush(VAPID, (s) => {
+    const registration = lastRegistration.then(() => apiFor(account).post('/push/subscriptions', s))
+    lastRegistration = registration.catch(() => {})
+    return registration
+  })
 }
 
 /**
