@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.UUID
 
 /** Lo que hace «Cerrar sesión» con los avisos ANTES de cerrar: dar de baja el aparato con la sesión que se va. */
@@ -145,23 +146,29 @@ class PushRegistrar(
         scope.launch {
             val generation = sessionStore.signInGeneration.value
             val session = sessionStore.state.value as? SessionState.SignedIn ?: return@launch
-            val account = session.userId
             // Una adopción que quedó pendiente (el disco falló al soltar la identidad vieja) se reintenta aquí, sin
             // historial: la identidad que haya se suelta antes de adoptar. Sin adoptar, no se registra.
             if (generation != presenter.adoptedGeneration && !adoptGeneration(session, generation, entryAt = null)) {
                 return@launch
             }
-            mutex.withLock {
-                // Gana la última intención (PS202-003): apagado con la baja pendiente, se reintenta la baja; encendido
-                // (también desde Ajustes), la baja vieja ya no se quiere y se registra.
-                val current = prefs.current()
-                if (!current.enabled) {
-                    if (current.unregisterPending) optOutServerLocked(session)
-                } else {
-                    if (current.unregisterPending) prefs.update { it.copy(unregisterPending = false) }
-                    registerLocked(account)
-                }
+            try {
+                mutex.withLock { applyPrefsLocked(session) }
+            } catch (ignored: IOException) {
+                // El disco no dejó leer o guardar las preferencias: lo pendiente se reintenta en el próximo `refresh`.
+                Unit
             }
+        }
+    }
+
+    private suspend fun applyPrefsLocked(session: SessionState.SignedIn) {
+        // Gana la última intención (PS202-003): apagado con la baja pendiente, se reintenta la baja; encendido (también
+        // desde Ajustes), la baja vieja ya no se quiere y se registra.
+        val current = prefs.current()
+        if (!current.enabled) {
+            if (current.unregisterPending) optOutServerLocked(session)
+        } else {
+            if (current.unregisterPending) prefs.update { it.copy(unregisterPending = false) }
+            registerLocked(session.userId)
         }
     }
 

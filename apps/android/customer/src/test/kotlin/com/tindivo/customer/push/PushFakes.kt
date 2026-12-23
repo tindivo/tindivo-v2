@@ -124,12 +124,13 @@ val TestDevice = DeviceDescription { token -> PushDeviceInfo(token, appVersion =
 class MemoryDataStore<T>(
     initial: T,
 ) : DataStore<T> {
-    private val state = MutableStateFlow(initial)
     private val mutex = Mutex()
-    override val data: Flow<T> = state
+
+    /** Lo que hay «en disco»: una prueba lo mira y lo cambia directamente. */
+    override val data = MutableStateFlow(initial)
 
     override suspend fun updateData(transform: suspend (t: T) -> T): T =
-        mutex.withLock { transform(state.value).also { state.value = it } }
+        mutex.withLock { transform(data.value).also { data.value = it } }
 }
 
 /** La bandeja del sistema en memoria: lo que la app tiene a la vista (por etiqueta) y lo que se le pidió. */

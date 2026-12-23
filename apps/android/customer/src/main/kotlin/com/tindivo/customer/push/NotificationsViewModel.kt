@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
 
 /** El registro visto desde la UI: reintentar, encender y apagar los avisos de este aparato (lo implementa [PushRegistrar]). */
@@ -54,6 +55,9 @@ class NotificationsViewModel
 
         /** Sube con cada estado del pedido: una decisión de mostrar la hoja tomada con un número anterior ya no vale. */
         private var offerTurn = 0
+
+        /** Ya respondió la hoja en esta pantalla: no vuelve a salir aunque el disco no haya podido guardarlo. */
+        private var answered = false
         private val events = Channel<NotificationsEvent>(Channel.BUFFERED)
 
         val event: Flow<NotificationsEvent> = events.receiveAsFlow()
@@ -79,15 +83,15 @@ class NotificationsViewModel
                 sheet.value = false
                 return
             }
-            if (sheet.value) return
+            if (sheet.value || answered) return
             val turn = ++offerTurn
-            viewModelScope.launch {
+            launchTolerant {
                 // Lo normal: ya se ofreció, y no hay nada que esperar.
-                if (prefsStore.current().offered || turn != offerTurn) return@launch
+                if (prefsStore.current().offered || turn != offerTurn) return@launchTolerant
                 // Dice que no, pero la respuesta puede estar todavía escribiéndose: se mira detrás de esa escritura.
                 val prefs = prefsStore.settled()
                 // Mientras se leía, el pedido cambió: decide la lectura del estado nuevo, no esta.
-                if (turn != offerTurn || prefs.offered) return@launch
+                if (turn != offerTurn || prefs.offered) return@launchTolerant
                 if (NotificationStatus.of(prefs, system.value).on) {
                     // Ya llegan (Android anterior a 13, o el permiso ya estaba): no se pregunta, pero el momento pasó.
                     prefsStore.update { it.copy(offered = true) }
@@ -100,7 +104,8 @@ class NotificationsViewModel
         /** «Sí, activar». */
         fun accept() {
             sheet.value = false
-            viewModelScope.launch {
+            answered = true
+            launchTolerant {
                 saveAnswer { it.copy(offered = true) }
                 turnOn()
             }
@@ -109,16 +114,37 @@ class NotificationsViewModel
         /** «Ahora no»: no se vuelve a ofrecer; queda la franja y el interruptor de Cuenta. */
         fun decline() {
             sheet.value = false
-            viewModelScope.launch { saveAnswer { it.copy(offered = true, enabled = false) } }
+            answered = true
+            launchTolerant { saveAnswer { it.copy(offered = true, enabled = false) } }
         }
 
         // La respuesta se guarda aunque la pantalla se cierre en ese instante: si no, la hoja volvería a salir.
         private suspend fun saveAnswer(answer: (NotificationPrefs) -> NotificationPrefs) =
-            withContext(NonCancellable) { prefsStore.update(answer) }
+            withContext(NonCancellable) { save(answer) }
+
+        // Si el disco no deja guardar, lo que la persona pidió sigue: se le volverá a preguntar en otra ocasión.
+        private suspend fun save(change: (NotificationPrefs) -> NotificationPrefs) {
+            try {
+                prefsStore.update(change)
+            } catch (ignored: IOException) {
+                Unit
+            }
+        }
+
+        // Un fallo del disco (también el que venga de [push]) deja los avisos como estaban; nunca cierra la app.
+        private fun launchTolerant(block: suspend () -> Unit) {
+            viewModelScope.launch {
+                try {
+                    block()
+                } catch (ignored: IOException) {
+                    Unit
+                }
+            }
+        }
 
         /** El interruptor «Avisos de tus pedidos» (CUS-NOT-002). */
         fun toggle() {
-            viewModelScope.launch {
+            launchTolerant {
                 val status = NotificationStatus.of(prefsStore.current(), system.value)
                 if (status.on) push.optOut() else turnOn()
             }
@@ -146,13 +172,13 @@ class NotificationsViewModel
                 }
 
                 ToggleAction.AskSystem -> {
-                    prefsStore.update { it.copy(enabled = true, systemAsked = true) }
+                    save { it.copy(enabled = true, systemAsked = true) }
                     events.send(NotificationsEvent.RequestPermission)
                 }
 
                 ToggleAction.OpenSettings -> {
                     // Al volver con los avisos permitidos, quedan encendidos sin otro toque.
-                    prefsStore.update { it.copy(enabled = true) }
+                    save { it.copy(enabled = true) }
                     events.send(NotificationsEvent.OpenSettings)
                 }
             }
