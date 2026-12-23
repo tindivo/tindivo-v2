@@ -1,6 +1,9 @@
--- Rollback de 0306: vuelve a las definiciones anteriores de las tres funciones.
---   · handle_prepaid_refund_on_cancel  → 0124 (solo el prepago devuelve).
---     Reabre DA-28: un pago único confirmado y cancelado no genera devolución ni reporte.
+-- Rollback de 0306: dos de sus tres funciones vuelven a su definición anterior.
+--   · handle_prepaid_refund_on_cancel  → NO SE REVIERTE (CAX-A2-001, Codex, versión final): se queda la de la 0306.
+--     La anterior (0124) escribe otro cargo aunque el pedido ya tenga una devolución (una cobertura aprobada, una
+--     apelación), y la guarda de abajo no cuenta los prepagos verificados. No depende de nada de la 0302–0305, y
+--     ningún rollback anterior la define. Sin ella tampoco se reabre DA-28: el pago único confirmado se sigue
+--     devolviendo al cancelar.
 --   · advance_order                    → 0303 (el no-show con entrega pone falta aunque se haya pagado;
 --                                        conserva la negativa uniforme de CAX-003, que también es de la 0303).
 --     Reabre el motivo de cancelación libre: un negocio puede cancelar un prepago ya verificado con otro motivo,
@@ -73,67 +76,6 @@ BEGIN
     EXECUTE 'REVOKE EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) FROM service_role';
   END IF;
   -- <<< GUARDA CAX-004
-
-  EXECUTE $ddl$
-CREATE OR REPLACE FUNCTION public.handle_prepaid_refund_on_cancel()
- RETURNS trigger
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path = ''
-AS $$
-DECLARE
-  v_amount numeric;
-  v_reason text;
-BEGIN
-  IF new.payment_intent <> 'prepaid' THEN
-    RETURN new;
-  END IF;
-
-  v_amount := COALESCE(new.order_amount, 0) + COALESCE(new.delivery_fee, 0);
-  v_reason := COALESCE(new.cancel_reason::text, '');
-
-  -- El no-show o comprobante rechazado final no generan devolución automática al restaurante
-  IF v_reason = 'no_show' OR v_reason = 'proof_rejected_final' THEN
-    RETURN new;
-  END IF;
-
-  IF new.payment_proof_status = 'verified'
-     AND v_amount > 0
-     AND v_reason IN ('business_cancelled', 'admin_cancelled', 'pending_acceptance_timeout') THEN
-    BEGIN
-      -- Insertar cargo por devolución en business_charges (Ledger).
-      -- `balance_due` lo mantiene ahora el trigger de recálculo.
-      INSERT INTO public.business_charges (
-        business_id, order_id, charge_type, amount, description
-      ) VALUES (
-        new.business_id,
-        new.id,
-        'refund_charge',
-        v_amount,
-        'Prepago verificado cancelado por el restaurante — devolución al cliente'
-      );
-
-    EXCEPTION WHEN OTHERS THEN
-      -- En caso de fallo inesperado, derivar a la bandeja de reportes de admin
-      INSERT INTO public.reports (
-        type, status, order_id, business_id, customer_user_id, customer_phone, description, created_by
-      ) VALUES (
-        'prepay_refund_review', 'open', new.id, new.business_id, new.customer_user_id,
-        new.customer_phone,
-        'Prepago verificado cancelado: la deuda automática falló (' || sqlerrm ||
-          '). Registrar la devolución manualmente.',
-        new.cancelled_by
-      );
-    END;
-  END IF;
-
-  RETURN new;
-END;
-$$;
-$ddl$;
-
-  EXECUTE $ddl$REVOKE ALL ON FUNCTION public.handle_prepaid_refund_on_cancel() FROM PUBLIC, anon, authenticated$ddl$;
-  EXECUTE $ddl$GRANT EXECUTE ON FUNCTION public.handle_prepaid_refund_on_cancel() TO service_role$ddl$;
 
   EXECUTE $ddl$
 CREATE OR REPLACE FUNCTION public.delivery_payment_proof_next_attempt(

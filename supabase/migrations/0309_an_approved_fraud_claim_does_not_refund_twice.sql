@@ -42,6 +42,7 @@
 -- No hay datos que migrar.
 --
 -- Idempotente: CREATE OR REPLACE sobre la firma viva (una sola fila en `pg_proc`).
+-- Reversibilidad: NO se deshace; solo niega una segunda devolución (CAX-A2-004).
 -- Rollback: supabase/rollbacks/0309_an_approved_fraud_claim_does_not_refund_twice.rollback.sql
 -- =============================================================================
 
