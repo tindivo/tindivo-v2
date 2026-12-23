@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -16,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.customer.R
+import com.tindivo.customer.support.CustomerNameViewModel
 import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.accountErrorHelpLink
 import com.tindivo.customer.support.openSafely
@@ -52,17 +54,20 @@ internal fun EmptyBagView(actions: CheckoutActions) {
     }
 }
 
+/** Las pruebas de pantalla fijan aquí el nombre de la cuenta para no necesitar Hilt; en la app es `null` y se lee. */
+internal val LocalAccountName = staticCompositionLocalOf<String?> { null }
+
 /**
  * «Cuenta en pausa», o con [paymentBlockShortId] «Tienes un caso de pago pendiente» (PB-1: un pago rechazado sin
  * resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp: con el pedido que bloquea,
- * el mensaje es el de «Ayuda con este pedido», con su número y la firma de [customerName] (CUS-SUP-006).
+ * el mensaje es el de «Ayuda con este pedido», con su número y la firma de la cuenta (CUS-SUP-006): el nombre del checkout
+ * puede ser el de quien recibe.
  */
 @Composable
 internal fun BlockedView(
     reason: String?,
     actions: CheckoutActions,
     paymentBlockShortId: String? = null,
-    customerName: String? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     val number =
@@ -71,6 +76,9 @@ internal fun BlockedView(
         if (paymentBlockShortId == null) {
             accountErrorHelpLink(number)
         } else {
+            val customerName =
+                LocalAccountName.current
+                    ?: hiltViewModel<CustomerNameViewModel>().name.collectAsStateWithLifecycle().value
             // El negocio de ese pedido no se conoce aquí: el de la pantalla es el de la bolsa de ahora.
             orderHelpLink(number, paymentBlockShortId, businessName = null, customerName)
         }

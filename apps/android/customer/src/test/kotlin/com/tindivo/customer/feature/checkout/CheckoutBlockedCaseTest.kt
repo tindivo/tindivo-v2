@@ -100,8 +100,9 @@ class CheckoutBlockedCaseTest {
     }
 
     @Test
-    fun `el WhatsApp del bloqueo por pago lleva el numero del pedido y la firma`() {
-        val state = CheckoutUiState(name = "Rosa Quispe", businessName = "Otro negocio").withRejection(paymentBlocked)
+    fun `el WhatsApp del bloqueo por pago lleva el numero del pedido y la firma de la cuenta`() {
+        // El nombre del checkout se puede editar para quien recibe: no es quien escribe.
+        val state = CheckoutUiState(name = "Luis Recibe", businessName = "Otro negocio").withRejection(paymentBlocked)
 
         // Sin negocio: el de la pantalla es el de la bolsa de ahora, no el del pedido que bloquea.
         assertEquals(
@@ -131,6 +132,7 @@ class CheckoutBlockedCaseTest {
             CompositionLocalProvider(
                 LocalUriHandler provides uriHandler,
                 LocalSupportNumber provides SUPPORT_FALLBACK_WHATSAPP,
+                LocalAccountName provides "Rosa Quispe",
             ) {
                 TindivoTheme {
                     CheckoutScreen(state = state, actions = noActions, form = noForm, sessionSignedIn = { true })

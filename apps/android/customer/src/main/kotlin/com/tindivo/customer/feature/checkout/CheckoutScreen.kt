@@ -96,7 +96,7 @@ fun CheckoutScreen(
         CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
         CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
         CheckoutPhase.EmptyBag -> EmptyBagView(actions)
-        CheckoutPhase.Blocked -> CheckoutBlocked(state, actions)
+        CheckoutPhase.Blocked -> BlockedView(state.blockedDetail, actions, paymentBlockShortId = state.blockedShortId)
         CheckoutPhase.Reconcile -> ReconcileView(state, actions, form)
         CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
     }
@@ -129,17 +129,6 @@ internal fun SignInHandoff(
         }
     }
 }
-
-@Composable
-private fun CheckoutBlocked(
-    state: CheckoutUiState,
-    actions: CheckoutActions,
-) = BlockedView(
-    reason = state.blockedDetail,
-    actions = actions,
-    paymentBlockShortId = state.blockedShortId,
-    customerName = state.name,
-)
 
 @Composable
 private fun LoadingFrame(onBack: () -> Unit) {
