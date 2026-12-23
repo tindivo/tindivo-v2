@@ -17,9 +17,13 @@ export const DB_CONTAINER = 'supabase_db_zpnipajgwfthxhdtzhly'
 /**
  * Abre otra sesión `psql` que corre `sql` dentro de una transacción con `pg_sleep` (así lo que toque
  * queda retenido), espera a que esté dormida y devuelve la promesa de su cierre. `id` solo distingue
- * la sesión en `pg_stat_activity`.
+ * la sesión en `pg_stat_activity`; `fin` dice si al despertar confirma o deshace.
  */
-export async function sesionRetenida(id: string, sql: string) {
+export async function sesionRetenida(
+  id: string,
+  sql: string,
+  fin: 'COMMIT' | 'ROLLBACK' = 'COMMIT',
+) {
   const app = `guardia-${id}`
   const proc = spawn(
     'docker',
@@ -49,7 +53,7 @@ export async function sesionRetenida(id: string, sql: string) {
         : reject(new Error(`la sesión retenida terminó con ${code}: ${stderr}`)),
     )
   })
-  proc.stdin.end(`SET application_name = '${app}'; BEGIN; ${sql} SELECT pg_sleep(2); COMMIT;\n`)
+  proc.stdin.end(`SET application_name = '${app}'; BEGIN; ${sql} SELECT pg_sleep(2); ${fin};\n`)
 
   let reteniendo = false
   for (let i = 0; i < 200 && !reteniendo; i++) {
@@ -71,4 +75,42 @@ export async function sesionRetenida(id: string, sql: string) {
   }
   expect(reteniendo, 'la sesión nunca llegó a retener la fila').toBe(true)
   return { terminado }
+}
+
+/**
+ * Corre `sql` en una sesión `psql` de `postgres`, en UTF-8 y con ON_ERROR_STOP, y devuelve el código, las líneas de
+ * salida, stderr y lo que tardó. No abre transacción: quien llama pone su `BEGIN` y su final.
+ */
+export function psql(
+  sql: string,
+): Promise<{ code: number | null; lineas: string[]; stderr: string; ms: number }> {
+  return new Promise((resolve, reject) => {
+    const inicio = Date.now()
+    const proc = spawn(
+      'docker',
+      [
+        ...['exec', '-i', DB_CONTAINER, 'psql', '-U', 'postgres', '-d', 'postgres'],
+        ...['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1'],
+      ],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    )
+    let out = ''
+    let stderr = ''
+    proc.stdout.on('data', (d) => {
+      out += String(d)
+    })
+    proc.stderr.on('data', (d) => {
+      stderr += String(d)
+    })
+    proc.on('error', reject)
+    proc.on('close', (code) =>
+      resolve({
+        code,
+        lineas: out.split(/\r?\n/).filter(Boolean),
+        stderr,
+        ms: Date.now() - inicio,
+      }),
+    )
+    proc.stdin.end(Buffer.from(`SET client_encoding = 'UTF8';\n${sql}\n`, 'utf8'))
+  })
 }

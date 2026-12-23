@@ -18,8 +18,14 @@
  *   R7  · ya hay un cargo de apelación (con `report_id`): la aprobación se niega.
  *   R8  · en REPEATABLE READ, `resolve_fraud_claim` se niega (exige READ COMMITTED, como el rollback).
  * Ninguna puede terminar en interbloqueo (40P01).
+ *
+ * LA REVISIÓN SIEMPRE QUEDA ABIERTA (CAX-A-001, Codex, versión final). Antecedente común: el pedido ya tuvo un
+ * `prepay_refund_review` sin autor y el admin lo cerró; `uidx_reports_order_fallback` no deja insertar otro.
+ *   R9  · otra devolución y cancelación automática (sin autor): se reabre la revisión cerrada, con el motivo nuevo.
+ *   R10 · falla el asiento y cancelación automática: el pedido se cancela igual y la revisión queda abierta.
+ *   R11 · con una revisión ya abierta se reutiliza: no se abre otra y el motivo nuevo queda escrito en ella.
+ *   R12 · el admin cierra la revisión abierta a la vez que se cancela: la cancelación espera y la deja abierta.
  */
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -29,39 +35,7 @@ import {
   seedPrepaidOrder,
   setOrderStatus,
 } from './helpers/local-db'
-import { DB_CONTAINER, sesionRetenida } from './helpers/psql-session'
-
-/** Corre `sql` tal cual en una sesión psql de `postgres` (con ON_ERROR_STOP): código y stderr. */
-function psql(sql: string): Promise<{ code: number | null; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(
-      'docker',
-      [
-        'exec',
-        '-i',
-        DB_CONTAINER,
-        'psql',
-        '-U',
-        'postgres',
-        '-d',
-        'postgres',
-        '-X',
-        '-q',
-        '-At',
-        '-v',
-        'ON_ERROR_STOP=1',
-      ],
-      { stdio: ['pipe', 'ignore', 'pipe'] },
-    )
-    let stderr = ''
-    proc.stderr.on('data', (d) => {
-      stderr += String(d)
-    })
-    proc.on('error', reject)
-    proc.on('close', (code) => resolve({ code, stderr }))
-    proc.stdin.end(Buffer.from(`SET client_encoding = 'UTF8';\n${sql}\n`, 'utf8'))
-  })
-}
+import { psql, sesionRetenida } from './helpers/psql-session'
 
 const CUSTOMER = 'e2e00000-0000-4000-8000-000000000003'
 // seedPrepaidOrder: 50 de pedido + 3 de envío.
@@ -362,5 +336,124 @@ describe('una sola devolución por pedido (CAX-006)', () => {
     esNegativa((await resolver(seed, claim, true)).error)
     expect(await devoluciones(seed.orderId)).toHaveLength(1)
     expect(await estadoReclamacion(claim)).toBe('pending')
+  })
+
+  // ── La revisión siempre queda abierta (CAX-A-001) ─────────────────────────────
+  /** Un `prepay_refund_review` de antes, como los que abre el sistema (sin autor). */
+  async function revisionPrevia(seed: SeededOrder, status: 'open' | 'resolved') {
+    const cierre =
+      status === 'resolved'
+        ? {
+            resolution_note: 'Nada que devolver',
+            resolved_by: seed.userId,
+            resolved_at: new Date().toISOString(),
+          }
+        : {}
+    const { data, error } = await db
+      .from('reports')
+      .insert({
+        type: 'prepay_refund_review',
+        status,
+        order_id: seed.orderId,
+        business_id: seed.businessId,
+        description: 'Revisión anterior',
+        created_by: null,
+        ...cierre,
+      })
+      .select('id')
+      .single()
+    if (error) throw new Error(`revisión previa: ${error.message}`)
+    return data.id
+  }
+  const revisiones = async (orderId: string) => {
+    const { data } = await db
+      .from('reports')
+      .select('id,status,description,resolved_by,resolved_at')
+      .eq('order_id', orderId)
+      .eq('type', 'prepay_refund_review')
+    return data ?? []
+  }
+  /** Un `refund_charge` parcial que no escribió la cancelación. */
+  const cargoAjeno = (seed: SeededOrder) =>
+    db.from('business_charges').insert({
+      business_id: seed.businessId,
+      order_id: seed.orderId,
+      charge_type: 'refund_charge',
+      amount: 10,
+      description: 'Devolución parcial anterior',
+    })
+  /** Cancelación automática: sin autor (`cancelled_by` nulo). */
+  const cancelarSinAutor = (seed: SeededOrder) =>
+    db
+      .from('orders')
+      .update({ status: 'cancelled', cancel_reason: 'pending_acceptance_timeout' })
+      .eq('id', seed.orderId)
+
+  it('R9. con la revisión anterior cerrada y otra devolución, la cancelación automática la reabre', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const previa = await revisionPrevia(seed, 'resolved')
+    expect((await cargoAjeno(seed)).error).toBeNull()
+
+    expect((await cancelarSinAutor(seed)).error).toBeNull()
+
+    const r = await revisiones(seed.orderId)
+    expect(r).toHaveLength(1)
+    expect(r[0]).toMatchObject({ id: previa, status: 'open', resolved_by: null, resolved_at: null })
+    expect(r[0]?.description).toContain('ya tiene otra devolución registrada')
+    // Lo que se decidió la primera vez no se pierde al reabrir.
+    expect(r[0]?.description).toContain('Revisión anterior')
+    expect(r[0]?.description).toContain('Nada que devolver')
+    expect((await devoluciones(seed.orderId)).map((c) => Number(c.amount))).toEqual([10])
+    expect(await saldo(seed.businessId)).toEqual({ balance: 10, suma: 10 })
+  })
+
+  it('R10. con la revisión anterior cerrada y el asiento roto, el pedido se cancela y la revisión queda abierta', async () => {
+    const seed = await pagoUnicoConfirmado()
+    await revisionPrevia(seed, 'resolved')
+
+    const r = await psql(`BEGIN;
+      CREATE FUNCTION public.caxa001_asiento_roto() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN RAISE EXCEPTION 'asiento roto a propósito'; END $f$;
+      CREATE TRIGGER caxa001_asiento_roto BEFORE INSERT ON public.business_charges
+        FOR EACH ROW EXECUTE FUNCTION public.caxa001_asiento_roto();
+      UPDATE public.orders SET status = 'cancelled', cancel_reason = 'pending_acceptance_timeout'
+       WHERE id = '${seed.orderId}';
+      SELECT o.status || '|' || (SELECT count(*) FROM public.business_charges WHERE order_id = o.id) || '|' ||
+             (SELECT string_agg(r.status || ':' || (r.description LIKE '%asiento roto a propósito%'), ',')
+                FROM public.reports r WHERE r.order_id = o.id AND r.type = 'prepay_refund_review')
+        FROM public.orders o WHERE o.id = '${seed.orderId}';
+      ROLLBACK;`)
+
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas).toEqual(['cancelled|0|open:true'])
+  })
+
+  it('R11. con una revisión ya abierta no se abre otra y el motivo nuevo queda escrito en ella', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const previa = await revisionPrevia(seed, 'open')
+    expect((await cargoAjeno(seed)).error).toBeNull()
+
+    expect((await cancelar(seed)).error).toBeNull()
+
+    const r = await revisiones(seed.orderId)
+    expect(r.map((x) => [x.id, x.status])).toEqual([[previa, 'open']])
+    expect(r[0]?.description).toContain('Revisión anterior')
+    expect(r[0]?.description).toContain('ya tiene otra devolución registrada')
+  })
+
+  it('R12. si el admin cierra la revisión mientras se cancela, la cancelación espera y la deja abierta', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const previa = await revisionPrevia(seed, 'open')
+    expect((await cargoAjeno(seed)).error).toBeNull()
+
+    const { terminado } = await sesionRetenida(
+      `r12-${seed.orderId}`,
+      `UPDATE public.reports SET status = 'resolved', resolved_at = now() WHERE id = '${previa}';`,
+    )
+    const r = await cancelarSinAutor(seed)
+    await terminado
+
+    expect(r.error, JSON.stringify(r.error)).toBeNull()
+    expect((await revisiones(seed.orderId)).filter((x) => x.status === 'open')).toHaveLength(1)
   })
 })
