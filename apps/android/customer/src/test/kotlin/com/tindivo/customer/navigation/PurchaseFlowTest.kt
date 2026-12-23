@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -296,7 +297,11 @@ class PurchaseFlowTest {
         compose.waitForDescription("Ver mi bolsa")
         compose.onNode(hasContentDescription("Ver mi bolsa", substring = true)).performClick()
         compose.waitForText("Mi bolsa")
-        compose.onNodeWithText("Continuar", useUnmergedTree = true).performClick()
+        // Mientras la bolsa se revisa contra la carta, el botón dice otra cosa y no avanza: se espera a que se pueda tocar.
+        // También se lee entero («Continuar, S/ 12.50»).
+        val next = hasContentDescription("Continuar, ", substring = true) and isEnabled()
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(next).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(next).performClick()
 
         // Checkout: carga perfil, direcciones y cotización del servidor; se elige pago adelantado y se confirma. Con dos
         // filas (CUS-CHK-024) la de Yape o Plin solo es «por adelantado» cuando el servidor no deja pagar al recibir.
