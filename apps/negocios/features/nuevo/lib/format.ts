@@ -10,39 +10,45 @@ export function isReferenceValid(reference: string, deliveryMethod: string): boo
   return reference.trim().length >= 5
 }
 
-export function getOrCreateIdempotencyKey(): string {
-  if (typeof window === 'undefined') return ''
-  let key = sessionStorage.getItem('tindivo:new-order-key')
-  if (!key) {
-    key =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `key-${Date.now()}-${Math.random()}`
-    sessionStorage.setItem('tindivo:new-order-key', key)
-  }
-  return key
+const KEY_STORAGE = 'tindivo:new-order-attempt'
+
+/** Pasado este rato desde el primer envío sin confirmar, ya no se puede suponer que el siguiente es su reintento. */
+const RETRY_WINDOW_MS = 10 * 60_000
+
+export interface Attempt {
+  key: string
+  /** Hay un envío anterior con esta clave del que no se sabe si entró. */
+  isRetry: boolean
+  /** Ese envío es de hace rato: si el servidor lo repite, hay que decirlo en vez de darlo por nuevo. */
+  isOld: boolean
 }
 
-export function clearIdempotencyKey(): void {
-  if (typeof window !== 'undefined') {
-    sessionStorage.removeItem('tindivo:new-order-key')
+/**
+ * Empieza un envío y deja su clave guardada ANTES de que salga: sobrevive a un corte de red y a
+ * recargar la página. Lo guardado significa «envío sin confirmar»; quien envía llama a
+ * `clearAttempt` en cuanto el servidor da una respuesta definitiva. La clave no caduca aquí: solo
+ * el servidor sabe si aquel envío entró, y cambiarla a ciegas es lo que duplicaba.
+ */
+export function beginAttempt(): Attempt {
+  const [stored, at] = (sessionStorage.getItem(KEY_STORAGE) ?? '').split('|')
+  const key = stored || crypto.randomUUID()
+  if (!stored) sessionStorage.setItem(KEY_STORAGE, `${key}|${Date.now()}`)
+  return {
+    key,
+    isRetry: Boolean(stored),
+    isOld: Boolean(stored) && Date.now() - Number(at) >= RETRY_WINDOW_MS,
   }
 }
 
-export function regenerateIdempotencyKey(): string {
-  clearIdempotencyKey()
-  return getOrCreateIdempotencyKey()
+export function clearAttempt(): void {
+  sessionStorage.removeItem(KEY_STORAGE)
 }
 
 export function mapFormError(err: unknown): string {
-  if (!(err instanceof ApiError)) {
-    if (
-      err instanceof Error &&
-      (err.message.includes('fetch') || err.message.includes('network'))
-    ) {
-      return 'Error de conexión con el servidor. Tu borrador se mantiene intacto. Vuelve a intentar.'
-    }
-    return 'No se pudo crear el pedido. Intenta nuevamente.'
+  // Sin respuesta (corte, plazo agotado) o con un 5xx no se sabe si el pedido entró: no se afirma
+  // que falló. Reintentar es seguro porque viaja la misma clave (0311).
+  if (!(err instanceof ApiError) || err.status >= 500) {
+    return 'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
   }
 
   const detail = (err.problem?.detail ?? err.message ?? '').toLowerCase()
