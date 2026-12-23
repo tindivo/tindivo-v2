@@ -6,8 +6,14 @@
  * o borrar una clave no toca las demás: añadir y quitar ya no leen antes de escribir.
  *
  * LO GUARDADO CON EL FORMATO ANTERIOR (`v1Key`, la lista entera) se sigue leyendo donde está; no se migra. Cambiar uno
- * de esos elementos escribe su clave propia, que gana a la de la lista. La lista solo se reescribe para quitarle algo:
- * si dos pestañas lo hacen a la vez, puede reaparecer lo ya resuelto, nunca perderse lo pendiente.
+ * de esos elementos escribe su clave propia, que gana a la de la lista. LA LISTA NUNCA SE REESCRIBE NI SE BORRA: una
+ * pestaña que siga abierta con la versión anterior aún le añade entregas, y reescribirla podría llevarse una por
+ * delante. Lo que se retira se marca aparte (`retiredPrefix`).
+ *
+ * Desde aquí no se puede saber si queda alguna pestaña con esa versión, así que tampoco se limpia: la lista ya no crece
+ * y las marcas son una por elemento suyo. Se borran juntas en la versión que deje de leer `v1Key`. Lo que no se puede
+ * garantizar: la versión anterior no entiende las marcas y puede reenviar lo ya retirado. Lo ya hecho, el servidor lo
+ * niega.
  */
 export interface EntryStore<T> {
   /** De la más antigua a la más nueva. */
@@ -38,10 +44,16 @@ export function createEntryStore<T extends { key: string }>(opts: {
   time: (entry: T) => number
 }): EntryStore<T> {
   const { prefix, v1Key, time } = opts
+  const retiredPrefix = `${v1Key}.retired:`
+  /** Lo retirado cuya marca no cupo: vale para esta pestaña; al recargar se le vuelve a preguntar al servidor. */
+  const retiredHere = new Set<string>()
 
   function v1(): T[] {
     const list = parse(localStorage.getItem(v1Key))
-    return Array.isArray(list) ? list.filter(hasKey<T>) : []
+    if (!Array.isArray(list)) return []
+    return list
+      .filter(hasKey<T>)
+      .filter((e) => !retiredHere.has(e.key) && !localStorage.getItem(retiredPrefix + e.key))
   }
 
   return {
@@ -83,17 +95,20 @@ export function createEntryStore<T extends { key: string }>(opts: {
     },
     drop(key) {
       try {
+        // La marca, antes: al revés, otra pestaña vería un instante la versión de la lista como pendiente.
+        if (v1().some((e) => e.key === key)) {
+          try {
+            localStorage.setItem(retiredPrefix + key, '1')
+          } catch {
+            retiredHere.add(key)
+          }
+        }
         localStorage.removeItem(prefix + key)
-        const old = v1()
-        const rest = old.filter((e) => e.key !== key)
-        if (rest.length === old.length) return
-        if (rest.length > 0) localStorage.setItem(v1Key, JSON.stringify(rest))
-        else localStorage.removeItem(v1Key)
       } catch {
         // Bloqueado: tampoco se puede leer, así que no hay nada que quitar.
       }
     },
     owns: (storageKey) =>
-      storageKey === null || storageKey === v1Key || storageKey.startsWith(prefix),
+      storageKey === null || storageKey.startsWith(v1Key) || storageKey.startsWith(prefix),
   }
 }

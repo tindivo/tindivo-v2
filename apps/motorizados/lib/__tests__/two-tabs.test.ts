@@ -219,6 +219,39 @@ describe('lo guardado con el formato anterior no se pierde', () => {
     expect(a.peekAll()).toEqual([{ ...entrega(1), fails: 1 }])
   })
 
+  it('una pestaña con la versión anterior guarda algo mientras esta retira lo suyo: no se pierde', async () => {
+    localStorage.setItem(V1, JSON.stringify([entrega(1)]))
+    const a = await abrirPestana()
+    // La versión anterior lee la lista entera, añade y la reescribe, justo después de que esta la lea para retirar.
+    let retirando = false
+    const quitar = Storage.prototype.removeItem
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, k: string) {
+      const valor = leer.call(this, k)
+      if (retirando && k === V1) {
+        retirando = false
+        localStorage.setItem(V1, JSON.stringify([...JSON.parse(valor ?? '[]'), entrega(2)]))
+      }
+      return valor
+    })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      k: string,
+    ) {
+      if (k.endsWith(':k1')) retirando = true
+      quitar.call(this, k)
+    })
+    a.remove('k1')
+    vi.restoreAllMocks()
+    if (retirando) localStorage.setItem(V1, JSON.stringify([entrega(1), entrega(2)]))
+
+    expect(claves(a.peekAll())).toEqual(['k2'])
+    // Lo retirado sigue retirado en otra pestaña y al recargar.
+    const c = await abrirPestana()
+    expect(claves(c.peekAll())).toEqual(['k2'])
+    await c.flushQueue()
+    expect(envios).toEqual(['/driver/orders/order-2/transition'])
+  })
+
   it('los avisos anteriores se siguen viendo y se pueden cerrar', async () => {
     localStorage.setItem(AVISOS_V1, JSON.stringify([aviso(1), aviso(2)]))
     const a = await abrirPestana()
