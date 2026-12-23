@@ -122,9 +122,12 @@ export async function POST(req: Request): Promise<Response> {
     })
     if (error) {
       if (error.code === 'IK409') {
+        // CAX-B-004: `conflict`, no `idempotency_conflict`, y sin esa palabra en el texto. Una pestaña del panel
+        // anterior, al leer cualquiera de las dos, genera otra clave y reenvía sola: un pedido que nadie pidió.
+        // Es el único 409 de esta ruta. El aviso lo lee la cajera tal cual en ese panel.
         throw new DomainError(
-          'Idempotency-Key ya usada: otro payload o un pedido cancelado',
-          'idempotency_conflict',
+          'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+          'conflict',
         )
       }
       if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')

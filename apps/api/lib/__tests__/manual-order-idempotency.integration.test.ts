@@ -169,7 +169,7 @@ describe('POST /business/orders · reintentos de la cajera', () => {
 
     expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
     expect(otro.status).toBe(409)
-    expect(otro.code).toBe('idempotency_conflict')
+    expect(otro.code).toBe('conflict')
   })
 
   it('si el pedido de esa clave ya se canceló, no responde «creado»', async () => {
