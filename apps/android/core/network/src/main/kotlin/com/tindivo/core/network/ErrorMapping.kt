@@ -1,6 +1,7 @@
 package com.tindivo.core.network
 
 import com.tindivo.core.network.generated.model.ProblemDetails
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.time.OffsetDateTime
@@ -45,6 +46,7 @@ internal fun toAppError(
                     fieldMessage = problem.errors?.firstOrNull()?.message,
                     reason = problem.reason,
                     blockingShortId = problem.blockingShortId?.takeIf { it.isNotBlank() },
+                    blockingOrderId = decodeBlockingOrderId(body),
                 )
             }
                 ?: AppError.Unknown(code = code, detail = problem.detail, status = status, reason = problem.reason)
@@ -58,6 +60,23 @@ private fun decodeProblem(body: String): ProblemDetails? =
     } catch (_: SerializationException) {
         null
     } catch (_: IllegalArgumentException) {
+        null
+    }
+
+/**
+ * El `id` del pedido que bloquea (409 `payment_blocked`). Se lee aparte de `ProblemDetails`: el generado de un contrato
+ * anterior no lo declara, y si falta o es ilegible se conserva lo demás del error.
+ */
+@Serializable
+private data class BlockingOrderExtra(
+    val blockingOrderId: String? = null,
+)
+
+private fun decodeBlockingOrderId(body: String): UUID? =
+    try {
+        json.decodeFromString<BlockingOrderExtra>(body).blockingOrderId?.let(UUID::fromString)
+    } catch (_: IllegalArgumentException) {
+        // También SerializationException, que hereda de esta.
         null
     }
 

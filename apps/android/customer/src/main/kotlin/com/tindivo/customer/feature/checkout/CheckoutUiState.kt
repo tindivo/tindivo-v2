@@ -68,8 +68,8 @@ data class BagLineUi(
 )
 
 /**
- * La búsqueda del pedido que bloquea. El 409 solo trae su `blockingShortId` y el detalle se abre con el `id`: se busca en
- * los pedidos de la cuenta.
+ * El pedido que bloquea. El detalle se abre con el `id`: si el 409 trae `blockingOrderId`, es ese; si solo trae su
+ * `blockingShortId` (un servidor anterior), se busca en los pedidos de la cuenta.
  */
 sealed interface BlockingOrder {
     data object Searching : BlockingOrder
@@ -116,6 +116,8 @@ data class CheckoutUiState(
     val blockedDetail: String? = null,
     /** PB-1: el pedido cuyo pago rechazado sin resolver bloquea pedir otro; con él la vista explica ese caso. */
     val blockedShortId: String? = null,
+    /** El `id` de ese pedido, si el servidor lo mandó: con él se abre sin buscarlo. */
+    val blockedOrderId: String? = null,
     /** Lo que dio «Ver el pedido #…»; `null` si no se pidió, o si la pantalla ya fue. */
     val blockingOrder: BlockingOrder? = null,
     /** Ya abrió «Mis pedidos» desde la vista de reconciliación: recién entonces puede decir «Ya revisé». */
@@ -141,6 +143,7 @@ data class CheckoutUiState(
             "lines=${lines.size}, pay=$pay, cash=$cash, quote=$quote, quoteStatus=$quoteStatus, sending=$sending, " +
             "locating=$locating, " +
             "message=$message, blockedDetail=$blockedDetail, blockedShortId=$blockedShortId, " +
+            "blockedOrderId=$blockedOrderId, " +
             "blockingOrder=$blockingOrder, " +
             "reconcileSeen=$reconcileSeen, " +
             "createdOrderId=$createdOrderId, sheet=$sheet)"

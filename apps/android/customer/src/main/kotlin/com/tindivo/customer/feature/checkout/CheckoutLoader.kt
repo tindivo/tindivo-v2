@@ -73,8 +73,8 @@ class CheckoutLoader
 
         /**
          * El `id` del pedido [shortId] de [accountId], buscado en sus pedidos (del más reciente al más antiguo, hasta
-         * [MAX_ORDER_PAGES] páginas); `null` si no aparece o no se pudo leer. El 409 del bloqueo por pago solo trae el
-         * `short_id`: cuando traiga el `id`, esto sobra.
+         * [MAX_ORDER_PAGES] páginas); `null` si no aparece o no se pudo leer. Es el respaldo para cuando el 409 del bloqueo
+         * por pago llega sin `blockingOrderId`.
          */
         suspend fun orderIdOf(
             accountId: String,

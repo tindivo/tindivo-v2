@@ -786,11 +786,16 @@ class CheckoutViewModel
             mutableState.update { it.copy(phase = CheckoutPhase.Opening, createdOrderId = orderId, sending = false) }
         }
 
-        /** «Ver el pedido #…» del bloqueo por pago (CUS-CHK-019): lo busca una sola vez por toque. */
+        /** «Ver el pedido #…» del bloqueo por pago (CUS-CHK-019). Sin su `id` en el 409, lo busca una vez por toque. */
         fun findBlockingOrder() {
             val account = accountId
             val shortId = mutableState.value.blockedShortId
             if (account == null || shortId == null || mutableState.value.blockingOrder != null) return
+            val known = mutableState.value.blockedOrderId
+            if (known != null) {
+                mutableState.update { it.copy(blockingOrder = BlockingOrder.Found(known)) }
+                return
+            }
             val started = generation
             mutableState.update { it.copy(blockingOrder = BlockingOrder.Searching) }
             viewModelScope.launch {

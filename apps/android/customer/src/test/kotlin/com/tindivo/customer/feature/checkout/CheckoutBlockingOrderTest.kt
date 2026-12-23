@@ -19,8 +19,8 @@ class CheckoutBlockingOrderTest : CheckoutHarness() {
         """{"type":"about:blank","title":"x","status":409,"code":"conflict","reason":"payment_blocked",""" +
             """"blockingShortId":"$SHORT_ID","detail":"No puedes hacer un pedido nuevo."}"""
 
-    private suspend fun TestScope.blockedByPayment(): CheckoutViewModel {
-        handlers["POST /customer/orders"] = { reply(409, blocked) }
+    private suspend fun TestScope.blockedByPayment(answer: String = blocked): CheckoutViewModel {
+        handlers["POST /customer/orders"] = { reply(409, answer) }
         fillCart()
         val vm = viewModel()
         advanceUntilIdle()
@@ -63,6 +63,39 @@ class CheckoutBlockingOrderTest : CheckoutHarness() {
             vm.blockingOrderHandled()
             assertNull(vm.state.value.blockingOrder)
             assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+        }
+
+    private val blockedWithId =
+        blocked.replace("\"detail\"", "\"blockingOrderId\":\"$BLOCKING_ID\",\"detail\"")
+
+    @Test
+    fun `con el id en el 409 se abre directo, sin buscarlo`() =
+        runTest(dispatcher) {
+            val vm = blockedByPayment(blockedWithId)
+
+            vm.findBlockingOrder()
+            assertEquals(BlockingOrder.Found(BLOCKING_ID), vm.state.value.blockingOrder)
+            advanceUntilIdle()
+
+            assertEquals(0, sent("GET", "/customer/orders").size)
+        }
+
+    @Test
+    fun `el id de un bloqueo anterior no sirve para el siguiente`() =
+        runTest(dispatcher) {
+            val vm = blockedByPayment(blockedWithId)
+            vm.retryLoad()
+            advanceUntilIdle()
+            handlers["POST /customer/orders"] = { reply(409, blocked) }
+            handlers["GET /customer/orders"] = { reply(200, page(SHORT_ID, OTHER_ID)) }
+            vm.selectPay(PayMethod.Prepaid)
+            vm.confirm()
+            advanceUntilIdle()
+
+            vm.findBlockingOrder()
+            advanceUntilIdle()
+
+            assertEquals(BlockingOrder.Found(OTHER_ID), vm.state.value.blockingOrder)
         }
 
     @Test
