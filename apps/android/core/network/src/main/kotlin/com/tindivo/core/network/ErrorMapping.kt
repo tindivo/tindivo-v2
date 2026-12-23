@@ -1,14 +1,18 @@
 package com.tindivo.core.network
 
 import com.tindivo.core.network.generated.model.ProblemDetails
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
 private const val UPGRADE_REQUIRED_STATUS = 426
+private const val BLOCKING_ORDER_ID = "blockingOrderId"
 
 // El lector del generador ya ignora las claves desconocidas (CLI-2); el test de la fábrica lo comprueba.
 private val json: Json get() = GeneratedJson.json
@@ -54,9 +58,12 @@ internal fun toAppError(
     }
 }
 
+/** Sin [BLOCKING_ORDER_ID]: uno ilegible haría fallar el `ProblemDetails` entero, y con él el aviso de bloqueo. */
 private fun decodeProblem(body: String): ProblemDetails? =
     try {
-        json.decodeFromString<ProblemDetails>(body)
+        val whole = json.parseToJsonElement(body)
+        val readable = if (whole is JsonObject) JsonObject(whole - BLOCKING_ORDER_ID) else whole
+        json.decodeFromJsonElement<ProblemDetails>(readable)
     } catch (_: SerializationException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -67,14 +74,10 @@ private fun decodeProblem(body: String): ProblemDetails? =
  * El `id` del pedido que bloquea (409 `payment_blocked`). Se lee aparte de `ProblemDetails`: el generado de un contrato
  * anterior no lo declara, y si falta o es ilegible se conserva lo demás del error.
  */
-@Serializable
-private data class BlockingOrderExtra(
-    val blockingOrderId: String? = null,
-)
-
 private fun decodeBlockingOrderId(body: String): UUID? =
     try {
-        json.decodeFromString<BlockingOrderExtra>(body).blockingOrderId?.let(UUID::fromString)
+        val raw = (json.parseToJsonElement(body) as? JsonObject)?.get(BLOCKING_ORDER_ID) as? JsonPrimitive
+        raw?.contentOrNull?.let(UUID::fromString)
     } catch (_: IllegalArgumentException) {
         // También SerializationException, que hereda de esta.
         null
