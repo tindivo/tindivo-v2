@@ -238,6 +238,54 @@ class PrepayCertaintyScreenTest {
         count("Espera antes de pagar").assertCountEquals(0)
     }
 
+    // --- C1D-002 ---
+
+    @Test
+    fun `C1D-002 al confirmarse el pago en el detalle desaparece la oferta y una lectura vieja no la revive`() {
+        val unpaid = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        gateway.infoResult = unpaid
+        mount(optionalProof())
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+
+        // Con la oferta a la vista, en la misma lectura del detalle que trae la confirmación.
+        show(optionalProof().copy(totalPaid = true))
+        assertPaid()
+
+        // Una lectura atrasada de `prepay-info` llega después y todavía dice que falta pagar.
+        val old = gateway.parkNextInfo()
+        compose.runOnUiThread { viewModel.load() }
+        compose.runOnUiThread { old.complete(unpaid) }
+        compose.waitForIdle()
+        assertPaid()
+    }
+
+    @Test
+    fun `C1D-002 abrir un pedido ya confirmado sin poder leer prepay-info no ofrece pagar`() {
+        gateway.infoResult = offline()
+        mount(optionalProof().copy(totalPaid = true))
+        assertPaid()
+        count("No pudimos cargar los datos para pagar.").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1D-002 un prepago confirmado cuyo estado aun no avanzo tampoco manda pagar`() {
+        mount(awaitingPayment(paymentWait()))
+        assertPayable()
+
+        show(awaitingPayment(paymentWait()).copy(totalPaid = true))
+        assertPaid()
+        count("Te quedan", substring = true).assertCountEquals(0)
+    }
+
+    private fun assertPaid() {
+        assertNothingToPayWith()
+        count("Pago confirmado").assertCountEquals(1)
+        count("El negocio confirmó tu pago.").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+        count("Subir captura").assertCountEquals(0)
+        count("Pagaré al motorizado al llegar").assertCountEquals(0)
+    }
+
     private fun <T> offline(): ApiResult<T> = ApiResult.Failure(AppError.Network(IOException("sin red")))
 
     private companion object {

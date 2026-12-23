@@ -190,12 +190,20 @@ internal data class PrepayUiState(
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001).
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001). Con [paid], el detalle ya trae el pago
+ * confirmado: manda sobre lo que diga la sección (C1D-002).
  */
-internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
+internal fun OrderHeadline.withPrepay(
+    prepay: PrepayUiState,
+    paid: Boolean = false,
+): OrderHeadline =
     when {
         this != OrderHeadline.Progress(OrderHero.PayNow) -> {
             this
+        }
+
+        paid -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
         prepay.send is SendState.Sent -> {

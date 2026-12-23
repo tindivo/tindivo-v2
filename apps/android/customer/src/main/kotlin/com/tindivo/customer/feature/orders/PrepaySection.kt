@@ -100,6 +100,27 @@ internal fun PrepaySection(
     }
 }
 
+/** El detalle del pedido ya trae el pago confirmado: solo eso, sin nada con qué pagar (C1D-002). */
+@Composable
+internal fun PaidCard() {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PrepayHeading(stringResource(R.string.prepay_title_verified))
+            PaymentVerifiedNotice()
+        }
+    }
+}
+
+@Composable
+internal fun PaymentVerifiedNotice() {
+    Text(
+        text = stringResource(R.string.prepay_verified),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 @Composable
 private fun ReadyContent(
     state: PrepayUiState,
