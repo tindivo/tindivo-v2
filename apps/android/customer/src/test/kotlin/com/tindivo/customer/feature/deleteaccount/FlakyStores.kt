@@ -59,6 +59,9 @@ internal class MemoryPendingCleanupJournal : PendingCleanupJournal {
 
     @Volatile var fail = false
 
+    /** Las próximas escrituras que fallan (una a una); después vuelve a escribir. */
+    @Volatile var failNextUpdates = 0
+
     override suspend fun read(): List<PendingCleanup> {
         if (fail) throw IOException("no se pudo leer el registro")
         return entries
@@ -66,6 +69,10 @@ internal class MemoryPendingCleanupJournal : PendingCleanupJournal {
 
     override suspend fun update(transform: (List<PendingCleanup>) -> List<PendingCleanup>) {
         if (fail) throw IOException("no se pudo escribir el registro")
+        if (failNextUpdates > 0) {
+            failNextUpdates--
+            throw IOException("no se pudo escribir el registro")
+        }
         entries = transform(entries)
     }
 }
