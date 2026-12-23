@@ -21,7 +21,9 @@
  *
  * LA REVISIÓN SIEMPRE QUEDA ABIERTA (CAX-A-001, Codex, versión final). Antecedente común: el pedido ya tuvo un
  * `prepay_refund_review` sin autor y el admin lo cerró; `uidx_reports_order_fallback` no deja insertar otro.
- *   R9  · otra devolución y cancelación automática (sin autor): se reabre la revisión cerrada, con el motivo nuevo.
+ *   R9  · otra devolución y cancelación automática (sin autor): se reabre la revisión cerrada, con el motivo nuevo y
+ *         quién, cuándo y con qué nota se cerró.
+ *   R9b · lo mismo con una revisión descartada sin nota ni autor: queda escrito que estuvo cerrada.
  *   R10 · falla el asiento y cancelación automática: el pedido se cancela igual y la revisión queda abierta.
  *   R11 · con una revisión ya abierta se reutiliza: no se abre otra y el motivo nuevo queda escrito en ella.
  *   R12 · el admin cierra la revisión abierta a la vez que se cancela: la cancelación espera y la deja abierta.
@@ -340,13 +342,15 @@ describe('una sola devolución por pedido (CAX-006)', () => {
 
   // ── La revisión siempre queda abierta (CAX-A-001) ─────────────────────────────
   /** Un `prepay_refund_review` de antes, como los que abre el sistema (sin autor). */
-  async function revisionPrevia(seed: SeededOrder, status: 'open' | 'resolved') {
+  /** Las 22:30 del 19 en Lima ya son el 20 en UTC: la descripción lleva la hora de Lima. */
+  const CERRADA = '2026-12-20T03:30:00Z'
+  async function revisionPrevia(seed: SeededOrder, status: 'open' | 'resolved' | 'dismissed') {
     const cierre =
       status === 'resolved'
         ? {
             resolution_note: 'Nada que devolver',
             resolved_by: seed.userId,
-            resolved_at: new Date().toISOString(),
+            resolved_at: CERRADA,
           }
         : {}
     const { data, error } = await db
@@ -401,10 +405,23 @@ describe('una sola devolución por pedido (CAX-006)', () => {
     expect(r[0]).toMatchObject({ id: previa, status: 'open', resolved_by: null, resolved_at: null })
     expect(r[0]?.description).toContain('ya tiene otra devolución registrada')
     // Lo que se decidió la primera vez no se pierde al reabrir.
-    expect(r[0]?.description).toContain('Revisión anterior')
-    expect(r[0]?.description).toContain('Nada que devolver')
+    expect(r[0]?.description).toContain(
+      `Revisión anterior cerrada (resolved) el 2026-12-19 22:30 por ${seed.userId}: Nada que devolver`,
+    )
     expect((await devoluciones(seed.orderId)).map((c) => Number(c.amount))).toEqual([10])
     expect(await saldo(seed.businessId)).toEqual({ balance: 10, suma: 10 })
+  })
+
+  it('R9b. una revisión descartada sin nota ni autor también deja escrito que estuvo cerrada', async () => {
+    const seed = await pagoUnicoConfirmado()
+    const previa = await revisionPrevia(seed, 'dismissed')
+    expect((await cargoAjeno(seed)).error).toBeNull()
+
+    expect((await cancelarSinAutor(seed)).error).toBeNull()
+
+    const r = await revisiones(seed.orderId)
+    expect(r.map((x) => [x.id, x.status])).toEqual([[previa, 'open']])
+    expect(r[0]?.description).toContain('Revisión anterior cerrada (dismissed): sin nota')
   })
 
   it('R10. con la revisión anterior cerrada y el asiento roto, el pedido se cancela y la revisión queda abierta', async () => {

@@ -147,7 +147,8 @@ BEGIN
     -- motivo escrito. `uidx_reports_order_fallback` (0068) admite un solo reporte sin autor de este tipo por pedido,
     -- también si ya está cerrado: insertar otro no se puede.
     --   1 · Si hay una abierta, se le añade el motivo. El UPDATE espera a quien la esté cerrando.
-    --   2 · Si no, se abre una; y si choca con la que no tiene autor, se reabre esa, con lo que se decidió entonces.
+    --   2 · Si no, se abre una; y si choca con la que no tiene autor, se reabre esa. Lo que se decidió entonces (estado, hora de
+    --       Lima, quién y nota) queda en la descripción: las columnas del cierre se vacían.
     v_note := CASE WHEN v_single THEN 'Pago único confirmado cancelado' ELSE 'Prepago verificado cancelado' END ||
               ': ' || v_note;
     UPDATE public.reports r
@@ -163,7 +164,11 @@ BEGIN
       ON CONFLICT (order_id) WHERE type = 'prepay_refund_review' AND created_by IS NULL DO UPDATE
         SET status = 'open',
             description = concat_ws(E'\n', r.description,
-                                    'Revisión anterior cerrada: ' || r.resolution_note, excluded.description),
+              CASE WHEN r.status <> 'open' THEN
+                'Revisión anterior cerrada (' || r.status || ')' ||
+                coalesce(' el ' || to_char(r.resolved_at AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI'), '') ||
+                coalesce(' por ' || r.resolved_by, '') || ': ' || coalesce(r.resolution_note, 'sin nota')
+              END, excluded.description),
             resolution_note = NULL,
             resolved_by = NULL,
             resolved_at = NULL,
