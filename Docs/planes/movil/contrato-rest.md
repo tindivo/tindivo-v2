@@ -132,7 +132,8 @@ aplican por MCP y `CLAUDE.md` exige la CLI (manda la CLI).
 
 ## 8. Ampliaciones aditivas del contrato v1
 
-Todas son aditivas (API-3): ninguna retira un campo, un código ni una ruta. **La forma exacta manda en el OpenAPI**
+Todas son aditivas (API-3): ninguna retira un campo, un código ni una ruta. Una sola exige algo nuevo en la petición:
+`POST /business/orders` pide `Idempotency-Key`, que el panel ya enviaba. **La forma exacta manda en el OpenAPI**
 (`packages/contracts/openapi/v1.json`, que genera los modelos de Kotlin y Swift); esta tabla dice qué resuelve cada una
 y dónde se decidió.
 
