@@ -20,7 +20,8 @@
 --   · `resolve_fraud_claim`: se NIEGA también si hay una apelación aprobada con el reembolso pendiente (`P0001`,
 --     hint `appeal_refund_pending`). La reclamación sigue `pending`.
 --   · `register_appeal_refund`: «ya completada» lo decide solo `refund_status`. NO se niega por otra devolución a
---     propósito: registra una transferencia que ya se hizo, y negarla la escondería del libro.
+--     propósito: registra una transferencia que ya se hizo, y negarla la escondería del libro. La firma siempre el
+--     admin de la sesión (`auth.uid()`), no el UUID que llegue en `p_admin_user_id` (CAX-A-003).
 --
 -- ORDEN DE CANDADOS
 --   `resolve_appeal` y `register_appeal_refund`: reporte → pedido → (cargo → negocio, 0308).
@@ -30,6 +31,8 @@
 -- que migrar.
 --
 -- Idempotente: CREATE OR REPLACE sobre las firmas vivas.
+-- Reversibilidad: NO se deshace. Las tres funciones solo niegan una segunda devolución o registran la que ya salió, y
+-- así se quedan aunque se revierta todo lo demás (CAX-A2-004). Un fallo en ellas se corrige con otra migración.
 -- Rollback: supabase/rollbacks/0310_an_appeal_and_a_coverage_do_not_refund_twice.rollback.sql
 -- =============================================================================
 
@@ -146,11 +149,11 @@ DECLARE
   v_report public.reports;
   v_order public.orders;
   v_expected_amount numeric;
-  v_caller uuid;
-  v_admin_user_id uuid := p_admin_user_id;
+  -- CAX-A-003 (Codex, versión final): quien registra es el de la sesión. `p_admin_user_id` se conserva por la firma y
+  -- no se usa; tampoco se rechaza si no coincide, porque el dinero ya salió y negarlo lo escondería del libro.
+  v_admin_user_id uuid := auth.uid();
 BEGIN
-  v_caller := auth.uid();
-  IF v_caller IS NULL THEN
+  IF v_admin_user_id IS NULL THEN
     RAISE EXCEPTION 'Usuario no autenticado' USING errcode = 'P0001';
   END IF;
 
@@ -183,10 +186,6 @@ BEGIN
 
   IF v_report.appeal_status IS DISTINCT FROM 'approved' THEN
     RAISE EXCEPTION 'Este reporte no está aprobado o ya fue reembolsado' USING errcode = 'P0001';
-  END IF;
-
-  IF v_admin_user_id IS NULL THEN
-    v_admin_user_id := v_caller;
   END IF;
 
   SELECT * INTO v_order FROM public.orders WHERE id = v_report.order_id FOR UPDATE;
