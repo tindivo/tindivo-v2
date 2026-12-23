@@ -29,6 +29,19 @@
 -- Idempotente. Rollback: supabase/rollbacks/0311_a_retried_manual_order_does_not_duplicate.rollback.sql
 -- ============================================================================
 
+-- CAX-A-004 (Codex, versión final): el ALTER necesita la tabla para él solo y, mientras espera, deja en
+-- cola a todas las creaciones de pedidos. Se pide aquí con un límite de 5 s: si no entra, falla
+-- (55P03), no cambia nada y se repite el push, que sigue desde este archivo.
+do $lock$
+declare
+  v_lock_timeout text := current_setting('lock_timeout');
+begin
+  perform set_config('lock_timeout', '5s', true);
+  lock table public.creation_idempotency in access exclusive mode;
+  perform set_config('lock_timeout', v_lock_timeout, true);
+end
+$lock$;
+
 alter table public.creation_idempotency
   drop constraint if exists creation_idempotency_scope_check;
 alter table public.creation_idempotency
