@@ -1,6 +1,7 @@
 import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
+import { assertOwnBusinessOrder } from '@/lib/business/own-order'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
@@ -43,16 +44,8 @@ export async function POST(
     const { id } = await params
     const body = Schema.parse(await req.json())
     const service = createServiceClient()
-    // CAX-003: `validate_order` mira el estado antes que el dueño, así que un pedido ajeno daba su estado o un 403.
-    // Aquí responde igual que uno inexistente, con el mismo texto de la función. Para el dueño no cambia nada.
-    const { data: own, error: ownError } = await service
-      .from('orders')
-      .select('id,businesses!inner(user_id)')
-      .eq('id', id)
-      .eq('businesses.user_id', user.id)
-      .maybeSingle()
-    if (ownError) throw new Error(ownError.message)
-    if (!own) throw new DomainError('Pedido no existe', 'not_found')
+    // Antes que `validate_order`, que mira el estado antes que el dueño.
+    await assertOwnBusinessOrder(service, id, user.id)
     const { data, error } = await service.rpc('validate_order', {
       p_order_id: id,
       p_actor_user_id: user.id,

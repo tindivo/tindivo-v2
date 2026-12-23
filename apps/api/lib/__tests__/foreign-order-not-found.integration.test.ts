@@ -1,10 +1,12 @@
 /**
- * Validar (negocio) y cancelar (cliente) un pedido ajeno responde el mismo 404 que uno inexistente (misma clase que
- * CAX-003), por la capa HTTP real: handler + JWT de usuarios del seed e2e + base local.
+ * Validar, extender la preparación y avisar el recojo (negocio) y cancelar (cliente) un pedido ajeno responde el mismo
+ * 404 que uno inexistente (misma clase que CAX-003), por la capa HTTP real: handler + JWT de usuarios del seed e2e + base local.
  *
  * QUÉ AMARRA
  *  · V1 · validar un pedido de otro negocio, en cualquier estado: antes, 200 con su estado real o 403.
  *  · V2 · el dueño no cambia: valida, y si el pedido ya avanzó recibe 200 con `ok: false` y su estado.
+ *  · E1, N1 · extender o avisar un pedido de otro negocio: antes, 409 `invalid_state_transition`.
+ *  · E2, N2 · el dueño no cambia: extiende y avisa; fuera de tiempo recibe 409.
  *  · C1 · cancelar un pedido de otro cliente, en cualquier estado: antes, 409 `order_not_cancellable`.
  *  · C2 · el dueño no cambia: cancela a tiempo, y tarde recibe 409 `order_not_cancellable`.
  *  · Un pedido ajeno no se escribe.
@@ -26,6 +28,8 @@ vi.mock('@/lib/inngest/client', () => ({
   sendOrderPaymentTimeout: vi.fn(async () => ({})),
 }))
 
+import { POST as extendPrep } from '../../app/api/v1/business/orders/[id]/extend-prep/route'
+import { POST as notifyPickup } from '../../app/api/v1/business/orders/[id]/notify-pickup/route'
 import { POST as validate } from '../../app/api/v1/business/orders/[id]/validate/route'
 import { POST as cancel } from '../../app/api/v1/customer/orders/[id]/cancel/route'
 import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
@@ -94,6 +98,8 @@ async function llamar(ruta: typeof validate, token: string, id: string) {
 }
 
 const validar = (id: string) => llamar(validate, tokens.negocio, id)
+const extender = (id: string) => llamar(extendPrep, tokens.negocio, id)
+const avisar = (id: string) => llamar(notifyPickup, tokens.negocio, id)
 const cancelar = (id: string) => llamar(cancel, tokens.cliente, id)
 
 async function huella(id: string) {
@@ -106,6 +112,8 @@ const ESTADOS = ['validando', 'pending_acceptance', 'awaiting_payment', 'prepari
 describe('un pedido ajeno responde igual que uno inexistente', () => {
   it.each([
     ['V1. validar', validar],
+    ['E1. extender', extender],
+    ['N1. avisar', avisar],
     ['C1. cancelar', cancelar],
   ])('%s, en cualquier estado', async (_nombre, accion) => {
     const inexistente = await accion(crypto.randomUUID())
@@ -130,6 +138,26 @@ describe('el dueño ve lo mismo que antes', () => {
     expect(await validar(id)).toMatchObject({
       status: 200,
       body: { data: { ok: false, status: 'preparing' } },
+    })
+  })
+
+  it('E2. el negocio extiende su pedido en cocina; fuera de cocina recibe 409', async () => {
+    const id = await pedido('preparing', true)
+    expect(await extender(id)).toMatchObject({ status: 200, body: { data: { extended: true } } })
+    await setOrderStatus(id, 'waiting_driver')
+    expect(await extender(id)).toMatchObject({
+      status: 409,
+      body: { code: 'invalid_state_transition' },
+    })
+  })
+
+  it('N2. avisar un pedido propio que no es de recojo sigue siendo 409', async () => {
+    expect(await avisar(await pedido('preparing', true))).toMatchObject({
+      status: 409,
+      body: {
+        code: 'invalid_state_transition',
+        detail: 'Esta accion es solo para pedidos de recojo',
+      },
     })
   })
 

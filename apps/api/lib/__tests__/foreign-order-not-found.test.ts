@@ -1,7 +1,8 @@
 /**
- * Un pedido ajeno responde el mismo 404 que uno inexistente al validar (negocio) y al cancelar (cliente): la regla de
- * CAX-003 (`Docs/planes/movil/contrato-rest.md`). `validate_order` mira el estado antes que el dueño y
- * `cancel_customer_order` distingue «No autorizado», así que la ruta comprueba la propiedad antes de llamarlas.
+ * Un pedido ajeno responde el mismo 404 que uno inexistente al validar, extender la preparación y avisar el recojo
+ * (negocio) y al cancelar (cliente): la regla de CAX-003 (`Docs/planes/movil/contrato-rest.md`). `validate_order` mira
+ * el estado antes que el dueño y las otras tres distinguen «No autorizado», así que la ruta comprueba la propiedad
+ * antes de llamarlas.
  * Sin base: se simulan la autenticación y PostgREST. Contra la base: `foreign-order-not-found.integration.test.ts`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -38,7 +39,7 @@ vi.mock('@/lib/supabase/service', () => ({
       }
       return builder
     },
-    // Lo que responde la base (0225 y 0169).
+    // Lo que responde la base (0225, 0169, 0019 y 0221).
     rpc: async (name: string, args: { p_order_id: string }): Promise<Reply> => {
       state.rpc.push(name)
       if (args.p_order_id === MISSING)
@@ -46,12 +47,14 @@ vi.mock('@/lib/supabase/service', () => ({
       if (state.reply) return state.reply
       if (name === 'validate_order')
         return { data: { ok: false, status: 'preparing' }, error: null }
-      const message = 'No autorizado para cancelar este pedido'
+      const message = 'No autorizado sobre este pedido'
       return { data: null, error: { code: 'P0001', message } }
     },
   }),
 }))
 
+import { POST as extendPrep } from '../../app/api/v1/business/orders/[id]/extend-prep/route'
+import { POST as notifyPickup } from '../../app/api/v1/business/orders/[id]/notify-pickup/route'
 import { POST as validate } from '../../app/api/v1/business/orders/[id]/validate/route'
 import { POST as cancel } from '../../app/api/v1/customer/orders/[id]/cancel/route'
 
@@ -71,6 +74,8 @@ beforeEach(() => {
 
 describe.each([
   ['POST /business/orders/{id}/validate', validate],
+  ['POST /business/orders/{id}/extend-prep', extendPrep],
+  ['POST /business/orders/{id}/notify-pickup', notifyPickup],
   ['POST /customer/orders/{id}/cancel', cancel],
 ])('%s', (_name, route) => {
   it('un pedido ajeno responde lo mismo que uno inexistente y no llega a la función', async () => {
@@ -88,6 +93,23 @@ describe('el dueño sigue viendo lo mismo', () => {
       status: 200,
       body: { data: { ok: false, status: 'preparing' } },
     })
+  })
+
+  it.each([
+    ['extender', extendPrep, 'extend_order_prep', 'Ya alcanzaste el máximo de extensiones'],
+    [
+      'avisar',
+      notifyPickup,
+      'mark_pickup_notified',
+      'El pedido todavia no esta listo para recoger',
+    ],
+  ])('%s fuera de tiempo sigue siendo 409 con el motivo', async (_name, route, rpc, message) => {
+    state.reply = { data: null, error: { code: 'P0001', message } }
+    expect(await call(route, MINE)).toMatchObject({
+      status: 409,
+      body: { code: 'invalid_state_transition', detail: message },
+    })
+    expect(state.rpc).toEqual([rpc])
   })
 
   it('cancelar tarde sigue siendo 409 order_not_cancellable con el motivo', async () => {
