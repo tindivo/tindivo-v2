@@ -384,45 +384,51 @@ export function usePushSubscription() {
    * seguirían intentando envíos contra ese endpoint hasta que el proveedor
    * devuelva 410. Ante un DELETE fallido no se toca nada local: devuelve
    * `false` y el estado sigue siendo `subscribed`, que es la verdad.
+   *
+   * `maxWaitMs`: al cerrar sesión no se espera a que termine un alta colgada. Si llega después al servidor, apunta a
+   * una suscripción que este navegador ya dio de baja.
    */
-  const unsubscribe = useCallback(async (): Promise<boolean> => {
-    // La identidad se fija al pulsar (D-005): las esperas de abajo dan tiempo a que entre otra cuenta, y entonces ni
-    // el DELETE (saldría con su sesión) ni la baja local (la suscripción del equipo ya sería suya).
-    const touch = captureTouch()
-    setLoading(true)
-    try {
-      const reg = await navigator.serviceWorker.ready
-      // En su turno: un alta que ya salió podría llegar al servidor después de esta baja y deshacerla.
-      const removed = await inPushTurn(async () => {
-        const sub = await reg.pushManager.getSubscription()
-        if (!sub) return true
-        const signer = await signerForTouch(touch)
-        if (signer === 'stale') return false
-        // `delete` no envía body; el endpoint espera `{ endpoint }`, así
-        // que se usa `request`, que es lo que hace también el v1. Va firmado
-        // con el token de la misma lectura que confirmó la cuenta.
-        await apiWithToken(signer?.token ?? null).request<void>('/push/subscriptions', {
-          method: 'DELETE',
-          body: { endpoint: sub.endpoint },
-        })
-        if ((await signerForTouch(touch)) === 'stale') return false
-        await sub.unsubscribe()
+  const unsubscribe = useCallback(
+    async (maxWaitMs?: number): Promise<boolean> => {
+      // La identidad se fija al pulsar (D-005): las esperas de abajo dan tiempo a que entre otra cuenta, y entonces ni
+      // el DELETE (saldría con su sesión) ni la baja local (la suscripción del equipo ya sería suya).
+      const touch = captureTouch()
+      setLoading(true)
+      try {
+        const reg = await navigator.serviceWorker.ready
+        // En su turno: un alta que ya salió podría llegar al servidor después de esta baja y deshacerla.
+        const removed = await inPushTurn(async () => {
+          const sub = await reg.pushManager.getSubscription()
+          if (!sub) return true
+          const signer = await signerForTouch(touch)
+          if (signer === 'stale') return false
+          // `delete` no envía body; el endpoint espera `{ endpoint }`, así
+          // que se usa `request`, que es lo que hace también el v1. Va firmado
+          // con el token de la misma lectura que confirmó la cuenta.
+          await apiWithToken(signer?.token ?? null).request<void>('/push/subscriptions', {
+            method: 'DELETE',
+            body: { endpoint: sub.endpoint },
+          })
+          if ((await signerForTouch(touch)) === 'stale') return false
+          await sub.unsubscribe()
+          return true
+        }, maxWaitMs)
+        if (!removed) return false
+        forgetSentEndpoint()
+        // Evitar que el polling vuelva a suscribir de inmediato.
+        lastAutoHealAtRef.current = Date.now()
+        await checkStatus()
         return true
-      })
-      if (!removed) return false
-      forgetSentEndpoint()
-      // Evitar que el polling vuelva a suscribir de inmediato.
-      lastAutoHealAtRef.current = Date.now()
-      await checkStatus()
-      return true
-    } catch (err) {
-      console.error('[push] unsubscribe failed', err)
-      await checkStatus()
-      return false
-    } finally {
-      setLoading(false)
-    }
-  }, [checkStatus])
+      } catch (err) {
+        console.error('[push] unsubscribe failed', err)
+        await checkStatus()
+        return false
+      } finally {
+        setLoading(false)
+      }
+    },
+    [checkStatus],
+  )
 
   // ── Lista de dispositivos ───────────────────────────────────────────────────
   //

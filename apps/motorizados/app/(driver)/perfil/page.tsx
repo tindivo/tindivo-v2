@@ -7,7 +7,8 @@ import { ToggleSwitch } from '@/components/toggle-switch'
 import { useAvailability } from '@/hooks/use-availability'
 import type { PushDevice, SubscribeFailReason } from '@/hooks/use-push-subscription'
 import { usePushSubscription } from '@/hooks/use-push-subscription'
-import { signOutEverywhereDevice, signOutThisDevice } from '@/lib/sign-out'
+import { holdPushSignup } from '@/lib/push-account'
+import { type SignOutResult, signOutEverywhereDevice, signOutThisDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -16,6 +17,8 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
  * aguanta alguien que acaba de pulsar «cerrar sesión».
  */
 const PUSH_CLEANUP_TIMEOUT_MS = 3_000
+/** De ese techo, lo que se espera a un alta que ya venía en vuelo: deja tiempo para la baja. */
+const PUSH_TURN_WAIT_MS = 1_500
 
 interface DriverProfile {
   fullName: string
@@ -161,6 +164,24 @@ export default function PerfilPage() {
   }
 
   /**
+   * Mientras dura la salida, nada vuelve a dar de alta los avisos de quien se va. Si no sale, los recupera ya: la baja
+   * pudo haberse hecho y sin ellos no se entera de los pedidos.
+   */
+  async function leave(signOut: () => Promise<SignOutResult>): Promise<SignOutResult> {
+    const letPushSignUp = holdPushSignup()
+    let result: SignOutResult = 'error'
+    try {
+      result = await signOut()
+      return result
+    } finally {
+      if (result !== 'ok') {
+        letPushSignUp()
+        void push.forceRefresh()
+      }
+    }
+  }
+
+  /**
    * El orden es obligatorio: PRIMERO la baja del push, DESPUÉS la sesión.
    *
    * `DELETE /push/subscriptions` va autenticado, así que después de cerrar
@@ -180,11 +201,13 @@ export default function PerfilPage() {
     // el service worker no llegó a registrarse (404 de `/sw.js`, modo
     // privado, un navegador sin soporte). Sin este límite, ese caso deja al
     // motorizado pulsando «cerrar sesión» sin que pase nada.
-    const result = await signOutThisDevice(() =>
-      Promise.race([
-        push.unsubscribe(),
-        new Promise((resolve) => setTimeout(resolve, PUSH_CLEANUP_TIMEOUT_MS)),
-      ]),
+    const result = await leave(() =>
+      signOutThisDevice(() =>
+        Promise.race([
+          push.unsubscribe(PUSH_TURN_WAIT_MS),
+          new Promise((resolve) => setTimeout(resolve, PUSH_CLEANUP_TIMEOUT_MS)),
+        ]),
+      ),
     )
     // `stale`: entró otra cuenta mientras tanto y la pantalla ya es suya; no se la echa ni se navega (D-005).
     if (result === 'ok') router.replace('/')
@@ -211,7 +234,7 @@ export default function PerfilPage() {
     setLoggingOutEverywhere(true)
     try {
       // `stale`: entró otra cuenta mientras tanto y no se revocó nada; la pantalla ya es suya (D-005).
-      if ((await signOutEverywhereDevice()) === 'ok') router.replace('/')
+      if ((await leave(signOutEverywhereDevice)) === 'ok') router.replace('/')
     } catch (err) {
       console.error('[perfil] no se pudo cerrar sesión en todos los dispositivos', err)
       setLoggingOutEverywhere(false)
