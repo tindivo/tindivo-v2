@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { ApiError } from '@tindivo/api-client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type OrderVM, pagoUnicoView } from '@/lib/orders/view-model'
 import {
@@ -142,6 +144,31 @@ describe('PagoUnicoCard (negocios)', () => {
       expect(screen.getByText(/No sabemos si se guardó tu confirmación/)).toBeTruthy(),
     )
     expect(screen.queryByText(/paga en la puerta/i)).toBeNull()
+    expect(screen.queryByText(/Puede pagar al motorizado/)).toBeNull()
+  })
+
+  const apagada = async () => {
+    throw new ApiError({ type: 'about:blank', title: 'x', status: 409, code: 'conflict' })
+  }
+
+  it('confirmación apagada: no queda en duda, cierra la pregunta y se puede volver a intentar', async () => {
+    const order = sinCaptura()
+    render(<PagoUnicoCard order={order} view={conVista(order)} onConfirm={apagada} busy={false} />)
+    await confirmar()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Sí, me llegó' })).toBeNull())
+    expect(screen.queryByText(/No sabemos si se guardó tu confirmación/)).toBeNull()
+    expect(confirmationOutcome(order.rowId)).toBeUndefined()
+    expect(screen.getByRole('button', { name: 'Ya me llegó el pago' })).toBeTruthy()
+  })
+
+  it('confirmación apagada después de una respuesta perdida: la duda anterior sigue', async () => {
+    // El primer toque pudo guardarse: que el segundo se niegue no lo aclara.
+    const order = sinCaptura()
+    rememberConfirmation(order.rowId, 'uncertain', 0)
+    render(<PagoUnicoCard order={order} view={conVista(order)} onConfirm={apagada} busy={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a confirmar' }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(screen.getByText(/No sabemos si se guardó tu confirmación/)).toBeTruthy()
     expect(screen.queryByText(/Puede pagar al motorizado/)).toBeNull()
   })
 

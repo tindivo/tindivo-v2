@@ -1,3 +1,4 @@
+import { ApiError } from '@tindivo/api-client'
 import { useSyncExternalStore } from 'react'
 import { type OrderVM, withConfirmedPayment } from '@/lib/orders/view-model'
 import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
@@ -37,6 +38,15 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener)
   }
+}
+
+/**
+ * ¿La API rechazó la confirmación porque está apagada? Es definitivo: ese toque no guardó nada. En
+ * `payment-confirmation`, `conflict` es solo eso; los demás 409 llevan otro código
+ * (`deliveryPaymentDomainError`, amarrado en `payment-confirmation.test.ts` del backend) y siguen siendo inciertos.
+ */
+export function isConfirmationOff(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === 'conflict'
 }
 
 /** Una confirmación ya recibida no la rebaja una respuesta incierta posterior. */

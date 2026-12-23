@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+
 import { act, cleanup, renderHook } from '@testing-library/react'
+import { ApiError } from '@tindivo/api-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrderVM } from '@/lib/orders/view-model'
 import { useOrderActions } from '../use-order-actions'
@@ -75,6 +77,40 @@ describe('useOrderActions · onConfirmDeliveryPayment (CAX-006)', () => {
     expect(r).toBe('uncertain')
     expect(refetchOrders).toHaveBeenCalledTimes(1)
     expect(result.current.error).toBe('Error inesperado')
+  })
+
+  const problema = (status: number, code: ApiError['code']) =>
+    new ApiError({ type: 'about:blank', title: 'x', status, code, detail: 'lo que dijo la API' })
+
+  it('409 `conflict` (confirmación apagada): lanza ese rechazo, pinta su texto y refresca igual', async () => {
+    const apagada = problema(409, 'conflict')
+    post.mockRejectedValue(apagada)
+    const refetchOrders = vi.fn(async () => {})
+    const { result } = montar(refetchOrders)
+
+    let lanzado: unknown
+    await act(async () => {
+      lanzado = await result.current.actions.onConfirmDeliveryPayment().catch((e: unknown) => e)
+    })
+    expect(lanzado).toBe(apagada)
+    expect(refetchOrders).toHaveBeenCalledTimes(1)
+    expect(result.current.error).toBe('lo que dijo la API')
+    expect(result.current.busy).toBe(false)
+  })
+
+  it.each([
+    [409, 'invalid_state_transition'],
+    [409, 'idempotency_conflict'],
+    [404, 'not_found'],
+    [500, 'internal_error'],
+  ] as const)('cualquier otro rechazo (%i %s) sigue «uncertain»', async (status, code) => {
+    post.mockRejectedValue(problema(status, code))
+    const { result } = montar(async () => {})
+    let r: 'confirmed' | 'uncertain' | undefined
+    await act(async () => {
+      r = await result.current.actions.onConfirmDeliveryPayment()
+    })
+    expect(r).toBe('uncertain')
   })
 
   it('el POST responde algo que no lo confirma: «uncertain»', async () => {

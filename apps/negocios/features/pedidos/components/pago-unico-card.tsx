@@ -17,6 +17,7 @@ import {
   beginConfirmation,
   effectiveOutcome,
   forgetConfirmation,
+  isConfirmationOff,
   useConfirmationOutcome,
 } from '../lib/payment-confirmation-memory'
 import { getProofUrl } from '../lib/proof-url'
@@ -82,7 +83,14 @@ export function PagoUnicoCard({
     let result: 'confirmed' | 'uncertain'
     try {
       result = await onConfirm()
-    } catch {
+    } catch (err) {
+      // Confirmación apagada: este toque no guardó nada, así que no abre una
+      // duda; el tablero ya pinta el aviso. Si un toque anterior quedó
+      // incierto, sigue incierto: este rechazo no dice qué pasó con aquel.
+      if (isConfirmationOff(err)) {
+        setAsking(false)
+        return
+      }
       result = 'uncertain'
     }
     remember(result)
