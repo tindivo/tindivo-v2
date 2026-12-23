@@ -9,6 +9,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -16,9 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.customer.R
+import com.tindivo.customer.support.CustomerNameViewModel
 import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.accountErrorHelpLink
 import com.tindivo.customer.support.openSafely
+import com.tindivo.customer.support.orderHelpLink
 
 @Composable
 internal fun LoadFailedView(
@@ -51,19 +54,34 @@ internal fun EmptyBagView(actions: CheckoutActions) {
     }
 }
 
+/** Las pruebas de pantalla fijan aquí el nombre de la cuenta para no necesitar Hilt; en la app es `null` y se lee. */
+internal val LocalAccountName = staticCompositionLocalOf<String?> { null }
+
 /**
  * «Cuenta en pausa», o con [paymentBlockShortId] «Tienes un caso de pago pendiente» (PB-1: un pago rechazado sin
- * resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp.
+ * resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp: con el pedido que bloquea,
+ * el mensaje es el de «Ayuda con este pedido», con su número y la firma de la cuenta (CUS-SUP-006): el nombre del checkout
+ * puede ser el de quien recibe.
  */
 @Composable
 internal fun BlockedView(
     reason: String?,
     actions: CheckoutActions,
-    supportViewModel: SupportViewModel = hiltViewModel(),
     paymentBlockShortId: String? = null,
 ) {
     val uriHandler = LocalUriHandler.current
-    val number = supportViewModel.number.collectAsStateWithLifecycle().value
+    val number =
+        LocalSupportNumber.current ?: hiltViewModel<SupportViewModel>().number.collectAsStateWithLifecycle().value
+    val helpLink =
+        if (paymentBlockShortId == null) {
+            accountErrorHelpLink(number)
+        } else {
+            val customerName =
+                LocalAccountName.current
+                    ?: hiltViewModel<CustomerNameViewModel>().name.collectAsStateWithLifecycle().value
+            // El negocio de ese pedido no se conoce aquí: el de la pantalla es el de la bolsa de ahora.
+            orderHelpLink(number, paymentBlockShortId, businessName = null, customerName)
+        }
     CheckoutFrame(actions.onBack) {
         if (paymentBlockShortId != null) {
             Text(stringResource(R.string.checkout_blocked_payment_title), style = MaterialTheme.typography.titleLarge)
@@ -74,7 +92,7 @@ internal fun BlockedView(
         }
         Text(stringResource(R.string.support_error_phrase))
         reason?.let { Text(it) }
-        BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(accountErrorHelpLink(number)) }
+        BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(helpLink) }
         TextButton(onClick = actions.onSeeBusinesses, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.checkout_blocked_home))
         }

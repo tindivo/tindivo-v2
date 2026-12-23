@@ -3,7 +3,9 @@ package com.tindivo.customer.feature.orders
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -166,7 +168,7 @@ class PrepayForegroundScreenTest {
     ) {
         TindivoTheme {
             // Como `OrderDetailDestination`: el plazo del detalle va al ViewModel y la pantalla lee su estado.
-            LaunchedEffect(order.currentWait) { viewModel.onPaymentWait(order.currentWait) }
+            PaymentWaitEffect(order, viewModel::onPaymentWait)
             val prepay = viewModel.state.collectAsStateWithLifecycle().value
             OrderDetailScreen(
                 state = OrderDetailUiState.Loaded(order),
@@ -331,6 +333,30 @@ class PrepayForegroundScreenTest {
 
         count("Cerrar").assertCountEquals(0)
         assertNothingToPayWith()
+    }
+
+    /** C1-007 (Codex): con el plazo vencido, un detalle que sigue esperando el pago pero ya no trae plazo no lo deshace. */
+    @Test
+    fun `C1-007 vencido, un detalle sin plazo no vuelve a ordenar pagar`() {
+        val viewModel = prepayViewModel()
+        var order by mutableStateOf(awaitingPayment(CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 120, nanos)))
+        compose.setContent { DetailWithPrepay(order, viewModel) }
+        compose.waitForIdle()
+        expire(viewModel)
+        assertNothingToPayWith()
+
+        order = order.copy(currentWait = null)
+        compose.waitForIdle()
+
+        count("Se acabó el tiempo para pagar").assertCountEquals(1)
+        assertNothingToPayWith()
+
+        // Otro intento (el negocio rechazó la captura): es otra vez, y lo vencido antes ya no cuenta.
+        order = order.copy(proofAttempts = 1)
+        compose.waitForIdle()
+
+        count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
     }
 
     /** C1-007: vencido, la pantalla entera (cabecera y sección) deja de mandar pagar y retira la cuenta. */

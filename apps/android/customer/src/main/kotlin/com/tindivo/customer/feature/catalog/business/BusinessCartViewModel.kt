@@ -98,12 +98,24 @@ class BusinessCartViewModel
             businessName: String,
             line: CartLine,
         ) = launchOnce {
-            val account = knownAccount()
-            val request = ForAccount.seal(account, PendingAdd(businessId, businessName, line))
+            var session = settledSession()
+            var result = store.add(businessId, businessName, line, session.signedInAccount())
+            if (session is SessionState.Unknown) {
+                // Se decidió sin saber de quién es el toque. Si entretanto se supo, decide esa cuenta; lo que ya entró (en
+                // una bolsa sin dueño) no se repite: solo se le avisa a ella.
+                session = sessionStore.state.value
+                if (session !is SessionState.Unknown && result !is AddResult.Added) {
+                    result = store.add(businessId, businessName, line, session.signedInAccount())
+                }
+            }
             // La bolsa se consulta con la MISMA cuenta que sella el resultado; si dejó de ser la vigente, no hay resultado.
-            when (val result = store.add(businessId, businessName, line, account)) {
+            val account = session.signedInAccount()
+            val request = ForAccount.seal(account, PendingAdd(businessId, businessName, line))
+            when (result) {
                 null -> {
                     pending = null
+                    // Hay una bolsa con dueño y la sesión sigue sin leerse: no se pisa, y se dice que no se guardó.
+                    if (session is SessionState.Unknown) _outcome.value = ForAccount.seal(account, AddOutcome.Failed)
                 }
 
                 is AddResult.Added -> {
@@ -131,20 +143,21 @@ class BusinessCartViewModel
         }
 
         /**
-         * La cuenta vigente, esperando a que la sesión se lea del aparato (arranque): con la sesión aún desconocida, la
-         * dueña de una bolsa reservada se vería como ajena. Si no se conoce a tiempo, es `null` (la reserva se trata como
-         * ajena y la persona decide; nada se pierde sin su confirmación).
+         * La sesión vigente, esperando a que se lea del aparato (arranque): con la sesión aún desconocida, la dueña de una
+         * bolsa reservada se vería como ajena. Si no se conoce a tiempo sigue siendo `Unknown`: la reserva se trata como
+         * ajena y la persona decide, y una bolsa con dueño no se toca; nada se pierde sin su confirmación.
          */
-        private suspend fun knownAccount(): String? =
+        private suspend fun settledSession(): SessionState =
             withTimeoutOrNull(SESSION_WAIT_MILLIS) { sessionStore.state.first { it !is SessionState.Unknown } }
-                ?.signedInAccount()
+                ?: sessionStore.state.value
 
         /** La persona aceptó vaciar la bolsa del otro restaurante y empezar con el plato pendiente. */
         fun replaceWithPending() =
             launchOnce {
                 val account = sessionStore.state.value.signedInAccount()
                 val request = pending?.openFor(account) ?: return@launchOnce
-                store.replace(request.businessId, request.businessName, request.line)
+                // Si entró otra cuenta antes de escribir no se tocó nada, y la pregunta sigue sellada para quien la recibió.
+                if (!store.replace(request.businessId, request.businessName, request.line, account)) return@launchOnce
                 pending = null
                 _outcome.value = ForAccount.seal(account, AddOutcome.Added(capped = false))
             }

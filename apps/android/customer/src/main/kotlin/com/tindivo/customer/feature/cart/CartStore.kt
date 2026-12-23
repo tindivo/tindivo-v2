@@ -80,9 +80,21 @@ class CartStore(
     private fun CartSnapshot?.isForeign(): Boolean = this != null && visibleTo(currentAccount()) == null
 
     /**
+     * Dentro de una escritura: [accountId] sigue siendo la cuenta vigente. Con la sesión aún sin leer no se sabe de quién
+     * es el toque, así que una bolsa con dueño no se toca (podría ser la suya); una sin dueño, sí. La sesión se lee una
+     * sola vez: la comprobación y lo que se escribe después usan la misma cuenta, sin hueco entre ambos.
+     */
+    private fun CartSnapshot?.writableBy(accountId: String?): Boolean {
+        val state = session.value
+        if (state is SessionState.Unknown && this?.owner != null) return false
+        return state.signedInAccount() == accountId
+    }
+
+    /**
      * Añade [line] a la bolsa de [accountId], la cuenta que pidió (por defecto, la vigente al llamar). La bolsa se lee
      * con ESA cuenta y, si dentro de la escritura ya no es la vigente, no se toca nada y devuelve `null`: nunca se
-     * calcula con la bolsa de otra cuenta un resultado que quien llamó sellará con la suya (CAX-004 de N6).
+     * calcula con la bolsa de otra cuenta un resultado que quien llamó sellará con la suya (CAX-004 de N6). Tampoco
+     * toca una bolsa con dueño mientras la sesión no se haya leído ([writableBy]).
      *
      * Con la bolsa reservada por una cuenta distinta de [accountId] no la mezcla: da [AddResult.Foreign] y no toca
      * nada, igual que [addAll].
@@ -96,10 +108,8 @@ class CartStore(
         var result: AddResult? = null
         store.updateData { raw ->
             result = null
-            // Una sola lectura de la cuenta: la comprobación y el cálculo usan la misma, sin hueco entre ambos.
-            val vigente = currentAccount()
-            if (vigente != accountId) return@updateData raw
-            val current = raw.visibleTo(vigente)
+            if (!raw.writableBy(accountId)) return@updateData raw
+            val current = raw.visibleTo(accountId)
             val cart = current?.toCartOrNull()
             val reservation = current?.reservation
             if (cart != null && reservation != null && reservation.accountId != accountId &&
@@ -118,13 +128,22 @@ class CartStore(
         return result
     }
 
-    /** Empieza una bolsa nueva con [line]: solo después de que la persona aceptó vaciar la del otro negocio. */
+    /**
+     * Empieza una bolsa nueva con [line]: solo después de que la persona ([accountId]) aceptó vaciar la del otro negocio.
+     * Como en [add], si dentro de la escritura esa cuenta ya no es la vigente no se toca nada. Devuelve si la reemplazó.
+     */
     suspend fun replace(
         businessId: String,
         businessName: String,
         line: CartLine,
-    ) {
-        store.updateData { replacedWith(businessId, businessName, line).toSnapshot() }
+        accountId: String? = currentAccount(),
+    ): Boolean {
+        var replaced = false
+        store.updateData { raw ->
+            replaced = raw.writableBy(accountId)
+            if (replaced) replacedWith(businessId, businessName, line).toSnapshot() else raw
+        }
+        return replaced
     }
 
     /**
