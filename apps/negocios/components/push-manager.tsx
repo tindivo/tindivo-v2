@@ -1,8 +1,9 @@
 'use client'
 
 import { registerServiceWorker } from '@tindivo/ui'
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { usePushStatus } from '@/hooks/use-push-status'
+import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -25,6 +26,8 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
  */
 export function PushManager() {
   const { status, enable } = usePushStatus()
+  // Si entra otra cuenta con el estado aún en `granted`, también a ella hay que repararle el suyo.
+  const cuenta = useSyncExternalStore(subscribeSessionScope, sessionOwner, () => null)
 
   useEffect(() => {
     void registerServiceWorker()
@@ -50,7 +53,7 @@ export function PushManager() {
     return () => {
       cancelado = true
     }
-  }, [status, enable])
+  }, [status, enable, cuenta])
 
   return null
 }

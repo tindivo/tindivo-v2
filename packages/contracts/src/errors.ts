@@ -84,5 +84,7 @@ export const ProblemDetailsSchema = z.object({
    * Miembro de extensión: un cliente que no lo conoce lo ignora.
    */
   blockingShortId: z.string().optional(),
+  /** El UUID de ese mismo pedido, para abrirlo. Solo si es de la cuenta que pide; puede faltar. */
+  blockingOrderId: z.string().uuid().optional(),
 })
 export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>

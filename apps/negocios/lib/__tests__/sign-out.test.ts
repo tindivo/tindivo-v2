@@ -5,15 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * lo ignoraba: la cajera veía el login, pero al recargar volvía a estar dentro (R-5 de la revisión de cf84aefb).
  */
 
-let resultado: 'ok' | 'error' = 'ok'
+let resultado: 'ok' | 'error' | 'stale' = 'ok'
 const cerrar = vi.fn()
 let alCerrar: () => void | Promise<void> = () => {}
 let alDarDeBaja: () => void = () => {}
 let sigue: boolean | undefined
 const olvidarApagado = vi.fn()
 vi.mock('@tindivo/supabase', () => ({
-  closeLocalSession: async () => {
-    cerrar()
+  closeLocalSession: async (_client: unknown, account?: string) => {
+    cerrar(account)
     await alCerrar()
     return resultado
   },
@@ -26,7 +26,7 @@ vi.mock('@tindivo/ui', () => ({
   },
 }))
 vi.mock('@/hooks/use-push-status', () => ({ olvidarApagado: () => olvidarApagado() }))
-vi.mock('../api', () => ({ api: { request: vi.fn() } }))
+vi.mock('../api', () => ({ apiFor: () => ({ request: vi.fn() }) }))
 vi.mock('../supabase/client', () => ({ getSupabaseBrowser: () => ({}) }))
 
 const { bindSessionOwner, sessionEpoch, sessionOwner } = await import('../session-scope')
@@ -53,14 +53,20 @@ describe('signOutDevice del panel del negocio', () => {
     expect(olvidarApagado).toHaveBeenCalledTimes(1)
   })
 
-  it('si falla, lo dice y la cajera sigue siendo la dueña de su estado local', async () => {
+  it('dice quién sale: es lo que impide que el cierre borre la sesión de quien entre (CAX-D-008)', async () => {
+    resultado = 'stale'
+    expect(await signOutDevice()).toBe('stale')
+    expect(cerrar).toHaveBeenCalledExactlyOnceWith('cajera-a')
+    expect(olvidarApagado).not.toHaveBeenCalled()
+  })
+
+  it('si falla, lo dice y su sesión es la misma de antes: no se olvida lo que sabía ni lo que está en vuelo (CAX-D-001)', async () => {
     resultado = 'error'
     const antes = sessionEpoch()
 
     expect(await signOutDevice()).toBe('error')
     expect(sessionOwner()).toBe('cajera-a')
-    // Lo que estaba en vuelo antes de pulsar no se recupera: la época no vuelve atrás.
-    expect(sessionEpoch()).toBeGreaterThan(antes)
+    expect(sessionEpoch()).toBe(antes)
     expect(olvidarApagado).not.toHaveBeenCalled()
   })
 

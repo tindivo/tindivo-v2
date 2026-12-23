@@ -69,6 +69,14 @@ const ProblemForClientsSchema = ProblemDetailsSchema.extend({
         '2.º rechazo del comprobante cuyo caso hay que resolver antes de pedir otro. Un cliente que no lo conoce lo ignora',
     )
     .optional(),
+  blockingOrderId: z
+    .string()
+    .uuid()
+    .describe(
+      'Solo con `reason: payment_blocked`: el UUID del pedido de `blockingShortId`, para abrirlo con ' +
+        'GET /customer/orders/{id}. Solo va si ese pedido es de la cuenta de la sesión; puede faltar',
+    )
+    .optional(),
 })
 
 function successContent(res: SuccessResponse): JsonSchema | undefined {

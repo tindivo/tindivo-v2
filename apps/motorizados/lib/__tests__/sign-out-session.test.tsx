@@ -207,7 +207,8 @@ describe('«Cerrar sesión» de A no cierra la de B', () => {
       throw new TypeError('Failed to fetch')
     })
     expect(await salida).toBe('ok')
-    expect(signOutLocal).toHaveBeenCalledTimes(1)
+    // Dice quién pulsó: es lo que impide que el cierre borre la sesión de quien entre mientras tanto (CAX-D-008).
+    expect(signOutLocal).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'a')
   })
 })
 
@@ -380,6 +381,6 @@ describe('«Cerrar sesión en todos los dispositivos» de A no revoca las de B',
     soltarDrop()
 
     expect(await salida).toBe('ok')
-    expect(signOutEverywhere).toHaveBeenCalledTimes(1)
+    expect(signOutEverywhere).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'a')
   })
 })

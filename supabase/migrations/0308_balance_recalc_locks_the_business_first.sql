@@ -28,6 +28,14 @@
 --       local son 0 (medido el 2026-12-20). En producción, contar antes con la consulta de solo
 --       lectura del plan (§2).
 --
+-- ESPERAS Y ORDEN DE LA RECONCILIACIÓN (CAX-A-004, Codex, versión final)
+--   Quien escribe un cargo toma cargos → negocio (el trigger); quien liquida, `settle_business_charges`
+--   (0076), toma negocio → cargos. Bloquear antes los negocios o antes los cargos choca siempre con uno
+--   de los dos. Por eso toma los cargos con un límite de 10 s y después los negocios SIN esperar
+--   (NOWAIT): nunca espera con el libro tomado, así que no hay interbloqueo. Si algo no está libre,
+--   falla (55P03), no cambia nada y se repite el push, que sigue desde este archivo. Mientras espera,
+--   las escrituras de cargos hacen cola: aplicarla fuera del horario de pedidos.
+--
 -- QUÉ NO CAMBIA: la firma (trigger sin argumentos), SECURITY DEFINER, `search_path = ''`, la
 -- fórmula y el trigger `trg_business_charges_recalc_balance`, que no se toca. Permisos: solo
 -- `service_role`, como el resto de funciones de trigger.
@@ -63,31 +71,45 @@ $fn$;
 REVOKE ALL ON FUNCTION public.recalc_business_balance() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.recalc_business_balance() TO service_role;
 
--- Reconciliación: los saldos que ya se quedaron atrás.
+-- Reconciliación: los saldos que ya se quedaron atrás (esperas y orden, en la cabecera).
 DO $reconcile$
 DECLARE
+  v_ids uuid[];
   v_n int;
+  v_lock_timeout text := current_setting('lock_timeout');
 BEGIN
+  -- La suma necesita su propia instantánea, tomada con el bloqueo ya conseguido.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION '0308: la reconciliación exige READ COMMITTED y la transacción está en %.',
+      current_setting('transaction_isolation') USING errcode = 'P0001';
+  END IF;
   -- Sin cargos nuevos mientras se recalcula: un asiento que entrara a mitad podría quedar fuera de
-  -- la suma de esta sentencia. SHARE ROW EXCLUSIVE deja leer y espera a las escrituras en curso.
+  -- la suma. SHARE ROW EXCLUSIVE deja leer y espera a las escrituras en curso, 10 s como mucho.
+  PERFORM set_config('lock_timeout', '10s', true);
   LOCK TABLE public.business_charges IN SHARE ROW EXCLUSIVE MODE;
-  WITH fixed AS (
-    UPDATE public.businesses b
-       SET balance_due = COALESCE((
-             SELECT SUM(bc.amount)
-               FROM public.business_charges bc
-              WHERE bc.business_id = b.id
-                AND bc.status = 'pending'
-           ), 0)
-     WHERE b.balance_due IS DISTINCT FROM COALESCE((
-             SELECT SUM(bc.amount)
-               FROM public.business_charges bc
-              WHERE bc.business_id = b.id
-                AND bc.status = 'pending'
-           ), 0)
-    RETURNING b.id
-  )
-  SELECT count(*) INTO v_n FROM fixed;
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
+
+  -- NOWAIT: con el libro bloqueado no se espera a nadie.
+  SELECT array_agg(x.id) INTO v_ids
+    FROM (SELECT b.id
+            FROM public.businesses b
+           WHERE b.balance_due IS DISTINCT FROM COALESCE((
+                   SELECT SUM(bc.amount)
+                     FROM public.business_charges bc
+                    WHERE bc.business_id = b.id
+                      AND bc.status = 'pending'
+                 ), 0)
+             FOR NO KEY UPDATE OF b NOWAIT) x;
+
+  UPDATE public.businesses b
+     SET balance_due = COALESCE((
+           SELECT SUM(bc.amount)
+             FROM public.business_charges bc
+            WHERE bc.business_id = b.id
+              AND bc.status = 'pending'
+         ), 0)
+   WHERE b.id = ANY (v_ids);
+  GET DIAGNOSTICS v_n = ROW_COUNT;
   RAISE NOTICE '0308: % negocio(s) con balance_due recalculado', v_n;
 END
 $reconcile$;

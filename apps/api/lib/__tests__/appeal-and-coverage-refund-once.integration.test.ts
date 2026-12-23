@@ -18,6 +18,7 @@
  *   A9 · en REPEATABLE READ, aprobar la apelación se niega.
  *   A10 · con otra devolución ya en el libro, registrar lo que el admin envió NO se niega.
  *   A11 · sin aprobar o rechazada, el reembolso no se registra.
+ *   A12 · quien registra el reembolso es siempre el de la sesión, aunque mande el UUID de otra persona (CAX-A-003).
  * Ninguna puede terminar en interbloqueo (40P01).
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -278,6 +279,30 @@ describe('apelación y cobertura: una sola devolución por pedido (CAX-006)', ()
     expect((await resolverApelacion(e, 'favor_restaurante')).error).toBeNull()
     expect((await registrarReembolso(e)).error?.code).toBe('P0001')
     expect(await foto(e)).toMatchObject({ cargos: [], apelacion: 'rejected', saldo: 0 })
+  })
+
+  it.each([
+    ['el UUID de otra persona', (e: Escenario) => e.seed.userId],
+    ['el autor nulo', () => null],
+  ])('A12. registrar el reembolso con %s lo deja a nombre del admin de la sesión', async (_caso, autor) => {
+    const e = await escenario()
+    expect((await resolverApelacion(e, 'favor_cliente')).error).toBeNull()
+
+    const r = await admin.rpc('register_appeal_refund', {
+      p_report_id: e.reportId,
+      p_amount: TOTAL,
+      p_refund_proof_path: `refunds/${e.reportId}.png`,
+      p_admin_user_id: autor(e) as string,
+    })
+
+    expect(r.error, JSON.stringify(r.error)).toBeNull()
+    const { data: eventos } = await db
+      .from('order_event_log')
+      .select('actor_user_id')
+      .eq('order_id', e.seed.orderId)
+      .eq('event_type', 'order.refund_registered')
+    expect(eventos).toEqual([{ actor_user_id: adminId }])
+    expect(await foto(e)).toMatchObject({ cargos: [TOTAL], reembolso: 'completed' })
   })
 
   it('A9. en REPEATABLE READ, aprobar la apelación se niega', async () => {

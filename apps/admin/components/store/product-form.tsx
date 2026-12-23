@@ -16,6 +16,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errMsg } from '@/lib/api'
+import { pinSession } from '@/lib/session-scope'
 import { Deco } from './parts'
 import { CoverPicker, PhotoGrid } from './photo-grid'
 import { storeApi, uploadStorePhoto } from './store-api'
@@ -129,6 +130,9 @@ export function ProductForm({ initialId }: { initialId?: string }) {
   const [loaded, setLoaded] = useState(!initialId)
   const [publishing, setPublishing] = useState(false)
 
+  // Fijada al montar: lo pendiente se manda también AL DESMONTAR, y si se desmonta porque entró otra cuenta no puede
+  // guardarse a su nombre (CAX-D-002).
+  const [assertSameSession] = useState(pinSession)
   const itemRef = useRef<StoreItem | null>(null)
   const pending = useRef<StoreProductPatch>({})
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -165,6 +169,7 @@ export function ProductForm({ initialId }: { initialId?: string }) {
     pending.current = {}
     setSave('saving')
     try {
+      assertSameSession()
       const updated = await storeApi.patch(current.id, patch)
       // Solo se sincroniza lo que el servidor decide; los campos de texto no se
       // pisan para no comerse lo que se esté tecleando.
@@ -176,7 +181,7 @@ export function ProductForm({ initialId }: { initialId?: string }) {
       setSave('error')
       setError(errMsg(e))
     }
-  }, [])
+  }, [assertSameSession])
 
   const schedule = useCallback(
     (delay: number) => {
@@ -261,6 +266,7 @@ export function ProductForm({ initialId }: { initialId?: string }) {
       setUploading((n) => n + take.length)
       for (const file of take) {
         try {
+          assertSameSession()
           const updated = await uploadStorePhoto(draft.id, file)
           setItem((prev) =>
             prev ? { ...prev, images: updated.images, thumbUrl: updated.thumbUrl } : updated,
@@ -334,6 +340,7 @@ export function ProductForm({ initialId }: { initialId?: string }) {
     try {
       if (timer.current) clearTimeout(timer.current)
       await flush()
+      assertSameSession()
       await storeApi.setStatus(item.id, 'available')
       try {
         window.localStorage.setItem(

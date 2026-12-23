@@ -21,6 +21,8 @@
 --       relación de `public` (`relacl`) y los privilegios por defecto de `postgres` para tablas en
 --       `public`. El rollback restaura esa preimagen y se niega si no existe: no depende de una
 --       lista medida en una base concreta. Si la 0307 se repite, la preimagen original se queda.
+--       Al terminar guarda también cómo dejó cada una (`relacl_after:` y `default_acl_after:`): con eso
+--       el rollback distingue lo que alguien cambió después, y no lo pisa (CAX-A2-003).
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -89,3 +91,20 @@ grant insert on table public.order_review_dismissals to authenticated;
 -- 3 · Una tabla nueva nace cerrada.
 alter default privileges for role postgres in schema public
   revoke insert, update, delete, truncate on tables from anon, authenticated;
+
+-- 4 · Cómo quedó.
+insert into public.migration_preimages (migration, item, existed, value)
+select '0307', 'relacl_after:' || format('%I.%I', n.nspname, c.relname), true, to_jsonb(c.relacl::text[])
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname = 'public'
+   and c.relkind in ('r', 'p', 'v', 'm', 'f')
+on conflict (migration, item) do nothing;
+
+insert into public.migration_preimages (migration, item, existed, value)
+select '0307', 'default_acl_after:postgres:public:r', d.defaclacl is not null, to_jsonb(d.defaclacl::text[])
+  from (select (select da.defaclacl from pg_default_acl da
+                 where da.defaclrole = 'postgres'::regrole
+                   and da.defaclnamespace = 'public'::regnamespace
+                   and da.defaclobjtype = 'r') as defaclacl) d
+on conflict (migration, item) do nothing;

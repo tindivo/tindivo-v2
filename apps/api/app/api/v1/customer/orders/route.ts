@@ -1,5 +1,6 @@
 import {
   cents,
+  findOwnOrderId,
   isMoneyNumber,
   orderRejectionReason,
   paymentBlockShortId,
@@ -448,7 +449,12 @@ export async function POST(req: Request): Promise<Response> {
         if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')
         // PB-1 (0304): un pago rechazado sin resolver bloquea pedir otro. 409 con el pedido que hay que resolver.
         const blockingShortId = error.code === 'P0001' ? paymentBlockShortId(error) : undefined
-        if (blockingShortId) throw new PaymentBlockedError(blockingShortId)
+        if (blockingShortId) {
+          throw new PaymentBlockedError(
+            blockingShortId,
+            await findOwnOrderId(service, blockingShortId, user.id),
+          )
+        }
         if (error.code === 'P0001') {
           throw new DomainError(
             ORDER_RPC_ERRORS[error.message] ?? error.message,

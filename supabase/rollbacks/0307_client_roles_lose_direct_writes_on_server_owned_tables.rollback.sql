@@ -6,6 +6,9 @@
 --   · Sin preimagen de la 0307, se niega (EXCEPTION): no se sabe qué había.
 --   · Solo toca lo que la 0307 cambió: esos cuatro privilegios de `anon` y `authenticated`. Lo demás del
 --     ACL (SELECT, otros roles) no se mira.
+--   · Solo repone lo que sigue como la 0307 lo dejó (`relacl_after:`). Si alguien cambió después esos cuatro
+--     privilegios en una tabla, o en los privilegios por defecto, se conserva lo que haya, con un NOTICE
+--     (CAX-A2-003). Un GRANT o REVOKE a la vez sobre la misma tabla hace esperar o fallar, no se pisa.
 --   · Una relación de la preimagen que ya no existe se salta con un NOTICE. Una tabla creada después de la
 --     0307 no está en la preimagen y no se toca: nació cerrada y así se queda.
 --   · Al terminar borra sus filas de preimagen; la tabla `migration_preimages` es de la 0304 y se queda.
@@ -14,15 +17,29 @@
 -- (que su RLS sigue negando), `users`, `user_roles`, `drivers`, `app_settings` y `business_payment_qrs` sin
 -- pasar por la API. No hay datos que migrar.
 
+-- Los permisos de escritura de anon y authenticated en un ACL, en un orden fijo para compararlos.
+CREATE OR REPLACE FUNCTION pg_temp.escritura_0307(p_acl aclitem[]) RETURNS text[]
+  LANGUAGE sql STABLE SET search_path = ''
+AS $$
+  SELECT coalesce(array_agg(a.grantee::regrole::text || ':' || a.privilege_type || ':' || a.is_grantable
+                            ORDER BY a.grantee, a.privilege_type), '{}')
+    FROM pg_catalog.aclexplode(coalesce(p_acl, '{}'::aclitem[])) a
+   WHERE a.grantee IN ('anon'::regrole, 'authenticated'::regrole)
+     AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');
+$$;
+
 DO $preimage$
 DECLARE
   v_rel regclass;
   v_acl aclitem[];
+  v_after aclitem[];
+  v_now aclitem[];
   r record;
   g record;
 BEGIN
   IF to_regclass('public.migration_preimages') IS NULL
-     OR NOT EXISTS (SELECT 1 FROM public.migration_preimages WHERE migration = '0307') THEN
+     OR NOT EXISTS (SELECT 1 FROM public.migration_preimages
+                     WHERE migration = '0307' AND item = 'default_acl_after:postgres:public:r') THEN
     RAISE EXCEPTION 'No se revierte la 0307: falta su preimagen en public.migration_preimages, así que no se sabe qué escritura tenían anon y authenticated antes.'
       USING HINT = 'La guarda la 0307 al aplicarse. Sin ella, restaura los privilegios a mano desde una medición de esa base.';
   END IF;
@@ -38,6 +55,16 @@ BEGIN
     -- NULL en relacl = el ACL por defecto del dueño: ni anon ni authenticated tenían nada.
     SELECT array_agg(x)::aclitem[] INTO v_acl FROM jsonb_array_elements_text(r.value) x;
 
+    -- Como la dejó la 0307, frente a como está: lo que no coincide lo cambió alguien después.
+    SELECT array_agg(x)::aclitem[] INTO v_after
+      FROM public.migration_preimages p, jsonb_array_elements_text(p.value) x
+     WHERE p.migration = '0307' AND p.item = 'relacl_after:' || substr(r.item, length('relacl:') + 1);
+    SELECT c.relacl INTO v_now FROM pg_catalog.pg_class c WHERE c.oid = v_rel;
+    IF pg_temp.escritura_0307(v_now) IS DISTINCT FROM pg_temp.escritura_0307(v_after) THEN
+      RAISE NOTICE 'Rollback 0307: los permisos de escritura de % cambiaron después; se conserva lo que hay.', v_rel;
+      CONTINUE;
+    END IF;
+
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE %s FROM anon, authenticated', v_rel);
     FOR g IN SELECT a.grantee::regrole::text AS rol, a.privilege_type, a.is_grantable
                FROM aclexplode(coalesce(v_acl, '{}'::aclitem[])) a
@@ -52,6 +79,16 @@ BEGIN
   SELECT array_agg(x)::aclitem[] INTO v_acl
     FROM public.migration_preimages p, jsonb_array_elements_text(p.value) x
    WHERE p.migration = '0307' AND p.item = 'default_acl:postgres:public:r';
+  SELECT array_agg(x)::aclitem[] INTO v_after
+    FROM public.migration_preimages p, jsonb_array_elements_text(p.value) x
+   WHERE p.migration = '0307' AND p.item = 'default_acl_after:postgres:public:r';
+  v_now := (SELECT d.defaclacl FROM pg_catalog.pg_default_acl d
+             WHERE d.defaclrole = 'postgres'::regrole AND d.defaclnamespace = 'public'::regnamespace
+               AND d.defaclobjtype = 'r');
+  IF pg_temp.escritura_0307(v_now) IS DISTINCT FROM pg_temp.escritura_0307(v_after) THEN
+    RAISE NOTICE 'Rollback 0307: los privilegios por defecto cambiaron después; se conserva lo que hay.';
+    v_acl := v_now;
+  END IF;
 
   ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLES FROM anon, authenticated;
@@ -66,3 +103,5 @@ BEGIN
   DELETE FROM public.migration_preimages WHERE migration = '0307';
 END
 $preimage$;
+
+DROP FUNCTION pg_temp.escritura_0307(aclitem[]);

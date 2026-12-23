@@ -1,10 +1,32 @@
-import { createApiClient } from '@tindivo/api-client'
+import { type ApiClient, createApiClient } from '@tindivo/api-client'
+import { StaleSessionError, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
-export const api = createApiClient({
-  baseUrl: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1',
-  getAccessToken: async () => {
-    const { data } = await getSupabaseBrowser().auth.getSession()
-    return data.session?.access_token ?? null
-  },
-})
+const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1'
+
+/**
+ * Cliente que solo firma como `account` (CAX-D-002). El token sale de la MISMA lectura que dice de quién es la sesión: si
+ * entró otra cuenta mientras se leía, no se envía nada (`StaleSessionError`). Con `null` (todavía no se sabe quién es)
+ * firma con la sesión que haya.
+ */
+export function apiFor(account: string | null): ApiClient {
+  return createApiClient({
+    baseUrl,
+    getAccessToken: async () => {
+      const { data } = await getSupabaseBrowser().auth.getSession()
+      if (account && data.session && data.session.user.id !== account) throw new StaleSessionError()
+      return data.session?.access_token ?? null
+    },
+  })
+}
+
+/** Lecturas y escrituras de quien tiene la sesión AL LLAMAR, no al enviar. */
+export const api: ApiClient = {
+  request: (path, options) => apiFor(sessionOwner()).request(path, options),
+  get: (path, signal) => apiFor(sessionOwner()).get(path, signal),
+  post: (path, body, idempotencyKey) => apiFor(sessionOwner()).post(path, body, idempotencyKey),
+  put: (path, body) => apiFor(sessionOwner()).put(path, body),
+  patch: (path, body) => apiFor(sessionOwner()).patch(path, body),
+  delete: (path) => apiFor(sessionOwner()).delete(path),
+  getBlob: (path, signal, timeoutMs) => apiFor(sessionOwner()).getBlob(path, signal, timeoutMs),
+}

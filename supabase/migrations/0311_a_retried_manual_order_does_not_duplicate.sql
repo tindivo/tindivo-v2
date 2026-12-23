@@ -14,7 +14,7 @@
 --   · misma clave, mismo cuerpo → devuelve esa respuesta y no ejecuta nada;
 --   · misma clave, otro cuerpo → `IK409`;
 --   · misma clave de un pedido ya CANCELADO → `IK409`: repetir la respuesta diría «creado»
---     cuando no hay ningún pedido vivo;
+--     cuando no hay ningún pedido vivo (si lo están cancelando en ese momento, espera a ver cómo queda);
 --   · si la creación se rechaza, se revierte todo, clave incluida.
 --
 -- POR QUÉ UNA FUNCIÓN APARTE y no otro `p_scope` de `create_order_idempotently`: esa función
@@ -28,6 +28,19 @@
 --
 -- Idempotente. Rollback: supabase/rollbacks/0311_a_retried_manual_order_does_not_duplicate.rollback.sql
 -- ============================================================================
+
+-- CAX-A-004 (Codex, versión final): el ALTER necesita la tabla para él solo y, mientras espera, deja en
+-- cola a todas las creaciones de pedidos. Se pide aquí con un límite de 5 s: si no entra, falla
+-- (55P03), no cambia nada y se repite el push, que sigue desde este archivo.
+do $lock$
+declare
+  v_lock_timeout text := current_setting('lock_timeout');
+begin
+  perform set_config('lock_timeout', '5s', true);
+  lock table public.creation_idempotency in access exclusive mode;
+  perform set_config('lock_timeout', v_lock_timeout, true);
+end
+$lock$;
 
 alter table public.creation_idempotency
   drop constraint if exists creation_idempotency_scope_check;
@@ -50,6 +63,7 @@ declare
   v_claimed int;
   v_tries int := 0;
   v_existing record;
+  v_status public.order_status;
   v_data jsonb;
 begin
   if p_business_user_id is null or p_key is null or p_request_hash is null or p_args is null then
@@ -84,8 +98,11 @@ begin
         if v_existing.request_hash <> p_request_hash then
           raise exception 'idempotency_conflict' using errcode = 'IK409';
         end if;
-        if exists (select 1 from public.orders
-                    where id = v_existing.resource_id and status = 'cancelled') then
+        -- FOR SHARE (CAX-A-002): si alguien está cancelando ese pedido, espera y decide con lo que quedó.
+        select status into v_status from public.orders
+          where id = v_existing.resource_id
+          for share;
+        if v_status = 'cancelled' then
           raise exception 'idempotency_conflict' using errcode = 'IK409';
         end if;
         return jsonb_build_object('replayed', true, 'data', v_existing.response);

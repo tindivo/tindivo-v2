@@ -28,6 +28,8 @@
 --       tiene otro `refund_charge` que no escribió él (`resolve_fraud_claim`, una apelación, uno a
 --       mano), no devuelve automáticamente (para no devolver dos veces) y abre un
 --       `prepay_refund_review`, uno solo mientras siga abierto. Vale para el prepago y el pago único.
+--       La revisión queda abierta aunque ya hubiera una cerrada: se reabre con su nota anterior dentro
+--       (CAX-A-001). Un fallo al escribir el cargo tampoco impide cancelar.
 --       No es un índice único sobre `(order_id, charge_type)` porque `resolve_fraud_claim` escribe
 --       la misma forma y un índice que choque con datos de producción bloquearía el push. Las
 --       devoluciones automáticas anteriores a la 0306 tienen un id al azar: si uno de esos pedidos se
@@ -64,8 +66,9 @@
 --   · No hay datos que migrar: ningún pedido `pending_yape` confirmado existe fuera de las bases
 --     locales (la 0302 no está aplicada en ningún remoto).
 --
--- REVERSIBILIDAD: `supabase/rollbacks/0306_…rollback.sql` vuelve a las tres definiciones
--- anteriores (0124, 0303 y 0302).
+-- REVERSIBILIDAD: `supabase/rollbacks/0306_…rollback.sql` vuelve a `advance_order` de la 0303 y a
+-- `delivery_payment_proof_next_attempt` de la 0302. `handle_prepaid_refund_on_cancel` NO se revierte:
+-- es la que impide cargar dos devoluciones por el mismo pedido (CAX-A2-001).
 -- =============================================================================
 
 -- ── 1 · La devolución del pago confirmado ──────────────────────────────────────
@@ -80,6 +83,7 @@ DECLARE
   v_reason text;
   v_single boolean;
   v_own_id uuid;
+  v_note text;
 BEGIN
   -- El pago único cuenta solo si el negocio confirmó el ingreso (`confirm_delivery_payment`,
   -- 0302, escribe las dos marcas). Sin esa confirmación nadie dio por recibido el dinero y no
@@ -114,56 +118,62 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM public.business_charges bc
                 WHERE bc.order_id = new.id AND bc.charge_type = 'refund_charge') THEN
-      IF NOT EXISTS (SELECT 1 FROM public.reports r
-                      WHERE r.order_id = new.id AND r.type = 'prepay_refund_review' AND r.status = 'open') THEN
-        BEGIN
-          INSERT INTO public.reports (
-            type, status, order_id, business_id, customer_user_id, customer_phone, description, created_by
-          ) VALUES (
-            'prepay_refund_review', 'open', new.id, new.business_id, new.customer_user_id,
-            new.customer_phone,
-            CASE WHEN v_single THEN 'Pago único confirmado cancelado' ELSE 'Prepago verificado cancelado' END ||
-              ': el pedido ya tiene otra devolución registrada, así que no se escribió la automática. ' ||
-              'Revisar si falta devolver algo.',
-            new.cancelled_by
-          );
-        EXCEPTION WHEN unique_violation THEN
-          -- `uidx_reports_order_fallback`: ya hubo un reporte de este tipo sin autor para el pedido.
-          NULL;
-        END;
-      END IF;
-      RETURN new;
+      v_note := 'el pedido ya tiene otra devolución registrada, así que no se escribió la automática. ' ||
+                'Revisar si falta devolver algo.';
+    ELSE
+      BEGIN
+        -- Insertar cargo por devolución en business_charges (Ledger).
+        -- `balance_due` lo mantiene ahora el trigger de recálculo.
+        INSERT INTO public.business_charges (
+          id, business_id, order_id, charge_type, amount, description
+        ) VALUES (
+          v_own_id,
+          new.business_id,
+          new.id,
+          'refund_charge',
+          v_amount,
+          CASE WHEN v_single
+            THEN 'Pago único confirmado y cancelado — devolución al cliente'
+            ELSE 'Prepago verificado cancelado por el restaurante — devolución al cliente'
+          END
+        );
+        RETURN new;
+      EXCEPTION WHEN OTHERS THEN
+        v_note := 'la deuda automática falló (' || sqlerrm || '). Registrar la devolución manualmente.';
+      END;
     END IF;
 
-    BEGIN
-      -- Insertar cargo por devolución en business_charges (Ledger).
-      -- `balance_due` lo mantiene ahora el trigger de recálculo.
-      INSERT INTO public.business_charges (
-        id, business_id, order_id, charge_type, amount, description
-      ) VALUES (
-        v_own_id,
-        new.business_id,
-        new.id,
-        'refund_charge',
-        v_amount,
-        CASE WHEN v_single
-          THEN 'Pago único confirmado y cancelado — devolución al cliente'
-          ELSE 'Prepago verificado cancelado por el restaurante — devolución al cliente'
-        END
-      );
-
-    EXCEPTION WHEN OTHERS THEN
-      -- En caso de fallo inesperado, derivar a la bandeja de reportes de admin
-      INSERT INTO public.reports (
+    -- CAX-A-001 (Codex, versión final): sin cargo automático, el pedido SIEMPRE queda con una revisión abierta y el
+    -- motivo escrito. `uidx_reports_order_fallback` (0068) admite un solo reporte sin autor de este tipo por pedido,
+    -- también si ya está cerrado: insertar otro no se puede.
+    --   1 · Si hay una abierta, se le añade el motivo. El UPDATE espera a quien la esté cerrando.
+    --   2 · Si no, se abre una; y si choca con la que no tiene autor, se reabre esa. Lo que se decidió entonces (estado, hora de
+    --       Lima, quién y nota) queda en la descripción: las columnas del cierre se vacían.
+    v_note := CASE WHEN v_single THEN 'Pago único confirmado cancelado' ELSE 'Prepago verificado cancelado' END ||
+              ': ' || v_note;
+    UPDATE public.reports r
+       SET description = concat_ws(E'\n', r.description, v_note), updated_at = now()
+     WHERE r.order_id = new.id AND r.type = 'prepay_refund_review' AND r.status = 'open';
+    IF NOT FOUND THEN
+      INSERT INTO public.reports AS r (
         type, status, order_id, business_id, customer_user_id, customer_phone, description, created_by
       ) VALUES (
         'prepay_refund_review', 'open', new.id, new.business_id, new.customer_user_id,
-        new.customer_phone,
-        CASE WHEN v_single THEN 'Pago único confirmado cancelado' ELSE 'Prepago verificado cancelado' END ||
-          ': la deuda automática falló (' || sqlerrm || '). Registrar la devolución manualmente.',
-        new.cancelled_by
-      );
-    END;
+        new.customer_phone, v_note, new.cancelled_by
+      )
+      ON CONFLICT (order_id) WHERE type = 'prepay_refund_review' AND created_by IS NULL DO UPDATE
+        SET status = 'open',
+            description = concat_ws(E'\n', r.description,
+              CASE WHEN r.status <> 'open' THEN
+                'Revisión anterior cerrada (' || r.status || ')' ||
+                coalesce(' el ' || to_char(r.resolved_at AT TIME ZONE 'America/Lima', 'YYYY-MM-DD HH24:MI'), '') ||
+                coalesce(' por ' || r.resolved_by, '') || ': ' || coalesce(r.resolution_note, 'sin nota')
+              END, excluded.description),
+            resolution_note = NULL,
+            resolved_by = NULL,
+            resolved_at = NULL,
+            updated_at = now();
+    END IF;
   END IF;
 
   RETURN new;

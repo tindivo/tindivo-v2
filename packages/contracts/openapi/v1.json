@@ -116,6 +116,12 @@
           "blockingShortId": {
             "type": "string",
             "description": "Solo con `reason: payment_blocked` (409 de POST /customer/orders): el `short_id` del pedido cancelado por el 2.º rechazo del comprobante cuyo caso hay que resolver antes de pedir otro. Un cliente que no lo conoce lo ignora"
+          },
+          "blockingOrderId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "description": "Solo con `reason: payment_blocked`: el UUID del pedido de `blockingShortId`, para abrirlo con GET /customer/orders/{id}. Solo va si ese pedido es de la cuenta de la sesión; puede faltar"
           }
         },
         "required": [

@@ -26,6 +26,8 @@ interface ProblemOptions {
   reason?: ProblemReason | undefined
   /** Solo con `reason: payment_blocked` (PB-1): el pedido que hay que resolver. */
   blockingShortId?: string | undefined
+  /** Su UUID, solo si el pedido es de la cuenta que pide. */
+  blockingOrderId?: string | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
@@ -42,6 +44,7 @@ export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response
     errors: opts.errors,
     ...(opts.transfer === undefined ? {} : { transfer: opts.transfer }),
     ...(opts.blockingShortId === undefined ? {} : { blockingShortId: opts.blockingShortId }),
+    ...(opts.blockingOrderId === undefined ? {} : { blockingOrderId: opts.blockingOrderId }),
   }
   return Response.json(body, {
     status,
@@ -95,6 +98,7 @@ export function handleError(err: unknown, requestId?: string, req?: Request): Re
       headers,
       reason: err.reason,
       blockingShortId: err instanceof PaymentBlockedError ? err.blockingShortId : undefined,
+      blockingOrderId: err instanceof PaymentBlockedError ? err.blockingOrderId : undefined,
     })
   }
   // `await req.json()` con un cuerpo que no es JSON lanza SyntaxError: es un error del
