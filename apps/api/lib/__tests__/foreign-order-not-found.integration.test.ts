@@ -5,6 +5,7 @@
  * QUÉ AMARRA
  *  · V1 · validar un pedido de otro negocio, en cualquier estado: antes, 200 con su estado real o 403.
  *  · V2 · el dueño no cambia: valida, y si el pedido ya avanzó recibe 200 con `ok: false` y su estado.
+ *  · P1, M1 · pedir validación o corregir un pedido de otro negocio: antes, 403 y 409 (CAX-B-005).
  *  · E1, N1 · extender o avisar un pedido de otro negocio: antes, 409 `invalid_state_transition`.
  *  · E2, N2 · el dueño no cambia: extiende y avisa; fuera de tiempo recibe 409.
  *  · C1 · cancelar un pedido de otro cliente, en cualquier estado: antes, 409 `order_not_cancellable`.
@@ -30,6 +31,8 @@ vi.mock('@/lib/inngest/client', () => ({
 
 import { POST as extendPrep } from '../../app/api/v1/business/orders/[id]/extend-prep/route'
 import { POST as notifyPickup } from '../../app/api/v1/business/orders/[id]/notify-pickup/route'
+import { POST as requestValidation } from '../../app/api/v1/business/orders/[id]/request-validation/route'
+import { PATCH as editOrder } from '../../app/api/v1/business/orders/[id]/route'
 import { POST as validate } from '../../app/api/v1/business/orders/[id]/validate/route'
 import { POST as cancel } from '../../app/api/v1/customer/orders/[id]/cancel/route'
 import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
@@ -89,7 +92,13 @@ async function llamar(ruta: typeof validate, token: string, id: string) {
     new Request(`${LOCAL_URL}/api/v1/x`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ pass: true, prepTimeMinutes: 20 }),
+      body: JSON.stringify({
+        pass: true,
+        prepTimeMinutes: 20,
+        expectedUpdatedAt: '2026-12-23T00:00:00Z',
+        totalAmount: 30,
+        paymentIntent: 'pending_cash',
+      }),
     }),
     { params: Promise.resolve({ id }) },
   )
@@ -98,6 +107,8 @@ async function llamar(ruta: typeof validate, token: string, id: string) {
 }
 
 const validar = (id: string) => llamar(validate, tokens.negocio, id)
+const pedirValidacion = (id: string) => llamar(requestValidation, tokens.negocio, id)
+const corregir = (id: string) => llamar(editOrder, tokens.negocio, id)
 const extender = (id: string) => llamar(extendPrep, tokens.negocio, id)
 const avisar = (id: string) => llamar(notifyPickup, tokens.negocio, id)
 const cancelar = (id: string) => llamar(cancel, tokens.cliente, id)
@@ -112,6 +123,8 @@ const ESTADOS = ['validando', 'pending_acceptance', 'awaiting_payment', 'prepari
 describe('un pedido ajeno responde igual que uno inexistente', () => {
   it.each([
     ['V1. validar', validar],
+    ['P1. pedir validación', pedirValidacion],
+    ['M1. corregir', corregir],
     ['E1. extender', extender],
     ['N1. avisar', avisar],
     ['C1. cancelar', cancelar],
@@ -138,6 +151,22 @@ describe('el dueño ve lo mismo que antes', () => {
     expect(await validar(id)).toMatchObject({
       status: 200,
       body: { data: { ok: false, status: 'preparing' } },
+    })
+  })
+
+  it('P2. el negocio pide validar su pedido y repetirlo no cambia nada', async () => {
+    const id = await pedido('pending_acceptance', true)
+    const primera = await pedirValidacion(id)
+    expect(primera).toMatchObject({ status: 200, body: { data: { requires_validation: true } } })
+    expect(await pedirValidacion(id)).toEqual(primera)
+  })
+
+  it('M2. corregir con una versión vieja sigue siendo 409 con el pedido fresco', async () => {
+    const id = await pedido('preparing', true)
+    await db.from('orders').update({ source: 'business_manual' }).eq('id', id)
+    expect(await corregir(id)).toMatchObject({
+      status: 409,
+      body: { code: 'conflict', current: { id } },
     })
   })
 

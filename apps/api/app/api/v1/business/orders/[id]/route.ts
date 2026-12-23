@@ -1,5 +1,6 @@
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
+import { assertOwnBusinessOrder } from '@/lib/business/own-order'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
@@ -54,6 +55,7 @@ export async function PATCH(
     const { id } = await params
     const body = Schema.parse(await req.json())
     const service = createServiceClient()
+    await assertOwnBusinessOrder(service, id, user.id)
 
     const { data, error } = await service.rpc('update_business_manual_order', {
       p_order_id: id,
