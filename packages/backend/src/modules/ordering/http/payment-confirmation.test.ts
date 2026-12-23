@@ -96,6 +96,8 @@ describe('POST /business/orders/{id}/payment-confirmation', () => {
     ['P0001', 'order_closed', 409],
     ['P0001', 'order_not_pending_yape', 409],
     ['P0001', 'order_not_accepted', 409],
+    ['P0001', 'payment_confirmation_disabled', 409],
+    ['42501', null, 500],
   ])('el error %s/%s sale como %i', async (code, hint, status) => {
     const { deps } = makeDeps(['business'], {
       rpc: async () => ({ data: null, error: { code, hint, message: 'x' } }),

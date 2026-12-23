@@ -988,6 +988,8 @@ SELECT pg_sleep(1);`,
         p_actor_user_id: seed.userId,
       })
       expect(nueva.error?.code, JSON.stringify(nueva.error)).toBe('42501')
+      // El texto exacto que `deliveryPaymentDomainError` reconoce como «confirmación apagada».
+      expect(nueva.error?.message).toBe('permission denied for function confirm_delivery_payment')
     } finally {
       await restaurarS9()
       expect(

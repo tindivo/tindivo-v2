@@ -29,9 +29,27 @@ interface RpcError {
   message: string
 }
 
+/**
+ * La confirmación está apagada (CAX-004: los rollbacks de la 0303 y la 0306 le quitan el EXECUTE a `service_role`).
+ * Lo dice la función a quien ya había pasado el permiso, y Postgres (42501) a las llamadas siguientes. Se compara el
+ * mensaje entero: cualquier otro 42501 es un fallo nuestro y sigue siendo 500.
+ */
+function isConfirmationDisabled(error: RpcError): boolean {
+  return (
+    (error.code === 'P0001' && error.hint === 'payment_confirmation_disabled') ||
+    (error.code === '42501' &&
+      error.message === 'permission denied for function confirm_delivery_payment')
+  )
+}
+
 /** Lo que dijo la RPC cuando se negó; `null` si el fallo no es de negocio. */
 export function deliveryPaymentDomainError(error: RpcError): DomainError | null {
   if (error.code === 'P0002') return new DomainError('Pedido no encontrado', 'not_found')
+  if (isConfirmationDisabled(error))
+    return new DomainError(
+      'Por ahora no se puede confirmar el pago desde aquí. El pago no quedó confirmado: avisa a Tindivo.',
+      'conflict',
+    )
   if (error.code !== 'P0001') return null
   const hint = error.hint ?? ''
   // Intentos agotados: lo mismo que responde el prepago (403).
