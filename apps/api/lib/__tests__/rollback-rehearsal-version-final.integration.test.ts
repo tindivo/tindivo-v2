@@ -51,6 +51,11 @@
  *        la confirmación en cola detrás del rollback: se niega (`payment_confirmation_disabled`).
  *   S12 · Si la `confirm_delivery_payment` aplicada no trae el interruptor (una base con la 0302 vieja
  *        ya registrada), los rollbacks 0306 y 0303 se niegan sin cambiar nada.
+ *
+ * EL ORDEN DE REVERSIÓN
+ *   S13 · Un rollback que pisaría lo que definió una migración posterior todavía aplicada (0309 con la 0310;
+ *        0303 y 0302 con la 0306) se niega, dice cuál revertir primero y no cambia nada. El orden inverso lo
+ *        prueba S1. Por eso S4, S8 y S12 ponen antes el `advance_order` de la 0303 (`antesDe`).
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -495,7 +500,14 @@ const INSTANTANEA_S9 = `select string_agg(p.proname || '|' || md5(pg_get_functio
 
 const ARCHIVO_0306 = '0306_el_pago_confirmado_se_devuelve_y_no_castiga'
 const ARCHIVO_0303 = '0303_la_entrega_respeta_el_pago_confirmado'
+const ARCHIVO_0309 = '0309_an_approved_fraud_claim_does_not_refund_twice'
 const ARCHIVO_0310 = '0310_an_appeal_and_a_coverage_do_not_refund_twice'
+
+/**
+ * Lo que hay que correr antes de un rollback para llegar a su guarda de CAX-004. El de la 0303 se niega antes si
+ * `advance_order` todavía es la de la 0306 (S13), y el de la 0306 no puede ir delante: apaga la confirmación.
+ */
+const antesDe = (n: string) => (n === ARCHIVO_0303 ? migracion(ARCHIVO_0303) : '')
 
 /** Vuelve a poner la 0306 y el interruptor encendido, confirmando. Idempotente. */
 async function restaurarS9() {
@@ -594,7 +606,7 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     const { data: antes } = await db.from('orders').select('*').eq('id', seed.orderId).single()
 
     for (const n of [ARCHIVO_0306, ARCHIVO_0303]) {
-      const r = await sesion(rollback(n))
+      const r = await sesion([antesDe(n), rollback(n)].join('\n;\n'))
       expect(r.code, `${n} debió negarse`).not.toBe(0)
       expect(r.stderr).toContain('No se revierte: 1 pago(s) único(s) confirmado(s) siguen vivos')
       expect(r.stderr).toContain(String(antes?.short_id))
@@ -800,7 +812,7 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
          SELECT pg_sleep(2);
          SELECT public.confirm_delivery_payment('${seed.orderId}', '${seed.userId}') IS NOT NULL;`,
       )
-      const r = await sesion(rollback(n))
+      const r = await sesion([antesDe(n), rollback(n)].join('\n;\n'))
       await terminado
 
       expect(r.code, `${n} debió esperar a la confirmación y negarse`).not.toBe(0)
@@ -839,6 +851,7 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
       const r = await sesion(
         [
           sinInterruptor,
+          antesDe(n),
           marca('antes'),
           funciones(FN),
           '\\set ON_ERROR_STOP off',
@@ -859,6 +872,44 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
       expect(conEtiqueta(t.despues ?? [], 'FN')).toEqual(conEtiqueta(t.antes ?? [], 'FN'))
       expect(valores(t.despues ?? []).confirmService).toBe('true')
     }
+  })
+
+  it.each([
+    [ARCHIVO_0309, '0310'],
+    [ARCHIVO_0303, '0306'],
+    [MIGRACIONES[0], '0306'],
+  ])('S13. el rollback %s se niega con la %s todavía aplicada y no cambia nada', async (n, posterior) => {
+    const FN = [
+      'advance_order',
+      'handle_prepaid_refund_on_cancel',
+      'resolve_fraud_claim',
+      'resolve_appeal',
+      'register_appeal_refund',
+      'confirm_delivery_payment',
+      'reject_delivery_payment_proof',
+      'register_delivery_payment_proof',
+      'delivery_payment_proof_next_attempt',
+    ]
+    // ON_ERROR_ROLLBACK: si una sentencia falla, psql deshace solo esa y sigue con las demás del archivo. Así se
+    // ve si algo de detrás de la guarda se aplicaría cuando ella se niega.
+    const r = await sesion(
+      [
+        marca('antes'),
+        funciones(FN),
+        '\\set ON_ERROR_STOP off',
+        '\\set ON_ERROR_ROLLBACK on',
+        rollback(n),
+        '\\set ON_ERROR_ROLLBACK off',
+        '\\set ON_ERROR_STOP on',
+        marca('despues'),
+        funciones(FN),
+      ].join('\n;\n'),
+    )
+    const t = tramos(r.lineas)
+    expect(r.stderr).toContain(`No se revierte la ${n.slice(0, 4)}`)
+    expect(r.stderr).toContain(`Revierte primero la ${posterior}`)
+    expect(conEtiqueta(t.antes ?? [], 'FN')).toHaveLength(FN.length)
+    expect(conEtiqueta(t.despues ?? [], 'FN')).toEqual(conEtiqueta(t.antes ?? [], 'FN'))
   })
 })
 

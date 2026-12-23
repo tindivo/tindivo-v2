@@ -7,6 +7,9 @@
 -- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
 -- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
 
+-- ORDEN: se NIEGA, sin cambiar nada, si `advance_order` todavía es la de la 0306 (la reconoce por su negativa del
+-- motivo de cancelación): la pisaría y se perderían sus protecciones. Primero se revierte la 0306.
+
 -- ── GUARDA (CAX-004, Codex lote A R1 y R2) ────────────────────────────────────
 -- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
 -- (`pending_yape` con `payment_verified_at`, ni entregado ni cancelado). El predicado es un
@@ -28,6 +31,14 @@ DECLARE
   v_ids text;
   v_lock_timeout text := current_setting('lock_timeout');
 BEGIN
+  -- El orden va antes que la guarda: no hace falta bloquear `orders` para negarse.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
+              WHERE p.oid = to_regprocedure('public.advance_order(uuid,uuid,public.user_role,text,jsonb)')
+                AND position('Motivo de cancelacion no valido para quien cancela' IN p.prosrc) > 0) THEN
+    RAISE EXCEPTION 'No se revierte la 0303: advance_order todavía es la de la 0306 y se perderían sus protecciones. Revierte primero la 0306.'
+      USING errcode = 'P0001';
+  END IF;
+
   -- >>> GUARDA CAX-004
   -- El conteo de abajo necesita su propia instantánea: en REPEATABLE READ no vería una confirmación
   -- que terminó mientras se esperaba el bloqueo.
