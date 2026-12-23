@@ -1,32 +1,50 @@
 -- Rollback de 0310: `resolve_appeal` vuelve al cuerpo de la 0071 y `resolve_fraud_claim` al de la 0309. Mismas
 -- firmas y mismos permisos.
--- Reabre CAX-006 (cobertura y apelación del mismo pedido pueden cargar dos devoluciones al negocio).
+--
+-- REABRE CAX-006. Sin la 0310, NO se aprueban la cobertura de fraude y la apelación del mismo pedido, en ningún orden:
+-- el negocio quedaría con dos devoluciones. La 0309 sola niega la cobertura si la devolución ya está registrada, pero
+-- no si la apelación está aprobada y su reembolso pendiente, ni niega la apelación si la cobertura ya se aprobó.
+-- Por debajo de la 0309 no se aprueba la cobertura ni siquiera después de registrar el reembolso: `resolve_fraud_claim`
+-- ya no mira los cargos del pedido.
+--
+-- GUARDA: se NIEGA si queda una apelación aprobada con el reembolso pendiente: con una cobertura del mismo pedido
+-- daría dos cargos. Registra primero esos reembolsos (con la 0310 puesta se puede) y reintenta. Bloquea `reports` en
+-- modo EXCLUSIVE para esperar a las aprobaciones en curso y contarlas; si no entra en 10 s falla (55P03) sin cambiar
+-- nada.
+-- Lo que no cubre: una aprobación que quedó en cola detrás de ese bloqueo termina después del rollback. Por eso, al
+-- acabar, vuelve a contar y registra el reembolso de lo que salga antes de resolver ninguna cobertura de ese pedido:
+--   select id, order_id from public.reports where appeal_status = 'approved' and refund_status = 'pending';
+-- Es una sola sentencia: si la guarda se niega no corre nada más.
 --
 -- `register_appeal_refund` NO SE REVIERTE, a propósito: se queda la de la 0310. El cuerpo anterior (0124) rechaza
 -- todo reporte en `status = 'resolved'`, que es justo como `resolve_appeal` deja una apelación al aprobarla. Con él,
--- ningún reembolso aprobado se podría registrar: el dinero ya enviado al cliente quedaría fuera del libro y, con la
--- 0304 puesta, el cliente seguiría bloqueado (apelación `approved` con `refund_status = 'pending'`).
+-- ningún reembolso de una apelación aprobada después del rollback se podría registrar: el dinero ya enviado al cliente
+-- quedaría fuera del libro y, con la 0304 puesta, el cliente seguiría bloqueado.
 --   · Los rollbacks de la 0309 a la 0302 no la tocan: sigue siendo la de la 0310 aunque se revierta todo. No depende
 --     de ninguna de ellas (usa las mismas tablas que la de la 0124).
 --   · Reaplicar la 0310 la vuelve a crear idéntica (CREATE OR REPLACE con el mismo cuerpo).
 --
--- SIN GUARDA por reembolsos pendientes. Antes este rollback se negaba si quedaba alguno, porque después no se podían
--- registrar; ahora sí se puede. Lo que queda es CAX-006, y eso vale igual para las apelaciones que se aprueben
--- después: negarse no lo evitaría, y obligaría a enviar dinero para poder revertir. Por eso solo avisa (WARNING) de
--- las que hay: hasta registrar su reembolso, no se aprueba una cobertura de esos pedidos.
---
--- Es una sola sentencia: o corre entera o no cambia nada.
 -- Lo que permanece: los cargos, las apelaciones y las reclamaciones ya escritos. No hay datos que deshacer.
 DO $rollback$
 DECLARE
   v_n int;
   v_ids text;
+  v_lock_timeout text := current_setting('lock_timeout');
 BEGIN
+  -- El conteo necesita su propia instantánea, tomada con el bloqueo ya conseguido.
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'No se revierte: este rollback exige READ COMMITTED y la transacción está en %.',
+      current_setting('transaction_isolation') USING errcode = 'P0001';
+  END IF;
+  PERFORM set_config('lock_timeout', '10s', true);
+  LOCK TABLE public.reports IN EXCLUSIVE MODE;
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
   SELECT count(*), string_agg(id::text, ', ') INTO v_n, v_ids
     FROM public.reports
    WHERE appeal_status = 'approved' AND refund_status = 'pending';
   IF v_n > 0 THEN
-    RAISE WARNING 'Quedan % apelación(es) aprobada(s) con el reembolso pendiente (%). Registra esos reembolsos como siempre y, hasta entonces, no apruebes una cobertura de fraude de esos pedidos: sin la 0310 el negocio quedaría con dos cargos.', v_n, v_ids;
+    RAISE EXCEPTION 'No se revierte: % apelación(es) aprobada(s) con el reembolso pendiente (%). Registra primero esos reembolsos (con la 0310 puesta se puede) y reintenta.', v_n, v_ids
+      USING errcode = 'P0001';
   END IF;
 
   EXECUTE $ddl$

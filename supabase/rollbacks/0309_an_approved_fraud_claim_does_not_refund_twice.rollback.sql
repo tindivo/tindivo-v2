@@ -1,7 +1,8 @@
 -- Rollback de 0309: `resolve_fraud_claim` vuelve al cuerpo de la 0124, byte a byte (sin el bloqueo
 -- previo del pedido ni la negativa). Misma firma y mismos permisos (solo `service_role`).
 -- Reabre CAX-006: aprobar una cobertura sobre un pedido que ya tiene una devolución vuelve a cargar una
--- segunda.
+-- segunda. Desde aquí NO se aprueba la cobertura de un pedido con apelación aprobada, ni siquiera después de registrar
+-- su reembolso: `resolve_fraud_claim` ya no mira los cargos del pedido.
 -- Lo que permanece: los cargos y las reclamaciones ya escritos. No hay datos que deshacer: la 0309 solo
 -- se niega, nunca escribe un estado que este rollback tenga que limpiar.
 --

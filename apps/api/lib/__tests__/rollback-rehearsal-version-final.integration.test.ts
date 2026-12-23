@@ -34,8 +34,12 @@
  *          encima de la 0306), no una lista medida a mano.
  *   S6b · El rollback de la 0310 no toca `register_appeal_refund`: con el cuerpo de la 0124 ninguna apelación
  *        aprobada se podría registrar.
- *   S6c · Con una apelación aprobada y su reembolso pendiente, la 0310 se revierte (y avisa), y ese reembolso se
- *        registra igual sin la 0310, con todo revertido hasta antes de la 0302 y después de reaplicar todo.
+ *   S6c · Con una apelación aprobada y su reembolso pendiente, la 0310 no se revierte y nada cambia (después, la
+ *        cobertura del mismo pedido cargaría una segunda devolución). Registrado el reembolso, pasa, y la 0309
+ *        niega la cobertura: un solo cargo.
+ *   S6d · Una aprobación en curso: el rollback de la 0310 la espera, la cuenta y se niega.
+ *   S6e · Una apelación aprobada DESPUÉS del rollback de la 0310 se registra sin la 0310, con todo revertido hasta
+ *        antes de la 0302 y después de reaplicar todo.
  *   S7 · El rollback de la 0307 se niega si falta su preimagen.
  *
  * EL APAGADO DEL PRODUCTOR (CAX-004, Codex lote A R2)
@@ -750,26 +754,114 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     expect(acl('revertida')).toEqual(acl('viva'))
   })
 
-  it('S6c. una apelación aprobada con el reembolso pendiente se registra sin la 0310, con todo revertido y tras reaplicar', async () => {
+  /** Una apelación aprobada con el reembolso pendiente, como la deja `resolve_appeal`. */
+  const apelacionAprobada = (seed: SeededOrder) => `
+    insert into public.reports (type, status, appeal_status, refund_status, order_id, business_id, description)
+    values ('rejected_proof_disputed', 'resolved', 'approved', 'pending', '${seed.orderId}', '${seed.businessId}', 'S6')`
+  /** La sesión actúa como el admin del seed: las RPC de apelaciones leen `auth.uid()`. */
+  const COMO_ADMIN = `select set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', (
+      select user_id from public.user_roles where role = 'admin' limit 1))::text, true) is not null`
+  /** Registra el reembolso (50 del pedido + 3 de envío) y deja lo que respondió en `VAL|<momento>`. */
+  const registrarReembolso = (seed: SeededOrder, momento: string) => `
+    select 'VAL|${momento}|' || (public.register_appeal_refund(r.id, 53, 'refunds/s6.png', null) ->> 'refundStatus')
+      from public.reports r where r.order_id = '${seed.orderId}'`
+  /** Cuántas devoluciones tiene el pedido en el libro, y cuánto suman. */
+  const devoluciones = (seed: SeededOrder, momento: string) => `
+    select 'VAL|${momento}|' || count(*) || '/' || coalesce(sum(c.amount), 0)::numeric(10,2)
+      from public.business_charges c
+     where c.order_id = '${seed.orderId}' and c.charge_type = 'refund_charge'`
+
+  it('S6c. apelación aprobada pendiente: la 0310 no se revierte y nada cambia; registrada, pasa y la 0309 niega la cobertura', async () => {
+    const seed = await seedPrepaidOrder()
+    sembrados.push(seed)
+    const nombres = ['resolve_appeal', 'register_appeal_refund', 'resolve_fraud_claim']
+    const r = await sesion(
+      [
+        `select public.create_fraud_claim('${seed.orderId}', '${seed.userId}', 53, 'S6c') is not null`,
+        apelacionAprobada(seed),
+        marca('viva'),
+        funciones(nombres),
+        `do $s6c$ begin
+           execute $rb$${rollback(ARCHIVO_0310)}$rb$;
+           raise exception 'se revirtió';
+         exception when raise_exception then
+           if sqlerrm not like 'No se revierte: 1 apelación%Registra primero esos reembolsos%' then raise; end if;
+         end $s6c$`,
+        marca('despues'),
+        funciones(nombres),
+        marca('registrada'),
+        COMO_ADMIN,
+        registrarReembolso(seed, 'reembolso'),
+        rollback(ARCHIVO_0310),
+        `do $s6c$ declare v_hint text; begin
+           perform public.resolve_fraud_claim(c.id, null, true, null)
+              from public.fraud_coverage_claims c where c.order_id = '${seed.orderId}';
+           perform set_config('tindivo.s6c', 'aprobada', true);
+         exception when raise_exception then
+           get stacked diagnostics v_hint = pg_exception_hint;
+           perform set_config('tindivo.s6c', v_hint, true);
+         end $s6c$`,
+        `select 'VAL|cobertura|' || current_setting('tindivo.s6c')`,
+        devoluciones(seed, 'libro'),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const t = tramos(r.lineas)
+    expect(conEtiqueta(t.viva ?? [], 'FN')).toHaveLength(3)
+    expect(t.despues).toEqual(t.viva)
+    expect(valores(r.lineas)).toEqual({
+      reembolso: 'completed',
+      cobertura: 'refund_already_registered',
+      libro: '1/53.00',
+    })
+  })
+
+  it('S6d. con una aprobación en curso, el rollback de la 0310 la espera, la cuenta y se niega', async () => {
+    const seed = await seedPrepaidOrder()
+    sembrados.push(seed)
+    const { data: reporte, error } = await db
+      .from('reports')
+      .insert({
+        type: 'rejected_proof_disputed',
+        status: 'open',
+        appeal_status: 'pending',
+        order_id: seed.orderId,
+        business_id: seed.businessId,
+        description: 'S6d',
+        created_by: seed.userId,
+      })
+      .select('id')
+      .single()
+    if (error) throw new Error(`apelación: ${error.message}`)
+    // Aprueba y se duerme 2 s antes de confirmar: sin el bloqueo, el rollback no vería la aprobación.
+    const { terminado } = await sesionRetenida(
+      's6d',
+      `${COMO_ADMIN}; SELECT public.resolve_appeal('${reporte.id}', 'favor_cliente') IS NOT NULL;`,
+    )
+    const r = await sesion(rollback(ARCHIVO_0310))
+    await terminado
+
+    expect(r.code, 'debió esperar a la aprobación y negarse').not.toBe(0)
+    expect(r.stderr).toContain('No se revierte: 1 apelación(es) aprobada(s)')
+    expect(r.stderr).toContain(reporte.id)
+  })
+
+  it('S6e. una apelación aprobada después del rollback se registra sin la 0310, con todo revertido y tras reaplicar', async () => {
     const seed = await seedPrepaidOrder()
     sembrados.push(seed)
     // Cada registro se deshace (SAVEPOINT): los tres momentos parten de la misma apelación pendiente.
-    const registrar = (momento: string) => `
-      savepoint s6c;
-      select set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', (
-        select user_id from public.user_roles where role = 'admin' limit 1))::text, true) is not null;
-      select 'VAL|${momento}|' || (public.register_appeal_refund(r.id, 53, 'refunds/s6c.png', null) ->> 'refundStatus')
-        from public.reports r where r.order_id = '${seed.orderId}';
-      select 'VAL|${momento}Libro|' || count(*) || '/' || sum(c.amount)::numeric(10,2) from public.business_charges c
-       where c.order_id = '${seed.orderId}' and c.charge_type = 'refund_charge';
-      rollback to savepoint s6c`
+    const registrar = (momento: string) =>
+      [
+        'savepoint s6e',
+        COMO_ADMIN,
+        registrarReembolso(seed, momento),
+        devoluciones(seed, `${momento}Libro`),
+        'rollback to savepoint s6e',
+      ].join(';\n')
     const r = await sesion(
       [
-        `insert into public.reports
-           (type, status, appeal_status, refund_status, order_id, business_id, description)
-         values ('rejected_proof_disputed', 'resolved', 'approved', 'pending',
-                 '${seed.orderId}', '${seed.businessId}', 'S6c')`,
         rollback(ARCHIVO_0310),
+        apelacionAprobada(seed),
         registrar('sin0310'),
         ...MIGRACIONES.slice(0, -1).reverse().map(rollback),
         registrar('revertido'),
@@ -778,7 +870,6 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
       ].join('\n;\n'),
     )
     expect(r.code, r.stderr).toBe(0)
-    expect(r.stderr).toMatch(/WARNING:.*apelación\(es\) aprobada\(s\) con el reembolso pendiente/)
     expect(valores(r.lineas)).toEqual({
       sin0310: 'completed',
       sin0310Libro: '1/53.00',
