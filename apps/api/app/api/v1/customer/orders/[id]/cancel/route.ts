@@ -26,6 +26,16 @@ export async function POST(
     const { user } = await requireRole(req, 'customer')
     const { id } = await params
     const service = createServiceClient()
+    // CAX-003: la función distingue un pedido ajeno (P0001) de uno inexistente (P0002). Aquí responden igual, con el
+    // mismo texto. Para el dueño no cambia nada.
+    const { data: own, error: ownError } = await service
+      .from('orders')
+      .select('id')
+      .eq('id', id)
+      .eq('customer_user_id', user.id)
+      .maybeSingle()
+    if (ownError) throw new Error(ownError.message)
+    if (!own) throw new DomainError('Pedido no existe', 'not_found')
     const { data, error } = await service.rpc('cancel_customer_order', {
       p_order_id: id,
       p_customer_user_id: user.id,
