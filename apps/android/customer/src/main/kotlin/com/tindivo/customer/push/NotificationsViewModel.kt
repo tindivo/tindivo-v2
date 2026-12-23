@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tindivo.customer.di.DeviceSdkInt
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /** El registro visto desde la UI: reintentar, encender y apagar los avisos de este aparato (lo implementa [PushRegistrar]). */
@@ -80,7 +82,10 @@ class NotificationsViewModel
             if (sheet.value) return
             val turn = ++offerTurn
             viewModelScope.launch {
-                val prefs = prefsStore.current()
+                // Lo normal: ya se ofreció, y no hay nada que esperar.
+                if (prefsStore.current().offered || turn != offerTurn) return@launch
+                // Dice que no, pero la respuesta puede estar todavía escribiéndose: se mira detrás de esa escritura.
+                val prefs = prefsStore.settled()
                 // Mientras se leía, el pedido cambió: decide la lectura del estado nuevo, no esta.
                 if (turn != offerTurn || prefs.offered) return@launch
                 if (NotificationStatus.of(prefs, system.value).on) {
@@ -96,7 +101,7 @@ class NotificationsViewModel
         fun accept() {
             sheet.value = false
             viewModelScope.launch {
-                prefsStore.update { it.copy(offered = true) }
+                saveAnswer { it.copy(offered = true) }
                 turnOn()
             }
         }
@@ -104,8 +109,12 @@ class NotificationsViewModel
         /** «Ahora no»: no se vuelve a ofrecer; queda la franja y el interruptor de Cuenta. */
         fun decline() {
             sheet.value = false
-            viewModelScope.launch { prefsStore.update { it.copy(offered = true, enabled = false) } }
+            viewModelScope.launch { saveAnswer { it.copy(offered = true, enabled = false) } }
         }
+
+        // La respuesta se guarda aunque la pantalla se cierre en ese instante: si no, la hoja volvería a salir.
+        private suspend fun saveAnswer(answer: (NotificationPrefs) -> NotificationPrefs) =
+            withContext(NonCancellable) { prefsStore.update(answer) }
 
         /** El interruptor «Avisos de tus pedidos» (CUS-NOT-002). */
         fun toggle() {
