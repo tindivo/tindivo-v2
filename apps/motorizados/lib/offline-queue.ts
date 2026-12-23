@@ -185,11 +185,13 @@ export function getOptimistic(): Record<string, string> {
 
 /**
  * El estado que se pinta. El optimista nunca hace retroceder el pedido: si el servidor ya va por delante (la primera
- * petición llegó y se perdió la respuesta), un «recogido» pendiente volvería a pedir que se cobre lo ya entregado.
+ * petición llegó y se perdió la respuesta), un «recogido» pendiente volvería a pedir que se cobre lo ya entregado. Y lo
+ * que el servidor ya cerró, entregado o cancelado, está cerrado.
  */
 export function paintedStatus(real: string, optimistic: string | undefined): string {
-  if (!optimistic || statusRank(real) >= (statusRank(optimistic) || Number.POSITIVE_INFINITY)) {
-    return real
-  }
-  return optimistic
+  if (!optimistic || real === 'delivered' || real === 'cancelled') return real
+  // «Cancelado» no tiene rango: es de un «no apareció» pendiente y va por delante de cualquier estado abierto.
+  return statusRank(real) >= (statusRank(optimistic) || Number.POSITIVE_INFINITY)
+    ? real
+    : optimistic
 }

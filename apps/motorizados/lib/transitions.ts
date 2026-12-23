@@ -104,6 +104,24 @@ const NEVER_QUEUED = new Set(['take'])
  */
 const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
+/** Lo que aguanta un «soltar» en la cola: un corte corto. */
+const RELEASE_TTL_MS = 10 * 60_000
+
+/**
+ * «Soltar» es lo único de la cola que es una INTENCIÓN y no un hecho: enviado tarde, quita a mitad de viaje un pedido
+ * que el motorizado siguió llevando, quizá desde otro teléfono. Caduca al poco rato, o si después hizo algo más con ese
+ * pedido. Llegar, recoger y llegar a la puerta ya pasaron, y la entrega que va detrás los necesita: no caducan. Lo que
+ * cierra el pedido, tampoco.
+ */
+function isStaleRelease(item: QueuedTransition): boolean {
+  if (item.action !== 'release') return false
+  // En valor absoluto: con el reloj atrasado, la hora guardada queda en el futuro y no caducaría.
+  if (Math.abs(Date.now() - item.ts) > RELEASE_TTL_MS) return true
+  return peekAll().some(
+    (i) => i.ownerId === item.ownerId && i.orderId === item.orderId && i.ts > item.ts,
+  )
+}
+
 /**
  * Deja el aviso de una acción que cierra el pedido. Las demás no avisan. Sin `unknown`, el servidor dijo que no quedó y
  * `detail` es el motivo; con él, aún no se sabe: sigue en la cola (`pending`) o no se pudo guardar (`unsaved`).
@@ -328,7 +346,10 @@ export async function flushQueue(): Promise<void> {
 }
 
 async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<void> {
-  const waiting = await resolveLegacy(owner, epoch, turn)
+  await resolveLegacy(owner, epoch, turn)
+  // Lo que quedó sin consultar, por lo que sea: lo que venga detrás del mismo pedido espera, para no enviar una entrega
+  // antes que su recojo.
+  const waiting = new Set(legacyToCheck(owner).map((i) => i.orderId))
   for (const item of peekAll()) {
     if (item.ownerId !== owner || waiting.has(item.orderId)) continue
     if (sessionEpoch() !== epoch) break
@@ -336,6 +357,10 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
     if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch || !turn.keep()) break
     // La lista se leyó al empezar: quizá otra pestaña ya la resolvió.
     if (!peekAll().some((i) => i.key === item.key)) continue
+    if (isStaleRelease(item)) {
+      remove(item.key)
+      continue
+    }
     try {
       await apiWithToken(signer.token).post(
         `/driver/orders/${item.orderId}/transition`,
@@ -380,18 +405,16 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
  * se para sin adoptar nada.
  *
  * Un fallo de red corta; uno del servidor deja ese elemento como estaba y sigue con los demás. En los dos casos se
- * vuelve a preguntar en el siguiente vaciado. Devuelve los pedidos que se quedaron sin respuesta: lo que venga detrás
- * de ellos en la cola espera, para no enviar una entrega antes que su recojo. Lo
- * que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se vuelve a preguntar ni le avisa a esta cuenta
- * en esta pestaña.
+ * vuelve a preguntar en el siguiente vaciado. Lo que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se
+ * vuelve a preguntar ni le avisa a esta cuenta en esta pestaña.
  */
-async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<Set<string>> {
-  const waiting = new Set<string>()
+async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<void> {
+  const unanswered = new Set<string>()
   for (const item of legacyToCheck(owner)) {
-    if (waiting.has(item.orderId)) continue
-    if (sessionEpoch() !== epoch) return waiting
+    if (unanswered.has(item.orderId)) continue
+    if (sessionEpoch() !== epoch) return
     const signer = await readSigner()
-    if (signer?.ownerId !== owner || sessionEpoch() !== epoch || !turn.keep()) return waiting
+    if (signer?.ownerId !== owner || sessionEpoch() !== epoch || !turn.keep()) return
     let detail: OrderDetailResponse
     try {
       const res = await apiWithToken(signer.token).get<{ data: OrderDetailResponse }>(
@@ -403,11 +426,11 @@ async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<
         markLegacyChecked(owner, item.key)
         continue
       }
-      waiting.add(item.orderId)
+      unanswered.add(item.orderId)
       if (err instanceof ApiError || err instanceof ApiHttpError) continue
-      return waiting
+      return
     }
-    if (sessionEpoch() !== epoch) return waiting
+    if (sessionEpoch() !== epoch) return
     const result = reconcileWithOrder(item, detail)
     if (result.verdict === 'different') {
       // El aviso va ANTES de retirarla, como en el vaciado (D-004). El servidor acaba de confirmar que el pedido es suyo.
@@ -418,5 +441,4 @@ async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<
       adoptLegacy(item.key, owner, detail.order.shortId)
     } else markLegacyChecked(owner, item.key)
   }
-  return waiting
 }

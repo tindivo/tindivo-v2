@@ -48,6 +48,10 @@ describe('el optimista nunca hace retroceder el pedido', () => {
     // Se perdió la respuesta del recojo y ya se entregó: pintarlo «recogido» pediría cobrar otra vez.
     ['delivered', 'picked_up', 'delivered'],
     ['picked_up', 'cancelled', 'cancelled'],
+    // Lo cerrado en el servidor está cerrado: ni «recogido» uno cancelado, ni «cancelado» uno entregado.
+    ['cancelled', 'picked_up', 'cancelled'],
+    ['cancelled', 'delivered', 'cancelled'],
+    ['delivered', 'cancelled', 'delivered'],
   ])('en el servidor %s, pendiente %s: se pinta %s', (real, optimistic, pintado) => {
     expect(paintedStatus(real, optimistic)).toBe(pintado)
   })

@@ -92,6 +92,62 @@ afterEach(() => {
   resetSessionScopeForTests()
 })
 
+describe('«soltar» caduca; lo que ya pasó, no', () => {
+  const alCabo = (ms: number) => {
+    const ahora = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => ahora + ms)
+  }
+  const MIN = 60_000
+
+  it.each([
+    ['un corte de red', sinRed],
+    [
+      'un 503 con otra cuenta ya dentro',
+      async () => {
+        entra('driver-b')
+        return problema(503, 'caído')
+      },
+    ],
+  ])('se guardó por %s y se reintenta al día siguiente: no suelta el pedido', async (_caso, falla) => {
+    alEnviar = falla
+    await postTransition('order-1', 'release', { reason: 'averia' })
+    entra('driver-a')
+    expect(peekAll()).toHaveLength(1)
+    envios.length = 0
+    alCabo(24 * 60 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toEqual([])
+    expect(peekAll()).toEqual([])
+  })
+
+  it('siguió con el pedido después de soltarlo sin señal: sale lo que hizo, no el «soltar»', async () => {
+    await encolar('release', { reason: 'averia' })
+    await encolar('pickup')
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    const guardadas = peekAll().map((i) => i.key)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios.map((e) => e.key)).toEqual(guardadas.slice(1))
+  })
+
+  it('un corte corto: el «soltar» sale (control)', async () => {
+    await encolar('release', { reason: 'averia' })
+    alCabo(2 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toHaveLength(1)
+  })
+
+  it('llegar, recoger, llegar a la puerta y entregar salen aunque pasen días (control)', async () => {
+    for (const accion of ['arrived', 'pickup', 'arrived_customer', 'deliver']) await encolar(accion)
+    alCabo(3 * 24 * 60 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toHaveLength(4)
+  })
+})
+
 describe('sin señal y el teléfono no puede guardar', () => {
   const sinEspacio = () =>
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

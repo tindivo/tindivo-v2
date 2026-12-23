@@ -472,3 +472,24 @@ describe('revisión ajena, segunda pasada, punto 2 · gemelo de M13 en la resolu
     expect(queue.peekAll()).toEqual([ENTREGA_V1])
   })
 })
+
+describe('lo que va detrás de un heredado sin consultar espera, aunque se preguntara antes por otro', () => {
+  it('se cae la red al preguntar por otro pedido: la entrega no se adelanta a su recojo', async () => {
+    const recojo = { key: 'recojo-2', orderId: 'order-2', action: 'pickup', params: {}, ts: 2 }
+    localStorage.setItem(OUTBOX, JSON.stringify([ENTREGA_V1, recojo]))
+    entra('driver-a')
+    queue.enqueue({
+      key: 'entrega-2',
+      orderId: 'order-2',
+      action: 'deliver',
+      params: { paymentReal: 'paid_cash' },
+      ts: 3,
+      ownerId: 'driver-a',
+    })
+    alLeer = () => Promise.reject(new TypeError('Failed to fetch'))
+    await flushQueue()
+    expect(lecturas()).toHaveLength(1)
+    expect(envios()).toEqual([])
+    expect(queue.peekAll().map((i) => i.key)).toEqual(['clave-v1', 'recojo-2', 'entrega-2'])
+  })
+})
