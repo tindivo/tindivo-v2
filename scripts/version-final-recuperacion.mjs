@@ -11,7 +11,8 @@
  * entre la 0302 y la 0306 la confirmación del pago único ya funciona y sus protecciones todavía no. En un solo archivo,
  * o entra todo o no entra nada, y el permiso de confirmar es lo último.
  *
- * `armar` solo escribe un archivo local; no toca ninguna base. `ensayar` usa la base LOCAL, bajo candado, y la deja con
+ * `armar` solo escribe un archivo local; no toca ninguna base. Se niega si una migración posterior a la 0311 define una
+ * función que el archivo repondría: la pisaría sin avisar. `ensayar` usa la base LOCAL, bajo candado, y la deja con
  * dos migraciones de más: después hay que correr `pnpm db:cycle`.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -27,7 +28,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertDbLock } from './db-lock-guard.mjs'
 
 const SUPABASE = join(dirname(fileURLToPath(import.meta.url)), '..', 'supabase')
@@ -36,8 +37,8 @@ const NOMBRE = { revertir: 'se_revierte_la_version_final', recuperar: 'vuelve_la
 const ENCENDER =
   'GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role;'
 
-/** @param {'revertir' | 'recuperar'} modo */
-export function armar(modo) {
+/** El SQL de un modo, sin mirar qué hay después de la 0311. @param {'revertir' | 'recuperar'} modo */
+function componer(modo) {
   const carpeta = join(SUPABASE, modo === 'revertir' ? 'rollbacks' : 'migrations')
   const archivos = readdirSync(carpeta)
   const numeros = modo === 'revertir' ? [...NUMEROS].reverse() : NUMEROS
@@ -59,6 +60,40 @@ export function armar(modo) {
   return cabecera + partes.join('\n') + final
 }
 
+/** Las funciones de `public` que un SQL crea, cambia o quita, también dentro de un `EXECUTE $ddl$`. */
+function funcionesQueDefine(sql) {
+  const definicion =
+    /\b(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
+  const limpio = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '')
+  return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()))
+}
+
+/**
+ * El SQL de un modo, o un error si pisaría lo que definió una migración posterior a la 0311. Los archivos que armó este
+ * mismo script no cuentan, mientras nadie los haya retocado.
+ * @param {'revertir' | 'recuperar'} modo
+ */
+export function armar(modo, raiz = SUPABASE) {
+  const sql = componer(modo)
+  const repone = funcionesQueDefine(sql)
+  const sinCr = (texto) => texto.replace(/\r\n/g, '\n')
+  const propios = Object.keys(NOMBRE).map((m) => sinCr(componer(m)))
+  const choques = readdirSync(join(raiz, 'migrations'))
+    .filter((a) => /^\d+_.*\.sql$/.test(a) && a.slice(0, 4) > NUMEROS.at(-1))
+    .flatMap((a) => {
+      const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
+      if (propios.includes(sinCr(posterior))) return []
+      return [...funcionesQueDefine(posterior)].filter((f) => repone.has(f)).map((f) => `${f} (${a})`)
+    })
+  if (choques.length > 0) {
+    throw new Error(
+      `no se arma «${modo}»: pisaría lo que define una migración posterior a la 0311: ${choques.join(', ')}. ` +
+        'Decide qué versión de cada función debe quedar y escribe esa migración a mano.',
+    )
+  }
+  return sql
+}
+
 /** Quita comentarios de línea y cuerpos entre `$etiqueta$`, donde un `END;` es de PL/pgSQL. */
 function sinCuerpos(sql) {
   return sql.replace(/--[^\n]*/g, '').replace(/(\$[a-z_]*\$)[\s\S]*?\1/gi, '')
@@ -72,7 +107,7 @@ function escribir(modo, numero, raiz = SUPABASE) {
   const ultima = readdirSync(carpeta).sort().at(-1).slice(0, 4)
   if (numero <= ultima) throw new Error(`${numero} no es posterior a la última migración (${ultima})`)
   const destino = join(carpeta, `${numero}_${NOMBRE[modo]}.sql`)
-  writeFileSync(destino, armar(modo))
+  writeFileSync(destino, armar(modo, raiz))
   return destino
 }
 
@@ -188,10 +223,13 @@ async function ensayar() {
   }
 }
 
-const [orden, modo, numero] = process.argv.slice(2)
-if (orden === 'armar') console.log(escribir(modo, numero))
-else if (orden === 'ensayar') await ensayar()
-else {
-  console.error('uso: armar <revertir|recuperar> <número> | ensayar')
-  process.exit(64)
+// Importado por sus pruebas no ejecuta nada.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [orden, modo, numero] = process.argv.slice(2)
+  if (orden === 'armar') console.log(escribir(modo, numero))
+  else if (orden === 'ensayar') await ensayar()
+  else {
+    console.error('uso: armar <revertir|recuperar> <número> | ensayar')
+    process.exit(64)
+  }
 }
