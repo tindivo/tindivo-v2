@@ -16,6 +16,7 @@ import {
   setOptimistic,
   updateQueued,
 } from './offline-queue'
+import { NEXT_STATUS, reconcileWithOrder } from './reconcile'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 import type { OrderDetailResponse } from './types'
@@ -83,14 +84,6 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  *     lo tiene el servidor.
  */
 export type TransitionResult = 'ok' | 'queued' | 'stale'
-
-/** Estado destino optimista por acción (para pintar la UI sin red). */
-const NEXT_STATUS: Record<string, string> = {
-  arrived: 'waiting_at_restaurant',
-  pickup: 'picked_up',
-  deliver: 'delivered',
-  no_show: 'cancelled',
-}
 
 /**
  * Acciones que NO se encolan aunque no haya red.
@@ -261,7 +254,8 @@ type AfterRejection =
  * antes de decirle al motorizado que no quedó.
  *
  * - `done`: ya está como pedía la acción.
- * - `discard`: no lo está, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es más preciso.
+ * - `discard`: no lo está, o no como se pidió, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es
+ *   más preciso.
  * - `retry`: el servidor falló de forma pasajera al preguntarle.
  * - `stop`: no hay red o cambió la sesión.
  */
@@ -275,27 +269,9 @@ async function afterRejection(
       `/driver/orders/${item.orderId}`,
     )
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
-    if (legacyVerdict(item.action, data) !== 'done') return { outcome: 'discard' }
-    // Cancelado por otro motivo no es «no apareció»: ese reporte no quedó.
-    if (item.action === 'no_show' && data.order.cancelReason !== 'no_show') {
-      return { outcome: 'discard' }
-    }
-    const sent = item.params.paymentReal
-    const saved = data.order.paymentReal
-    // «Tal cual lo planeado» no manda importes: el servidor usó los del plan y no hay nada que comparar.
-    const sameSplit =
-      saved !== 'paid_mixed' ||
-      item.params.cashAmount == null ||
-      (Number(item.params.cashAmount) === Number(data.order.cashAmount) &&
-        Number(item.params.yapeAmount) === Number(data.order.yapeAmount))
-    // Un prepago se registra como `paid_prepaid` mande lo que mande la app: ahí no hay nada que comparar.
-    const samePayment = saved === 'paid_prepaid' || (saved === sent && sameSplit)
-    if (item.action === 'deliver' && sent != null && !samePayment) {
-      return {
-        outcome: 'discard',
-        detail: 'ya figura entregado con otra forma de pago. Avísale al restaurante.',
-      }
-    }
+    const result = reconcileWithOrder(item, data)
+    if (result.verdict === 'different') return { outcome: 'discard', detail: result.detail }
+    if (result.verdict !== 'done') return { outcome: 'discard' }
     return { outcome: 'done' }
   } catch (err) {
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
@@ -388,56 +364,6 @@ export async function flushQueue(): Promise<void> {
 }
 
 /**
- * Qué hacer con un heredado según lo que contesta el servidor del pedido (D-006):
- *
- * - `adopt`: es de esta cuenta y la acción aún no está hecha. Si el estado ya no la admite (p. ej. lo cancelaron), el
- *   servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso con el motivo.
- * - `done`: es suyo y el pedido ya está en ese estado o uno posterior. Se retira sin reenviar: la ruta de transición no
- *   es idempotente y a un pedido ya entregado le respondería 409.
- * - `expired`: un «soltar» de un pedido suyo. Una intención de soltar de hace horas está vencida: se retira sin
- *   reenviar, y si aún quiere soltarlo lo hace a mano.
- * - `keep`: no es suyo (vista previa de un pedido tomable), o es suyo con una acción que no se sabe reconciliar. Se
- *   queda intacto y no se le avisa a esta cuenta.
- */
-export function legacyVerdict(
-  action: string,
-  detail: Pick<OrderDetailResponse, 'isPreview'> & {
-    order: Pick<OrderDetailResponse['order'], 'status' | 'arrivedAtCustomerAt'>
-  },
-): 'adopt' | 'done' | 'expired' | 'keep' {
-  if (detail.isPreview) return 'keep'
-  const { status, arrivedAtCustomerAt } = detail.order
-  const rank = (STATUS_RANK as Record<string, number>)[status] ?? 0
-  switch (action) {
-    // Tomar no se encola desde hace tiempo (`NEVER_QUEUED`): si ya es suyo, está hecho; nunca se reenvía.
-    case 'take':
-      return 'done'
-    case 'arrived':
-      return rank >= STATUS_RANK.waiting_at_restaurant ? 'done' : 'adopt'
-    case 'pickup':
-      return rank >= STATUS_RANK.picked_up ? 'done' : 'adopt'
-    case 'arrived_customer':
-      return arrivedAtCustomerAt != null || status === 'delivered' ? 'done' : 'adopt'
-    case 'deliver':
-      return status === 'delivered' ? 'done' : 'adopt'
-    case 'no_show':
-      return status === 'cancelled' ? 'done' : 'adopt'
-    case 'release':
-      return 'expired'
-    default:
-      return 'keep'
-  }
-}
-
-/** El orden del viaje, para saber si un pedido ya pasó por el estado que pedía la acción. */
-const STATUS_RANK = {
-  heading_to_restaurant: 1,
-  waiting_at_restaurant: 2,
-  picked_up: 3,
-  delivered: 4,
-} as const satisfies Record<string, number>
-
-/**
  * LO HEREDADO SIN DUEÑO, RECONCILIADO CON EL SERVIDOR (D-006, R2 de la versión final).
  *
  * Por cada elemento de la versión anterior se pide el detalle del pedido con la lectura que ya usa el motorizado
@@ -474,9 +400,13 @@ async function resolveLegacy(owner: string, epoch: number): Promise<Set<string>>
       return waiting
     }
     if (sessionEpoch() !== epoch) return waiting
-    const verdict = legacyVerdict(item.action, detail)
-    if (verdict === 'done' || verdict === 'expired') remove(item.key)
-    else if (verdict === 'adopt') {
+    const result = reconcileWithOrder(item, detail)
+    if (result.verdict === 'different') {
+      // El aviso va ANTES de retirarla, como en el vaciado (D-004). El servidor acaba de confirmar que el pedido es suyo.
+      noticeIfClosing({ ...item, ownerId: owner, shortId: detail.order.shortId }, result.detail)
+      remove(item.key)
+    } else if (result.verdict === 'done' || result.verdict === 'expired') remove(item.key)
+    else if (result.verdict === 'adopt') {
       adoptLegacy(item.key, owner, {
         shortId: detail.order.shortId,
         nextStatus: NEXT_STATUS[item.action],

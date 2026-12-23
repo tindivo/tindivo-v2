@@ -1,0 +1,102 @@
+import type { QueuedTransition } from './offline-queue'
+import type { OrderDetailResponse } from './types'
+
+/** El estado en que queda el pedido con cada acción, para pintarlo antes de que el servidor la registre. */
+export const NEXT_STATUS: Record<string, string> = {
+  arrived: 'waiting_at_restaurant',
+  pickup: 'picked_up',
+  deliver: 'delivered',
+  no_show: 'cancelled',
+}
+
+/** El orden del viaje, para saber si un pedido ya pasó por el estado que pedía la acción. */
+const STATUS_RANK = {
+  heading_to_restaurant: 1,
+  waiting_at_restaurant: 2,
+  picked_up: 3,
+  delivered: 4,
+} as const satisfies Record<string, number>
+
+export function statusRank(status: string): number {
+  return (STATUS_RANK as Record<string, number>)[status] ?? 0
+}
+
+/**
+ * Qué hacer con una acción guardada según el pedido que devuelve el servidor:
+ *
+ * - `adopt`: el pedido es de esta cuenta y la acción aún no está hecha. Si el estado ya no la admite (p. ej. lo
+ *   cancelaron), el servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso.
+ * - `done`: ya está hecha Y COMO SE PIDIÓ. Solo esto se retira sin avisar.
+ * - `different`: el pedido ya está en ese estado, pero lo registrado no es lo que se hizo (otro método, otro reparto
+ *   mixto, otro motivo de cancelación). Se retira, porque reenviarla daría 409, y se le dice al motorizado (`detail`).
+ * - `expired`: un «soltar» de un pedido suyo. Una intención de soltar de hace horas está vencida.
+ * - `keep`: no es suyo (vista previa de un pedido tomable), o es una acción que no se sabe reconciliar.
+ */
+export type Reconciliation =
+  | { verdict: 'adopt' | 'done' | 'expired' | 'keep' }
+  | { verdict: 'different'; detail: string }
+
+type Order = Pick<
+  OrderDetailResponse['order'],
+  'status' | 'arrivedAtCustomerAt' | 'paymentReal' | 'cashAmount' | 'yapeAmount' | 'cancelReason'
+>
+
+/**
+ * LA ÚNICA COMPARACIÓN entre una acción guardada y el servidor. La usan lo heredado sin dueño y lo que el servidor negó
+ * al reenviar: con dos comparaciones, una retiraba como hecha una entrega cobrada en efectivo y registrada como Yape.
+ */
+export function reconcileWithOrder(
+  item: Pick<QueuedTransition, 'action' | 'params'>,
+  detail: { isPreview: boolean; order: Order },
+): Reconciliation {
+  if (detail.isPreview) return { verdict: 'keep' }
+  const { order } = detail
+  const doneIf = (done: boolean): Reconciliation => ({ verdict: done ? 'done' : 'adopt' })
+  switch (item.action) {
+    // Tomar no se encola: si ya es suyo, está hecho; nunca se reenvía.
+    case 'take':
+      return { verdict: 'done' }
+    case 'arrived':
+      return doneIf(statusRank(order.status) >= STATUS_RANK.waiting_at_restaurant)
+    case 'pickup':
+      return doneIf(statusRank(order.status) >= STATUS_RANK.picked_up)
+    case 'arrived_customer':
+      return doneIf(order.arrivedAtCustomerAt != null || order.status === 'delivered')
+    case 'deliver':
+      if (order.status !== 'delivered') return { verdict: 'adopt' }
+      if (samePayment(item.params, order)) return { verdict: 'done' }
+      return {
+        verdict: 'different',
+        detail: 'ya figura entregado con otra forma de pago. Avísale al restaurante.',
+      }
+    case 'no_show':
+      if (order.status !== 'cancelled') return { verdict: 'adopt' }
+      if (order.cancelReason === 'no_show') return { verdict: 'done' }
+      return {
+        verdict: 'different',
+        detail: 'ya figura cancelado por otro motivo. Avísale al restaurante.',
+      }
+    case 'release':
+      return { verdict: 'expired' }
+    default:
+      return { verdict: 'keep' }
+  }
+}
+
+/** ¿Lo registrado es lo que se cobró? Solo se compara lo que la acción declaró. */
+function samePayment(params: Record<string, unknown>, order: Order): boolean {
+  const { paymentReal, cashAmount, yapeAmount } = params
+  // Un prepago se registra como `paid_prepaid` mande lo que mande la app.
+  if (paymentReal == null || order.paymentReal === 'paid_prepaid') return true
+  if (order.paymentReal !== paymentReal) return false
+  // «Tal cual lo planeado» no manda importes: el servidor usó los del plan.
+  return (
+    paymentReal !== 'paid_mixed' ||
+    ((cashAmount == null || sameCents(cashAmount, order.cashAmount)) &&
+      (yapeAmount == null || sameCents(yapeAmount, order.yapeAmount)))
+  )
+}
+
+function sameCents(a: unknown, b: unknown): boolean {
+  return Math.round(Number(a) * 100) === Math.round(Number(b) * 100)
+}
