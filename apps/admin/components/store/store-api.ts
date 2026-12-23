@@ -2,6 +2,7 @@ import type { ApiEnvelope } from '@tindivo/api-client'
 import type { StoreProductPatch, StoreStatus } from '@tindivo/contracts'
 import { compressImage, UPLOAD_CACHE_CONTROL, validateImageInput } from '@tindivo/images'
 import { api } from '@/lib/api'
+import { pinSession } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import type { StatusChange, StoreCategory, StoreItem, StoreListData, StoreSettings } from './types'
 
@@ -48,6 +49,7 @@ function extFor(type: string): string {
  * mala no pierda las demás.
  */
 export async function uploadStorePhoto(productId: string, file: File): Promise<StoreItem> {
+  const assertSameSession = pinSession()
   const invalid = validateImageInput(file)
   if (invalid) throw new Error(invalid)
 
@@ -59,6 +61,7 @@ export async function uploadStorePhoto(productId: string, file: File): Promise<S
   const sb = getSupabaseBrowser()
 
   const put = async (path: string, f: File) => {
+    assertSameSession()
     const { error } = await sb.storage.from(BUCKET).upload(path, f, {
       contentType: f.type,
       cacheControl: UPLOAD_CACHE_CONTROL,
@@ -70,5 +73,6 @@ export async function uploadStorePhoto(productId: string, file: File): Promise<S
 
   const url = await put(`${productId}/${key}.${extFor(detail.type)}`, detail)
   const thumbUrl = await put(`${productId}/${key}-t.${extFor(thumb.type)}`, thumb)
+  assertSameSession()
   return storeApi.addImage(productId, url, thumbUrl)
 }

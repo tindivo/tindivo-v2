@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation'
 import { use, useCallback, useEffect, useRef, useState } from 'react'
 import { SectionHeader, StatusBadge } from '@/components/admin'
 import { api, errMsg } from '@/lib/api'
+import { pinSession } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -576,6 +577,7 @@ export default function ApelacionDetallePage({ params }: { params: Promise<{ id:
 
   async function submitRefund() {
     if (!refundFile) return
+    const assertSameSession = pinSession()
     setRefundUploading(true)
     try {
       const supabase = getSupabaseBrowser()
@@ -593,6 +595,8 @@ export default function ApelacionDetallePage({ params }: { params: Promise<{ id:
         .from('payment-proofs')
         .upload(path, refundFile)
       if (upErr) throw new Error(upErr.message)
+      // La devolución queda a nombre de quien la registra: si entró otra cuenta durante la subida, no se registra.
+      assertSameSession()
       await api.post(`/admin/appeals/${id}/refund`, {
         refundProofPath: path,
         amount: refundAmount,

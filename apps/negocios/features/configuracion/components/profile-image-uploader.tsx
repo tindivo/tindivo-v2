@@ -4,6 +4,7 @@ import { Icon } from '@tindivo/ui'
 import { useState } from 'react'
 import { useDashboard } from '@/components/dashboard/shell'
 import { api } from '@/lib/api'
+import { pinSession } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface ProfileImageUploaderProps {
@@ -40,6 +41,7 @@ export function ProfileImageUploader({
       setError(invalid)
       return
     }
+    const assertSameSession = pinSession()
     setBusy(true)
     setError(null)
 
@@ -67,6 +69,8 @@ export function ProfileImageUploader({
     const { data } = supabase.storage.from(bucket).getPublicUrl(path)
     const versionedUrl = `${data.publicUrl}?v=${Date.now()}`
     try {
+      // `/business/profile` es el negocio de quien firma: con otra cuenta dentro, B se quedaría con el logo de A.
+      assertSameSession()
       await api.patch('/business/profile', { [field]: versionedUrl })
       onUploaded(versionedUrl)
     } catch (err) {

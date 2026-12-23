@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
+import { sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import { beginAttempt, clearAttempt, mapFormError, num } from '../lib/format'
 import type { Payment } from '../types'
@@ -119,6 +120,7 @@ export function useCreateOrder() {
       void refetchOrders({ force: true })
     }
 
+    const account = sessionOwner()
     const attempt = beginAttempt()
 
     try {
@@ -133,8 +135,10 @@ export function useCreateOrder() {
         avisarYaRegistrado()
         return
       }
-      triggerKitchenSound()
       clearAttempt()
+      // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
+      if (sessionOwner() !== account) return
+      triggerKitchenSound()
       // `force` porque el cooldown de 1s no aplica aquí: acabamos de escribir y
       // sabemos que el servidor ya lo tiene. `refetchOrders` no rechaza nunca
       // —`usePolledQuery` se traga sus propios errores—, así que un fallo de red

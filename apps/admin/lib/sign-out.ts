@@ -1,6 +1,7 @@
 import { closeLocalSession } from '@tindivo/supabase'
 import { unsubscribeFromPush } from '@tindivo/ui'
-import { api } from './api'
+import { apiFor } from './api'
+import { sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -11,14 +12,10 @@ export type SignOutResult = 'ok' | 'error' | 'stale'
 
 export const SIGN_OUT_ERROR = 'No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.'
 
-/** La cuenta con sesión ahora mismo; `null` si no hay o no se pudo leer. */
-async function cuentaActual(): Promise<string | null> {
-  try {
-    const { data } = await getSupabaseBrowser().auth.getSession()
-    return data.session?.user.id ?? null
-  } catch {
-    return null
-  }
+/** Si ahora hay una dueña y no es quien pulsó, entró otra cuenta. */
+function entroOtra(cuenta: string | null): boolean {
+  const ahora = sessionOwner()
+  return ahora !== null && ahora !== cuenta
 }
 
 /**
@@ -30,17 +27,15 @@ async function cuentaActual(): Promise<string | null> {
  * navegador seguiría recibiendo avisos de una cuenta de la que ya se salió.
  */
 export async function signOutDevice(): Promise<SignOutResult> {
-  const cuenta = await cuentaActual()
-  const entroOtra = async () => {
-    // Sin saber quién pulsó no hay con qué comparar. Tampoco se lee: sin red cada lectura tarda.
-    if (cuenta === null) return false
-    const ahora = await cuentaActual()
-    return ahora !== null && ahora !== cuenta
-  }
+  // Quién pulsó, fijado antes de la primera espera (CAX-D-002).
+  const cuenta = sessionOwner()
   const baja = await unsubscribeFromPush(
     (endpoint) =>
-      api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
-    async () => !(await entroOtra()),
+      apiFor(cuenta).request<void>('/push/subscriptions', {
+        method: 'DELETE',
+        body: { endpoint },
+      }),
+    async () => !entroOtra(cuenta),
   )
   // Un fallo de la baja NO impide salir: se intenta cerrar igual. La fila que
   // quede se recicla sola.
@@ -48,10 +43,10 @@ export async function signOutDevice(): Promise<SignOutResult> {
     console.error('[auth] no se pudo dar de baja el push al cerrar sesión')
   }
   // La sesión del navegador es una sola: si ya es de otra cuenta, cerrarla la echaría a ella.
-  if (await entroOtra()) return 'stale'
+  if (entroOtra(cuenta)) return 'stale'
   // Se dice quién pulsó: si otra cuenta entra mientras responde el servidor, su sesión no se borra (CAX-D-008).
   const cierre = await closeLocalSession(getSupabaseBrowser(), cuenta ?? undefined)
-  return cierre === 'error' && (await entroOtra()) ? 'stale' : cierre
+  return cierre === 'error' && entroOtra(cuenta) ? 'stale' : cierre
 }
 
 let cerrando = false

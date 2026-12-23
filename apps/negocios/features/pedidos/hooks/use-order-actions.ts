@@ -5,6 +5,7 @@ import type { DeliveryPaymentRejectReason } from '@tindivo/contracts'
 import { useCallback, useState } from 'react'
 import { api } from '@/lib/api'
 import { cobroEnCaja, type OrderVM } from '@/lib/orders/view-model'
+import { pinSession } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import {
   customerWhatsappDigits,
@@ -144,6 +145,7 @@ export function useOrderActions({
       await run(async () => {
         if (!selected) return
         const id = selected.rowId
+        const assertSameSession = pinSession()
 
         if (selected.status === 'validando') {
           const res = await post(`/business/orders/${id}/validate`, {
@@ -152,6 +154,7 @@ export function useOrderActions({
           })
           const status = getStatus(res)
           if (status === 'pending_acceptance') {
+            assertSameSession()
             const transRes = await post(`/business/orders/${id}/transition`, {
               action: 'accept',
               prepTimeMinutes: prep,

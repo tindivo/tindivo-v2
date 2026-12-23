@@ -45,6 +45,25 @@ export function sessionEpoch(): number {
   return epoch
 }
 
+/** La cuenta que empezó la acción ya no es la que tiene la sesión: no se envió nada en nombre de la otra. */
+export class StaleSessionError extends Error {
+  constructor() {
+    super('La sesión cambió antes de enviar')
+    this.name = 'StaleSessionError'
+  }
+}
+
+/**
+ * Para acciones de varios pasos (subir la foto y DESPUÉS guardarla). Se llama al empezar, y lo que devuelve, tras cada
+ * espera y justo antes de la siguiente escritura: lanza si la sesión ya es de otra cuenta (CAX-D-002).
+ */
+export function pinSession(): () => void {
+  const pinned = owner
+  return () => {
+    if (owner !== pinned) throw new StaleSessionError()
+  }
+}
+
 export function subscribeSessionScope(listener: () => void): () => void {
   listeners.add(listener)
   return () => {

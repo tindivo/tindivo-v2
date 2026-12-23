@@ -1,7 +1,7 @@
 import { closeLocalSession } from '@tindivo/supabase'
 import { unsubscribeFromPush } from '@tindivo/ui'
 import { olvidarApagado } from '@/hooks/use-push-status'
-import { api } from './api'
+import { apiFor } from './api'
 import { endSession, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
@@ -35,7 +35,10 @@ export async function signOutDevice(): Promise<SignOutResult> {
   const cuenta = sessionOwner()
   const baja = await unsubscribeFromPush(
     (endpoint) =>
-      api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+      apiFor(cuenta).request<void>('/push/subscriptions', {
+        method: 'DELETE',
+        body: { endpoint },
+      }),
     async () => !entroOtra(cuenta),
   )
   // Un fallo de la baja NO impide salir: quien pulsa «cerrar sesión» tiene que

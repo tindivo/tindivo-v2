@@ -26,7 +26,7 @@ vi.mock('@tindivo/ui', () => ({
   },
 }))
 vi.mock('@/hooks/use-push-status', () => ({ olvidarApagado: () => olvidarApagado() }))
-vi.mock('../api', () => ({ api: { request: vi.fn() } }))
+vi.mock('../api', () => ({ apiFor: () => ({ request: vi.fn() }) }))
 vi.mock('../supabase/client', () => ({ getSupabaseBrowser: () => ({}) }))
 
 const { bindSessionOwner, sessionEpoch, sessionOwner } = await import('../session-scope')
