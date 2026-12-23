@@ -6,6 +6,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +78,7 @@ abstract class PrepayHarness {
         session: SessionState = SessionState.SignedIn(PREPAY_ACCOUNT),
         orderId: String? = ORDER_ID.toString(),
         observe: Boolean = true,
+        doubts: ProofDoubts = ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
     ) {
         val gates = StepGates()
         val gateway = FakePrepayGateway(gates)
@@ -92,6 +94,7 @@ abstract class PrepayHarness {
                 configService,
                 nanos,
                 PollingDelay { delay(it) },
+                doubts,
             )
         val seen = mutableListOf<PrepayUiState>()
 

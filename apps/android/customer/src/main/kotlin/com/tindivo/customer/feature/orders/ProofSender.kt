@@ -10,7 +10,7 @@ import java.util.UUID
 internal sealed interface SendStep {
     data object Done : SendStep
 
-    /** La sesión cambió o se cerró a mitad: no se publica nada. */
+    /** Se paró a mitad porque la sesión cambió o se cerró, o porque el envío dejó de tener sentido. */
     data object Abandoned : SendStep
 
     data class Stopped(
@@ -42,7 +42,10 @@ internal data class PendingConfirmation(
  * mismo archivo sin gastar intento (0248). Un 4xx al confirmar dice que ese `path` ya no sirve: se olvida. Solo
  * se reintenta solo, una vez, el PUT que cae por la red.
  *
- * Antes de cada paso se pregunta a `stillCurrent` (la sesión del principio sigue vigente): si no, se para sin seguir.
+ * `beforeConfirm` corre justo antes de confirmar: desde ahí, y hasta que conteste, el servidor puede tener la captura.
+ *
+ * Antes de cada paso se pregunta a `stillCurrent` (la sesión del principio sigue vigente y nada dejó el envío sin
+ * sentido): si no, se para sin seguir.
  * Vive dentro de un ViewModel y se usa desde el hilo principal: no está pensado para llamadas concurrentes.
  */
 internal class ProofSender(
@@ -62,6 +65,7 @@ internal class ProofSender(
         account: String,
         orderId: UUID,
         photo: String,
+        beforeConfirm: suspend () -> Unit = {},
         stillCurrent: () -> Boolean,
     ): SendStep {
         val path =
@@ -70,6 +74,7 @@ internal class ProofSender(
                     is Uploaded -> step.path
                     is Halted -> return step.step
                 }
+        if (stillCurrent()) beforeConfirm()
         if (!stillCurrent()) return SendStep.Abandoned
         val result = gateway.confirm(account, orderId, path)
         return when (result) {

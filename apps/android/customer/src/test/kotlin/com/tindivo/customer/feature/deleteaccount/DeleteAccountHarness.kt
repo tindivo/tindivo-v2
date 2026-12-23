@@ -20,6 +20,9 @@ import com.tindivo.customer.feature.checkout.Ledger
 import com.tindivo.customer.feature.checkout.MemoryLedgerStore
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
 import com.tindivo.customer.feature.courier.CourierAttempts
+import com.tindivo.customer.feature.orders.ProofDoubts
+import com.tindivo.customer.feature.orders.ProofDoubtsSnapshot
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -62,6 +65,10 @@ internal abstract class DeleteAccountHarness {
     /** El registro de Entregas (`tindivo_courier_ledger.json`), con A y B; [flakyCourier] le hace fallar el disco. */
     protected val courierStore = MemoryLedgerStore()
     protected val flakyCourier = FlakyLedgerStore(courierStore)
+
+    /** Las capturas inciertas (`tindivo_proof_doubts.json`); [flakyProofDoubts] les hace fallar el disco. */
+    protected val proofDoubts = MemoryDataStore(ProofDoubtsSnapshot())
+    protected val flakyProofDoubts = FlakyDataStore(proofDoubts)
 
     /** La bolsa en disco, con fallos a pedido; [cartStore] escribe aquí. */
     protected lateinit var cartData: FlakyDataStore<CartSnapshot?>
@@ -157,7 +164,7 @@ internal abstract class DeleteAccountHarness {
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
             reviewPrompt,
-            setOf(courier),
+            setOf(courier, ProofDoubts(flakyProofDoubts)),
             store,
             journal,
             backgroundScope,

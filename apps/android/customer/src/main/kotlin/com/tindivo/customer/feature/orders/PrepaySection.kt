@@ -265,20 +265,24 @@ private fun DeadlineUnknown(
 
 /**
  * Se mandó una captura y no se sabe si llegó. Reenviar la misma no gasta otro intento ni la sube dos veces ([ProofSender]);
- * con el plazo vencido o los datos sin leer no se ofrece, y queda escribir.
+ * con el plazo vencido o los datos sin leer no se ofrece, y queda escribir. Si el servidor rechazó el reenvío, ya no se
+ * dice que no se sabe: se relee el pedido y, si no se puede, queda reintentar esa lectura o escribir.
  */
 @Composable
 private fun UncertainProof(
     state: PrepayUiState,
     actions: PrepayActions,
 ) {
+    val refused = state.resendRefused
+    val checking = state.reconciling || state.info is PrepayInfoState.Loading
     val body =
         when {
-            state.reconciling || state.info is PrepayInfoState.Loading -> R.string.prepay_uncertain_checking
+            checking && refused -> R.string.prepay_refused_checking
+            checking -> R.string.prepay_uncertain_checking
             state.showsProofPicker -> R.string.prepay_uncertain_resend
             else -> R.string.prepay_uncertain_help
         }
-    HoldNotice(title = R.string.prepay_uncertain_title, body = body)
+    HoldNotice(title = if (refused) R.string.prepay_refused_title else R.string.prepay_uncertain_title, body = body)
     if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.Resend)
 }

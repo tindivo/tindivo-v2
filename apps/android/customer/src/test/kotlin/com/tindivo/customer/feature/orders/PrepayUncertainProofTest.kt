@@ -189,6 +189,152 @@ class PrepayUncertainProofTest : PrepayHarness() {
             assertFalse(env.state.proofUncertain)
         }
 
+    // --- I-1 y M-2: el servidor registró la captura 1, el negocio la rechazó y el teléfono todavía no lo sabe. ---
+
+    private val refusal: ApiResult<Unit> =
+        ApiResult.Failure(AppError.Known(ApiErrorCode.Forbidden, 403, "Ruta de comprobante inválida"))
+    private val rejectedOnce = ApiResult.Success(prepayInfo(proofAttempt = 1, paymentProofStatus = "rejected"))
+    private val secondTurn = PaymentTurn("awaiting_payment", 1)
+
+    /** Se empieza el último intento de cero: la captura rechazada no se puede reenviar sin elegir otra. */
+    private fun assertStartsOver(env: Env) {
+        assertFalse(env.state.proofUncertain)
+        assertNull(env.state.photo)
+        assertFalse(env.state.canSend)
+        assertEquals(SendState.Idle, env.state.send)
+        assertTrue((env.state.info as PrepayInfoState.Ready).details.lastTry)
+    }
+
+    @Test
+    fun `I-1 el reenvio rechazado con un 403 relee, ve que rechazaron la captura y pide otra`() =
+        runTest(dispatcher) {
+            val env = uncertain()
+            env.gateway.confirmResults += refusal
+            env.gateway.infoResult = rejectedOnce
+
+            env.viewModel.send()
+            runCurrent()
+
+            assertStartsOver(env)
+            env.viewModel.send()
+            runCurrent()
+            assertEquals("la foto rechazada no se sube otra vez", 1, env.gateway.uploaded.size)
+        }
+
+    @Test
+    fun `I-1 el rechazo que llega durante el reenvio no se pierde`() =
+        runTest(dispatcher) {
+            val env = uncertain()
+            env.gateway.confirmResults += refusal
+            env.gateway.infoResult = rejectedOnce
+            env.gates.hold("confirm")
+            env.viewModel.send()
+            runCurrent()
+
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), secondTurn)
+            env.viewModel.load()
+            runCurrent()
+            env.gates.release("confirm")
+            runCurrent()
+
+            assertStartsOver(env)
+            assertEquals(1, env.gateway.uploaded.size)
+        }
+
+    @Test
+    fun `I-1 si el rechazo llega mientras se sube, la foto rechazada no se confirma`() =
+        runTest(dispatcher) {
+            for (step in listOf("uploadSlot", "upload")) {
+                val env = uncertain()
+                // Otra elección de la misma foto: se sube de nuevo, como intento nuevo.
+                env.viewModel.onPhotoPicked(PHOTO_A)
+                env.gateway.infoResult = rejectedOnce
+                env.gates.hold(step)
+                env.viewModel.send()
+                runCurrent()
+
+                env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), secondTurn)
+                env.viewModel.load()
+                runCurrent()
+                env.gates.release(step)
+                runCurrent()
+
+                assertEquals(step, 1, env.gateway.confirmedPaths.size)
+                assertStartsOver(env)
+            }
+        }
+
+    @Test
+    fun `I-1 aceptada y rechazada antes de que conteste, no se queda en enviada`() =
+        runTest(dispatcher) {
+            val env = Env(this)
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), awaiting)
+            env.viewModel.load()
+            runCurrent()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gates.hold("confirm")
+            env.viewModel.send()
+            runCurrent()
+            env.gateway.infoResult = rejectedOnce
+
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), secondTurn)
+            env.viewModel.load()
+            env.gates.release("confirm")
+            runCurrent()
+
+            assertStartsOver(env)
+        }
+
+    @Test
+    fun `M-2 si tras el rechazo sigue el mismo intento, ya no hay duda y queda el motivo`() =
+        runTest(dispatcher) {
+            val env = uncertain()
+            env.gateway.confirmResults += refusal
+
+            env.viewModel.send()
+            runCurrent()
+
+            assertFalse(env.state.proofUncertain)
+            assertEquals(
+                SendState.Failed(SendProblem.Rejected("Ruta de comprobante inválida")),
+                env.state.send,
+            )
+            assertTrue(env.state.info is PrepayInfoState.Ready)
+        }
+
+    @Test
+    fun `I-1 rechazado y sin poder releer no se ofrece reenviar hasta saber en que quedo`() =
+        runTest(dispatcher) {
+            val env = uncertain()
+            env.gateway.confirmResults += refusal
+            env.gateway.infoQueue += offline()
+
+            env.viewModel.send()
+            runCurrent()
+
+            assertTrue(env.state.info is PrepayInfoState.Failed)
+            assertFalse(env.state.showsProofPicker)
+            assertFalse(env.state.canSend)
+
+            env.gateway.infoResult = rejectedOnce
+            env.viewModel.load()
+            runCurrent()
+            assertStartsOver(env)
+        }
+
+    @Test
+    fun `un 429 al reenviar no es una respuesta sobre la captura - la duda sigue`() =
+        runTest(dispatcher) {
+            val env = uncertain()
+            env.gateway.confirmResults +=
+                ApiResult.Failure(AppError.Known(ApiErrorCode.RateLimited, 429, "Espera un momento"))
+
+            env.viewModel.send()
+            runCurrent()
+
+            assertTrue(env.state.proofUncertain)
+        }
+
     @Test
     fun `elegir otra captura no levanta la duda`() =
         runTest(dispatcher) {

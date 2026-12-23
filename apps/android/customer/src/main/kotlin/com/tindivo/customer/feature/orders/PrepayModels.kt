@@ -133,6 +133,11 @@ internal data class PrepayUiState(
      * conste, nada vuelve a mandar pagar. Lo levanta lo que diga el servidor, no el tiempo (C1D-003).
      */
     val proofUncertain: Boolean = false,
+    /**
+     * Con la captura incierta, el servidor rechazó el reenvío: ya contestó, y falta releer en qué quedó el pedido. Hasta
+     * entonces no se ofrece mandar la misma: puede ser la que el negocio acaba de rechazar (I-1).
+     */
+    val resendRefused: Boolean = false,
 ) {
     /** Se puede tocar «Enviar comprobante». */
     val canSend: Boolean
@@ -193,7 +198,11 @@ internal data class PrepayUiState(
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
-            "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain)"
+            "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain, " +
+            "resendRefused=$resendRefused)"
+
+    /** El servidor ya dijo qué pasó con la captura. */
+    fun withoutDoubt(): PrepayUiState = copy(proofUncertain = false, resendRefused = false)
 }
 
 /**
@@ -283,7 +292,9 @@ private const val MILLIS_PER_MINUTE = 60_000L
  */
 internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
     if (proofOptional) return if (status in FINISHED_STATUSES) PrepayInfoState.NotAwaiting else optionalState()
-    if (status != AWAITING_PAYMENT || !canUploadProof) return PrepayInfoState.NotAwaiting
+    // Con el pago ya confirmado no hay nada que ofrecer, diga lo que diga el estado (C1D-002).
+    val awaiting = status == AWAITING_PAYMENT && canUploadProof && paymentVerifiedAt == null
+    if (!awaiting) return PrepayInfoState.NotAwaiting
     return PrepayInfoState.Ready(
         PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )

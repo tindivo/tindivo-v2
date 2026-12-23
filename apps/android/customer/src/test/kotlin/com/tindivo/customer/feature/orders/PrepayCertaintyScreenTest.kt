@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.ClientInfo
@@ -19,6 +20,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +58,7 @@ class PrepayCertaintyScreenTest {
     private val clock = MonotonicClock { nanos }
     private val gates = StepGates()
     private val gateway = FakePrepayGateway(gates)
+    private val doubts = MemoryDataStore(ProofDoubtsSnapshot())
     private var order by mutableStateOf(awaitingPayment(null))
 
     @After
@@ -81,6 +84,7 @@ class PrepayCertaintyScreenTest {
             ),
             clock,
             PollingDelay { awaitCancellation() },
+            ProofDoubts(doubts),
         )
     }
 
@@ -331,6 +335,48 @@ class PrepayCertaintyScreenTest {
         assertUncertain()
         count("Volver a enviar la captura").assertCountEquals(0)
         count("Reintentar").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-003 al reabrir el pedido con la captura incierta tampoco se manda pagar`() {
+        doubts.data.value =
+            ProofDoubtsSnapshot(doubts = listOf(ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)))
+
+        mount(awaitingPayment(paymentWait()))
+
+        assertUncertain()
+        // La foto de antes ya no está: se ofrece elegirla otra vez, y la ayuda sigue ahí.
+        count("Subir captura").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+    }
+
+    @Test
+    fun `M-2 si el servidor rechaza el reenvio ya no se dice que no se sabe, y sigue sin mandarse pagar`() {
+        mount(awaitingPayment(paymentWait()))
+        sendWithLostAnswer()
+        gateway.confirmResults += ApiResult.Failure(AppError.Known(ApiErrorCode.Forbidden, 403, "Ruta inválida"))
+        gateway.infoResult = offline()
+
+        compose.runOnUiThread { viewModel.send() }
+        compose.waitForIdle()
+
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
+        count("No se aceptó tu captura").assertCountEquals(1)
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("Reintentar").assertCountEquals(1)
+        count("Volver a enviar la captura").assertCountEquals(0)
+        assertNothingToPayWith()
+    }
+
+    @Test
+    fun `M-1 en el pago opcional la respuesta perdida no vuelve a pedir el pago`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+
+        sendWithLostAnswer()
+
+        assertUncertain()
     }
 
     @Test

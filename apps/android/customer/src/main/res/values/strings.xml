@@ -761,6 +761,8 @@
     <string name="prepay_uncertain_title">No sabemos si llegó tu captura</string>
     <string name="prepay_uncertain_resend">No transfieras de nuevo. Vuelve a enviar la misma captura o escríbenos.</string>
     <string name="prepay_uncertain_checking">No transfieras de nuevo. Estamos revisando si llegó.</string>
+    <string name="prepay_refused_title">No se aceptó tu captura</string>
+    <string name="prepay_refused_checking">No transfieras de nuevo. Estamos revisando tu pedido.</string>
     <string name="prepay_uncertain_help">No transfieras de nuevo. Escríbenos para revisarlo.</string>
     <string name="prepay_send_again">Volver a enviar la captura</string>
     <string name="prepay_amount_label">Transfiere exacto</string>

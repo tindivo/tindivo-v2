@@ -11,4 +11,6 @@
     <exclude domain="file" path="tindivo_courier_ledger.json.tmp" />
     <exclude domain="file" path="tindivo_deleted_accounts.json" />
     <exclude domain="file" path="tindivo_deleted_accounts.json.tmp" />
+    <exclude domain="file" path="tindivo_proof_doubts.json" />
+    <exclude domain="file" path="tindivo_proof_doubts.json.tmp" />
 </full-backup-content>

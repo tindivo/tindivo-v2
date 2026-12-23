@@ -27,6 +27,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +99,7 @@ class PrepayForegroundScreenTest {
             configService,
             clock,
             PollingDelay { awaitCancellation() },
+            ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
         )
     }
 

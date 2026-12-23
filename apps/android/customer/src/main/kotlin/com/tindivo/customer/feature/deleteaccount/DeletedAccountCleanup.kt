@@ -52,7 +52,8 @@ enum class CleanupOutcome {
  *   siempre;
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
  * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
- *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
+ *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso; y las capturas de pago
+ *   que no se sabe si llegaron (`tindivo_proof_doubts.json`), que con la sesión cerrada ya no se vuelven a anotar;
  * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir», y la que esa cuenta
  *   intentó enviar (su reserva lleva el identificador), son de la cuenta y se borran siempre, también al retomar en otro
  *   proceso y aunque entretanto haya entrado otra persona. Después
@@ -201,7 +202,7 @@ class DeletedAccountCleanup
             val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
             // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.
             val reviewDone = attempt { reviewPrompt.forgetAccount(accountId) }.isSuccess
-            // Lo que otras features guardan a nombre de esa cuenta (el intento de Entregas): cada una por su lado.
+            // Lo que otras features guardan a nombre de esa cuenta (Entregas, capturas inciertas): cada una por su lado.
             val accountDataDone =
                 accountData
                     .map { data ->
