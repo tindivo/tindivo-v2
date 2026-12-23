@@ -200,7 +200,7 @@ describe('lo guardado con el formato anterior no se pierde', () => {
   it('sale en su orden aunque el reloj se atrasara, y antes que lo nuevo', async () => {
     localStorage.setItem(V1, JSON.stringify([entrega(1, 5_000), entrega(2, 1_000)]))
     const a = await abrirPestana()
-    a.enqueue(entrega(3, 2_000))
+    a.enqueue(entrega(3, a.takePlace()))
     expect(a.peekAll().map((i) => i.key)).toEqual(['k1', 'k2', 'k3'])
     expect(a.queueSize()).toBe(3)
     await a.flushQueue()

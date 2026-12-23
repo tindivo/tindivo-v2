@@ -26,7 +26,7 @@ export interface QueuedTransition {
   orderId: string
   action: string
   params: Record<string, unknown>
-  /** Su sitio en la cola: cuándo entró, corregido por `placeInQueue`. Solo ordena. */
+  /** Su sitio en la cola (`takePlace`). Solo ordena. */
   ts: number
   /** La hora del teléfono al tocar. Los items viejos no la traen. */
   touchedAt?: number
@@ -67,32 +67,22 @@ export function subscribeQueue(listener: () => void): () => void {
   }
 }
 
+/** El último sitio dado en esta pestaña: el de algo que aún viaja no está en la cola. */
+let lastPlace = 0
+
 /**
- * Siempre detrás de lo que ya hay, aunque el reloj del teléfono se haya atrasado: el recojo sale antes que la entrega.
- *
- * Salvo entre un «soltar» y lo demás de ese pedido: ahí manda cuándo se tocó. Una petición colgada se guarda más tarde
- * que lo que se tocó después, y del orden depende si el «soltar» sigue en pie (`isSupersededRelease`).
+ * El sitio en la cola de lo que se acaba de tocar (`ts`): detrás de todo lo tocado antes, aunque el reloj del teléfono
+ * se haya atrasado. SE PIDE AL TOCAR, no al guardar: una petición colgada se guarda más tarde que lo que se tocó después
+ * de ella, y la entrega no puede salir antes que su recojo.
  */
-function placeInQueue(item: QueuedTransition): number {
-  const all = peekAll()
-  const touchedLater = all.filter(
-    (i) =>
-      i.ownerId === item.ownerId &&
-      i.orderId === item.orderId &&
-      (i.action === 'release' || item.action === 'release') &&
-      i.touchedAt != null &&
-      item.touchedAt != null &&
-      i.touchedAt > item.touchedAt,
-  )
-  if (touchedLater.length === 0) return Math.max(item.ts, ...all.map((i) => i.ts + 1))
-  const next = Math.min(...touchedLater.map((i) => i.ts))
-  const previous = Math.max(next - 1, ...all.map((i) => i.ts).filter((ts) => ts < next))
-  return (previous + next) / 2
+export function takePlace(): number {
+  lastPlace = Math.max(Date.now(), lastPlace + 1, ...peekAll().map((i) => i.ts + 1))
+  return lastPlace
 }
 
 /** Devuelve si quedó guardada. Con `false` no se va a reenviar nunca: quien llama no puede decir que está hecha. */
 export function enqueue(item: QueuedTransition): boolean {
-  const saved = store.put({ ...item, ts: placeInQueue(item) })
+  const saved = store.put(item)
   notify()
   return saved
 }

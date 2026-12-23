@@ -16,6 +16,7 @@ import {
   peekAll,
   type QueuedTransition,
   remove,
+  takePlace,
   updateQueued,
 } from './offline-queue'
 import { reconcileWithOrder } from './reconcile'
@@ -131,7 +132,7 @@ function isExpiredRelease(item: QueuedTransition): boolean {
   return item.touchedAt == null || Math.abs(Date.now() - item.touchedAt) > RELEASE_TTL_MS
 }
 
-/** Después de soltarlo tocó algo más de ese pedido (`placeInQueue`): siguió con él, y no hay nada que avisar. */
+/** Después de soltarlo tocó algo más de ese pedido (`ts`): siguió con él, y no hay nada que avisar. */
 function isSupersededRelease(item: QueuedTransition): boolean {
   return (
     item.action === 'release' &&
@@ -194,6 +195,7 @@ export async function postTransition(
 ): Promise<TransitionResult> {
   const key = crypto.randomUUID()
   const touchedAt = Date.now()
+  const ts = takePlace()
   // Los «soltar» de este pedido que ya estaban en la cola: si esto sale bien, siguió con él y ya no valen. Se apuntan al
   // tocar: uno guardado mientras esto viaja es posterior y sigue en pie.
   const releases = peekAll().filter((i) => i.action === 'release' && i.orderId === orderId)
@@ -247,7 +249,7 @@ export async function postTransition(
       throw err
     }
     const item = { key, orderId, action, shortId: meta.shortId, ownerId: owner }
-    if (!enqueue({ ...item, params, ts: Date.now(), touchedAt })) {
+    if (!enqueue({ ...item, params, ts, touchedAt })) {
       if (!stale()) throw err
       leaveNotice(item, '', 'unsaved')
       return 'stale'

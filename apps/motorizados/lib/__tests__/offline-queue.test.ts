@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest'
-import { enqueue, getOptimistic, paintedStatus, peekAll, remove } from '../offline-queue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enqueue, getOptimistic, paintedStatus, peekAll, remove, takePlace } from '../offline-queue'
 import { bindSessionOwner } from '../session-scope'
 
-const queued = (orderId: string, key: string, action = 'pickup', ts = Date.now()) => ({
+const queued = (orderId: string, key: string, action = 'pickup', ts = takePlace()) => ({
   key,
   orderId,
   action,
@@ -15,6 +15,10 @@ const queued = (orderId: string, key: string, action = 'pickup', ts = Date.now()
 beforeEach(() => {
   localStorage.clear()
   bindSessionOwner('driver-a')
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('el optimista sale de la cola', () => {
@@ -59,8 +63,10 @@ describe('el optimista nunca hace retroceder el pedido', () => {
 
 describe('la cola conserva el orden en que se tocó', () => {
   it('aunque el reloj del teléfono se atrase entre dos pasos', () => {
-    enqueue(queued('ord-1', 'k1', 'pickup', 5_000))
-    enqueue(queued('ord-1', 'k2', 'deliver', 1_000))
+    enqueue(queued('ord-1', 'k1', 'pickup'))
+    const ahora = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => ahora - 60 * 60_000)
+    enqueue(queued('ord-1', 'k2', 'deliver'))
     expect(peekAll().map((i) => i.action)).toEqual(['pickup', 'deliver'])
   })
 })

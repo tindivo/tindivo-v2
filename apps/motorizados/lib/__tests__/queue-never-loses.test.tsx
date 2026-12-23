@@ -250,7 +250,7 @@ describe('«soltar» caduca; lo que ya pasó, no', () => {
   })
 
   /** Toca `primera`, que se queda colgada; toca `segunda`, que falla al momento; y luego falla la primera. */
-  async function seGuardanAlReves(primera: string, segunda: string) {
+  async function seGuardanAlReves(primera: string, segunda: string, salto = 5_000) {
     const inicio = Date.now()
     let caer: () => void = () => {}
     alEnviar = () =>
@@ -264,7 +264,7 @@ describe('«soltar» caduca; lo que ya pasó, no', () => {
       { shortId: 'ABCD2345' },
     )
     await vi.waitFor(() => expect(envios).toHaveLength(1))
-    const reloj = vi.spyOn(Date, 'now').mockImplementation(() => inicio + 5_000)
+    const reloj = vi.spyOn(Date, 'now').mockImplementation(() => inicio + salto)
     await encolar(segunda, { reason: 'averia' })
     caer()
     expect(await colgada).toBe('queued')
@@ -288,6 +288,38 @@ describe('«soltar» caduca; lo que ya pasó, no', () => {
     await flushQueue()
     expect(acciones).toEqual(['arrived'])
     expect(peekAll()).toEqual([])
+  })
+
+  /** Sin señal: toca `antes`, el reloj del teléfono se atrasa `ms` y toca `luego`. Devuelve lo que sale al volver. */
+  async function conElRelojAtrasado(antes: string[], ms: number, luego: string) {
+    for (const accion of antes) await encolar(accion, { reason: 'averia' })
+    alCabo(-ms)
+    await encolar(luego)
+    acciones.length = 0
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    return acciones
+  }
+
+  it('soltar, llegar y recoger; el reloj se atrasa una hora; entrega y cobra: la entrega sale la última', async () => {
+    expect(await conElRelojAtrasado(['release', 'arrived', 'pickup'], 60 * MIN, 'deliver')).toEqual(
+      ['arrived', 'pickup', 'deliver'],
+    )
+  })
+
+  it('llegar; el reloj se atrasa cinco minutos; soltar: el «soltar» sigue en pie', async () => {
+    expect(await conElRelojAtrasado(['arrived'], 5 * MIN, 'release')).toEqual([
+      'arrived',
+      'release',
+    ])
+  })
+
+  it('con un «soltar» en la cola y el recojo aún en vuelo, el reloj se atrasa y entrega: el recojo va antes', async () => {
+    await encolar('release', { reason: 'averia' })
+    await seGuardanAlReves('pickup', 'deliver', -60 * MIN)
+    await flushQueue()
+    expect(acciones).toEqual(['pickup', 'deliver'])
   })
 
   it('tras un «no se soltó», la cola envía bien otra acción de ese pedido: el aviso se va', async () => {
