@@ -23,8 +23,8 @@
 --
 -- PREIMÁGENES (CAX-004, Codex lote A R1): antes de tocar `app_settings`, esta migración guarda
 -- en `public.migration_preimages` si la clave ya existía y con qué valor, para que el rollback
--- deje la base como estaba y no como dice la semilla. La tabla la crea esta migración (la usa
--- también la 0305); no va en `app_settings` porque `GET /admin/settings` lista todas sus claves.
+-- deje la base como estaba y no como dice la semilla. La tabla la crea esta migración (la usan
+-- también la 0305 y la 0307); no va en `app_settings` porque `GET /admin/settings` lista todas sus claves.
 -- Sin políticas y sin permisos para nadie fuera de `postgres`: solo la leen las migraciones y
 -- sus rollbacks. La captura usa ON CONFLICT DO NOTHING: re-ejecutar no pisa la preimagen.
 -- =============================================================================
@@ -41,7 +41,7 @@ alter table public.migration_preimages enable row level security;
 revoke all on table public.migration_preimages from public, anon, authenticated, service_role;
 comment on table public.migration_preimages is
   'Niega todo A PROPÓSITO (RLS sin policies, sin permisos fuera de postgres; precedente 0201). '
-  'Guarda el valor previo de la configuración que cambia una migración (0304, 0305) para que su '
+  'Guarda el valor previo de la configuración que cambia una migración (0304, 0305, 0307) para que su '
   'rollback lo restaure. Solo la leen y escriben las migraciones y sus rollbacks.';
 
 insert into public.migration_preimages (migration, item, existed, value)

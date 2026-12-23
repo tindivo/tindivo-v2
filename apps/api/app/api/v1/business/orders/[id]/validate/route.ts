@@ -1,6 +1,7 @@
 import { createLogger } from '@tindivo/backend/shared'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
+import { assertOwnBusinessOrder } from '@/lib/business/own-order'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
@@ -43,6 +44,8 @@ export async function POST(
     const { id } = await params
     const body = Schema.parse(await req.json())
     const service = createServiceClient()
+    // Antes que `validate_order`, que mira el estado antes que el dueño.
+    await assertOwnBusinessOrder(service, id, user.id)
     const { data, error } = await service.rpc('validate_order', {
       p_order_id: id,
       p_actor_user_id: user.id,

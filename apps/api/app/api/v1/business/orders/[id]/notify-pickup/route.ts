@@ -1,4 +1,5 @@
 import { DomainError } from '@tindivo/core'
+import { assertOwnBusinessOrder } from '@/lib/business/own-order'
 import { requireRole } from '@/lib/http/auth'
 import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
@@ -28,6 +29,7 @@ export async function POST(
     const { user } = await requireRole(req, 'business')
     const { id } = await params
     const service = createServiceClient()
+    await assertOwnBusinessOrder(service, id, user.id)
     const { data, error } = await service.rpc('mark_pickup_notified', {
       p_order_id: id,
       p_business_user_id: user.id,

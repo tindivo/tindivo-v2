@@ -102,6 +102,31 @@ describe('deliveryPaymentDomainError', () => {
     )
   })
 
+  // El rollback de la 0303 o la 0306 apaga la confirmación. Una llamada que ya había pasado el permiso recibe el
+  // hint; las siguientes, el 42501 de Postgres.
+  it.each([
+    {
+      code: 'P0001',
+      hint: 'payment_confirmation_disabled',
+      message: 'La confirmación está apagada',
+    },
+    { code: '42501', message: 'permission denied for function confirm_delivery_payment' },
+  ])('con la confirmación apagada ($code) responde conflict con un texto para la cajera', (error) => {
+    expect(deliveryPaymentDomainError(error)).toMatchObject({
+      code: 'conflict',
+      message:
+        'Por ahora no se puede confirmar el pago desde aquí. El pago no quedó confirmado: avisa a Tindivo.',
+    })
+  })
+
+  it.each([
+    'permission denied for table orders',
+    'permission denied for function reject_delivery_payment_proof',
+    'permission denied for function confirm_delivery_payment_v2',
+  ])('otro permiso denegado no se disfraza de confirmación apagada (%s)', (message) => {
+    expect(deliveryPaymentDomainError({ code: '42501', message })).toBeNull()
+  })
+
   it('un fallo que no es de negocio no se disfraza', () => {
     expect(deliveryPaymentDomainError({ code: '57014', message: 'timeout' })).toBeNull()
     expect(deliveryPaymentDomainError({ code: 'P0001', hint: 'otra', message: 'm' })).toBeNull()

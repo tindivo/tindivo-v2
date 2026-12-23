@@ -13,6 +13,7 @@ import {
   supportWhatsappUrl,
   urgentDriverMessage,
 } from '@/lib/support'
+import { isConfirmationOff } from '../lib/payment-confirmation-memory'
 
 export interface OrderActionsDeps {
   selected: OrderVM | null
@@ -39,7 +40,8 @@ export interface OrderActions {
   /**
    * PAGO ÚNICO · el negocio confirma que el Yape o Plin ya le entró, con o sin
    * captura. Solo el negocio lo confirma. No cambia el estado del pedido, así
-   * que no cierra el detalle.
+   * que no cierra el detalle. Lanza solo si la API rechazó con la confirmación
+   * apagada (`isConfirmationOff`): ahí no hay duda, no se guardó.
    */
   onConfirmDeliveryPayment: () => Promise<'confirmed' | 'uncertain'>
   /**
@@ -249,8 +251,10 @@ export function useOrderActions({
     // vuelo), así que no prueba nada. `'confirmed'` solo si el POST respondió
     // verificado; si lanzó o respondió otra cosa, `'uncertain'`. El refresco va
     // siempre, pero no cambia el resultado. `run` ya pinta el error del POST.
+    // Con la confirmación apagada relanza ese rechazo: no es incierto.
     onConfirmDeliveryPayment: async () => {
       let result: 'confirmed' | 'uncertain' = 'uncertain'
+      let off: unknown
       await run(async () => {
         if (!selected) return
         try {
@@ -259,6 +263,9 @@ export function useOrderActions({
             undefined,
           )
           if (isPaymentConfirmation(res)) result = 'confirmed'
+        } catch (error) {
+          if (isConfirmationOff(error)) off = error
+          throw error
         } finally {
           // El servidor pudo guardar la confirmación aunque la respuesta se
           // perdiera: se relee siempre, sin ocultar el error del POST.
@@ -269,6 +276,7 @@ export function useOrderActions({
           }
         }
       })
+      if (off) throw off
       return result
     },
     onRejectDeliveryProof: async (attempt, reasonCode) => {

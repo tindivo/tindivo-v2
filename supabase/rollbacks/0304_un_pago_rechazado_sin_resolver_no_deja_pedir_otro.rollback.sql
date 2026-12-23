@@ -8,8 +8,8 @@
 --   · Existía, o no hay preimagen (base migrada antes de esta corrección) → no se toca, con un NOTICE:
 --     sin preimagen no se sabe de quién es el valor y no se pisa.
 -- Después se borra la fila de preimagen. Idempotente: una segunda corrida no encuentra preimagen y no
--- hace nada con la clave. La tabla `migration_preimages` se queda: la usa también la 0305 y no
--- estorba vacía.
+-- hace nada con la clave. La tabla `migration_preimages` se queda: la usan también la 0305 y la 0307, y
+-- no estorba vacía.
 -- Lo que permanece: los pedidos que la 0304 haya rechazado no se crearon; no hay datos que migrar.
 
 DO $preimage$

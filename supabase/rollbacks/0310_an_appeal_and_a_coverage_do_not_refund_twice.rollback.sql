@@ -1,15 +1,28 @@
--- Rollback de 0310: `resolve_appeal` vuelve al cuerpo de la 0071, `register_appeal_refund` al de la 0124 y
--- `resolve_fraud_claim` al de la 0309. Mismas firmas y mismos permisos.
--- Reabre CAX-006 (cobertura y apelación del mismo pedido) y vuelve a impedir que se registre el reembolso de una
--- apelación aprobada.
+-- Rollback de 0310: `resolve_appeal` vuelve al cuerpo de la 0071 y `resolve_fraud_claim` al de la 0309. Mismas
+-- firmas y mismos permisos.
 --
--- GUARDA: se NIEGA si queda una apelación aprobada con el reembolso pendiente. El admin pudo haber enviado ya el
--- dinero y con el cuerpo de la 0124 no podría anotarlo. Regístralas primero y reintenta. Bloquea `reports` en modo
--- EXCLUSIVE para esperar a las aprobaciones en curso y contarlas; si no entra en 10 s falla (55P03) sin cambiar nada.
--- Lo que no cubre: una aprobación que quedó en cola detrás de ese bloqueo termina después del rollback con el cuerpo
--- nuevo. Por eso, al acabar, vuelve a contar:
+-- REABRE CAX-006. Sin la 0310, NO se aprueban la cobertura de fraude y la apelación del mismo pedido, en ningún orden:
+-- el negocio quedaría con dos devoluciones. La 0309 sola niega la cobertura si la devolución ya está registrada, pero
+-- no si la apelación está aprobada y su reembolso pendiente, ni niega la apelación si la cobertura ya se aprobó.
+-- Por debajo de la 0309 no se aprueba la cobertura ni siquiera después de registrar el reembolso: `resolve_fraud_claim`
+-- ya no mira los cargos del pedido.
+--
+-- GUARDA: se NIEGA si queda una apelación aprobada con el reembolso pendiente: con una cobertura del mismo pedido
+-- daría dos cargos. Registra primero esos reembolsos (con la 0310 puesta se puede) y reintenta. Bloquea `reports` en
+-- modo EXCLUSIVE para esperar a las aprobaciones en curso y contarlas; si no entra en 10 s falla (55P03) sin cambiar
+-- nada.
+-- Lo que no cubre: una aprobación que quedó en cola detrás de ese bloqueo termina después del rollback. Por eso, al
+-- acabar, vuelve a contar y registra el reembolso de lo que salga antes de resolver ninguna cobertura de ese pedido:
 --   select id, order_id from public.reports where appeal_status = 'approved' and refund_status = 'pending';
 -- Es una sola sentencia: si la guarda se niega no corre nada más.
+--
+-- `register_appeal_refund` NO SE REVIERTE, a propósito: se queda la de la 0310. El cuerpo anterior (0124) rechaza
+-- todo reporte en `status = 'resolved'`, que es justo como `resolve_appeal` deja una apelación al aprobarla. Con él,
+-- ningún reembolso de una apelación aprobada después del rollback se podría registrar: el dinero ya enviado al cliente
+-- quedaría fuera del libro y, con la 0304 puesta, el cliente seguiría bloqueado.
+--   · Los rollbacks de la 0309 a la 0302 no la tocan: sigue siendo la de la 0310 aunque se revierta todo. No depende
+--     de ninguna de ellas (usa las mismas tablas que la de la 0124).
+--   · Reaplicar la 0310 la vuelve a crear idéntica (CREATE OR REPLACE con el mismo cuerpo).
 --
 -- Lo que permanece: los cargos, las apelaciones y las reclamaciones ya escritos. No hay datos que deshacer.
 DO $rollback$
@@ -30,7 +43,7 @@ BEGIN
     FROM public.reports
    WHERE appeal_status = 'approved' AND refund_status = 'pending';
   IF v_n > 0 THEN
-    RAISE EXCEPTION 'No se revierte: % apelación(es) aprobada(s) con el reembolso pendiente (%). Registra primero esos reembolsos y reintenta.', v_n, v_ids
+    RAISE EXCEPTION 'No se revierte: % apelación(es) aprobada(s) con el reembolso pendiente (%). Registra primero esos reembolsos (con la 0310 puesta se puede) y reintenta.', v_n, v_ids
       USING errcode = 'P0001';
   END IF;
 
@@ -118,114 +131,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.resolve_appeal(uuid, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.resolve_appeal(uuid, text, text) TO authenticated, service_role;
-$ddl$;
-
-  EXECUTE $ddl$
-CREATE OR REPLACE FUNCTION public.register_appeal_refund(
-  p_report_id uuid,
-  p_amount numeric,
-  p_refund_proof_path text,
-  p_admin_user_id uuid
-) RETURNS jsonb
-  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-DECLARE
-  v_report public.reports;
-  v_order public.orders;
-  v_expected_amount numeric;
-  v_caller uuid;
-  v_admin_user_id uuid := p_admin_user_id;
-BEGIN
-  v_caller := auth.uid();
-  IF v_caller IS NULL THEN
-    RAISE EXCEPTION 'Usuario no autenticado' USING errcode = 'P0001';
-  END IF;
-
-  IF NOT public.current_user_has_role('admin') THEN
-    RAISE EXCEPTION 'Acceso denegado: requiere rol admin' USING errcode = '42501';
-  END IF;
-
-  IF p_amount IS NULL OR p_amount <= 0 THEN
-    RAISE EXCEPTION 'Monto inválido' USING errcode = 'P0001';
-  END IF;
-
-  IF p_refund_proof_path IS NULL OR trim(p_refund_proof_path) = '' THEN
-    RAISE EXCEPTION 'Debe adjuntar la captura del Yape/Plin enviado al cliente' USING errcode = 'P0001';
-  END IF;
-
-  SELECT * INTO v_report FROM public.reports WHERE id = p_report_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Reporte no encontrado' USING errcode = 'P0002';
-  END IF;
-
-  IF v_report.type <> 'rejected_proof_disputed' THEN
-    RAISE EXCEPTION 'El reporte no es una apelación' USING errcode = 'P0001';
-  END IF;
-
-  IF v_report.status = 'resolved' OR v_report.refund_status = 'completed' THEN
-    RAISE EXCEPTION 'La devolución de este reporte ya fue completada' USING errcode = 'P0001';
-  END IF;
-
-  IF v_report.appeal_status IS DISTINCT FROM 'approved' THEN
-    RAISE EXCEPTION 'Este reporte no está aprobado o ya fue reembolsado' USING errcode = 'P0001';
-  END IF;
-
-  IF v_admin_user_id IS NULL THEN
-    v_admin_user_id := v_caller;
-  END IF;
-
-  SELECT * INTO v_order FROM public.orders WHERE id = v_report.order_id FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Pedido asociado no existe' USING errcode = 'P0002'; END IF;
-
-  v_expected_amount := COALESCE(v_order.order_amount, 0) + COALESCE(v_order.delivery_fee, 0);
-  IF v_expected_amount <= 0 THEN
-    RAISE EXCEPTION 'El pedido no cuenta con un monto reembolsable válido' USING errcode = 'P0001';
-  END IF;
-
-  IF p_amount <> v_expected_amount THEN
-    RAISE EXCEPTION 'El monto expresado (S/ %) no coincide con el total del pedido (S/ %)', p_amount, v_expected_amount
-      USING errcode = 'P0001';
-  END IF;
-
-  UPDATE public.reports
-  SET refund_status = 'completed',
-      refund_proof_path = p_refund_proof_path,
-      refund_amount = p_amount,
-      refund_completed_at = now(),
-      updated_at = now()
-  WHERE id = p_report_id;
-
-  IF v_report.business_id IS NOT NULL THEN
-    INSERT INTO public.business_charges (
-      business_id, order_id, report_id, charge_type, amount, description
-    ) VALUES (
-      v_report.business_id,
-      v_report.order_id,
-      p_report_id,
-      'refund_charge',
-      p_amount,
-      'Devolución por apelación aprobada — comprobante rechazado erróneamente'
-    );
-    -- `balance_due` lo mantiene ahora el trigger de recálculo.
-  END IF;
-
-  INSERT INTO public.order_event_log (order_id, event_type, actor_role, actor_user_id, data)
-  VALUES (v_report.order_id, 'order.refund_registered', 'admin', v_admin_user_id,
-    jsonb_build_object('reportId', p_report_id, 'amount', p_amount, 'proofPath', p_refund_proof_path));
-
-  RETURN jsonb_build_object(
-    'ok', true,
-    'reportId', p_report_id,
-    'refundAmount', p_amount,
-    'refundStatus', 'completed'
-  );
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.register_appeal_refund(uuid, numeric, text, uuid)
-  FROM PUBLIC, anon, service_role;
-GRANT EXECUTE ON FUNCTION public.register_appeal_refund(uuid, numeric, text, uuid)
-  TO authenticated;
 $ddl$;
 
   EXECUTE $ddl$

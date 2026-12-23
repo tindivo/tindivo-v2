@@ -91,17 +91,21 @@ describe('POST /business/orders/{id}/payment-confirmation', () => {
     expect(calls).toHaveLength(0)
   })
 
+  // La web de negocios distingue la confirmación apagada por `conflict`: en esta ruta, ningún otro rechazo lo usa.
   it.each([
-    ['P0002', null, 404],
-    ['P0001', 'order_closed', 409],
-    ['P0001', 'order_not_pending_yape', 409],
-    ['P0001', 'order_not_accepted', 409],
-  ])('el error %s/%s sale como %i', async (code, hint, status) => {
+    ['P0002', null, 404, 'not_found'],
+    ['P0001', 'order_closed', 409, 'invalid_state_transition'],
+    ['P0001', 'order_not_pending_yape', 409, 'invalid_state_transition'],
+    ['P0001', 'order_not_accepted', 409, 'invalid_state_transition'],
+    ['P0001', 'payment_confirmation_disabled', 409, 'conflict'],
+    ['42501', null, 500, 'internal_error'],
+  ])('el error %s/%s sale como %i %s', async (code, hint, status, problemCode) => {
     const { deps } = makeDeps(['business'], {
       rpc: async () => ({ data: null, error: { code, hint, message: 'x' } }),
     })
     const res = await businessPaymentConfirmationHandler.withDeps(deps)(req(), { id: ORDER_ID })
     expect(res.status).toBe(status)
+    expect(await res.json()).toMatchObject({ code: problemCode })
   })
 })
 
