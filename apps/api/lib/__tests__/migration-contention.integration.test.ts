@@ -1,0 +1,327 @@
+/**
+ * Aplicar y revertir las migraciones 0304–0311 con otras sesiones escribiendo a la vez (Codex, versión final, lotes A y
+ * A2: CAX-A-004, CAX-A2-002 y CAX-A2-003).
+ *
+ * CÓMO: una sesión `psql` retiene de verdad lo que le toca y la migración (o su rollback) corre en otra. Salvo en K5, la
+ * segunda termina en ROLLBACK: la base compartida no cambia.
+ *
+ * QUÉ AMARRA
+ *   K1 · 0311 con una creación retenida más de lo que espera: falla sola (55P03) y las creaciones que hacían cola
+ *        detrás siguen.
+ *   K2 · 0311 con una creación corta delante: la espera, se aplica y deja `lock_timeout` como estaba.
+ *   K3 · 0308 con un cargo retenido más de lo que espera: falla sola (55P03).
+ *   K4 · 0308 con un saldo por corregir y su negocio en plena liquidación: cede y la liquidación termina; al
+ *        reintentar, el saldo queda bien. Nunca un interbloqueo (40P01).
+ *   K5 · el rollback de la 0311 no espera a una creación manual en curso, no borra ninguna clave y, al volver a aplicar
+ *        la 0311, el reintento devuelve el mismo pedido.
+ *   K6 · los rollbacks de la 0304 y la 0305 conservan el valor que el operador cambió después, también si lo está
+ *        cambiando mientras corren, y no pisan los demás relojes.
+ *   K7 · el rollback de la 0307 conserva el permiso que alguien cambió después y repone los demás.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { setTimeout as espera } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it } from 'vitest'
+import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
+import { cleanupLedgerWorld, type LedgerWorld, seedLedgerWorld } from './helpers/ledger-fixtures'
+import { localClient as db } from './helpers/local-db'
+import { psql, sesionRetenida } from './helpers/psql-session'
+
+const SUPABASE_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../supabase')
+
+function archivo(carpeta: 'migrations' | 'rollbacks', numero: string) {
+  const dir = join(SUPABASE_DIR, carpeta)
+  const nombre = readdirSync(dir).find((f) => f.startsWith(`${numero}_`))
+  if (!nombre) throw new Error(`no existe ${carpeta}/${numero}`)
+  return `${readFileSync(join(dir, nombre), 'utf8')}\n;\n`
+}
+const migracion = (n: string) => archivo('migrations', n)
+const rollback = (n: string) => archivo('rollbacks', n)
+/** Una corrida que no deja rastro. */
+const ensayo = (...sql: string[]) => psql(['BEGIN;', ...sql, 'ROLLBACK;'].join('\n'))
+
+/** Prefijo que barre `PREFIJO_TELEFONO_EDICION` del globalSetup. */
+const TEL = '987654790'
+const mundos: LedgerWorld[] = []
+const claves: string[] = []
+
+afterEach(async () => {
+  const { data } = await db.from('orders').select('id').eq('customer_phone', TEL)
+  for (const { id } of data ?? []) {
+    await db.from('domain_events').delete().eq('aggregate_id', id)
+    await db.from('order_event_log').delete().eq('order_id', id)
+    await db.from('orders').delete().eq('id', id)
+  }
+  await db.from('address_directory').delete().eq('phone', TEL)
+  if (claves.length) await db.from('creation_idempotency').delete().in('key', claves.splice(0))
+  while (mundos.length) {
+    const w = mundos.pop()
+    if (!w) continue
+    await db.from('business_charges').delete().eq('business_id', w.businessId)
+    await db.from('restaurant_payments').delete().eq('business_id', w.businessId)
+    await cleanupLedgerWorld(w)
+  }
+})
+
+function clave() {
+  const k = crypto.randomUUID()
+  claves.push(k)
+  return k
+}
+
+const ARGS = {
+  p_delivery_method: 'delivery',
+  p_payment_intent: 'pending_cash',
+  p_total_amount: 30,
+  p_customer_name: 'Vecino Contencion',
+  p_customer_phone: TEL,
+  p_prep_time_minutes: 20,
+  p_delivery_reference: 'Porton verde frente al parque',
+  p_delivery_distance_band: 'near',
+}
+const crearManual = (key: string) =>
+  db.rpc('create_manual_order_idempotently', {
+    p_business_user_id: FIXTURES.BUSINESS_USER_ID,
+    p_key: key,
+    p_request_hash: 'k',
+    p_args: ARGS,
+  })
+const crearManualSql = (key: string) =>
+  `SELECT public.create_manual_order_idempotently('${FIXTURES.BUSINESS_USER_ID}', '${key}', 'k', '${JSON.stringify(ARGS)}') IS NOT NULL;`
+/** Una clave de otro canal sin confirmar: lo que tiene tomado cualquier creación de pedido en curso. */
+const claveDeCliente = (key: string) =>
+  `INSERT INTO public.creation_idempotency (user_id, scope, key, request_hash)
+   VALUES ('${FIXTURES.CUSTOMER_USER_ID}', 'create_order', '${key}', 'k');`
+
+describe('aplicar la 0311 y la 0308 con otras sesiones escribiendo (CAX-A-004)', () => {
+  it('K1. la 0311 no espera más de lo previsto a una creación larga, y la cola de detrás sigue', async () => {
+    const { terminado } = await sesionRetenida(
+      'k1',
+      `${claveDeCliente(clave())} SELECT pg_sleep(9);`,
+    )
+    const aplicar = ensayo(migracion('0311'))
+    // Otra creación, detrás de la migración en la cola del bloqueo.
+    await espera(1000)
+    const enCola = await crearManual(clave())
+    const r = await aplicar
+    await terminado
+
+    expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+    expect(r.stderr).toMatch(/lock timeout/i)
+    expect(r.ms).toBeLessThan(8000)
+    expect(enCola.error, JSON.stringify(enCola.error)).toBeNull()
+  }, 40_000)
+
+  it('K2. la 0311 espera a una creación corta, se aplica y devuelve lock_timeout a como estaba', async () => {
+    const { terminado } = await sesionRetenida('k2', claveDeCliente(clave()))
+    const r = await ensayo(
+      `SET LOCAL lock_timeout = '7s';`,
+      migracion('0311'),
+      `SELECT 'LT|' || current_setting('lock_timeout');`,
+    )
+    await terminado
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas).toContain('LT|7s')
+  }, 40_000)
+
+  it('K3. la 0308 no espera más de lo previsto a un cargo sin confirmar', async () => {
+    const w = await seedLedgerWorld()
+    mundos.push(w)
+    const { terminado } = await sesionRetenida(
+      'k3',
+      `INSERT INTO public.business_charges (business_id, charge_type, amount, description)
+       VALUES ('${w.businessId}', 'commission', 3.00, 'K3'); SELECT pg_sleep(13);`,
+    )
+    const r = await ensayo(migracion('0308'))
+    await terminado
+    expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+    expect(r.stderr).toMatch(/lock timeout/i)
+    expect(r.ms).toBeLessThan(13_000)
+  }, 40_000)
+
+  it('K4. la 0308 cede ante una liquidación en curso, la liquidación termina y el reintento corrige el saldo', async () => {
+    const w = await seedLedgerWorld()
+    mundos.push(w)
+    const { data: cargo, error } = await db
+      .from('business_charges')
+      .insert({
+        business_id: w.businessId,
+        charge_type: 'commission',
+        amount: 3,
+        description: 'K4',
+      })
+      .select('id')
+      .single()
+    if (error) throw new Error(error.message)
+    // Un saldo que se quedó atrás: el que la 0308 tiene que corregir.
+    await db.from('businesses').update({ balance_due: 1 }).eq('id', w.businessId)
+
+    // Bloquea el negocio (lo primero que hace `settle_business_charges`), duerme y recién entonces liquida.
+    const { terminado } = await sesionRetenida(
+      'k4',
+      `SELECT 1 FROM public.businesses WHERE id = '${w.businessId}' FOR UPDATE;
+       SELECT pg_sleep(2);
+       SELECT public.settle_business_charges('${w.businessId}', ARRAY['${cargo.id}']::uuid[], 3.00, 'yape', 'K4', '${w.businessUserId}');`,
+    )
+    // Un solo desenlace por sesión: si una espera a la otra con algo tomado, Postgres corta a una (40P01).
+    const [liquidacion, r] = await Promise.all([
+      terminado.then(
+        () => 'ok',
+        (e: Error) => e.message,
+      ),
+      ensayo(migracion('0308')),
+    ])
+    expect(liquidacion).toBe('ok')
+    expect(r.stderr).not.toMatch(/deadlock/i)
+    expect(r.code, 'debió ceder').not.toBe(0)
+    expect(r.stderr).toMatch(/could not obtain lock/i)
+
+    const { data: c } = await db
+      .from('business_charges')
+      .select('status')
+      .eq('id', cargo.id)
+      .single()
+    expect(c?.status).toBe('settled')
+
+    await db.from('businesses').update({ balance_due: 7 }).eq('id', w.businessId)
+    const otra = await ensayo(
+      migracion('0308'),
+      `SELECT 'SALDO|' || balance_due FROM public.businesses WHERE id = '${w.businessId}';`,
+    )
+    expect(otra.code, otra.stderr).toBe(0)
+    expect(otra.lineas).toContain('SALDO|0.00')
+  }, 40_000)
+})
+
+describe('revertir la 0311 con creaciones en curso (CAX-A2-002)', () => {
+  it('K5. no espera, no borra claves y al volver a aplicarla el reintento devuelve el mismo pedido', async () => {
+    const confirmada = clave()
+    const antes = await crearManual(confirmada)
+    expect(antes.error, JSON.stringify(antes.error)).toBeNull()
+    const idAntes = (antes.data as { data: { id: string } }).data.id
+    const enCurso = clave()
+
+    try {
+      const { terminado } = await sesionRetenida(
+        'k5',
+        `${crearManualSql(enCurso)} SELECT pg_sleep(1);`,
+      )
+      // El rollback corre DE VERDAD y confirma, con esa creación todavía sin confirmar.
+      const r = await psql(['BEGIN;', rollback('0311'), 'COMMIT;'].join('\n'))
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.ms, 'esperó a la creación en curso').toBeLessThan(2000)
+      await terminado
+
+      const { data: filas } = await db
+        .from('creation_idempotency')
+        .select('key,resource_id')
+        .in('key', [confirmada, enCurso])
+      expect(filas).toHaveLength(2)
+      expect(filas?.every((f) => f.resource_id)).toBe(true)
+      // Sin la función no se crea nada: falla cerrada.
+      expect((await crearManual(clave())).error).not.toBeNull()
+    } finally {
+      const vuelta = await psql(
+        ['BEGIN;', migracion('0311'), 'COMMIT;', "NOTIFY pgrst, 'reload schema';"].join('\n'),
+      )
+      expect(vuelta.code, vuelta.stderr).toBe(0)
+      // PostgREST recarga su lista de funciones por su cuenta.
+      await espera(1500)
+    }
+
+    const repetido = await crearManual(confirmada)
+    expect(repetido.error, JSON.stringify(repetido.error)).toBeNull()
+    expect(repetido.data).toMatchObject({ replayed: true, data: { id: idAntes } })
+    expect((await crearManual(enCurso)).data).toMatchObject({ replayed: true })
+    const { data: todos } = await db.from('orders').select('id').eq('customer_phone', TEL)
+    expect(todos).toHaveLength(2)
+  }, 40_000)
+})
+
+describe('revertir sin pisar lo que el operador cambió después (CAX-A2-003)', () => {
+  const VENTANA = `SELECT 'V|' || coalesce((SELECT value::text FROM public.app_settings
+    WHERE key = 'payment_block_window_hours'), 'AUSENTE');`
+  const TIMERS = `SELECT 'T|' || (value ->> 'validationMinutes') || '|' || (value ->> 'acceptanceMinutes')
+    FROM public.app_settings WHERE key = 'timers';`
+
+  it('K6a. la 0304 instaló 24 y el operador puso 48: el rollback deja 48', async () => {
+    const r = await ensayo(
+      `UPDATE public.app_settings SET value = '48' WHERE key = 'payment_block_window_hours';`,
+      rollback('0304'),
+      VENTANA,
+    )
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas).toContain('V|48')
+  })
+
+  it('K6b. sin cambios del operador, el rollback de la 0304 quita la clave que ella puso', async () => {
+    const r = await ensayo(rollback('0304'), VENTANA)
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas).toContain('V|AUSENTE')
+  })
+
+  it.each([
+    [
+      'K6c. la 0304, con el operador cambiándola a 48 en ese momento, deja 48',
+      '0304',
+      `UPDATE public.app_settings SET value = '48' WHERE key = 'payment_block_window_hours';`,
+      VENTANA,
+      'V|48',
+    ],
+    [
+      'K6d. la 0305, con el operador pasando de 8 a 12 en ese momento, deja 12',
+      '0305',
+      `UPDATE public.app_settings SET value = value || '{"validationMinutes": 12}' WHERE key = 'timers';`,
+      TIMERS,
+      'T|12|8',
+    ],
+    [
+      'K6e. la 0305, con el operador cambiando OTRO reloj, revierte el suyo y conserva ese',
+      '0305',
+      `UPDATE public.app_settings SET value = value || '{"acceptanceMinutes": 9}' WHERE key = 'timers';`,
+      TIMERS,
+      'T|5|9',
+    ],
+  ])('%s', async (_titulo, numero, cambio, leer, esperado) => {
+    const { data: antes } = await db
+      .from('app_settings')
+      .select('*')
+      .in('key', ['timers', 'payment_block_window_hours'])
+    try {
+      const { terminado } = await sesionRetenida(`k6-${numero}`, cambio)
+      const r = await ensayo(rollback(numero), leer)
+      await terminado
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toContain(esperado)
+    } finally {
+      const { error } = await db.from('app_settings').upsert(antes ?? [])
+      expect(error).toBeNull()
+    }
+  })
+
+  it('K7. el rollback de la 0307 conserva el permiso cambiado después y repone los demás', async () => {
+    const privilegios = (t: string) => `
+      SELECT '${t}|' || coalesce(string_agg(a.privilege_type, ',' ORDER BY a.privilege_type), '')
+        FROM pg_class c, aclexplode(c.relacl) a
+       WHERE c.oid = 'public.${t}'::regclass AND a.grantee = 'authenticated'::regrole
+         AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');`
+    const r = await ensayo(
+      // Después de la 0307, alguien abrió solo INSERT en una tabla y cerró UPDATE en una que ella dejó abierta.
+      'GRANT INSERT ON public.drivers TO authenticated;',
+      'REVOKE UPDATE ON public.menu_items FROM authenticated;',
+      rollback('0307'),
+      privilegios('drivers'),
+      privilegios('menu_items'),
+      privilegios('orders'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas).toEqual([
+      'drivers|INSERT',
+      'menu_items|DELETE,INSERT',
+      'orders|DELETE,INSERT,TRUNCATE,UPDATE',
+    ])
+    expect(r.stderr).toMatch(/drivers.*se conserva/)
+    expect(r.stderr).toMatch(/menu_items.*se conserva/)
+  })
+})

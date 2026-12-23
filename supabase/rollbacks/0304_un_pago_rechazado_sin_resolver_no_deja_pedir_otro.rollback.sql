@@ -4,7 +4,9 @@
 -- pantalla; Android no). Misma firma y mismos permisos.
 --
 -- CONFIGURACIÓN (CAX-004): la 0304 guardó en `public.migration_preimages` si la clave ya existía.
---   · La preimagen dice que no existía → se borra la clave (la puso la 0304).
+--   · La preimagen dice que no existía y sigue valiendo 24 → se borra la clave (la puso la 0304).
+--   · No existía, pero ya no vale 24 → alguien la cambió después: se conserva, con un NOTICE (CAX-A2-003).
+--     Lo decide el propio DELETE, que espera a quien la esté cambiando.
 --   · Existía, o no hay preimagen (base migrada antes de esta corrección) → no se toca, con un NOTICE:
 --     sin preimagen no se sabe de quién es el valor y no se pisa.
 -- Después se borra la fila de preimagen. Idempotente: una segunda corrida no encuentra preimagen y no
@@ -30,7 +32,10 @@ BEGIN
   ELSIF v_existed THEN
     RAISE NOTICE '0304 rollback: payment_block_window_hours ya existía antes de la 0304; se conserva';
   ELSE
-    DELETE FROM public.app_settings WHERE key = 'payment_block_window_hours';
+    DELETE FROM public.app_settings WHERE key = 'payment_block_window_hours' AND value = '24'::jsonb;
+    IF NOT FOUND THEN
+      RAISE NOTICE '0304 rollback: payment_block_window_hours ya no vale 24: alguien la cambió después; no se toca';
+    END IF;
   END IF;
 
   DELETE FROM public.migration_preimages WHERE migration = '0304';
