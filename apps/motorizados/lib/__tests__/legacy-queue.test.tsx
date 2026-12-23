@@ -304,6 +304,21 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(queue.peekAll()).toEqual([])
   })
 
+  it('502 en HTML al preguntar por un pedido: los demás se resuelven, y lo suyo no se adelanta (CAX-D-011)', async () => {
+    const suyo = { ...ENTREGA_V1, key: 'detras', ownerId: 'driver-a' }
+    const otro = { ...ENTREGA_V1, key: 'otro-v1', orderId: 'order-w' }
+    localStorage.setItem(OUTBOX, JSON.stringify([ENTREGA_V1, suyo, otro]))
+    entra('driver-a')
+    let n = 0
+    alLeer = async () =>
+      n++ === 0 ? new Response('<html>Bad gateway</html>', { status: 502 }) : detalle('picked_up')
+
+    await flushQueue()
+
+    expect(envios().map((e) => e.key)).toEqual(['otro-v1'])
+    expect(queue.peekAll().map((i) => i.key)).toEqual(['clave-v1', 'detras'])
+  })
+
   it('la cuenta cambia mientras se pregunta: no se adopta bajo la nueva', async () => {
     entra('driver-a')
     let responder: (r: Response) => void = () => {}

@@ -346,3 +346,45 @@ describe('el servidor falla de forma pasajera', () => {
     expect(getOptimistic()).toEqual({ 'order-1': 'delivered' })
   })
 })
+
+/** CAX-D-011: la página de error de un intermediario no es «sin red», ni un veredicto de la API. */
+describe('un error HTTP que no viene de la API', () => {
+  const pagina = (status: number) => async () =>
+    new Response('<html>Bad gateway</html>', { status })
+
+  it('502 en HTML repetido en un pedido: el otro avanza, el primero se conserva y se avisa', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    await encolar('pickup', {}, 'order-2')
+    alEnviar = async (path) =>
+      path.includes('order-1') ? pagina(502)() : new Response('{"data":{}}')
+    for (let i = 0; i < 5; i++) await flushQueue()
+    expect(peekAll().map((i) => i.orderId)).toEqual(['order-1'])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
+  })
+
+  it('el 404 del enrutador mientras se despliega no saca la entrega de la cola', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = pagina(404)
+    alLeer = pagina(404)
+    await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('el servidor niega el reenvío y al preguntarle responde un 502 en HTML: se queda, y sigue con los demás', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    await encolar('pickup', {}, 'order-2')
+    alEnviar = async (path) =>
+      path.includes('order-1') ? problema(409, 'no') : new Response('{"data":{}}')
+    alLeer = pagina(502)
+    await flushQueue()
+    expect(peekAll().map((i) => i.orderId)).toEqual(['order-1'])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('entregar con señal y recibir un 502 en HTML: queda en la cola, como antes', async () => {
+    alEnviar = pagina(502)
+    expect(await postTransition('order-1', 'deliver', { paymentReal: 'paid_cash' })).toBe('queued')
+    expect(peekAll()).toHaveLength(1)
+  })
+})

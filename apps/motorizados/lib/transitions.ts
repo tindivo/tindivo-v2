@@ -1,6 +1,6 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
+import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
 import { dismissDiscardedDelivery, recordDiscardedDelivery } from './discarded-deliveries'
 import {
@@ -185,7 +185,7 @@ export async function postTransition(
       // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
       noticeIfClosing(
         { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
-        err.problem.detail ?? err.message,
+        rejectionText(err),
       )
       return 'stale'
     }
@@ -236,9 +236,19 @@ function keepAfterFailure(item: QueuedTransition): void {
   }
 }
 
-/** Lo que el servidor contesta cuando no ha juzgado la acción: sesión por renovar, demasiadas peticiones o caída. */
-function isTransient(status: number): boolean {
+/**
+ * Contestaron, pero nadie juzgó la acción: sesión por renovar, demasiadas peticiones, caída, o un error que no viene de
+ * la API (`ApiHttpError`, con cualquier estado: el 404 del enrutador mientras se despliega no dice nada del pedido).
+ */
+function isUndecided(err: unknown): boolean {
+  if (err instanceof ApiHttpError) return true
+  if (!(err instanceof ApiError)) return false
+  const { status } = err
   return status === 401 || status === 408 || status === 429 || status >= 500
+}
+
+function rejectionText(err: unknown): string {
+  return err instanceof ApiError ? (err.problem.detail ?? err.message) : String(err)
 }
 
 type AfterRejection =
@@ -288,14 +298,15 @@ async function afterRejection(
     }
     return { outcome: 'done' }
   } catch (err) {
-    if (!(err instanceof ApiError) || sessionEpoch() !== epoch) return { outcome: 'stop' }
-    return { outcome: isTransient(err.status) ? 'retry' : 'discard' }
+    if (sessionEpoch() !== epoch) return { outcome: 'stop' }
+    if (isUndecided(err)) return { outcome: 'retry' }
+    return { outcome: err instanceof ApiError ? 'discard' : 'stop' }
   }
 }
 
 /**
  * Reintenta la cola en orden FIFO. Un fallo de red detiene el flush hasta el
- * próximo intento. Un fallo pasajero del servidor (`isTransient`) NUNCA saca el
+ * próximo intento. Un fallo pasajero del servidor (`isUndecided`) NUNCA saca el
  * item de la cola: no es un veredicto. Lo que venga detrás del MISMO pedido
  * espera con él, y si dura se avisa (`keepAfterFailure`). Un rechazo de verdad
  * lo descarta, después de comprobar que no estuviera ya registrado
@@ -327,8 +338,7 @@ export async function flushQueue(): Promise<void> {
   const epoch = sessionEpoch()
   flushing = true
   try {
-    await resolveLegacy(owner, epoch)
-    const waiting = new Set<string>()
+    const waiting = await resolveLegacy(owner, epoch)
     for (const item of peekAll()) {
       if (item.ownerId !== owner || waiting.has(item.orderId)) continue
       if (sessionEpoch() !== epoch) break
@@ -345,8 +355,9 @@ export async function flushQueue(): Promise<void> {
         remove(item.key)
         dismissDiscardedDelivery(item.key)
       } catch (err) {
-        if (err instanceof ApiError) {
-          const after: AfterRejection = isTransient(err.status)
+        const undecided = isUndecided(err)
+        if (undecided || err instanceof ApiError) {
+          const after: AfterRejection = undecided
             ? { outcome: 'retry' }
             : await afterRejection(item, signer.token, epoch)
           if (after.outcome === 'stop') break
@@ -358,7 +369,7 @@ export async function flushQueue(): Promise<void> {
           // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
           // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
           if (after.outcome === 'discard') {
-            noticeIfClosing(item, after.detail ?? err.problem.detail ?? err.message)
+            noticeIfClosing(item, after.detail ?? rejectionText(err))
           } else {
             dismissDiscardedDelivery(item.key)
           }
@@ -434,15 +445,19 @@ const STATUS_RANK = {
  * tomable. Se firma con el token de una lectura de sesión de esta cuenta, y si la sesión cambia mientras se pregunta,
  * se para sin adoptar nada.
  *
- * Un fallo de red o del servidor deja el elemento como estaba y se vuelve a preguntar en el siguiente vaciado. Lo
+ * Un fallo de red corta; uno del servidor deja ese elemento como estaba y sigue con los demás. En los dos casos se
+ * vuelve a preguntar en el siguiente vaciado. Devuelve los pedidos que se quedaron sin respuesta: lo que venga detrás
+ * de ellos en la cola espera, para no enviar una entrega antes que su recojo. Lo
  * que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se vuelve a preguntar ni le avisa a esta cuenta
  * en esta pestaña.
  */
-async function resolveLegacy(owner: string, epoch: number): Promise<void> {
+async function resolveLegacy(owner: string, epoch: number): Promise<Set<string>> {
+  const waiting = new Set<string>()
   for (const item of legacyToCheck(owner)) {
-    if (sessionEpoch() !== epoch) return
+    if (waiting.has(item.orderId)) continue
+    if (sessionEpoch() !== epoch) return waiting
     const signer = await readSigner()
-    if (signer?.ownerId !== owner || sessionEpoch() !== epoch) return
+    if (signer?.ownerId !== owner || sessionEpoch() !== epoch) return waiting
     let detail: OrderDetailResponse
     try {
       const res = await apiWithToken(signer.token).get<{ data: OrderDetailResponse }>(
@@ -454,9 +469,11 @@ async function resolveLegacy(owner: string, epoch: number): Promise<void> {
         markLegacyChecked(owner, item.key)
         continue
       }
-      return
+      waiting.add(item.orderId)
+      if (err instanceof ApiError || err instanceof ApiHttpError) continue
+      return waiting
     }
-    if (sessionEpoch() !== epoch) return
+    if (sessionEpoch() !== epoch) return waiting
     const verdict = legacyVerdict(item.action, detail)
     if (verdict === 'done' || verdict === 'expired') remove(item.key)
     else if (verdict === 'adopt') {
@@ -466,4 +483,5 @@ async function resolveLegacy(owner: string, epoch: number): Promise<void> {
       })
     } else markLegacyChecked(owner, item.key)
   }
+  return waiting
 }

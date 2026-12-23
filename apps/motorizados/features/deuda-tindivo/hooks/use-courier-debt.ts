@@ -1,6 +1,6 @@
 'use client'
 
-import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
+import { type ApiEnvelope, ApiError, ApiHttpError } from '@tindivo/api-client'
 import type { CourierDebtItem, DriverCourierDebt } from '@tindivo/contracts'
 import { useSyncExternalStore } from 'react'
 import { api } from '@/lib/api'
@@ -100,6 +100,7 @@ export async function remitCourierFee(courierOrderId: string): Promise<void> {
   try {
     await api.post('/driver/courier-debt', { courierOrderId })
   } catch (e) {
+    if (e instanceof ApiHttpError) throw e
     throw new Error(e instanceof ApiError ? (e.problem.detail ?? e.message) : 'Sin conexión')
   }
 }

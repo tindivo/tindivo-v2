@@ -1,6 +1,6 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
+import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { cn, Icon } from '@tindivo/ui'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
@@ -132,6 +132,9 @@ const AXIS_SLOP = 6
 function genericFailure(err: unknown): Failure {
   if (err instanceof ApiError) {
     return { text: err.problem.detail ?? 'No se pudo completar', tone: 'danger' }
+  }
+  if (err instanceof ApiHttpError) {
+    return { text: 'El servidor no responde bien · vuelve a intentar', tone: 'warning' }
   }
   return { text: 'Sin conexión · vuelve a intentar', tone: 'warning' }
 }
