@@ -279,18 +279,18 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     cerrarPestana(antes)
 
     const otro = abrir()
-    await enviar(otro.result, { phone: '987654002' })
+    await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(1)
     expect(otro.result.current.error).toContain('no sabemos si entró')
     expect(otro.result.current.busy).toBe(false)
     expect(refetchOrders).toHaveBeenCalledWith({ force: true })
 
     // Un doble toque no cuenta como respuesta al aviso.
-    await enviar(otro.result, { phone: '987654002' })
+    await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(1)
 
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
-    await enviar(otro.result, { phone: '987654002' })
+    await enviar(otro.result, { name: 'Otro vecino' })
     expect(claveDe(1)).not.toBe(claveDe(0))
     otro.unmount()
 
@@ -314,7 +314,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     act(() => {
       envio = una.result.current.submit(pedido, true)
     })
-    await enviar(otra.result, { phone: '987654002' })
+    await enviar(otra.result, { name: 'Otro vecino' })
     expect(claveDe(1)).not.toBe(claveDe(0))
     expect(replace).toHaveBeenCalledTimes(1)
 
@@ -343,7 +343,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(antes.result)
     antes.unmount()
     const otro = abrir()
-    await enviar(otro.result, { phone: '987654002' })
+    await enviar(otro.result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(2)
     otro.unmount()
     await enviar(abrir().result)
@@ -385,7 +385,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(antes.result)
     antes.unmount()
     vi.setSystemTime(new Date('2026-12-09T20:00:00Z'))
-    await enviar(abrir().result, { phone: '987654002' })
+    await enviar(abrir().result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(2)
     expect(localStorage).toHaveLength(0)
   })
@@ -399,6 +399,82 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(result)
     await enviar(result)
     expect(claveDe(1)).toBe(claveDe(0))
+    expect(replace).toHaveBeenCalledWith('/')
+  })
+
+  it('si el almacenamiento rechaza toda escritura, pregunta una vez y al segundo toque deja crear', async () => {
+    post.mockRejectedValueOnce(corte()).mockResolvedValue({})
+    const antes = abrir()
+    await enviar(antes.result)
+    antes.unmount()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('lleno', 'QuotaExceededError')
+    })
+    const otro = abrir()
+    await enviar(otro.result, { name: 'Otro vecino' })
+    expect(post).toHaveBeenCalledTimes(1)
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
+    await enviar(otro.result, { name: 'Otro vecino' })
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(claveDe(1)).not.toBe(claveDe(0))
+  })
+
+  it('la huella no depende del celular: no se puede sacar probando números', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000000')
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    post.mockRejectedValue(corte())
+    const guardado: string[] = []
+    for (const phone of ['987654001', '912345678']) {
+      localStorage.clear()
+      const h = abrir()
+      await enviar(h.result, { phone })
+      guardado.push(JSON.stringify(Object.entries(localStorage)))
+      h.unmount()
+    }
+    expect(guardado[0]).toContain('sums')
+    expect(guardado[1]).toBe(guardado[0])
+  })
+
+  it('dos pedidos que solo difieren en el celular: el servidor ve el conflicto y el panel avisa', async () => {
+    post
+      .mockRejectedValueOnce(corte())
+      .mockRejectedValueOnce(problema(409, 'idempotency_conflict', 'Datos distintos'))
+      .mockResolvedValue({})
+    const antes = abrir()
+    await enviar(antes.result)
+    antes.unmount()
+    const otro = abrir()
+    await enviar(otro.result, { phone: '987654002' })
+    expect(claveDe(1)).toBe(claveDe(0))
+    expect(otro.result.current.error).toContain('ya quedó registrado')
+    await enviar(otro.result, { phone: '987654002' })
+    expect(claveDe(2)).not.toBe(claveDe(0))
+  })
+
+  it.each([
+    ['a la primera', false],
+    ['tras otro corte en el formulario nuevo', true],
+  ])('formulario nuevo con los mismos datos y el primero ya registrado (%s): avisa, no lo da por creado', async (_c, otroCorte) => {
+    post.mockRejectedValueOnce(corte())
+    if (otroCorte) post.mockRejectedValueOnce(corte())
+    post
+      .mockResolvedValueOnce({ data: { replayed: true } })
+      .mockResolvedValueOnce({ data: { replayed: false } })
+    const antes = abrir()
+    await enviar(antes.result)
+    antes.unmount()
+
+    const nuevo = abrir()
+    await enviar(nuevo.result)
+    if (otroCorte) await enviar(nuevo.result)
+    expect(replace).not.toHaveBeenCalled()
+    expect(nuevo.result.current.busy).toBe(false)
+    expect(nuevo.result.current.error).toBe(
+      'Este pedido ya estaba registrado. Si es otro igual, créalo de nuevo.',
+    )
+
+    await enviar(nuevo.result)
+    expect(post.mock.lastCall?.[2]).not.toBe(claveDe(0))
     expect(replace).toHaveBeenCalledWith('/')
   })
 })

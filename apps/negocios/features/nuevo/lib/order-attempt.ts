@@ -6,7 +6,8 @@
  * la suya, y solo cuando el servidor da una respuesta definitiva: cambiar de clave a ciegas es lo que duplicaba.
  *
  * No se guardan los datos del pedido: solo una huella de 32 bits, que sirve para reconocer que se volvió a escribir el
- * mismo y no permite recuperar el nombre, el teléfono ni la dirección.
+ * mismo. No es un cifrado: quien conozca casi todo el pedido puede comprobar con ella una suposición sobre el resto. Por
+ * eso el celular queda fuera: son pocos números y se sacaría probándolos.
  */
 const PREFIX = 'tindivo:new-order-attempt'
 
@@ -37,27 +38,37 @@ export interface Attempt {
   at: number
   /** Hay un envío anterior con esta clave del que no se sabe si entró. */
   isRetry: boolean
+  /** La clave la empezó OTRO formulario: con los mismos datos, puede ser su reintento o un segundo pedido igual. */
+  isFromOtherForm: boolean
   /** Ese envío es de hace rato: si el servidor lo repite, hay que decirlo en vez de darlo por nuevo. */
   isOld: boolean
 }
 
 const nameOf = (account: string | null, key: string) => `${PREFIX}:${account}:${key}`
 
-/** FNV-1a de 32 bits, con la clave delante: la misma dirección en dos pedidos no da la misma huella. */
+/**
+ * FNV-1a de 32 bits, con la clave delante: la misma dirección en dos pedidos no da la misma huella. Sin el celular, dos
+ * pedidos que solo difieren en él comparten clave: si el primero entró, el servidor responde conflicto y el panel avisa.
+ */
 function fingerprint(key: string, body: unknown): string {
   let hash = 0x811c9dc5
-  for (const char of key + JSON.stringify(body)) {
+  const text = JSON.stringify(body, (name, v) => (name === 'customerPhone' ? undefined : v))
+  for (const char of key + text) {
     hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193)
   }
   return (hash >>> 0).toString(36)
 }
 
+/** Por los que ya se preguntó y no se pudo anotar en disco: sin esto se preguntaría siempre y no se podría crear. */
+const askedInMemory = new Set<string>()
+
 /** Sin almacenamiento (modo privado, lleno) la clave solo vive mientras viva el formulario: se envía igual. */
 function save(account: string | null, key: string, stored: Stored): void {
   try {
     localStorage.setItem(nameOf(account, key), JSON.stringify(stored))
+    askedInMemory.delete(key)
   } catch {
-    // ver arriba
+    if (stored.state === 'asked') askedInMemory.add(key)
   }
 }
 
@@ -105,22 +116,29 @@ export function beginAttempt(
 
   if (!key) {
     const doubtful = [...pending].filter(
-      ([, s]) =>
-        s.state === 'unsure' || (s.state === 'sending' && Date.now() - s.at >= IN_FLIGHT_MS),
+      ([k, s]) =>
+        !askedInMemory.has(k) &&
+        (s.state === 'unsure' || (s.state === 'sending' && Date.now() - s.at >= IN_FLIGHT_MS)),
     )
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
     if (doubtful.length > 0) return null
     const fresh = crypto.randomUUID()
     const at = Date.now()
     save(account, fresh, { at, sums: [fingerprint(fresh, body)], state: 'sending' })
-    return { key: fresh, at, isRetry: false, isOld: false }
+    return { key: fresh, at, isRetry: false, isFromOtherForm: false, isOld: false }
   }
 
   const stored = pending.get(key)
   const at = stored?.at ?? previous?.at ?? Date.now()
   const sums = new Set(stored?.sums).add(fingerprint(key, body))
   save(account, key, { at, sums: [...sums], state: stored?.state ?? 'unsure' })
-  return { key, at, isRetry: true, isOld: Date.now() - at >= RETRY_WINDOW_MS }
+  return {
+    key,
+    at,
+    isRetry: true,
+    isFromOtherForm: previous?.isFromOtherForm ?? true,
+    isOld: Date.now() - at >= RETRY_WINDOW_MS,
+  }
 }
 
 /** El servidor no dijo si entró (`unsure`), o no llegó a mirarlo (`asked`): la clave se conserva. */

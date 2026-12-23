@@ -154,6 +154,13 @@ export function useCreateOrder() {
         orderPayload,
         attempt.key,
       )
+      // El servidor devolvió el pedido de otro formulario con los mismos datos. Puede ser su reintento o un
+      // segundo pedido igual: no se da por creado, y el siguiente toque lleva clave nueva.
+      if (attempt.isFromOtherForm && res?.data?.replayed) {
+        soltar()
+        avisar('Este pedido ya estaba registrado. Si es otro igual, créalo de nuevo.')
+        return
+      }
       // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
       // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
       if (attempt.isOld && res?.data?.replayed) {
