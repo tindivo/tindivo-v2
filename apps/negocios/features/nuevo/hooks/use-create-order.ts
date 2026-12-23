@@ -185,7 +185,9 @@ export function useCreateOrder() {
       }
       router.replace('/')
     } catch (err) {
-      if (err instanceof ApiError && String(err.code).startsWith('idempotency')) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: es el
+        // único 409 de esta ruta.
         // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
         // reenviaba solo con otra clave: eso era el duplicado.
         avisarYaRegistrado()

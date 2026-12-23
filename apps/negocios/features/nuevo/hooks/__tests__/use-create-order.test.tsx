@@ -35,6 +35,14 @@ const pedido: CreateOrderPayload = {
 const problema = (status: number, code: string, detail: string) =>
   new ApiError({ type: 'about:blank', title: detail, status, code, detail } as never)
 
+/** El 409 de `POST /business/orders`: la clave ya creó un pedido con otros datos, o uno cancelado. */
+const yaRegistrado = () =>
+  problema(
+    409,
+    'conflict',
+    'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+  )
+
 const claveDe = (llamada: number) => post.mock.calls[llamada]?.[2]
 
 beforeEach(() => {
@@ -92,7 +100,7 @@ describe('useCreateOrder · un corte no duplica el pedido', () => {
   it('un conflicto avisa que el anterior sí entró, refresca el tablero y no envía otro solo', async () => {
     post
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockRejectedValueOnce(problema(409, 'idempotency_conflict', 'Idempotency-Key reutilizada'))
+      .mockRejectedValueOnce(yaRegistrado())
       .mockResolvedValue({})
     const { result } = renderHook(() => useCreateOrder())
 
@@ -192,7 +200,7 @@ describe('useCreateOrder · un corte no duplica el pedido', () => {
     refetchOrders.mockImplementationOnce(() => new Promise<void>(() => {}))
     post
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-      .mockRejectedValueOnce(problema(409, 'idempotency_conflict', 'Idempotency-Key ya usada'))
+      .mockRejectedValueOnce(yaRegistrado())
     const { result } = renderHook(() => useCreateOrder())
     await enviar(result)
     await enviar(result, { amount: '45' })
@@ -365,13 +373,10 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
   })
 
   it.each([
-    ['idempotency_conflict', 409],
-    ['idempotency_key_reused', 422],
-  ])('«%s» (%i): avisa y NUNCA reenvía solo', async (codigo, status) => {
-    post
-      .mockRejectedValueOnce(corte())
-      .mockRejectedValueOnce(problema(status, codigo, 'Datos distintos'))
-      .mockResolvedValue({})
+    ['la API nueva', yaRegistrado()],
+    ['la API anterior', problema(409, 'idempotency_conflict', 'Idempotency-Key ya usada')],
+  ])('el 409 de %s: avisa y NUNCA reenvía solo', async (_api, conflicto) => {
+    post.mockRejectedValueOnce(corte()).mockRejectedValueOnce(conflicto).mockResolvedValue({})
     const { result } = abrir()
     await enviar(result)
     await enviar(result, { amount: '45' })
@@ -451,10 +456,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
   })
 
   it('dos pedidos que solo difieren en el celular: el servidor ve el conflicto y el panel avisa', async () => {
-    post
-      .mockRejectedValueOnce(corte())
-      .mockRejectedValueOnce(problema(409, 'idempotency_conflict', 'Datos distintos'))
-      .mockResolvedValue({})
+    post.mockRejectedValueOnce(corte()).mockRejectedValueOnce(yaRegistrado()).mockResolvedValue({})
     const antes = abrir()
     await enviar(antes.result)
     antes.unmount()
