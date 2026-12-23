@@ -17,6 +17,13 @@ export interface SignOutCapableClient {
   }
 }
 
+/** Qué cuenta pidió la última salida de cada cliente. La lee `session-guard.ts` antes de revocar nada. */
+const leaving = new WeakMap<object, string | undefined>()
+
+export function accountLeaving(client: object): string | undefined {
+  return leaving.get(client)
+}
+
 /**
  * Cierra la sesión SOLO en este dispositivo. Es la única forma de cerrar sesión
  * en Tindivo: `[RNF-SEC-01]`, `[HU-X-005]`.
@@ -33,23 +40,31 @@ export interface SignOutCapableClient {
  * (sin red, 5xx) la sesión local NO se borra (medido con auth-js 2.106.2); con un
  * refresh inválido hay error y además se borra. Quien
  * llama tiene que mirar `error` antes de dar la sesión por cerrada.
+ *
+ * `account` es quien pulsó. Si al tocarle el turno la sesión ya es de otra cuenta, o si otra entra mientras responde el
+ * servidor, devuelve error y NO borra la sesión que hay (`session-guard.ts`, CAX-D-008).
  */
 export async function signOutLocal(
   client: SignOutCapableClient,
+  account?: string,
 ): Promise<{ error: AuthError | null }> {
+  leaving.set(client, account)
   return client.auth.signOut({ scope: 'local' })
 }
 
 /** Lo de `SignOutCapableClient` más leer la sesión, para saber si de verdad quedó cerrada. */
 export interface CloseSessionCapableClient extends SignOutCapableClient {
   auth: SignOutCapableClient['auth'] & {
-    getSession(): Promise<{ data: { session: unknown }; error: unknown }>
+    getSession(): Promise<{
+      data: { session: { user: { id: string } } | null }
+      error: unknown
+    }>
   }
 }
 
 /**
  * `signOutLocal` con la respuesta que le sirve a un botón: `ok` si ya no hay sesión en este dispositivo, `error` si
- * quien pulsó sigue dentro.
+ * quien pulsó sigue dentro, `stale` si la sesión que hay ya es de otra cuenta que `account`.
  *
  * Con un refresh inválido auth-js devuelve error Y borra la sesión: eso es `ok`, no «no se pudo cerrar». Se relee la
  * sesión solo si el fallo no es de red: sin red la conserva siempre, y releer sumaría otros 25 s de espera. Una
@@ -57,9 +72,10 @@ export interface CloseSessionCapableClient extends SignOutCapableClient {
  */
 export async function closeLocalSession(
   client: CloseSessionCapableClient,
-): Promise<'ok' | 'error'> {
+  account?: string,
+): Promise<'ok' | 'error' | 'stale'> {
   try {
-    const { error } = await signOutLocal(client)
+    const { error } = await signOutLocal(client, account)
     if (!error) return 'ok'
     if (isAuthRetryableFetchError(error)) return 'error'
   } catch {
@@ -67,7 +83,9 @@ export async function closeLocalSession(
   }
   try {
     const { data, error } = await client.auth.getSession()
-    return !error && !data.session ? 'ok' : 'error'
+    if (error) return 'error'
+    if (!data.session) return 'ok'
+    return account !== undefined && data.session.user.id !== account ? 'stale' : 'error'
   } catch {
     return 'error'
   }
@@ -86,10 +104,12 @@ export async function closeLocalSession(
  *
  * NO es lo que debe hacer un botón de «cerrar sesión»: eso es `signOutLocal`.
  * Este va detrás de una acción explícita y con confirmación, porque echa al
- * usuario de dispositivos que no tiene delante.
+ * usuario de dispositivos que no tiene delante. `account`, como en `signOutLocal`.
  */
 export async function signOutEverywhere(
   client: SignOutCapableClient,
+  account?: string,
 ): Promise<{ error: AuthError | null }> {
+  leaving.set(client, account)
   return client.auth.signOut({ scope: 'global' })
 }

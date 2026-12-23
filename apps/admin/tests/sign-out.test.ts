@@ -2,12 +2,14 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 /** `signOut` devuelve el error en vez de lanzarlo y conserva la sesión: el panel tiene que decirlo (R-5). */
 
-let cerrar: () => Promise<'ok' | 'error'> = async () => 'ok'
+let cerrar: (cuenta?: string) => Promise<'ok' | 'error' | 'stale'> = async () => 'ok'
 let cuenta: string | null = 'admin-a'
 let alDarDeBaja: () => void = () => {}
 let sigue: boolean | undefined
 let lecturas = 0
-vi.mock('@tindivo/supabase', () => ({ closeLocalSession: () => cerrar() }))
+vi.mock('@tindivo/supabase', () => ({
+  closeLocalSession: (_client: unknown, account?: string) => cerrar(account),
+}))
 vi.mock('@tindivo/ui', () => ({
   unsubscribeFromPush: async (_del: unknown, seguir?: () => Promise<boolean>) => {
     alDarDeBaja()
@@ -41,6 +43,13 @@ it('cerrada, no avisa', async () => {
   cerrar = async () => 'ok'
   await closeSession()
   expect(avisar).not.toHaveBeenCalled()
+})
+
+it('dice quién sale: es lo que impide que el cierre borre la sesión de quien entre (CAX-D-008)', async () => {
+  const cerrarla = vi.fn(async () => 'stale' as const)
+  cerrar = cerrarla
+  expect(await signOutDevice()).toBe('stale')
+  expect(cerrarla).toHaveBeenCalledExactlyOnceWith('admin-a')
 })
 
 it('si no se cerró, avisa', async () => {

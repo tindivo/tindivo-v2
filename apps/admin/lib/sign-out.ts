@@ -49,7 +49,8 @@ export async function signOutDevice(): Promise<SignOutResult> {
   }
   // La sesión del navegador es una sola: si ya es de otra cuenta, cerrarla la echaría a ella.
   if (await entroOtra()) return 'stale'
-  const cierre = await closeLocalSession(getSupabaseBrowser())
+  // Se dice quién pulsó: si otra cuenta entra mientras responde el servidor, su sesión no se borra (CAX-D-008).
+  const cierre = await closeLocalSession(getSupabaseBrowser(), cuenta ?? undefined)
   return cierre === 'error' && (await entroOtra()) ? 'stale' : cierre
 }
 
