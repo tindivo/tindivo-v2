@@ -786,6 +786,24 @@ class CheckoutViewModel
             mutableState.update { it.copy(phase = CheckoutPhase.Opening, createdOrderId = orderId, sending = false) }
         }
 
+        /** «Ver el pedido #…» del bloqueo por pago (CUS-CHK-019): lo busca una sola vez por toque. */
+        fun findBlockingOrder() {
+            val account = accountId
+            val shortId = mutableState.value.blockedShortId
+            if (account == null || shortId == null || mutableState.value.blockingOrder != null) return
+            val started = generation
+            mutableState.update { it.copy(blockingOrder = BlockingOrder.Searching) }
+            viewModelScope.launch {
+                val found = loader.orderIdOf(account, shortId)
+                if (!isCurrent(started, account)) return@launch
+                val result = found?.let(BlockingOrder::Found) ?: BlockingOrder.NotFound
+                mutableState.update { if (it.blockedShortId == shortId) it.copy(blockingOrder = result) else it }
+            }
+        }
+
+        /** La pantalla ya fue al pedido (o a «Mis pedidos»). */
+        fun blockingOrderHandled() = mutableState.update { it.copy(blockingOrder = null) }
+
         /** La persona abrió «Mis pedidos» desde la vista de reconciliación. */
         fun ordersOpened() = mutableState.update { it.copy(reconcileSeen = true) }
 

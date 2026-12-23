@@ -1,9 +1,15 @@
 package com.tindivo.customer.feature.checkout
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.tindivo.core.designsystem.TindivoTheme
@@ -119,6 +125,60 @@ class CheckoutBlockedCaseTest {
         )
     }
 
+    @Test
+    fun `CA-CHK-11 el bloqueo por pago lleva al pedido que bloquea`() {
+        var state by mutableStateOf(CheckoutUiState().withRejection(paymentBlocked))
+        val opened = mutableListOf<String>()
+        var asked = 0
+        var handled = 0
+        show(
+            state = { state },
+            actions = checkoutActions(onOpenOrder = { opened += it }, onOpenOrders = { opened += "Mis pedidos" }),
+            form = formActions(onFind = { asked++ }, onHandled = { handled++ }),
+        )
+
+        composeRule.onNodeWithText("Ver el pedido #$SHORT_ID").performClick()
+        assertEquals(1, asked)
+
+        state = state.copy(blockingOrder = BlockingOrder.Searching)
+        composeRule.onNodeWithText("Buscando tu pedido…").assertIsNotEnabled()
+
+        state = state.copy(blockingOrder = BlockingOrder.Found("un-id"))
+        composeRule.waitForIdle()
+        assertEquals(listOf("un-id"), opened)
+        assertEquals(1, handled)
+
+        state = state.copy(blockingOrder = null)
+        composeRule.waitForIdle()
+        state = state.copy(blockingOrder = BlockingOrder.NotFound)
+        composeRule.waitForIdle()
+        assertEquals(listOf("un-id", "Mis pedidos"), opened)
+        assertEquals(2, handled)
+    }
+
+    @Test
+    fun `la cuenta en pausa no ofrece ningun pedido`() {
+        show(state = { CheckoutUiState(phase = CheckoutPhase.Blocked) })
+        composeRule.onAllNodesWithText("Ver el pedido", substring = true).assertCountEquals(0)
+    }
+
+    private fun show(
+        state: () -> CheckoutUiState,
+        actions: CheckoutActions = checkoutActions(),
+        form: CheckoutFormActions = formActions(),
+    ) {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalSupportNumber provides SUPPORT_FALLBACK_WHATSAPP,
+                LocalAccountName provides "Rosa Quispe",
+            ) {
+                TindivoTheme {
+                    CheckoutScreen(state = state(), actions = actions, form = form, sessionSignedIn = { true })
+                }
+            }
+        }
+    }
+
     /** Toca «Escribir por WhatsApp» en el checkout bloqueado de [state] y devuelve el enlace que se abrió. */
     private fun whatsappOf(state: CheckoutUiState): String {
         val opened = mutableListOf<String>()
@@ -135,7 +195,12 @@ class CheckoutBlockedCaseTest {
                 LocalAccountName provides "Rosa Quispe",
             ) {
                 TindivoTheme {
-                    CheckoutScreen(state = state, actions = noActions, form = noForm, sessionSignedIn = { true })
+                    CheckoutScreen(
+                        state = state,
+                        actions = checkoutActions(),
+                        form = formActions(),
+                        sessionSignedIn = { true },
+                    )
                 }
             }
         }
@@ -143,24 +208,37 @@ class CheckoutBlockedCaseTest {
         return opened.single()
     }
 
-    private val noActions =
-        CheckoutActions(onBack = {}, onOrderOpened = {}, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
+    private fun checkoutActions(
+        onOpenOrder: (String) -> Unit = {},
+        onOpenOrders: () -> Unit = {},
+    ) = CheckoutActions(
+        onBack = {},
+        onOrderOpened = {},
+        onOpenOrders = onOpenOrders,
+        onSignIn = {},
+        onSeeBusinesses = {},
+        onOpenOrder = onOpenOrder,
+    )
 
-    private val noForm =
-        CheckoutFormActions(
-            onSetMethod = {},
-            onSelectAddress = {},
-            onName = {},
-            onNote = {},
-            onSelectPay = {},
-            onSelectCash = {},
-            onRetryQuote = {},
-            onRetryLoad = {},
-            onConfirm = {},
-            onOrdersOpened = {},
-            onAcknowledge = {},
-            sheets = CheckoutSheetActions({}, {}, {}, {}, {}, {}, onProfileCompleted = {}),
-        )
+    private fun formActions(
+        onFind: () -> Unit = {},
+        onHandled: () -> Unit = {},
+    ) = CheckoutFormActions(
+        onSetMethod = {},
+        onSelectAddress = {},
+        onName = {},
+        onNote = {},
+        onSelectPay = {},
+        onSelectCash = {},
+        onRetryQuote = {},
+        onRetryLoad = {},
+        onConfirm = {},
+        onOrdersOpened = {},
+        onAcknowledge = {},
+        sheets = CheckoutSheetActions({}, {}, {}, {}, {}, {}, onProfileCompleted = {}),
+        onFindBlockingOrder = onFind,
+        onBlockingOrderHandled = onHandled,
+    )
 
     private companion object {
         const val SHORT_ID = "AB2CD3EF"

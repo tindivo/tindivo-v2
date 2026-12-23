@@ -77,6 +77,13 @@ fun CheckoutScreen(
     LaunchedEffect(state.createdOrderId) {
         state.createdOrderId?.let(actions.onOrderOpened)
     }
+    LaunchedEffect(state.blockingOrder) {
+        val order = state.blockingOrder
+        // Primero se da por atendido: al volver atrás desde el pedido no se abre otra vez solo.
+        if (order is BlockingOrder.Found || order == BlockingOrder.NotFound) form.onBlockingOrderHandled()
+        if (order is BlockingOrder.Found) actions.onOpenOrder(order.orderId)
+        if (order == BlockingOrder.NotFound) actions.onOpenOrders()
+    }
     // Cada apertura de una hoja lleva su número: es la clave del ViewModel de la hoja, así que reabrirla no hereda el
     // estado de la vez anterior. Sobrevive a girar la pantalla, igual que el ViewModel de la hoja abierta.
     var openings by rememberSaveable { mutableIntStateOf(0) }
@@ -96,7 +103,7 @@ fun CheckoutScreen(
         CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
         CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
         CheckoutPhase.EmptyBag -> EmptyBagView(actions)
-        CheckoutPhase.Blocked -> BlockedView(state.blockedDetail, actions, paymentBlockShortId = state.blockedShortId)
+        CheckoutPhase.Blocked -> BlockedView(state, actions, onFindOrder = form.onFindBlockingOrder)
         CheckoutPhase.Reconcile -> ReconcileView(state, actions, form)
         CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
     }

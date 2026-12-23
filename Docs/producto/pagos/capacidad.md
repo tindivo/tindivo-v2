@@ -98,7 +98,7 @@ Estado en Android contrastado el 2026-11-19 contra `develop@25a6d537`; el defect
 | 4 | CUS-PAY-015 | EN EL CANDIDATO | En `integ/version-final` ya existe el aviso (`prepay_proof_notice`); falta que llegue a `develop`. | `feature/orders/PrepaySection.kt` |
 | 5 | CUS-PAY-006 | FALTA | La app no muestra de nuevo el comprobante enviado. | `feature/orders/` |
 | 6 | CUS-PAY-007 | FALTA | No se resalta el botón al volver de la billetera. | `feature/orders/PrepaySection.kt` |
-| 7 | CUS-PAY-008 | EN EL CANDIDATO | En `integ/version-final` el servidor ya responde 409 `conflict` con `reason: payment_blocked` y `blockingShortId` (`0304`), y el checkout de Android lo muestra; falta que llegue a `develop`. | `apps/customer/lib/payment-block.ts` |
+| 7 | CUS-PAY-008 | EN EL CANDIDATO | En `integ/version-final` el servidor ya responde 409 `conflict` con `reason: payment_blocked` y `blockingShortId` (`0304`), y el checkout de Android lo muestra y abre ese pedido (lo busca por su `short_id` en los pedidos de la cuenta: el 409 no trae el `id`); falta que llegue a `develop`. | `apps/customer/lib/payment-block.ts` |
 | 8 | CUS-PAY-010 | FALTA | No hay resumen de reclamos ni comprobante de devolución. | `feature/orders/` |
 | 9 | CUS-PAY-001 | FALTA | La sección solo pinta la cuenta atrás del pago; no pinta las etapas 1, 2, 3 ni las otras dos esperas. | `feature/orders/PrepayModels.kt` |
 | 10 | CUS-PAY-016 | FALTA | No existe «Ayuda con este pedido»; los textos de cancelación dicen «escríbenos por WhatsApp» y llevan al contacto de soporte. | `feature/orders/SupportContact.kt` · `res/values/strings.xml` |

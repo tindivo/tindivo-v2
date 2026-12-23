@@ -10,4 +10,6 @@ class CheckoutActions(
     val onOpenOrders: () -> Unit,
     val onSignIn: () -> Unit,
     val onSeeBusinesses: () -> Unit,
+    /** Un pedido que ya existía (el que bloquea pedir otro): se abre encima del checkout, sin recortar la pila. */
+    val onOpenOrder: (orderId: String) -> Unit = {},
 )

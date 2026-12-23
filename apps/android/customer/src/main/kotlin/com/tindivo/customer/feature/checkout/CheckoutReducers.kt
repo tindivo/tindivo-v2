@@ -151,7 +151,7 @@ private fun AppError.rejectionMessage(): CheckoutMessage =
 /** El estado tras un rechazo del servidor al crear el pedido (la bolsa y la clave no se tocan aquí). */
 internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
     // El bloqueo de un rechazo anterior no explica este.
-    val base = copy(sending = false, blockedShortId = null, blockedDetail = null)
+    val base = copy(sending = false, blockedShortId = null, blockingOrder = null, blockedDetail = null)
     val paymentBlock = error.paymentBlockShortId()
     return when {
         paymentBlock != null -> {
@@ -197,6 +197,7 @@ internal fun CheckoutUiState.withLoaded(
         phase = if (data.profile.blocked) CheckoutPhase.Blocked else CheckoutPhase.Form,
         // Aquí el bloqueo es el del perfil: lo que explicaba un rechazo anterior ya no vale.
         blockedShortId = null,
+        blockingOrder = null,
         blockedDetail = null,
         businessName = business?.name ?: cart.businessName,
         businessAddress = business?.address?.takeIf { it.isNotBlank() },

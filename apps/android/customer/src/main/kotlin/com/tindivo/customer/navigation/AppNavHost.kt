@@ -410,6 +410,8 @@ private fun NavGraphBuilder.checkoutDestination(navController: NavHostController
                     onOpenOrders = { navController.navigate(OrdersRoute) { launchSingleTop = true } },
                     onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
+                    // El pedido que bloquea pedir otro: «atrás» vuelve al checkout, con la bolsa intacta.
+                    onOpenOrder = { id -> navController.navigate(OrderDetailRoute(id)) { launchSingleTop = true } },
                 ),
         )
     }
