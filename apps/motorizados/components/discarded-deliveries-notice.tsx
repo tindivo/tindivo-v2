@@ -63,7 +63,9 @@ export function DiscardedDeliveriesNotice() {
   return (
     <div className="fixed inset-x-3 top-[calc(76px+env(safe-area-inset-top))] z-[95] mx-auto flex max-w-[456px] flex-col gap-2">
       {items.map((d) => {
-        const which = d.shortId ? `de #${d.shortId} ` : ''
+        const noShow = d.action === 'no_show'
+        const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${d.shortId ? ` de #${d.shortId}` : ''}`
+        const dontCharge = noShow ? '' : ' No vuelvas a cobrar.'
         return (
           <div
             key={d.key}
@@ -72,12 +74,11 @@ export function DiscardedDeliveriesNotice() {
           >
             <Icon name="error" size={20} filled className="mt-px shrink-0" />
             <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
-              {d.action === 'no_show' ? 'Tu reporte de «no apareció» ' : 'Tu entrega '}
-              {which}
-              {d.pending
-                ? 'sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.' +
-                  (d.action === 'no_show' ? '' : ' No vuelvas a cobrar.')
-                : `no se registró: ${d.detail}`}
+              {d.unsaved
+                ? `No sabemos si tu ${what} se registró y el teléfono no pudo guardar el intento. Mira el pedido antes de registrarlo otra vez.${dontCharge}`
+                : d.pending
+                  ? `Tu ${what} sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.${dontCharge}`
+                  : `Tu ${what} no se registró: ${d.detail}`}
               {/* No se pudo guardar en el teléfono (D-004): que lo sepa antes de cerrar la app. */}
               {!d.persisted && (
                 <span className="mt-1 block font-medium">

@@ -127,6 +127,11 @@ describe('sin señal y el teléfono no puede guardar', () => {
     expect(listDiscardedDeliveries()).toEqual([
       expect.objectContaining({ shortId: 'ABCD2345', persisted: false }),
     ])
+    // La petición salió: no se sabe si llegó, y el aviso no puede afirmar que no se registró (CAX-D-004).
+    render(<DiscardedDeliveriesNotice />)
+    const aviso = screen.getByRole('alert').textContent
+    expect(aviso).toContain('No sabemos si tu entrega de #ABCD2345 se registró')
+    expect(aviso).not.toContain('no se registró')
   })
 })
 

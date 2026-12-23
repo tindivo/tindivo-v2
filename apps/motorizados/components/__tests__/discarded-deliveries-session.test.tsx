@@ -15,12 +15,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * de la entrega de la cuenta anterior. Es del motorizado que encoló la entrega y solo él lo ve.
  */
 
+/** El pedido tal como lo devuelve el servidor al preguntarle. */
+let pedido: Record<string, unknown> = { status: 'picked_up' }
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
 vi.mock('@/lib/api', () => ({
   apiWithToken: () => ({
     post: (...a: [string, unknown, string?]) => post(...a),
-    // Tras una negativa se consulta el pedido: sigue recogido.
-    get: async () => ({ data: { isPreview: false, order: { status: 'picked_up' } } }),
+    // Tras una negativa se consulta el pedido.
+    get: async () => ({ data: { isPreview: false, order: pedido } }),
   }),
 }))
 // La sesión de Supabase es la que tenga `session-scope` en cada momento (el token es el `user.id`): la cola firma
@@ -73,6 +75,7 @@ async function negadaAlReconectar() {
 beforeEach(() => {
   localStorage.clear()
   post.mockReset()
+  pedido = { status: 'picked_up' }
   bindSessionOwner('driver-a')
 })
 afterEach(() => {
@@ -175,7 +178,7 @@ describe('D-005 · el aviso es del motorizado que encoló la entrega', () => {
 
 describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A que el servidor niega con B dentro', () => {
   /** A envía la entrega (sin cola), entra B y el servidor la rechaza. */
-  async function negadaConBDentro(action = 'deliver') {
+  async function negadaConBDentro(action = 'deliver', error: unknown = rechazoDeGuardia()) {
     let rechazar!: (e: unknown) => void
     post.mockImplementationOnce(
       () =>
@@ -194,7 +197,7 @@ describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A qu
     act(() => bindSessionOwner('driver-b'))
     let resultado: unknown
     await act(async () => {
-      rechazar(rechazoDeGuardia())
+      rechazar(error)
       resultado = await enVuelo
     })
     return resultado
@@ -216,6 +219,38 @@ describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A qu
     expect(listDiscardedDeliveries()).toEqual([
       expect.objectContaining({ orderId: 'order-1', shortId: 'ABCD2345', ownerId: 'driver-a' }),
     ])
+  })
+
+  // CAX-D-004: un fallo pasajero no dice si quedó registrada. No se afirma nada hasta preguntarle al servidor con A.
+  it.each([
+    ['quedó registrada', { status: 'delivered', paymentReal: 'paid_cash' }, null],
+    ['quedó con otro método', { status: 'delivered', paymentReal: 'paid_yape' }, 'otra forma'],
+    ['no quedó', { status: 'picked_up' }, DETALLE_0303],
+  ])('un 503 con B dentro es incierto: al volver A se comprueba, y %s', async (_caso, order, aviso) => {
+    const caido = new ApiError({
+      type: 'about:blank',
+      title: 'internal_error',
+      status: 503,
+      code: 'internal_error',
+      detail: 'Error interno',
+    })
+    expect(await negadaConBDentro('deliver', caido)).toBe('stale')
+    const clave = post.mock.calls[0]?.[2]
+    await act(async () => flushQueue())
+    expect(post).toHaveBeenCalledTimes(1)
+
+    act(() => bindSessionOwner(null))
+    act(() => bindSessionOwner('driver-a'))
+    render(<DiscardedDeliveriesNotice />)
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    pedido = order
+    post.mockRejectedValueOnce(rechazoDeGuardia())
+    await act(async () => flushQueue())
+    expect(post.mock.calls[1]?.[2]).toBe(clave)
+    expect(peekAll()).toEqual([])
+    if (aviso) expect(screen.getByRole('alert').textContent).toContain(aviso)
+    else expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('un rechazo de otra acción con B dentro no deja aviso de entrega', async () => {

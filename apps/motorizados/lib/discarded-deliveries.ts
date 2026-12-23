@@ -36,6 +36,8 @@ export interface DiscardedDelivery {
   at: number
   /** Sigue en la cola: el servidor lleva rato fallando y aún no se sabe si quedó. Se quita solo al resolverse. */
   pending?: true
+  /** No se sabe si quedó y el teléfono no pudo guardarla para reenviarla: nadie la va a comprobar solo. */
+  unsaved?: true
   /** Presente solo si lo descartado no fue una entrega, sino «el cliente no apareció». */
   action?: 'no_show'
   /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */

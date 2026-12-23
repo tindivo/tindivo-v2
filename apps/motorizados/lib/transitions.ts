@@ -71,17 +71,18 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  * Lo que devuelve una transición:
  *
  * - `ok`: el servidor la registró.
- * - `queued`: falló por red y quedó en la cola, a nombre de quien tocó.
+ * - `queued`: falló por red, o con un error que no es de la API, y quedó en la cola a nombre de quien tocó.
  * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
  *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
  *   - la sesión ya no era la del toque al ir a enviar (otra época, o la lectura devuelve otra cuenta): no se envió
  *     nada, ni se encoló;
  *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
- *   - la sesión cambió y falló por red: encolada a nombre de quien tocó, que la reenvía al volver;
- *   - la sesión cambió y el servidor la RECHAZÓ (4xx/5xx), o falló por red una acción que no se encola (`take`) o sin
- *     dueño: no quedó hecha ni encolada. Si era una entrega o un «no apareció» y hay dueño, queda el aviso de D-004 a
- *     nombre de quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como
- *     lo tiene el servidor.
+ *   - la sesión cambió y no se sabe si quedó (sin red, o un fallo pasajero del servidor: `isUndecided`): encolada a
+ *     nombre de quien tocó, que al volver la reenvía o descubre que ya estaba (CAX-D-004);
+ *   - la sesión cambió y el servidor la RECHAZÓ, o no se sabe de una acción que no se encola (`take`) o sin dueño: no
+ *     queda encolada. Si era una entrega o un «no apareció» rechazado y hay dueño, queda el aviso de D-004 a nombre de
+ *     quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como lo tiene
+ *     el servidor.
  */
 export type TransitionResult = 'ok' | 'queued' | 'stale'
 
@@ -105,11 +106,14 @@ const NEVER_QUEUED = new Set(['take'])
  */
 const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
-/** Deja el aviso de una acción que cierra el pedido y no quedó registrada. Las demás no avisan. */
+/**
+ * Deja el aviso de una acción que cierra el pedido. Las demás no avisan. Sin `unknown`, el servidor dijo que no quedó y
+ * `detail` es el motivo; con él, aún no se sabe: sigue en la cola (`pending`) o no se pudo guardar (`unsaved`).
+ */
 function noticeIfClosing(
   item: Omit<QueuedTransition, 'params' | 'ts'>,
   detail: string,
-  pending = false,
+  unknown?: 'pending' | 'unsaved',
 ): void {
   if (!CLOSES_ORDER.has(item.action) || !item.ownerId) return
   recordDiscardedDelivery({
@@ -120,17 +124,15 @@ function noticeIfClosing(
     at: Date.now(),
     ownerId: item.ownerId,
     ...(item.action === 'no_show' ? { action: 'no_show' as const } : {}),
-    ...(pending ? { pending: true as const } : {}),
+    ...(unknown ? { [unknown]: true as const } : {}),
   })
 }
-
-const NOT_SAVED = 'no había señal y el teléfono no pudo guardarla. Regístrala de nuevo.'
 
 /**
  * Postea una transición. Si falla por RED (no por validación del servidor),
  * la encola con su Idempotency-Key y devuelve 'queued' — la UI avanza optimista.
  * Si el teléfono no puede guardarla, relanza el fallo de red: no se da por hecho lo que nadie va a enviar.
- * Los ApiError (4xx/5xx) se relanzan: son errores reales del dominio, y las
+ * Los ApiError (4xx/5xx) se relanzan para que la hoja los diga, y las
  * acciones de `NEVER_QUEUED` relanzan también los fallos de red. Si la sesión
  * cambió entretanto, devuelve 'stale' en vez de resultado o error (ver
  * `TransitionResult`).
@@ -171,8 +173,9 @@ export async function postTransition(
     if (owner) clearOptimistic(orderId, owner)
     return stale() ? 'stale' : 'ok'
   } catch (err) {
-    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó.
-    if (err instanceof ApiError) {
+    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó. Un fallo pasajero con la sesión
+    // cambiada no es un rechazo: nadie va a ver ese error, así que sigue abajo y se encola como un corte de red.
+    if (err instanceof ApiError && !(stale() && isUndecided(err))) {
       if (!stale()) throw err
       // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
       // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
@@ -198,7 +201,11 @@ export async function postTransition(
     })
     if (!saved) {
       if (!stale()) throw err
-      noticeIfClosing({ key, orderId, action, shortId: meta.shortId, ownerId: owner }, NOT_SAVED)
+      noticeIfClosing(
+        { key, orderId, action, shortId: meta.shortId, ownerId: owner },
+        '',
+        'unsaved',
+      )
       return 'stale'
     }
     const next = NEXT_STATUS[action]
@@ -224,7 +231,7 @@ function keepAfterFailure(item: QueuedTransition): void {
   for (const other of peekAll()) {
     if (other.ownerId !== item.ownerId || other.orderId !== item.orderId) continue
     if (!CLOSES_ORDER.has(other.action) || (other.noticed && !again)) continue
-    noticeIfClosing(other, '', true)
+    noticeIfClosing(other, '', 'pending')
     updateQueued(other.key, { noticed: true })
   }
 }
