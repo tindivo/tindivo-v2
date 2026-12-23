@@ -327,7 +327,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(aviso.container.textContent).not.toContain(AVISO)
   })
 
-  it('un «soltar» heredado de un pedido suyo está vencido: se retira sin POST y sin aviso', async () => {
+  it('un «soltar» heredado de un pedido suyo está vencido: se retira sin POST y se le dice que sigue a su cargo', async () => {
     const soltar = { ...ENTREGA_V1, key: 'soltar-v1', action: 'release', params: {} }
     localStorage.setItem(OUTBOX, JSON.stringify([soltar]))
     entra('driver-a')
@@ -339,6 +339,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(envios()).toEqual([])
     expect(queue.peekAll()).toEqual([])
     expect(aviso.container.textContent).not.toContain(AVISO)
+    expect(aviso.container.textContent).toContain('No se soltó el pedido #VVVV2345')
   })
 
   it('una acción heredada que no se sabe reconciliar, aunque sea suya, se conserva sin avisar', async () => {
@@ -448,13 +449,15 @@ describe('D-006 · reconcileWithOrder: ya hecho, por hacer o ajeno', () => {
     // Vista previa: tomable y sin asignar, no es suyo.
     ['deliver', d('waiting_driver', null, true), 'keep'],
     // Soltar de hace horas está vencido: se retira sin reenviar.
-    ['release', d('heading_to_restaurant'), 'expired'],
-    ['release', d('waiting_at_restaurant'), 'expired'],
+    ['release', d('heading_to_restaurant'), 'different'],
+    ['release', d('waiting_at_restaurant'), 'different'],
+    ['release', d('picked_up'), 'done'],
+    ['release', d('delivered'), 'done'],
     // Una acción que no se sabe reconciliar se queda.
     ['accion_desconocida', d('picked_up'), 'keep'],
   ] as const)('%s con %o → %s', (action, detail, esperado) => {
     const item = { action, params: { paymentReal: 'paid_cash' } }
-    expect(reconcileWithOrder(item, detail)).toEqual({ verdict: esperado })
+    expect(reconcileWithOrder(item, detail)).toMatchObject({ verdict: esperado })
   })
 })
 

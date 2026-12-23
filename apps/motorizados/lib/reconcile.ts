@@ -28,12 +28,12 @@ export function statusRank(status: string): number {
  *   cancelaron), el servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso.
  * - `done`: ya está hecha Y COMO SE PIDIÓ. Solo esto se retira sin avisar.
  * - `different`: el pedido ya está en ese estado, pero lo registrado no es lo que se hizo (otro método, otro reparto
- *   mixto, otro motivo de cancelación). Se retira, porque reenviarla daría 409, y se le dice al motorizado (`detail`).
- * - `expired`: un «soltar» de un pedido suyo. Una intención de soltar de hace horas está vencida.
+ *   mixto, otro motivo de cancelación), o es un «soltar» y sigue a su cargo camino del local. Se retira, porque
+ *   reenviarla daría 409 (o soltaría tarde), y se le dice al motorizado (`detail`).
  * - `keep`: no es suyo (vista previa de un pedido tomable), o es una acción que no se sabe reconciliar.
  */
 export type Reconciliation =
-  | { verdict: 'adopt' | 'done' | 'expired' | 'keep' }
+  | { verdict: 'adopt' | 'done' | 'keep' }
   | { verdict: 'different'; detail: string }
 
 type Order = Pick<
@@ -76,8 +76,12 @@ export function reconcileWithOrder(
         verdict: 'different',
         detail: 'ya figura cancelado por otro motivo. Avísale al restaurante.',
       }
+    // Un «soltar» que llega hasta aquí no se reenvía: lo negaron o caducó. Si el pedido ya se recogió, se cerró o no es
+    // suyo, no hay nada que decir.
     case 'release':
-      return { verdict: 'expired' }
+      return order.status === 'heading_to_restaurant' || order.status === 'waiting_at_restaurant'
+        ? { verdict: 'different', detail: 'sigue a tu cargo.' }
+        : { verdict: 'done' }
     default:
       return { verdict: 'keep' }
   }

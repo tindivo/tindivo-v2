@@ -26,7 +26,10 @@ export interface QueuedTransition {
   orderId: string
   action: string
   params: Record<string, unknown>
+  /** Cuándo entró en la cola. Solo ordena: `enqueue` lo sube si el reloj se atrasó. */
   ts: number
+  /** La hora del teléfono al tocar. Los items viejos no la traen. */
+  touchedAt?: number
   /** Número visible del pedido, para el aviso si el servidor lo niega. Opcional: los items viejos no lo traen. */
   shortId?: string
   /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
