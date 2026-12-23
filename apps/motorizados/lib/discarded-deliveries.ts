@@ -1,5 +1,6 @@
 'use client'
 
+import { peekAll } from './offline-queue'
 import { sessionOwner, subscribeSessionScope } from './session-scope'
 
 /**
@@ -84,7 +85,9 @@ export function listDiscardedDeliveries(): DiscardedDeliveryNotice[] {
       .filter((d) => !storedKeys.has(d.key))
       .map((d) => ({ ...d, persisted: false })),
   ]
-  return all.filter((d) => d.ownerId === owner)
+  // Un pendiente que ya no está en la cola se resolvió, quizá en otra pestaña: su aviso ya no es cierto.
+  const queued = new Set(peekAll().map((i) => i.key))
+  return all.filter((d) => d.ownerId === owner && (!d.pending || queued.has(d.key)))
 }
 
 export function recordDiscardedDelivery(item: DiscardedDelivery) {

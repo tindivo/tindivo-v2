@@ -6,7 +6,6 @@ import { dismissDiscardedDelivery, recordDiscardedDelivery } from './discarded-d
 import {
   adoptLegacy,
   clearOptimistic,
-  countFailure,
   enqueue,
   legacyToCheck,
   markLegacyChecked,
@@ -15,6 +14,7 @@ import {
   reconcileOptimistic,
   remove,
   setOptimistic,
+  updateQueued,
 } from './offline-queue'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
@@ -218,16 +218,21 @@ let flushing = false
 
 /** Fallos pasajeros que se aguantan antes de avisar: con el sondeo de 15 s, algo más de un minuto. */
 const FAILURES_BEFORE_NOTICE = 5
+/** Si la caída sigue y cerraron el aviso, vuelve cada tantos fallos: unos diez minutos. */
+const FAILURES_BETWEEN_NOTICES = 40
 
-/** El servidor no ha juzgado la acción: se queda en la cola, y si ya van varios fallos se avisa (una vez). */
+/** El servidor no ha juzgado la acción: se queda en la cola, y si ya van varios fallos se avisa. */
 function keepAfterFailure(item: QueuedTransition): void {
-  countFailure(item.key)
-  if ((item.fails ?? 0) + 1 !== FAILURES_BEFORE_NOTICE) return
+  const fails = (item.fails ?? 0) + 1
+  updateQueued(item.key, { fails })
+  if (fails < FAILURES_BEFORE_NOTICE) return
+  const again = fails % FAILURES_BETWEEN_NOTICES === 0
   // Lo que frena puede ser un paso anterior (recoger): se avisa del cierre que espera detrás.
   for (const other of peekAll()) {
-    if (other.ownerId === item.ownerId && other.orderId === item.orderId) {
-      noticeIfClosing(other, '', true)
-    }
+    if (other.ownerId !== item.ownerId || other.orderId !== item.orderId) continue
+    if (!CLOSES_ORDER.has(other.action) || (other.noticed && !again)) continue
+    noticeIfClosing(other, '', true)
+    updateQueued(other.key, { noticed: true })
   }
 }
 
@@ -267,8 +272,10 @@ async function afterRejection(
     }
     const sent = item.params.paymentReal
     const saved = data.order.paymentReal
+    // «Tal cual lo planeado» no manda importes: el servidor usó los del plan y no hay nada que comparar.
     const sameSplit =
       saved !== 'paid_mixed' ||
+      item.params.cashAmount == null ||
       (Number(item.params.cashAmount) === Number(data.order.cashAmount) &&
         Number(item.params.yapeAmount) === Number(data.order.yapeAmount))
     // Un prepago se registra como `paid_prepaid` mande lo que mande la app: ahí no hay nada que comparar.

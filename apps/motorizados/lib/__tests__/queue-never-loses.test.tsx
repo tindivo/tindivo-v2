@@ -217,6 +217,17 @@ describe('ya está hecho, pero no igual', () => {
   })
 })
 
+describe('pago mixto entregado tal cual lo planeado', () => {
+  it('la hoja no manda los importes: si ya estaba registrado, no avisa', async () => {
+    await encolar('deliver', { paymentReal: 'paid_mixed' })
+    alEnviar = async () => problema(409, 'El pedido no esta recogido')
+    alLeer = async () => detalle('delivered', 'paid_mixed', { cashAmount: 10, yapeAmount: 40 })
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+})
+
 describe('el servidor falla de forma pasajera', () => {
   it.each([
     401, 429, 500, 503,
@@ -293,6 +304,36 @@ describe('el servidor falla de forma pasajera', () => {
     await flushQueue()
     expect(listDiscardedDeliveries()).toEqual([])
     expect(peekAll()).toHaveLength(1)
+  })
+
+  it('la entrega encolada cuando lo de delante ya llevaba muchos fallos también avisa', async () => {
+    await encolar('pickup')
+    alEnviar = async () => problema(503, 'caído')
+    for (let i = 0; i < 6; i++) await flushQueue()
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(503, 'caído')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
+  })
+
+  it('si la caída sigue, el aviso cerrado vuelve cada cuarenta fallos', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(500, 'Error interno')
+    for (let i = 0; i < 5; i++) await flushQueue()
+    dismissDiscardedDelivery(listDiscardedDeliveries()[0]?.key ?? '')
+    for (let i = 5; i < 39; i++) await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([])
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toHaveLength(1)
+  })
+
+  it('un aviso de pendiente cuya entrega ya no está en la cola no se enseña (la envió otra pestaña)', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(500, 'Error interno')
+    for (let i = 0; i < 5; i++) await flushQueue()
+    expect(listDiscardedDeliveries()).toHaveLength(1)
+    localStorage.clear()
+    expect(listDiscardedDeliveries()).toEqual([])
   })
 
   it('si entra lo de delante y la entrega sigue en cola, el pedido se sigue viendo entregado', async () => {

@@ -75,7 +75,8 @@ export function DiscardedDeliveriesNotice() {
               {d.action === 'no_show' ? 'Tu reporte de «no apareció» ' : 'Tu entrega '}
               {which}
               {d.pending
-                ? 'sigue sin confirmarse: el servidor no responde bien. La app la seguirá enviando; no vuelvas a cobrar.'
+                ? 'sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.' +
+                  (d.action === 'no_show' ? '' : ' No vuelvas a cobrar.')
                 : `no se registró: ${d.detail}`}
               {/* No se pudo guardar en el teléfono (D-004): que lo sepa antes de cerrar la app. */}
               {!d.persisted && (

@@ -28,6 +28,8 @@ export interface QueuedTransition {
   ownerId?: string
   /** Cuántas veces el servidor contestó con un fallo pasajero (5xx, 401, 429…) al reenviarla. */
   fails?: number
+  /** Ya se avisó de que sigue sin confirmarse. */
+  noticed?: true
   /** Heredado de la versión anterior y adoptado tras confirmarlo el servidor (D-006): avisa hasta reenviarse. */
   legacy?: true
 }
@@ -84,9 +86,12 @@ export function enqueue(item: QueuedTransition): boolean {
   return writeQueue(list)
 }
 
-/** Apunta un fallo pasajero del servidor sobre un elemento que se queda en la cola. */
-export function countFailure(key: string): void {
-  writeQueue(peekAll().map((i) => (i.key === key ? { ...i, fails: (i.fails ?? 0) + 1 } : i)))
+/** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
+export function updateQueued(
+  key: string,
+  patch: Pick<QueuedTransition, 'fails' | 'noticed'>,
+): void {
+  writeQueue(peekAll().map((i) => (i.key === key ? { ...i, ...patch } : i)))
 }
 
 export function peekAll(): QueuedTransition[] {
