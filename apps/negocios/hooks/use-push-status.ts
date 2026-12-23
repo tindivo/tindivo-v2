@@ -7,7 +7,8 @@ import {
   unsubscribeFromPush,
 } from '@tindivo/ui'
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '@/lib/api'
+import { api, apiFor } from '@/lib/api'
+import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -62,6 +63,10 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
  * motorizados reacciona al login porque ahí el aparato cambia de dueño entre
  * turnos, algo que no pasa en el mostrador. Si hiciera falta un tercer sitio,
  * ESE es el momento de subir esto a `packages/`.
+ *
+ * DE QUIÉN ES CADA OPERACIÓN (CAX-D-009). El navegador tiene una sola suscripción y este hook sigue vivo cuando la
+ * cuenta cambia. Cada alta, sondeo y baja fija al empezar la cuenta que la pide, firma solo como ella y, tras cada
+ * espera, no toca nada si la cuenta ya es otra o si hubo un alta después.
  */
 
 export type PushStatus =
@@ -187,10 +192,34 @@ function olvidarEndpointEnviado(): void {
 /** Cada cuánto `refresh()` se repite solo, sin que nadie cambie de pestaña. */
 const POLL_INTERVAL_MS = 60_000
 
-/** Registra el token y recuerda el endpoint para el chequeo de arriba. */
-async function postSubscription(sub: PushSubscriptionPayload): Promise<void> {
-  await api.post<void>('/push/subscriptions', sub)
-  recordarEndpointEnviado(sub.endpoint)
+/**
+ * Altas empezadas o terminadas, y las que siguen en curso, de cualquier instancia del hook. Un sondeo que se cruzó con
+ * una trae una respuesta vieja: «no es tuya» era verdad antes del alta, y hacerle caso la desharía.
+ */
+let altas = 0
+let altasEnCurso = 0
+async function comoAlta<T>(alta: () => Promise<T>): Promise<T> {
+  altas++
+  altasEnCurso++
+  try {
+    return await alta()
+  } finally {
+    altas++
+    altasEnCurso--
+  }
+}
+
+/** Los registros van de uno en uno: el servidor se queda con el último, que tiene que ser el de la última cuenta. */
+let ultimoRegistro: Promise<unknown> = Promise.resolve()
+
+/** Registra el token a nombre de `cuenta` y recuerda el endpoint para el chequeo de arriba. */
+function postSubscription(cuenta: string, sub: PushSubscriptionPayload): Promise<void> {
+  const registro = ultimoRegistro.then(async () => {
+    await apiFor(cuenta).post<void>('/push/subscriptions', sub)
+    recordarEndpointEnviado(sub.endpoint)
+  })
+  ultimoRegistro = registro.catch(() => {})
+  return registro
 }
 
 /**
@@ -200,16 +229,17 @@ async function postSubscription(sub: PushSubscriptionPayload): Promise<void> {
  * entere", no "hace falta uno nuevo". Nunca lanza: es trabajo de fondo, no una
  * acción que la cajera esté esperando.
  */
-async function reconfirmarSuscripcion(sub: PushSubscription): Promise<void> {
+async function reconfirmarSuscripcion(cuenta: string, sub: PushSubscription): Promise<void> {
   const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return
   try {
-    await postSubscription({
+    const payload = {
       endpoint: json.endpoint,
       keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
       userAgent: navigator.userAgent,
       installId: getInstallId(),
-    })
+    }
+    await comoAlta(() => postSubscription(cuenta, payload))
   } catch (err) {
     console.warn('[push] no se pudo reconfirmar la suscripción con el backend', err)
   }
@@ -224,10 +254,10 @@ function soportado(): boolean {
   )
 }
 
-/** ¿Hay sesión? Sin ella los endpoints de push devuelven 401. Resuelve de memoria. */
-async function haySesion(): Promise<boolean> {
+/** La cuenta con sesión, o `null`: sin ella los endpoints de push devuelven 401. Resuelve de memoria. */
+async function cuentaActual(): Promise<string | null> {
   const { data } = await getSupabaseBrowser().auth.getSession()
-  return Boolean(data.session)
+  return data.session?.user.id ?? null
 }
 
 export function usePushStatus(): {
@@ -263,6 +293,7 @@ export function usePushStatus(): {
     // Con el permiso concedido, la única prueba de que llegan avisos es que
     // haya una suscripción viva. Es la diferencia entre `granted` y
     // `subscribed`, y es exactamente donde se colaba el fallo original.
+    const altasAlEmpezar = altas
     try {
       const reg = await navigator.serviceWorker.ready
       const sub = await reg.pushManager.getSubscription()
@@ -272,18 +303,24 @@ export function usePushStatus(): {
         // `unsubscribe()` del navegador no: la verdad es que sigue suscrito.
         olvidarApagado()
 
-        if (await haySesion()) {
+        const cuenta = await cuentaActual()
+        if (cuenta) {
           // ¿ESTO QUE EL NAVEGADOR DICE TENER EXISTE DE VERDAD EN EL BACKEND,
           // Y ES NUESTRO? Sin esto, "hay un objeto en pushManager" se leía como
           // "está sonando" — y las dos veces que no lo estaba (el POST inicial
           // se perdió, o el navegador rotó el endpoint sin avisar) el navegador
           // seguía devolviendo esta misma suscripción como si nada. Ver la nota
           // grande de arriba y el caso de Al Punto.
-          const me = await api
+          const me = await apiFor(cuenta)
             .get<{ data: { owned: boolean; exists: boolean } }>(
               `/push/subscriptions/me?endpoint=${encodeURIComponent(sub.endpoint)}`,
             )
             .catch(() => ({ data: { owned: true, exists: true } }))
+
+          // La respuesta es de otra cuenta, o de antes de un alta: ya no dice nada de esta suscripción. Quien la hizo
+          // vuelve a mirar al terminar, y el cambio de cuenta también.
+          const sigueLaMisma = (await cuentaActual()) === cuenta
+          if (!sigueLaMisma || altasEnCurso > 0 || altas !== altasAlEmpezar) return
 
           if (!me.data.owned) {
             // No es nuestro (o no existe): tirar la suscripción local y dejar
@@ -300,7 +337,7 @@ export function usePushStatus(): {
           // perdió después de que `pushManager.subscribe()` ya hubiera
           // terminado. Se re-envía sin tocar el estado ni pedir nada.
           if (endpointYaEnviado() !== sub.endpoint) {
-            void reconfirmarSuscripcion(sub)
+            void reconfirmarSuscripcion(cuenta, sub)
           }
         }
 
@@ -315,6 +352,8 @@ export function usePushStatus(): {
 
   const enable = useCallback(async (): Promise<boolean> => {
     if (!soportado() || !VAPID) return false
+    // Quien lo pide, fijado antes de la primera espera: el diálogo del permiso puede quedarse abierto un buen rato.
+    const quienPide = sessionOwner()
 
     /**
      * EL PERMISO SE PIDE AQUÍ Y NO DENTRO DE `subscribeToPush`.
@@ -351,7 +390,8 @@ export function usePushStatus(): {
     // Sin sesión el POST termina en 401 y la suscripción quedaría viva en el
     // navegador pero ausente de la base: el peor de los dos mundos, porque
     // `getSubscription()` diría que sí y no llegaría nada.
-    if (!(await haySesion())) {
+    const cuenta = await cuentaActual()
+    if (!cuenta || (quienPide && cuenta !== quienPide)) {
       await refresh()
       return false
     }
@@ -361,7 +401,7 @@ export function usePushStatus(): {
       // `postSubscription` recuerda el endpoint que SÍ llegó al backend — es lo
       // que `refresh()` compara después para notar un POST que se pierde en
       // silencio. Ver la nota grande de arriba.
-      const r = await subscribeToPush(VAPID, postSubscription)
+      const r = await comoAlta(() => subscribeToPush(VAPID, (sub) => postSubscription(cuenta, sub)))
       await refresh()
       if (r !== 'subscribed') {
         // El motivo crudo va siempre a consola: sin él, un fallo en la tablet
@@ -393,12 +433,25 @@ export function usePushStatus(): {
    * proveedor devolviera 410, mientras la cajera cree que apagó los avisos.
    */
   const disable = useCallback(async (): Promise<boolean> => {
+    const cuenta = sessionOwner()
+    const entroOtra = () => sessionOwner() !== cuenta
     setBusy(true)
     recordarApagado()
     try {
-      const r = await unsubscribeFromPush((endpoint) =>
-        api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
+      const r = await unsubscribeFromPush(
+        (endpoint) =>
+          apiFor(cuenta).request<void>('/push/subscriptions', {
+            method: 'DELETE',
+            body: { endpoint },
+          }),
+        async () => !entroOtra(),
       )
+      if (entroOtra()) {
+        // Apagarlos lo decidió la cuenta anterior: la que entró no arranca muda.
+        olvidarApagado()
+        await refresh()
+        return false
+      }
       if (r === 'failed') {
         // La fila sigue en la base: los avisos van a seguir llegando. Se deshace
         // la marca para no dejar la pantalla diciendo «apagados» mientras suenan.
@@ -421,6 +474,8 @@ export function usePushStatus(): {
 
   useEffect(() => {
     void refresh()
+    // La suscripción sigue siendo de la cuenta anterior hasta que alguien mire: no se espera al sondeo.
+    const soltarCuenta = subscribeSessionScope(() => void refresh())
     // El permiso se puede conceder desde los ajustes del navegador, sin pasar
     // por la app. Al volver a la pestaña se vuelve a mirar.
     const alVolver = () => {
@@ -447,6 +502,7 @@ export function usePushStatus(): {
     const interval = window.setInterval(() => void refresh(), POLL_INTERVAL_MS)
 
     return () => {
+      soltarCuenta()
       document.removeEventListener('visibilitychange', alVolver)
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', alMensajeDelSw)
@@ -464,7 +520,7 @@ export function usePushStatus(): {
   const [devicesLoading, setDevicesLoading] = useState(false)
 
   const loadDevices = useCallback(async (): Promise<void> => {
-    if (!(await haySesion())) return
+    if (!(await cuentaActual())) return
     setDevicesLoading(true)
     try {
       // El endpoint propio va como parámetro para que el servidor marque cuál
