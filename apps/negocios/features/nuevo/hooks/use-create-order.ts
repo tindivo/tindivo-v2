@@ -142,11 +142,11 @@ export function useCreateOrder() {
       releaseAttempt(account, attempt.key)
       attemptRef.current = null
     }
-    const avisarYaRegistrado = () => {
+    const avisarYaRegistrado = (
+      mensaje = 'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+    ) => {
       soltar()
-      avisar(
-        'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
-      )
+      avisar(mensaje)
     }
 
     try {
@@ -155,16 +155,18 @@ export function useCreateOrder() {
         orderPayload,
         attempt.key,
       )
-      // El servidor devolvió el pedido de otro formulario con los mismos datos. Puede ser su reintento o un
-      // segundo pedido igual: va al tablero con un aviso, no con el sonido de creado. Quedarse aquí con el botón
-      // activo haría que un toque de más creara el doble.
-      const yaEstaba = attempt.isFromOtherForm && res?.data?.replayed === true
       // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
       // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
-      if (!yaEstaba && attempt.isOld && res?.data?.replayed) {
-        avisarYaRegistrado()
+      if (attempt.isOld && res?.data?.replayed) {
+        avisarYaRegistrado(
+          'Un pedido igual ya quedó registrado antes; ahora no se creó otro. Revísalo en Pedidos o en Historial. Si este es otro pedido, vuelve a tocar el botón.',
+        )
         return
       }
+      // El servidor devolvió el pedido que otro formulario acaba de enviar con los mismos datos. Puede ser su
+      // reintento o un segundo pedido igual: va al tablero con un aviso, no con el sonido de creado. Quedarse aquí con el botón
+      // activo haría que un toque de más creara el doble.
+      const yaEstaba = attempt.isFromOtherForm && res?.data?.replayed === true
       soltar()
       // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
       if (sessionOwner() !== account) return
@@ -174,6 +176,7 @@ export function useCreateOrder() {
       // —`usePolledQuery` se traga sus propios errores—, así que un fallo de red
       // deja el tablero como estaba pero NO atrapa a la cajera en el formulario.
       await refetchOrders({ force: true })
+      if (sessionOwner() !== account) return
       if (yaEstaba) {
         // El aviso ámbar del panel: vive en el armazón, así que se sigue viendo en el tablero.
         notifyPaymentChanged(

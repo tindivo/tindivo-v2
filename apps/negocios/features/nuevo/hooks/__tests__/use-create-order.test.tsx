@@ -508,4 +508,44 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     expect(sonar).toHaveBeenCalledTimes(1)
     expect(replace).toHaveBeenCalledTimes(2)
   })
+
+  it('corte → días después, formulario nuevo con lo mismo: no navega, dice que es de antes y el siguiente toque lo crea', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T20:00:00Z') })
+    post
+      .mockRejectedValueOnce(corte())
+      .mockResolvedValueOnce({ data: { replayed: true } })
+      .mockResolvedValue({ data: { replayed: false } })
+    const antes = abrir()
+    await enviar(antes.result)
+    cerrarPestana(antes)
+
+    vi.setSystemTime(new Date('2026-12-24T20:00:00Z'))
+    const nuevo = abrir()
+    await enviar(nuevo.result)
+    expect(claveDe(1)).toBe(claveDe(0))
+    expect(replace).not.toHaveBeenCalled()
+    expect(sonar).not.toHaveBeenCalled()
+    expect(nuevo.result.current.error).toContain('ya quedó registrado antes')
+    expect(nuevo.result.current.error).toContain('Si este es otro pedido, vuelve a tocar el botón')
+
+    await enviar(nuevo.result)
+    expect(post).toHaveBeenCalledTimes(2)
+    leerAviso()
+    await enviar(nuevo.result)
+    expect(claveDe(2)).not.toBe(claveDe(0))
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/')
+  })
+
+  it('«ya estaba registrado» de A con B ya dentro: ni aviso ni navegación en la pantalla de B', async () => {
+    render(<PaymentChangeAlertHost />)
+    post.mockRejectedValueOnce(corte()).mockResolvedValue({ data: { replayed: true } })
+    const antes = abrir()
+    await enviar(antes.result)
+    antes.unmount()
+    // B entra mientras se refresca el tablero.
+    refetchOrders.mockImplementationOnce(async () => bindSessionOwner('cajera-b'))
+    await enviar(abrir().result)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+  })
 })

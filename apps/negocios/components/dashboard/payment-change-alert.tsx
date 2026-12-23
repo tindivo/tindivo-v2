@@ -18,23 +18,31 @@ import { setPaymentChangeListener } from '@/lib/payment-change-bus'
 // También lleva el «este pedido ya estaba registrado» de Nuevo pedido: otra noticia de dinero que hay que leer en el
 // tablero, después de navegar.
 
-/** Host único, en el chrome persistente, igual que `SuccessToastHost`. */
+/** Lo que se queda cada aviso en pantalla. */
+const VISIBLE_MS = 6000
+
+/**
+ * Host único, en el chrome persistente, igual que `SuccessToastHost`. Los avisos van en fila: el siguiente espera a que
+ * termine el que se está leyendo, y no se pierde ninguno. La fila es del montaje, y el chrome se monta de nuevo con cada
+ * cuenta: la siguiente no hereda avisos.
+ */
 export function PaymentChangeAlertHost() {
-  const [alert, setAlert] = useState<{ text: string; id: number } | null>(null)
+  const [queue, setQueue] = useState<{ text: string; id: string }[]>([])
+  const alert = queue[0]
   const [shown, setShown] = useState(false)
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null
     setPaymentChangeListener((text) => {
-      if (timer) clearTimeout(timer)
-      setAlert({ text, id: Date.now() })
-      timer = setTimeout(() => setAlert(null), 6000)
+      setQueue((q) => [...q, { text, id: crypto.randomUUID() }])
     })
-    return () => {
-      setPaymentChangeListener(null)
-      if (timer) clearTimeout(timer)
-    }
+    return () => setPaymentChangeListener(null)
   }, [])
+
+  useEffect(() => {
+    if (!alert) return
+    const timer = setTimeout(() => setQueue((q) => q.slice(1)), VISIBLE_MS)
+    return () => clearTimeout(timer)
+  }, [alert])
 
   useEffect(() => {
     if (!alert) {
