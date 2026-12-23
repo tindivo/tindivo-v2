@@ -252,6 +252,22 @@ describe('lo guardado con el formato anterior no se pierde', () => {
     expect(envios).toEqual(['/driver/orders/order-2/transition'])
   })
 
+  it('con el teléfono lleno, la marca de lo retirado entra en el sitio que se libera', async () => {
+    localStorage.setItem(V1, JSON.stringify([entrega(1)]))
+    const a = await abrirPestana()
+    a.updateQueued('k1', { fails: 1 })
+    const llena = localStorage.length
+    const guardar = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k, v) {
+      if (localStorage.length >= llena) throw new DOMException('lleno', 'QuotaExceededError')
+      guardar.call(this, k, v)
+    })
+    a.remove('k1')
+    vi.restoreAllMocks()
+    const trasRecargar = await abrirPestana()
+    expect(trasRecargar.peekAll()).toEqual([])
+  })
+
   it('los avisos anteriores se siguen viendo y se pueden cerrar', async () => {
     localStorage.setItem(AVISOS_V1, JSON.stringify([aviso(1), aviso(2)]))
     const a = await abrirPestana()

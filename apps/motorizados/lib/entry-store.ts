@@ -56,6 +56,15 @@ export function createEntryStore<T extends { key: string }>(opts: {
       .filter((e) => !retiredHere.has(e.key) && !localStorage.getItem(retiredPrefix + e.key))
   }
 
+  function markRetired(key: string): boolean {
+    try {
+      localStorage.setItem(retiredPrefix + key, '1')
+      return true
+    } catch {
+      return false
+    }
+  }
+
   return {
     all() {
       try {
@@ -96,14 +105,10 @@ export function createEntryStore<T extends { key: string }>(opts: {
     drop(key) {
       try {
         // La marca, antes: al revés, otra pestaña vería un instante la versión de la lista como pendiente.
-        if (v1().some((e) => e.key === key)) {
-          try {
-            localStorage.setItem(retiredPrefix + key, '1')
-          } catch {
-            retiredHere.add(key)
-          }
-        }
+        const unmarked = v1().some((e) => e.key === key) && !markRetired(key)
         localStorage.removeItem(prefix + key)
+        // Estaba lleno: quizá quepa en lo que se acaba de liberar.
+        if (unmarked && !markRetired(key)) retiredHere.add(key)
       } catch {
         // Bloqueado: tampoco se puede leer, así que no hay nada que quitar.
       }
