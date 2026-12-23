@@ -2302,14 +2302,8 @@ describe('un usuario multirol no ve datos de otro cliente', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('PB-1 · POST /customer/orders con un pago rechazado sin resolver', () => {
-  it('409 conflict, reason payment_blocked y el short_id del pedido que bloquea; no crea nada', async () => {
-    const c = await crearCliente()
-    const idBloqueo = await pedidoCancelado(c)
-    // Dentro de las 24 h y sin apelación: bloquea (0304).
-    await db.from('orders').update({ cancelled_at: new Date().toISOString() }).eq('id', idBloqueo)
-    const { data: fila } = await db.from('orders').select('short_id').eq('id', idBloqueo).single()
-
-    const r = await pedir(postOrder, {
+  const pedirOtro = (c: Cliente) =>
+    pedir(postOrder, {
       bearer: c.token,
       method: 'POST',
       headers: { 'idempotency-key': crypto.randomUUID() },
@@ -2332,12 +2326,22 @@ describe('PB-1 · POST /customer/orders con un pago rechazado sin resolver', () 
       },
     })
 
+  it('409 conflict, reason payment_blocked y el pedido que bloquea (short_id y UUID); no crea nada', async () => {
+    const c = await crearCliente()
+    const idBloqueo = await pedidoCancelado(c)
+    // Dentro de las 24 h y sin apelación: bloquea (0304).
+    await db.from('orders').update({ cancelled_at: new Date().toISOString() }).eq('id', idBloqueo)
+    const { data: fila } = await db.from('orders').select('short_id').eq('id', idBloqueo).single()
+
+    const r = await pedirOtro(c)
+
     expect(r.status, JSON.stringify(r.body)).toBe(409)
     expect(r.headers.get('content-type')).toContain('application/problem+json')
     expect(r.body).toMatchObject({
       code: 'conflict',
       reason: 'payment_blocked',
       blockingShortId: fila?.short_id,
+      blockingOrderId: idBloqueo,
     })
     expect(r.body.detail).toContain(`#${fila?.short_id}`)
     const { count } = await db
@@ -2345,5 +2349,37 @@ describe('PB-1 · POST /customer/orders con un pago rechazado sin resolver', () 
       .select('id', { count: 'exact', head: true })
       .eq('customer_user_id', c.id)
     expect(count).toBe(1)
+  })
+
+  it('si el pedido señalado no es de la cuenta, el 409 no trae su UUID', async () => {
+    const ajeno = await pedidoCancelado(await crearCliente())
+    const { data: fila } = await db.from('orders').select('short_id').eq('id', ajeno).single()
+    const c = await crearCliente()
+    // La función solo mira pedidos de la cuenta. Aquí se finge que señala uno ajeno: la API no debe fiarse.
+    const red = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string | URL | Request, init?: RequestInit) =>
+      String(url instanceof Request ? url.url : url).includes('/rpc/create_order_idempotently')
+        ? Promise.resolve(
+            Response.json(
+              {
+                code: 'P0001',
+                message: 'payment_block',
+                hint: 'payment_block',
+                details: `payment_block:${fila?.short_id}`,
+              },
+              { status: 400 },
+            ),
+          )
+        : red(url, init),
+    )
+    try {
+      const r = await pedirOtro(c)
+      expect(r.status, JSON.stringify(r.body)).toBe(409)
+      expect(r.body.reason).toBe('payment_blocked')
+      expect('blockingOrderId' in r.body).toBe(false)
+      expect(JSON.stringify(r.body)).not.toContain(ajeno)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -125,6 +125,14 @@ describe('PB-1 · pedido bloqueado por un pago rechazado sin resolver', () => {
     expect(body.detail).toContain('#AB2CD3EF')
   })
 
+  it('con el UUID del pedido, va en blockingOrderId; sin él, el campo no aparece', async () => {
+    const id = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+    const con = await handleError(new PaymentBlockedError('AB2CD3EF', id)).json()
+    expect(con).toMatchObject({ blockingShortId: 'AB2CD3EF', blockingOrderId: id })
+    const sin = (await handleError(new PaymentBlockedError('AB2CD3EF')).json()) as object
+    expect('blockingOrderId' in sin).toBe(false)
+  })
+
   it('sin bloqueo, blockingShortId no aparece', async () => {
     const body = (await handleError(new DomainError('x', 'conflict')).json()) as Record<
       string,
