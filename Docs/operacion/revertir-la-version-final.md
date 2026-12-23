@@ -20,10 +20,27 @@ borran del historial (no se usa `migration repair`).
 
 ## Revertir
 
-1. **Las apps, primero.** El panel de negocios vuelve a su versión anterior y después la API. Sin
-   `create_manual_order_idempotently`, la API nueva no crea pedidos manuales (falla, no duplica).
-2. **Cierra los pagos únicos confirmados que sigan vivos** (entrega o cancelación). Si queda alguno, la reversión se
-   niega y dice cuáles. Solo lectura:
+**Antes de empezar: ¿el APK nuevo ya está publicado?** Si algún cliente puede tenerlo instalado, la API **no** vuelve a
+`66658c34` tal cual: ese Android exige en `prepay-info` `totalText`, `currency`, `proofOptional`, `canUploadProof`,
+`paymentProofStatus` y `paymentVerifiedAt`, y saca el plazo del pedido de `currentWait`. Sin ellos no puede pagar un
+prepago ni ver cuánto le queda. Hace falta una versión de la API que conserve esos campos y no llame a las funciones que
+la reversión quita. **Esa versión no existe:** hay que escribirla y probarla contra la base local revertida antes del
+paso 1. Donde abajo dice «la API anterior», es esa.
+
+El orden importa: el motorizado anterior no sabe que el negocio ya confirmó un pago único y propone cobrarlo por Yape.
+Mientras quede uno vivo, motorizados sigue en la versión nueva.
+
+1. **Deja lista la migración, sin aplicarla.** En una rama nueva, con el número siguiente al último:
+
+   ```bash
+   node scripts/version-final-recuperacion.mjs armar revertir 0312
+   ```
+
+   Revísala, ensáyala en local (sección de abajo) y pásala por Codex. Si una migración posterior a la `0311` define una
+   función que este archivo repondría, el script no lo escribe y dice cuál: hay que decidir qué versión queda y escribir
+   esa migración a mano. Lo mismo vale al recuperar.
+2. **Vacía los pagos únicos confirmados con las apps nuevas puestas** (entrega o cancelación), hasta que esta consulta, de
+   solo lectura, no devuelva filas:
 
    ```sql
    select short_id, status from public.orders
@@ -31,13 +48,19 @@ borran del historial (no se usa `migration repair`).
       and status not in ('delivered', 'cancelled');
    ```
 
-3. En una rama nueva, escribe la migración con el número siguiente al último y revísala:
+3. **Baja las apps en este orden**, cada una a su versión anterior:
 
-   ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0312
-   ```
+   | App | Qué se hace |
+   |---|---|
+   | Panel de negocios | Primero: deja de ofrecer la confirmación |
+   | API | Después: ya nadie puede confirmar, tampoco desde un panel que quedó abierto. Va antes del push porque, sin `create_manual_order_idempotently`, la API nueva no crea pedidos manuales (falla, no duplica) |
+   | — | **Repite la consulta.** Si salió alguno, avisa al motorizado de que no lo cobre y espera a que se cierre |
+   | Motorizados | Al final, con la consulta vacía |
+   | Admin | No se toca: solo cambió cómo cierra la sesión y registra los avisos |
+   | Web del cliente | No se toca: no cambió |
 
-4. Ensáyala en local (sección de abajo), pasa por Codex y aplícala con `supabase db push`.
+4. **Repite la consulta justo antes del push**: tiene que seguir vacía. Aplica con `supabase db push`. Si quedara alguno,
+   la reversión se niega y dice cuáles.
 5. Comprueba, solo lectura: `to_regprocedure('public.confirm_delivery_payment(uuid,uuid)')` da NULL.
 
 **Si falla**, no cambió nada y no queda registrada. Con `lock timeout` o `could not obtain lock` (55P03), algo estaba en
@@ -72,7 +95,8 @@ poder escribir tablas del servidor (`0307`).
 3. Ensáyala en local, pasa por Codex y aplícala con `supabase db push`.
 4. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
    'execute')` da `true`.
-5. Después la API y al final el panel de negocios.
+5. Después la API, luego motorizados y al final el panel de negocios: cuando el negocio pueda confirmar, el motorizado ya
+   tiene que saber que no se cobra.
 
 **Si falla en cualquier punto**, la base sigue revertida y la confirmación, apagada: no hay estado intermedio.
 
@@ -88,6 +112,7 @@ la reversión falla sin cambiar nada; libre, entra; con un error inducido en la 
 medias; y al terminar, las funciones, los permisos, la configuración, las claves y los saldos quedan igual que antes de
 revertir. Si dice que hay pagos únicos confirmados vivos, son restos de una corrida de tests interrumpida.
 
-**Límite:** `db push` no se ha ensayado contra ningún remoto. En la CLI 2.109.1 `supabase db push` delega en
+**Límite:** el ensayo cubre la base, no las apps: ninguna combinación de una app con la API anterior se ha probado aquí.
+`db push` no se ha ensayado contra ningún remoto. En la CLI 2.109.1 `supabase db push` delega en
 `supabase-go`, el mismo programa que usa el ensayo, y `supabase migration up` tiene otro motor. Con otra versión de la CLI,
 repite el ensayo antes.

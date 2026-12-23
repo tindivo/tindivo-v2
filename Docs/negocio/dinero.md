@@ -89,9 +89,13 @@ ninguna devolución.
 
 | Caso | Qué registra el sistema | Función |
 |---|---|---|
-| El negocio, Jesús o el plazo de aceptación cancela un **prepago ya verificado**, o el negocio o Jesús cancelan un **pago único que el negocio ya confirmó** (desde la `0306`; Jesús, 2026-12-20; el plazo de aceptación no llega a él: para confirmarlo, el pedido ya está aceptado) | Un cargo por el total (comida + envío). No aplica a no-show ni a comprobante rechazado en firme. Si el cargo falla, o el pedido ya tenía otra devolución, no se carga y queda abierto un reporte `prepay_refund_review` (si había uno cerrado, se reabre) | `handle_prepaid_refund_on_cancel` |
+| El negocio, Jesús o el plazo de aceptación cancela un **prepago ya verificado**, o el negocio o Jesús cancelan un **pago único que el negocio ya confirmó** (desde la `0306`; Jesús, 2026-12-20; el plazo de aceptación no llega a él: para confirmarlo, el pedido ya está aceptado) | Un cargo por el total (comida + envío). No aplica a no-show ni a comprobante rechazado en firme. Si el cargo falla, o el pedido ya tenía otra devolución, no se carga y queda abierto un reporte `prepay_refund_review` (si había uno cerrado, se reabre, con quién, cuándo y con qué nota se cerró) | `handle_prepaid_refund_on_cancel` |
 | **Apelación aprobada** (el negocio rechazó por error un comprobante) | Si el pedido ya tiene un cargo de reembolso, la apelación no se puede aprobar, para que nadie envíe dinero dos veces (desde la `0310`; Jesús, 2026-12-22; en el candidato, pendiente de su revisión). Aprobada, registrar el reembolso exige la captura del Yape o Plin enviado al cliente y carga el total al negocio; queda a nombre del admin de la sesión | `resolve_appeal` y `register_appeal_refund` |
 | **Reclamación de fraude** aprobada | Carga el monto reclamado al negocio; si el pedido ya tiene un cargo de reembolso (desde la `0309`) o una apelación aprobada con el reembolso pendiente (desde la `0310`), se niega y no carga otro (en el candidato, pendiente de la revisión de Jesús) | `resolve_fraud_claim` |
+
+**Límite conocido:** si alguien reabriera a mano, en la base, un pedido cancelado que tiene una apelación aprobada con el
+reembolso pendiente, y ese pedido se pagara, se confirmara y se cancelara otra vez, quedarían dos cargos: el automático
+no mira las apelaciones pendientes.
 
 Medido: un solo `refund_charge` en la historia, y **fue un cargo falso.** La Florencia canceló el prepago `GWYVM24F`
 (S/ 20.50, 2026-08-20 a las 20:22, hora de Lima) porque ya lo había vuelto a crear 46 segundos antes como `EFFF947D`,
