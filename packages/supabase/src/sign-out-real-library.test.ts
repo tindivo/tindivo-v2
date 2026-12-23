@@ -6,14 +6,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
  *
  * `signOut` lee la sesión, espera la respuesta de `/logout` y entonces borra lo que haya guardado, sea de quien sea;
  * `signInWithPassword` no toma el candado de la librería, así que B puede entrar durante esa espera. Aquí solo se
- * simulan la red y las cookies, que comparten las pestañas. Cada pestaña es una carga nueva de los módulos con su propio
- * cliente: `@supabase/ssr` guarda uno por página, y aquí todas las pestañas viven en el mismo proceso.
+ * simulan la red y las cookies, que comparten las pestañas. Cada pestaña tiene su propio cliente, como en el navegador:
+ * `@supabase/ssr` guarda uno por página y aquí todas viven en el mismo proceso, así que se le pide que no lo comparta.
+ * Los clientes los sigue construyendo la fábrica de la casa, con su `storageKey`.
  */
 vi.mock('@supabase/ssr', async (importOriginal) => {
   const real = await importOriginal<typeof import('@supabase/ssr')>()
-  const createBrowserClient = (url: string, key: string, options: object) =>
-    real.createBrowserClient(url, key, { ...options, isSingleton: false })
-  return { ...real, createBrowserClient }
+  const build = real.createBrowserClient
+  return {
+    ...real,
+    createBrowserClient: (url: string, key: string, options: object) =>
+      build(url, key, { ...options, isSingleton: false }),
+  }
 })
 
 const CLAVE = 'tindivo-negocios-auth'
@@ -56,6 +60,7 @@ async function abrirPestana() {
     anonKey: 'anon',
     storageKey: CLAVE,
   })
+  expect(pestanas).not.toContain(client)
   pestanas.push(client)
   const eventos: Array<string | null> = []
   client.auth.onAuthStateChange((_e, s) => {
