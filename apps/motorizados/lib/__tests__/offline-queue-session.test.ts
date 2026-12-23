@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { ApiError } from '@tindivo/api-client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,13 +13,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  *   queda (D-006; la recuperación completa, en `legacy-queue.test.tsx`).
  */
 
-const store = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => void store.set(k, v),
-  removeItem: (k: string) => void store.delete(k),
-  clear: () => store.clear(),
-})
 vi.stubGlobal('crypto', { randomUUID: () => `key-${Math.random().toString(16).slice(2)}` })
 
 const { bindSessionOwner, sessionOwner } = await import('../session-scope')
@@ -54,8 +48,7 @@ vi.mock('../supabase/client', () => ({
 }))
 
 const { flushQueue, postTransition } = await import('../transitions')
-const { enqueue, getOptimistic, peekAll, queueSize, reconcileOptimistic, setOptimistic } =
-  await import('../offline-queue')
+const { enqueue, getOptimistic, peekAll, queueSize } = await import('../offline-queue')
 const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
   '../discarded-deliveries'
 )
@@ -66,7 +59,7 @@ async function encolaSinSenal(orderId: string, action = 'pickup') {
 }
 
 beforeEach(() => {
-  store.clear()
+  localStorage.clear()
   post.mockReset()
   get.mockReset()
   enviadasComo.length = 0
@@ -137,7 +130,6 @@ describe('la cola sin conexión es de quien encoló', () => {
 
   it('un elemento sin ownerId (versión anterior) no se reenvía bajo una cuenta que el servidor no confirma: se pregunta, se conserva y no avisa de rechazo (D-006)', async () => {
     enqueue({ key: 'viejo', orderId: 'order-v', action: 'deliver', params: {}, ts: 1 })
-    setOptimistic('order-v', 'delivered', 'driver-a')
 
     bindSessionOwner('driver-a')
     // Solo el motorizado asignado obtiene el detalle: a los demás, 404.
@@ -158,8 +150,7 @@ describe('la cola sin conexión es de quien encoló', () => {
     expect(peekAll()).toEqual([expect.objectContaining({ key: 'viejo' })])
     expect(peekAll()[0]?.ownerId).toBeUndefined()
     expect(listDiscardedDeliveries()).toEqual([])
-    // No retiene el optimista: sin dueño comprobado no se va a enviar, así que el pedido se ve como está en el servidor.
-    expect(reconcileOptimistic()).toBe(0)
+    // No se pinta: sin dueño comprobado no se va a enviar, así que el pedido se ve como está en el servidor.
     expect(getOptimistic()).toEqual({})
   })
 

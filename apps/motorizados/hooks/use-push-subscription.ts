@@ -4,6 +4,7 @@ import { ApiError } from '@tindivo/api-client'
 import { getInstallId } from '@tindivo/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, apiWithToken } from '@/lib/api'
+import { inPushTurn, type PushAccount, readPushAccount, tokenOf } from '@/lib/push-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { captureTouch, signerForTouch } from '@/lib/transitions'
 
@@ -118,71 +119,80 @@ export function usePushSubscription() {
   const lastAutoHealAtRef = useRef<number>(0)
   const autoHealInFlightRef = useRef<boolean>(false)
 
-  const subscribeInternal = useCallback(async (): Promise<SubscribeResult> => {
+  const subscribeInternal = useCallback(async (who: PushAccount): Promise<SubscribeResult> => {
     if (!VAPID_PUBLIC_KEY) {
       console.error('[push] NEXT_PUBLIC_VAPID_PUBLIC_KEY no configurada')
       return { ok: false, reason: 'no-vapid' }
     }
-    if (!(await hasActiveSession())) return { ok: false, reason: 'no-session' }
-
     const reg = await navigator.serviceWorker.ready
-    let sub = await reg.pushManager.getSubscription()
-    if (!sub) {
+    return inPushTurn(async (): Promise<SubscribeResult> => {
+      const token = await tokenOf(who)
+      if (!token) return { ok: false, reason: 'no-session' }
+      let sub = await reg.pushManager.getSubscription()
+      if (!sub) {
+        try {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
+          })
+        } catch (err) {
+          const name = err instanceof Error ? err.name : 'Unknown'
+          return { ok: false, reason: `subscribe-throw:${name}` }
+        }
+      }
+
+      const json = sub.toJSON()
+      if (!json.keys?.p256dh || !json.keys?.auth) {
+        return { ok: false, reason: 'incomplete-keys' }
+      }
+      // Otra vez: registrar en el navegador puede tardar.
+      const signer = await tokenOf(who)
+      if (!signer) return { ok: false, reason: 'no-session' }
       try {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
+        await apiWithToken(signer).post<void>('/push/subscriptions', {
+          endpoint: sub.endpoint,
+          keys: {
+            p256dh: json.keys.p256dh,
+            auth: json.keys.auth,
+          },
+          userAgent: navigator.userAgent.slice(0, 300),
+          // La identidad del dispositivo para la limpieza de zombis del servidor.
+          // El `userAgent` de arriba no sirve: entre dos Android es el mismo. Ver
+          // `getInstallId` en @tindivo/ui.
+          installId: getInstallId(),
         })
       } catch (err) {
+        if (err instanceof ApiError) {
+          return { ok: false, reason: `api-error:${err.problem.code}:${err.status}` }
+        }
         const name = err instanceof Error ? err.name : 'Unknown'
-        return { ok: false, reason: `subscribe-throw:${name}` }
+        return { ok: false, reason: `error:${name}` }
       }
-    }
-
-    const json = sub.toJSON()
-    if (!json.keys?.p256dh || !json.keys?.auth) {
-      return { ok: false, reason: 'incomplete-keys' }
-    }
-    try {
-      await api.post<void>('/push/subscriptions', {
-        endpoint: sub.endpoint,
-        keys: {
-          p256dh: json.keys.p256dh,
-          auth: json.keys.auth,
-        },
-        userAgent: navigator.userAgent.slice(0, 300),
-        // La identidad del dispositivo para la limpieza de zombis del servidor.
-        // El `userAgent` de arriba no sirve: entre dos Android es el mismo. Ver
-        // `getInstallId` en @tindivo/ui.
-        installId: getInstallId(),
-      })
-      rememberSentEndpoint(sub.endpoint)
-    } catch (err) {
-      if (err instanceof ApiError) {
-        return { ok: false, reason: `api-error:${err.problem.code}:${err.status}` }
-      }
-      const name = err instanceof Error ? err.name : 'Unknown'
-      return { ok: false, reason: `error:${name}` }
-    }
-    return { ok: true }
+      // Recordado con otra cuenta dentro, esa no se volvería a registrar al ver el mismo endpoint.
+      if (await tokenOf(who)) rememberSentEndpoint(sub.endpoint)
+      return { ok: true }
+    })
   }, [])
 
-  const tryAutoHeal = useCallback(async (): Promise<void> => {
-    // Debounce: como máximo un intento por minuto. Sin esto, un subscribe que
-    // falla de forma estable se convierte en un bucle contra el backend.
-    const now = Date.now()
-    if (autoHealInFlightRef.current) return
-    if (now - lastAutoHealAtRef.current < AUTO_HEAL_MIN_INTERVAL_MS) return
-    autoHealInFlightRef.current = true
-    lastAutoHealAtRef.current = now
-    try {
-      await subscribeInternal()
-    } catch (err) {
-      console.warn('[push] auto-heal failed, retrying next cycle', err)
-    } finally {
-      autoHealInFlightRef.current = false
-    }
-  }, [subscribeInternal])
+  const tryAutoHeal = useCallback(
+    async (who: PushAccount): Promise<void> => {
+      // Debounce: como máximo un intento por minuto. Sin esto, un subscribe que
+      // falla de forma estable se convierte en un bucle contra el backend.
+      const now = Date.now()
+      if (autoHealInFlightRef.current) return
+      if (now - lastAutoHealAtRef.current < AUTO_HEAL_MIN_INTERVAL_MS) return
+      autoHealInFlightRef.current = true
+      lastAutoHealAtRef.current = now
+      try {
+        await subscribeInternal(who)
+      } catch (err) {
+        console.warn('[push] auto-heal failed, retrying next cycle', err)
+      } finally {
+        autoHealInFlightRef.current = false
+      }
+    },
+    [subscribeInternal],
+  )
 
   const checkStatus = useCallback(async (): Promise<PushStatus> => {
     if (typeof window === 'undefined') return 'default'
@@ -206,56 +216,58 @@ export function usePushSubscription() {
     }
 
     try {
+      const who = await readPushAccount()
       const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription()
-      if (sub) {
+      /** Se da de alta sin esperar y, si queda suscrito, lo pinta. */
+      const heal = (account: PushAccount) => {
+        void tryAutoHeal(account).then(async () => {
+          if (await reg.pushManager.getSubscription()) setStatus('subscribed')
+        })
+      }
+
+      // La respuesta del servidor y la baja que provoca van en el mismo turno: entre las dos no puede colarse un alta.
+      const found = await inPushTurn(async () => {
+        const sub = await reg.pushManager.getSubscription()
+        if (!sub || !who) return { sub, owned: true }
         // Validar la propiedad del endpoint: el SW puede devolver uno válido
         // pero asociado en BD a OTRO usuario (motorizado B entra en el device
         // de A sin cerrar sesión limpiamente). Ante la duda, el fallo es
         // `owned: true`: re-suscribir de más es peor que no hacer nada.
-        if (await hasActiveSession()) {
-          const me = await api
-            .get<{
-              data: { owned: boolean; exists: boolean }
-            }>(`/push/subscriptions/me?endpoint=${encodeURIComponent(sub.endpoint)}`)
-            .catch(() => ({ data: { owned: true, exists: true } }))
-          if (!me.data.owned) {
-            await sub.unsubscribe().catch(() => null)
-            forgetSentEndpoint()
-            lastAutoHealAtRef.current = 0
-            void tryAutoHeal().then(() => {
-              void (async () => {
-                const regAfter = await navigator.serviceWorker.ready
-                const subAfter = await regAfter.pushManager.getSubscription()
-                if (subAfter) setStatus('subscribed')
-              })()
-            })
-            setStatus('granted')
-            return 'granted'
-          }
+        const token = await tokenOf(who)
+        if (!token) return null
+        const me = await apiWithToken(token)
+          .get<{
+            data: { owned: boolean; exists: boolean }
+          }>(`/push/subscriptions/me?endpoint=${encodeURIComponent(sub.endpoint)}`)
+          .catch(() => ({ data: { owned: true, exists: true } }))
+        // Entró otra cuenta mientras respondía: esta suscripción ya puede ser suya.
+        if (!(await tokenOf(who))) return null
+        if (!me.data.owned) {
+          await sub.unsubscribe().catch(() => null)
+          forgetSentEndpoint()
+        }
+        return { sub, owned: me.data.owned }
+      })
+      // El sondeo era de otra cuenta: no dice nada de la de ahora, que hace el suyo.
+      if (!found) return 'granted'
 
-          // El endpoint puede haber rotado sin que el SW emita
-          // `pushsubscriptionchange`. Si el actual ≠ el último que enviamos al
-          // backend, reenviarlo en silencio.
-          if (recallSentEndpoint() !== sub.endpoint) {
-            lastAutoHealAtRef.current = 0
-            void tryAutoHeal()
-          }
+      if (found.sub && found.owned) {
+        // El endpoint puede haber rotado sin que el SW emita
+        // `pushsubscriptionchange`. Si el actual ≠ el último que enviamos al
+        // backend, reenviarlo en silencio.
+        if (who && recallSentEndpoint() !== found.sub.endpoint) {
+          lastAutoHealAtRef.current = 0
+          void tryAutoHeal(who)
         }
         setStatus('subscribed')
         return 'subscribed'
       }
-      // Permiso concedido y sub=null → el navegador rotó o revocó. Auto-heal
-      // silencioso, pero solo con sesión: sin ella el POST termina en 401.
+      // Permiso concedido y sin suscripción propia: el navegador rotó o revocó,
+      // o la que había era de otra cuenta. Auto-heal silencioso, pero solo con
+      // sesión: sin ella el POST termina en 401.
+      if (found.sub) lastAutoHealAtRef.current = 0
       setStatus('granted')
-      if (!(await hasActiveSession())) return 'granted'
-      void tryAutoHeal().then(() => {
-        void (async () => {
-          const regAfter = await navigator.serviceWorker.ready
-          const subAfter = await regAfter.pushManager.getSubscription()
-          if (subAfter) setStatus('subscribed')
-        })()
-      })
+      if (who) heal(who)
       return 'granted'
     } catch {
       setStatus('granted')
@@ -343,13 +355,17 @@ export function usePushSubscription() {
     }
     setLoading(true)
     try {
-      const result = await subscribeInternal()
+      // De quién es el alta se fija al pulsar, no cuando el service worker responda.
+      const who = await readPushAccount()
+      const result: SubscribeResult = who
+        ? await subscribeInternal(who)
+        : { ok: false, reason: 'no-session' }
       await checkStatus()
       if (!result.ok) console.error('[push:subscribe]', result.reason)
       return result
     } catch (err) {
       // Red de seguridad: `subscribeInternal` maneja sus errores conocidos,
-      // pero `hasActiveSession` y `serviceWorker.ready` pueden lanzar.
+      // pero `readPushAccount` y `serviceWorker.ready` pueden lanzar.
       const name = err instanceof Error ? err.name : 'Unknown'
       console.error('[push:subscribe] unexpected throw', err)
       await checkStatus()
@@ -368,41 +384,51 @@ export function usePushSubscription() {
    * seguirían intentando envíos contra ese endpoint hasta que el proveedor
    * devuelva 410. Ante un DELETE fallido no se toca nada local: devuelve
    * `false` y el estado sigue siendo `subscribed`, que es la verdad.
+   *
+   * `maxWaitMs`: al cerrar sesión no se espera a que termine un alta colgada. Si llega después al servidor, apunta a
+   * una suscripción que este navegador ya dio de baja.
    */
-  const unsubscribe = useCallback(async (): Promise<boolean> => {
-    // La identidad se fija al pulsar (D-005): las esperas de abajo dan tiempo a que entre otra cuenta, y entonces ni
-    // el DELETE (saldría con su sesión) ni la baja local (la suscripción del equipo ya sería suya).
-    const touch = captureTouch()
-    setLoading(true)
-    try {
-      const reg = await navigator.serviceWorker.ready
-      const sub = await reg.pushManager.getSubscription()
-      if (sub) {
-        const signer = await signerForTouch(touch)
-        if (signer === 'stale') return false
-        // `delete` no envía body; el endpoint espera `{ endpoint }`, así
-        // que se usa `request`, que es lo que hace también el v1. Va firmado
-        // con el token de la misma lectura que confirmó la cuenta.
-        await apiWithToken(signer?.token ?? null).request<void>('/push/subscriptions', {
-          method: 'DELETE',
-          body: { endpoint: sub.endpoint },
-        })
-        if ((await signerForTouch(touch)) === 'stale') return false
-        await sub.unsubscribe()
+  const unsubscribe = useCallback(
+    async (maxWaitMs?: number): Promise<boolean> => {
+      // La identidad se fija al pulsar (D-005): las esperas de abajo dan tiempo a que entre otra cuenta, y entonces ni
+      // el DELETE (saldría con su sesión) ni la baja local (la suscripción del equipo ya sería suya).
+      const touch = captureTouch()
+      setLoading(true)
+      try {
+        const reg = await navigator.serviceWorker.ready
+        // En su turno: un alta que ya salió podría llegar al servidor después de esta baja y deshacerla.
+        const removed = await inPushTurn(async () => {
+          const sub = await reg.pushManager.getSubscription()
+          if (!sub) return true
+          const signer = await signerForTouch(touch)
+          if (signer === 'stale') return false
+          // `delete` no envía body; el endpoint espera `{ endpoint }`, así
+          // que se usa `request`, que es lo que hace también el v1. Va firmado
+          // con el token de la misma lectura que confirmó la cuenta.
+          await apiWithToken(signer?.token ?? null).request<void>('/push/subscriptions', {
+            method: 'DELETE',
+            body: { endpoint: sub.endpoint },
+          })
+          if ((await signerForTouch(touch)) === 'stale') return false
+          await sub.unsubscribe()
+          return true
+        }, maxWaitMs)
+        if (!removed) return false
+        forgetSentEndpoint()
+        // Evitar que el polling vuelva a suscribir de inmediato.
+        lastAutoHealAtRef.current = Date.now()
+        await checkStatus()
+        return true
+      } catch (err) {
+        console.error('[push] unsubscribe failed', err)
+        await checkStatus()
+        return false
+      } finally {
+        setLoading(false)
       }
-      forgetSentEndpoint()
-      // Evitar que el polling vuelva a suscribir de inmediato.
-      lastAutoHealAtRef.current = Date.now()
-      await checkStatus()
-      return true
-    } catch (err) {
-      console.error('[push] unsubscribe failed', err)
-      await checkStatus()
-      return false
-    } finally {
-      setLoading(false)
-    }
-  }, [checkStatus])
+    },
+    [checkStatus],
+  )
 
   // ── Lista de dispositivos ───────────────────────────────────────────────────
   //

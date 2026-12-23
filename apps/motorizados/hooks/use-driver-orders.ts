@@ -3,7 +3,7 @@
 import { canalUnico } from '@tindivo/supabase'
 import { useMemo, useSyncExternalStore } from 'react'
 import { isToday } from '@/lib/format'
-import { getOptimistic, hasQueuedWork } from '@/lib/offline-queue'
+import { getOptimistic, hasQueuedWork, paintedStatus } from '@/lib/offline-queue'
 import { boardConfirmedByBusiness } from '@/lib/orders/card-view-model'
 import { markDoorConfirmedMany } from '@/lib/orders/door-confirmations'
 import {
@@ -182,10 +182,9 @@ subscribeAccountChange(() => {
 function recombine(): BoardOrder[] {
   const optimistic = getOptimistic()
   return rawOrders.map((o) => {
-    const next = optimistic[o.id]
     const business = businesses[o.business_id] ?? null
     const held = patches.get(o.id)
-    const base = next ? { ...o, business, status: next } : { ...o, business }
+    const base = { ...o, business, status: paintedStatus(o.status, optimistic[o.id]) }
     return held ? { ...base, ...held } : base
   })
 }

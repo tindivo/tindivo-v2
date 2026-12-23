@@ -38,6 +38,41 @@ export class ApiTimeoutError extends Error {
 }
 
 /**
+ * El servidor contestó con un error HTTP, pero sin un Problem Details: la página de un 502, el texto del enrutador
+ * mientras se despliega, un cuerpo vacío. Lo manda un intermediario: la API siempre pone `code` en sus errores.
+ *
+ * NO hereda de `ApiError`, por lo mismo que `ApiTimeoutError`: no es un veredicto de la API, ni siquiera con un 4xx.
+ * Quien discrimine por `instanceof ApiError` lo trata como resultado desconocido y conserva su clave de idempotencia.
+ * Quien necesite distinguirlo de no tener red (la cola del motorizado) mira esta clase.
+ */
+export class ApiHttpError extends Error {
+  readonly path: string
+  readonly status: number
+  constructor(path: string, status: number) {
+    // Sin la ruta: hay pantallas que enseñan este texto, y su query puede llevar el endpoint del push.
+    super(`El servidor respondió con un error (${status})`)
+    this.name = 'ApiHttpError'
+    this.path = path
+    this.status = status
+  }
+}
+
+/** El error de una respuesta que no es 2xx. Lee el cuerpo aquí para que entre en el plazo de quien llama. */
+async function errorFrom(path: string, res: Response): Promise<ApiError | ApiHttpError> {
+  const text = await res.text()
+  let body: unknown = null
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Sin JSON no hay Problem Details: el estado HTTP es todo lo que se sabe.
+  }
+  if (typeof body === 'object' && body !== null && 'code' in body) {
+    return new ApiError({ status: res.status, ...body } as ProblemDetails)
+  }
+  return new ApiHttpError(path, res.status)
+}
+
+/**
  * Cuánto se espera a la API antes de darla por perdida.
  *
  * `fetch` NO TRAE PLAZO PROPIO, y esa es toda la historia. Una petición que
@@ -154,13 +189,9 @@ export function createApiClient(opts: ApiClientOptions) {
       // El cuerpo entra DENTRO del plazo, no fuera: una respuesta que abre
       // cabeceras y luego se queda a medias cuelga igual de eterna que una que
       // no llegó nunca, y desde arriba las dos se ven idénticas.
+      if (!res.ok) throw await errorFrom(path, res)
       const text = await res.text()
-      const json: unknown = text ? JSON.parse(text) : null
-
-      if (!res.ok) {
-        throw new ApiError(json as ProblemDetails)
-      }
-      return json as T
+      return (text ? JSON.parse(text) : null) as T
     } catch (err) {
       if (lazo.vencido) throw new ApiTimeoutError(path, plazo)
       throw err
@@ -183,11 +214,7 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: lazo.signal,
       })
 
-      if (!res.ok) {
-        const text = await res.text()
-        const json: unknown = text ? JSON.parse(text) : null
-        throw new ApiError(json as ProblemDetails)
-      }
+      if (!res.ok) throw await errorFrom(path, res)
       return await res.blob()
     } catch (err) {
       if (lazo.vencido) throw new ApiTimeoutError(path, plazo)

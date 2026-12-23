@@ -24,6 +24,7 @@ import { defineConfig } from 'vitest/config'
  */
 export default defineConfig({
   oxc: { jsx: { runtime: 'automatic' } },
+  test: { setupFiles: ['./test/web-locks.ts'] },
   resolve: {
     alias: {
       '@': resolve(__dirname, './'),

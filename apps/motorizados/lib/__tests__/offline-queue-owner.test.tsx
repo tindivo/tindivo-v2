@@ -35,7 +35,7 @@ vi.mock('../supabase/client', async () => {
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
 const { postTransition } = await import('../transitions')
-const { getOptimistic, peekAll, reconcileOptimistic } = await import('../offline-queue')
+const { getOptimistic, peekAll } = await import('../offline-queue')
 const { useOnline } = await import('@/hooks/use-online')
 
 async function encolaSinSenal(orderId: string, action = 'deliver') {
@@ -97,7 +97,6 @@ describe('4 · el optimista solo se aplica al dueño de su transición', () => {
     bindSessionOwner('driver-b')
     await encolaSinSenal('order-x', 'pickup')
     expect(getOptimistic()).toEqual({ 'order-x': 'picked_up' })
-    reconcileOptimistic()
 
     bindSessionOwner(null)
     bindSessionOwner('driver-a')
@@ -113,7 +112,6 @@ describe('4 · el optimista solo se aplica al dueño de su transición', () => {
     expect(getOptimistic()).toEqual({})
     bindSessionOwner('driver-b')
     expect(getOptimistic()).toEqual({})
-    reconcileOptimistic()
 
     bindSessionOwner(null)
     bindSessionOwner('driver-a')

@@ -56,7 +56,8 @@ vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
 })
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
-const { flushQueue, legacyVerdict } = await import('../transitions')
+const { flushQueue } = await import('../transitions')
+const { reconcileWithOrder } = await import('../reconcile')
 const queue = await import('../offline-queue')
 const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
   '../discarded-deliveries'
@@ -76,7 +77,11 @@ const ENTREGA_V1 = {
 const AVISO =
   'Hay una acción guardada de una versión anterior de la app. Si es tuya, revisa tus pedidos.'
 
-function detalle(status: string, extra: Record<string, unknown> = {}) {
+function detalle(
+  status: string,
+  extra: Record<string, unknown> = {},
+  pedido: Record<string, unknown> = {},
+) {
   return new Response(
     JSON.stringify({
       data: {
@@ -85,6 +90,7 @@ function detalle(status: string, extra: Record<string, unknown> = {}) {
           shortId: 'VVVV2345',
           status,
           arrivedAtCustomerAt: '2026-12-20T00:15:00Z',
+          ...pedido,
         },
         isPreview: false,
         ...extra,
@@ -223,7 +229,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
 
   it('es suya y ya está entregada: se retira como hecha, sin reenviar ni avisar de rechazo', async () => {
     entra('driver-a')
-    alLeer = async () => detalle('delivered')
+    alLeer = async () => detalle('delivered', {}, { paymentReal: 'paid_cash' })
     const aviso = render(<DiscardedDeliveriesNotice />)
 
     await act(() => flushQueue())
@@ -232,6 +238,63 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(queue.peekAll()).toEqual([])
     expect(listDiscardedDeliveries()).toEqual([])
     expect(aviso.container.textContent).not.toContain(AVISO)
+  })
+
+  // CAX-D-003: estar en el mismo estado no es ser el mismo hecho. Lo que difiere se dice; lo que coincide, no.
+  it.each([
+    [
+      'entregado con otro método',
+      { action: 'deliver', params: { paymentReal: 'paid_cash' } },
+      ['delivered', { paymentReal: 'paid_yape' }],
+      'con otra forma de pago',
+    ],
+    [
+      'entregado con otro reparto mixto',
+      { action: 'deliver', params: { paymentReal: 'paid_mixed', cashAmount: 10, yapeAmount: 40 } },
+      ['delivered', { paymentReal: 'paid_mixed', cashAmount: 40, yapeAmount: 10 }],
+      'con otra forma de pago',
+    ],
+    [
+      'el mismo reparto mixto',
+      { action: 'deliver', params: { paymentReal: 'paid_mixed', cashAmount: 10, yapeAmount: 40 } },
+      ['delivered', { paymentReal: 'paid_mixed', cashAmount: 10, yapeAmount: 40 }],
+      null,
+    ],
+    [
+      '«no apareció» y lo canceló el admin',
+      { action: 'no_show', params: {} },
+      ['cancelled', { cancelReason: 'admin_cancelled' }],
+      'por otro motivo',
+    ],
+    [
+      '«no apareció» y así figura',
+      { action: 'no_show', params: {} },
+      ['cancelled', { cancelReason: 'no_show' }],
+      null,
+    ],
+  ] as const)('es suya y ya está hecha, %s: se retira sin reenviar y solo avisa si difiere', async (_caso, accion, [
+    estado,
+    pedido,
+  ], aviso) => {
+    localStorage.setItem(OUTBOX, JSON.stringify([{ ...ENTREGA_V1, ...accion }]))
+    entra('driver-a')
+    alLeer = async () => detalle(estado, {}, pedido)
+
+    await flushQueue()
+
+    expect(envios()).toEqual([])
+    expect(queue.peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual(
+      aviso
+        ? [
+            expect.objectContaining({
+              ownerId: 'driver-a',
+              shortId: 'VVVV2345',
+              detail: expect.stringContaining(aviso),
+            }),
+          ]
+        : [],
+    )
   })
 
   it('no es suya (404): se conserva intacta, no se reenvía y ya no le avisa a esa cuenta', async () => {
@@ -264,7 +327,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(aviso.container.textContent).not.toContain(AVISO)
   })
 
-  it('un «soltar» heredado de un pedido suyo está vencido: se retira sin POST y sin aviso', async () => {
+  it('un «soltar» heredado de un pedido suyo está vencido: se retira sin POST y se le dice que sigue a su cargo', async () => {
     const soltar = { ...ENTREGA_V1, key: 'soltar-v1', action: 'release', params: {} }
     localStorage.setItem(OUTBOX, JSON.stringify([soltar]))
     entra('driver-a')
@@ -276,6 +339,7 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     expect(envios()).toEqual([])
     expect(queue.peekAll()).toEqual([])
     expect(aviso.container.textContent).not.toContain(AVISO)
+    expect(aviso.container.textContent).toContain('No se soltó el pedido #VVVV2345')
   })
 
   it('una acción heredada que no se sabe reconciliar, aunque sea suya, se conserva sin avisar', async () => {
@@ -302,6 +366,21 @@ describe('D-006 · recuperación de la entrega heredada al reconectar', () => {
     await flushQueue()
     expect(envios()).toHaveLength(1)
     expect(queue.peekAll()).toEqual([])
+  })
+
+  it('502 en HTML al preguntar por un pedido: los demás se resuelven, y lo suyo no se adelanta (CAX-D-011)', async () => {
+    const suyo = { ...ENTREGA_V1, key: 'detras', ownerId: 'driver-a' }
+    const otro = { ...ENTREGA_V1, key: 'otro-v1', orderId: 'order-w' }
+    localStorage.setItem(OUTBOX, JSON.stringify([ENTREGA_V1, suyo, otro]))
+    entra('driver-a')
+    let n = 0
+    alLeer = async () =>
+      n++ === 0 ? new Response('<html>Bad gateway</html>', { status: 502 }) : detalle('picked_up')
+
+    await flushQueue()
+
+    expect(envios().map((e) => e.key)).toEqual(['otro-v1'])
+    expect(queue.peekAll().map((i) => i.key)).toEqual(['clave-v1', 'detras'])
   })
 
   it('la cuenta cambia mientras se pregunta: no se adopta bajo la nueva', async () => {
@@ -341,10 +420,17 @@ describe('D-006 · la heredada pone en marcha el vaciado', () => {
   })
 })
 
-describe('D-006 · legacyVerdict: ya hecho, por hacer o ajeno', () => {
+describe('D-006 · reconcileWithOrder: ya hecho, por hacer o ajeno', () => {
   const d = (status: string, arrivedAtCustomerAt: string | null = null, isPreview = false) => ({
     isPreview,
-    order: { status, arrivedAtCustomerAt },
+    order: {
+      status,
+      arrivedAtCustomerAt,
+      paymentReal: 'paid_cash',
+      cashAmount: null,
+      yapeAmount: null,
+      cancelReason: 'no_show',
+    },
   })
   it.each([
     ['arrived', d('heading_to_restaurant'), 'adopt'],
@@ -363,12 +449,15 @@ describe('D-006 · legacyVerdict: ya hecho, por hacer o ajeno', () => {
     // Vista previa: tomable y sin asignar, no es suyo.
     ['deliver', d('waiting_driver', null, true), 'keep'],
     // Soltar de hace horas está vencido: se retira sin reenviar.
-    ['release', d('heading_to_restaurant'), 'expired'],
-    ['release', d('waiting_at_restaurant'), 'expired'],
+    ['release', d('heading_to_restaurant'), 'different'],
+    ['release', d('waiting_at_restaurant'), 'different'],
+    ['release', d('picked_up'), 'done'],
+    ['release', d('delivered'), 'done'],
     // Una acción que no se sabe reconciliar se queda.
     ['accion_desconocida', d('picked_up'), 'keep'],
   ] as const)('%s con %o → %s', (action, detail, esperado) => {
-    expect(legacyVerdict(action, detail)).toBe(esperado)
+    const item = { action, params: { paymentReal: 'paid_cash' } }
+    expect(reconcileWithOrder(item, detail)).toMatchObject({ verdict: esperado })
   })
 })
 
@@ -384,5 +473,26 @@ describe('revisión ajena, segunda pasada, punto 2 · gemelo de M13 en la resolu
     expect(peticiones.filter((p) => p.auth === 'Bearer tok-driver-b')).toEqual([])
     expect(peticiones).toEqual([])
     expect(queue.peekAll()).toEqual([ENTREGA_V1])
+  })
+})
+
+describe('lo que va detrás de un heredado sin consultar espera, aunque se preguntara antes por otro', () => {
+  it('se cae la red al preguntar por otro pedido: la entrega no se adelanta a su recojo', async () => {
+    const recojo = { key: 'recojo-2', orderId: 'order-2', action: 'pickup', params: {}, ts: 2 }
+    localStorage.setItem(OUTBOX, JSON.stringify([ENTREGA_V1, recojo]))
+    entra('driver-a')
+    queue.enqueue({
+      key: 'entrega-2',
+      orderId: 'order-2',
+      action: 'deliver',
+      params: { paymentReal: 'paid_cash' },
+      ts: 3,
+      ownerId: 'driver-a',
+    })
+    alLeer = () => Promise.reject(new TypeError('Failed to fetch'))
+    await flushQueue()
+    expect(lecturas()).toHaveLength(1)
+    expect(envios()).toEqual([])
+    expect(queue.peekAll().map((i) => i.key)).toEqual(['clave-v1', 'recojo-2', 'entrega-2'])
   })
 })

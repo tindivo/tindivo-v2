@@ -1,6 +1,6 @@
 'use client'
 
-import { Icon } from '@tindivo/ui'
+import { Icon, IconButton } from '@tindivo/ui'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   type DiscardedDeliveryNotice,
@@ -36,6 +36,26 @@ function useLegacyPending(): boolean {
   )
 }
 
+function noticeText(d: DiscardedDeliveryNotice): string {
+  const number = d.shortId ? ` #${d.shortId}` : ''
+  if (d.action === 'release') {
+    if (d.unsaved)
+      return `No sabemos si se soltó el pedido${number}. Míralo antes de soltarlo otra vez.`
+    return d.pending
+      ? `Soltar el pedido${number} quedó pendiente de enviar. Hasta que se confirme, cuenta con que sigue a tu cargo.`
+      : `No se soltó el pedido${number}: sigue a tu cargo. Suéltalo otra vez si aún quieres.`
+  }
+  const noShow = d.action === 'no_show'
+  const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${number && ` de${number}`}`
+  const dontCharge = noShow ? '' : ' No vuelvas a cobrar.'
+  if (d.unsaved) {
+    return `No sabemos si tu ${what} se registró y el teléfono no pudo guardar el intento. Mira el pedido antes de registrarlo otra vez.${dontCharge}`
+  }
+  return d.pending
+    ? `Tu ${what} sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.${dontCharge}`
+    : `Tu ${what} no se registró: ${d.detail}`
+}
+
 /**
  * Aviso de las entregas sin señal que el servidor no registró (ver `lib/discarded-deliveries.ts`).
  *
@@ -63,7 +83,6 @@ export function DiscardedDeliveriesNotice() {
   return (
     <div className="fixed inset-x-3 top-[calc(76px+env(safe-area-inset-top))] z-[95] mx-auto flex max-w-[456px] flex-col gap-2">
       {items.map((d) => {
-        const which = d.shortId ? `de #${d.shortId} ` : ''
         return (
           <div
             key={d.key}
@@ -72,12 +91,7 @@ export function DiscardedDeliveriesNotice() {
           >
             <Icon name="error" size={20} filled className="mt-px shrink-0" />
             <p className="min-w-0 flex-1 text-[13px] font-semibold leading-snug">
-              {d.action === 'no_show' ? 'Tu reporte de «no apareció» ' : 'Tu entrega '}
-              {which}
-              {d.pending
-                ? 'sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.' +
-                  (d.action === 'no_show' ? '' : ' No vuelvas a cobrar.')
-                : `no se registró: ${d.detail}`}
+              {noticeText(d)}
               {/* No se pudo guardar en el teléfono (D-004): que lo sepa antes de cerrar la app. */}
               {!d.persisted && (
                 <span className="mt-1 block font-medium">
@@ -85,14 +99,15 @@ export function DiscardedDeliveriesNotice() {
                 </span>
               )}
             </p>
-            <button
+            <IconButton
               type="button"
+              size="sm"
               onClick={() => dismissDiscardedDelivery(d.key)}
-              aria-label={`Cerrar aviso de la entrega${d.shortId ? ` #${d.shortId}` : ''}`}
-              className="-m-1.5 shrink-0 rounded-full p-1.5 active:bg-danger/10"
+              aria-label={`Cerrar aviso ${d.action === 'release' ? 'del pedido' : 'de la entrega'}${d.shortId ? ` #${d.shortId}` : ''}`}
+              className="-m-2 shrink-0 text-danger hover:bg-danger/10"
             >
               <Icon name="close" size={18} />
-            </button>
+            </IconButton>
           </div>
         )
       })}

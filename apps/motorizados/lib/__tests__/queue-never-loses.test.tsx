@@ -22,18 +22,20 @@ vi.mock('../supabase/client', () => ({
 }))
 
 const envios: { path: string; key: string | null }[] = []
+const acciones: string[] = []
 let alLeer: () => Promise<Response> = async () => new Response('{}', { status: 500 })
 let alEnviar: (path: string) => Promise<Response> = async () => new Response('{"data":{}}')
 vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
   const path = new URL(url).pathname.replace('/api/v1', '')
   if ((init.method ?? 'GET') === 'GET') return alLeer()
   envios.push({ path, key: new Headers(init.headers).get('idempotency-key') })
+  acciones.push(JSON.parse(String(init.body)).action)
   return alEnviar(path)
 })
 
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
 const { flushQueue, postTransition } = await import('../transitions')
-const { getOptimistic, peekAll } = await import('../offline-queue')
+const { enqueue, getOptimistic, peekAll } = await import('../offline-queue')
 const {
   dismissDiscardedDelivery,
   listDiscardedDeliveries,
@@ -92,6 +94,287 @@ afterEach(() => {
   resetSessionScopeForTests()
 })
 
+describe('«soltar» caduca; lo que ya pasó, no', () => {
+  const alCabo = (ms: number) => {
+    const ahora = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => ahora + ms)
+  }
+  const MIN = 60_000
+  const NO_SE_SOLTO =
+    'No se soltó el pedido #ABCD2345: sigue a tu cargo. Suéltalo otra vez si aún quieres.'
+  function aviso() {
+    render(<DiscardedDeliveriesNotice />)
+    return screen.getByRole('alert').querySelector('p')?.textContent
+  }
+
+  it.each([
+    ['un corte de red', sinRed],
+    [
+      'un 503 con otra cuenta ya dentro',
+      async () => {
+        entra('driver-b')
+        return problema(503, 'caído')
+      },
+    ],
+  ])('se guardó por %s y se reintenta al día siguiente: no suelta el pedido y se lo dice', async (_caso, falla) => {
+    alEnviar = falla
+    await postTransition('order-1', 'release', { reason: 'averia' }, { shortId: 'ABCD2345' })
+    entra('driver-a')
+    expect(peekAll()).toHaveLength(1)
+    envios.length = 0
+    alCabo(24 * 60 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    alLeer = async () => detalle('heading_to_restaurant')
+    await flushQueue()
+    expect(envios).toEqual([])
+    expect(peekAll()).toEqual([])
+    expect(aviso()).toBe(NO_SE_SOLTO)
+    screen.getByRole('button', { name: /Cerrar aviso/ }).click()
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  const vistaPrevia = () =>
+    new Response(JSON.stringify({ data: { order: { status: 'waiting_driver' }, isPreview: true } }))
+  const ajeno = () => problema(404, 'Pedido no encontrado')
+  const yaNoEsSuyo: [string, () => Response][] = [
+    ['ya lo soltó y nadie lo tomó', vistaPrevia],
+    ['lo lleva otro', ajeno],
+    ['lo recogió desde otro teléfono', () => detalle('picked_up')],
+    ['se entregó', () => detalle('delivered', 'paid_cash')],
+    ['se canceló', () => detalle('cancelled')],
+  ]
+  it.each(
+    yaNoEsSuyo,
+  )('caducó y %s: se retira sin afirmar que sigue a su cargo', async (_caso, leer) => {
+    await encolar('release', { reason: 'averia' })
+    alCabo(24 * 60 * MIN)
+    alLeer = async () => leer()
+    await flushQueue()
+    expect(envios).toEqual([])
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it.each([
+    ['no hay red', sinRed],
+    ['el servidor falla', async () => problema(503, 'caído')],
+  ])('caducó y %s al preguntar: espera, sin enviarlo ni afirmar nada', async (_caso, leer) => {
+    await encolar('release', { reason: 'averia' })
+    alCabo(24 * 60 * MIN)
+    alLeer = leer
+    await flushQueue()
+    expect(envios).toEqual([])
+    expect(peekAll()).toHaveLength(1)
+    expect(aviso()).toContain('pendiente de enviar')
+  })
+
+  it('el servidor lo niega y sigue a su cargo: se lo dice', async () => {
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => problema(409, 'El pedido no está en un estado que permita soltarlo')
+    alLeer = async () => detalle('waiting_at_restaurant')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(aviso()).toBe(NO_SE_SOLTO)
+  })
+
+  it.each(
+    yaNoEsSuyo,
+  )('el servidor lo niega y %s: no afirma que sigue a su cargo', async (_caso, leer) => {
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => problema(409, 'no')
+    alLeer = async () => leer()
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('al soltar sin señal dice que quedó pendiente, y el aviso se va cuando sale', async () => {
+    await encolar('release', { reason: 'averia' })
+    expect(aviso()).toBe(
+      'Soltar el pedido #ABCD2345 quedó pendiente de enviar. Hasta que se confirme, cuenta con que sigue a tu cargo.',
+    )
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('lo suelta otra vez y sale: el «no se soltó» de antes ya no es cierto y se va', async () => {
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => problema(409, 'no')
+    alLeer = async () => detalle('waiting_at_restaurant')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toHaveLength(1)
+    alEnviar = async () => new Response('{"data":{}}')
+    await postTransition('order-1', 'release', { reason: 'averia' }, { shortId: 'ABCD2345' })
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('con algo de otra cuenta guardado con el reloj adelantado, un «soltar» recién tocado sale', async () => {
+    enqueue({
+      key: 'de-b',
+      orderId: 'order-b',
+      action: 'pickup',
+      params: {},
+      ts: Date.now() + 24 * 60 * MIN,
+      ownerId: 'driver-b',
+    })
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios.map((e) => e.path)).toEqual(['/driver/orders/order-1/transition'])
+  })
+
+  it('guardado sin la hora en que se tocó (versión anterior): no se envía, se avisa', async () => {
+    enqueue({
+      key: 'sin-hora',
+      orderId: 'order-1',
+      action: 'release',
+      params: { reason: 'averia' },
+      ts: Date.now(),
+      shortId: 'ABCD2345',
+      ownerId: 'driver-a',
+    })
+    alLeer = async () => detalle('heading_to_restaurant')
+    await flushQueue()
+    expect(envios).toEqual([])
+    expect(aviso()).toBe(NO_SE_SOLTO)
+  })
+
+  it('después sale directa otra acción de ese pedido: el «soltar» guardado ya no vale', async () => {
+    await encolar('release', { reason: 'averia' })
+    await encolar('release', { reason: 'averia' }, 'order-2')
+    alEnviar = async () => new Response('{"data":{}}')
+    expect(await postTransition('order-1', 'arrived')).toBe('ok')
+    expect(peekAll().map((i) => i.orderId)).toEqual(['order-2'])
+    expect(listDiscardedDeliveries().map((d) => d.orderId)).toEqual(['order-2'])
+  })
+
+  /** Toca `primera`, que se queda colgada; toca `segunda`, que falla al momento; y luego falla la primera. */
+  async function seGuardanAlReves(primera: string, segunda: string, salto = 5_000) {
+    const inicio = Date.now()
+    let caer: () => void = () => {}
+    alEnviar = () =>
+      new Promise((_, rej) => {
+        caer = () => rej(new TypeError('Failed to fetch'))
+      })
+    const colgada = postTransition(
+      'order-1',
+      primera,
+      { reason: 'averia' },
+      { shortId: 'ABCD2345' },
+    )
+    await vi.waitFor(() => expect(envios).toHaveLength(1))
+    const reloj = vi.spyOn(Date, 'now').mockImplementation(() => inicio + salto)
+    await encolar(segunda, { reason: 'averia' })
+    caer()
+    expect(await colgada).toBe('queued')
+    reloj.mockRestore()
+    envios.length = 0
+    acciones.length = 0
+    alEnviar = async () => new Response('{"data":{}}')
+  }
+
+  it('«Llegué» se tocó antes pero se guardó después: salen los dos, en el orden en que se tocaron', async () => {
+    await seGuardanAlReves('arrived', 'release')
+    expect(aviso()).toContain('pendiente de enviar')
+    await flushQueue()
+    expect(acciones).toEqual(['arrived', 'release'])
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('«soltar» se tocó antes pero se guardó después: siguió con el pedido, solo sale «Llegué»', async () => {
+    await seGuardanAlReves('release', 'arrived')
+    await flushQueue()
+    expect(acciones).toEqual(['arrived'])
+    expect(peekAll()).toEqual([])
+  })
+
+  /** Sin señal: toca `antes`, el reloj del teléfono se atrasa `ms` y toca `luego`. Devuelve lo que sale al volver. */
+  async function conElRelojAtrasado(antes: string[], ms: number, luego: string) {
+    for (const accion of antes) await encolar(accion, { reason: 'averia' })
+    alCabo(-ms)
+    await encolar(luego)
+    acciones.length = 0
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    return acciones
+  }
+
+  it('soltar, llegar y recoger; el reloj se atrasa una hora; entrega y cobra: la entrega sale la última', async () => {
+    expect(await conElRelojAtrasado(['release', 'arrived', 'pickup'], 60 * MIN, 'deliver')).toEqual(
+      ['arrived', 'pickup', 'deliver'],
+    )
+  })
+
+  it('llegar; el reloj se atrasa cinco minutos; soltar: el «soltar» sigue en pie', async () => {
+    expect(await conElRelojAtrasado(['arrived'], 5 * MIN, 'release')).toEqual([
+      'arrived',
+      'release',
+    ])
+  })
+
+  it('con un «soltar» en la cola y el recojo aún en vuelo, el reloj se atrasa y entrega: el recojo va antes', async () => {
+    await encolar('release', { reason: 'averia' })
+    await seGuardanAlReves('pickup', 'deliver', -60 * MIN)
+    await flushQueue()
+    expect(acciones).toEqual(['pickup', 'deliver'])
+  })
+
+  it('tras un «no se soltó», la cola envía bien otra acción de ese pedido: el aviso se va', async () => {
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => problema(409, 'no')
+    alLeer = async () => detalle('heading_to_restaurant')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toHaveLength(1)
+    await encolar('arrived')
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('la acción directa se tocó ANTES del «soltar» y responde después: el «soltar» sigue en pie (control)', async () => {
+    let responder: (r: Response) => void = () => {}
+    alEnviar = () =>
+      new Promise((r) => {
+        responder = r
+      })
+    const llegada = postTransition('order-1', 'arrived')
+    await vi.waitFor(() => expect(envios).toHaveLength(1))
+    await encolar('release', { reason: 'averia' })
+    responder(new Response('{"data":{}}'))
+    expect(await llegada).toBe('ok')
+    expect(peekAll().map((i) => i.action)).toEqual(['release'])
+  })
+
+  it('siguió con el pedido después de soltarlo sin señal: sale lo que hizo, no el «soltar»', async () => {
+    await encolar('release', { reason: 'averia' })
+    await encolar('pickup')
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    const guardadas = peekAll().map((i) => i.key)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios.map((e) => e.key)).toEqual(guardadas.slice(1))
+  })
+
+  it('un corte corto: el «soltar» sale (control)', async () => {
+    await encolar('release', { reason: 'averia' })
+    alCabo(2 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toHaveLength(1)
+  })
+
+  it('llegar, recoger, llegar a la puerta y entregar salen aunque pasen días (control)', async () => {
+    for (const accion of ['arrived', 'pickup', 'arrived_customer', 'deliver']) await encolar(accion)
+    alCabo(3 * 24 * 60 * MIN)
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toHaveLength(4)
+  })
+})
+
 describe('sin señal y el teléfono no puede guardar', () => {
   const sinEspacio = () =>
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -127,6 +410,11 @@ describe('sin señal y el teléfono no puede guardar', () => {
     expect(listDiscardedDeliveries()).toEqual([
       expect.objectContaining({ shortId: 'ABCD2345', persisted: false }),
     ])
+    // La petición salió: no se sabe si llegó, y el aviso no puede afirmar que no se registró (CAX-D-004).
+    render(<DiscardedDeliveriesNotice />)
+    const aviso = screen.getByRole('alert').textContent
+    expect(aviso).toContain('No sabemos si tu entrega de #ABCD2345 se registró')
+    expect(aviso).not.toContain('no se registró')
   })
 })
 
@@ -143,6 +431,38 @@ describe('el servidor niega el reenvío', () => {
     await flushQueue()
     expect(peekAll()).toEqual([])
     expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  const planeado = { paymentReal: 'paid_mixed', planned: { cashAmount: 10, yapeAmount: 40 } }
+
+  it.each([
+    ['otro reparto del que cobró: lo dice', { cashAmount: 20, yapeAmount: 30 }, 1],
+    ['el reparto que cobró: nada que avisar (control)', { cashAmount: 10, yapeAmount: 40 }, 0],
+  ])('un mixto «tal cual lo planeado» ya registrado con %s', async (_caso, registrado, avisos) => {
+    await encolar('deliver', planeado)
+    alEnviar = async () => problema(409, 'El pedido no esta recogido')
+    alLeer = async () => detalle('delivered', 'paid_mixed', registrado)
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toHaveLength(avisos)
+  })
+
+  it('el reparto del plan no viaja: el servidor registra lo mismo que antes', async () => {
+    const cuerpos: unknown[] = []
+    const enviar = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (init.body) cuerpos.push(JSON.parse(String(init.body)))
+      return enviar(url, init)
+    })
+    try {
+      await encolar('deliver', planeado)
+      alEnviar = async () => new Response('{"data":{}}')
+      await flushQueue()
+    } finally {
+      vi.stubGlobal('fetch', enviar)
+    }
+    const cuerpo = { action: 'deliver', paymentReal: 'paid_mixed' }
+    expect(cuerpos).toEqual([cuerpo, cuerpo])
   })
 
   it('ya estaba entregado, pero con otra forma de pago: lo dice', async () => {
@@ -344,5 +664,47 @@ describe('el servidor falla de forma pasajera', () => {
     await flushQueue()
     expect(peekAll().map((i) => i.action)).toEqual(['deliver'])
     expect(getOptimistic()).toEqual({ 'order-1': 'delivered' })
+  })
+})
+
+/** CAX-D-011: la página de error de un intermediario no es «sin red», ni un veredicto de la API. */
+describe('un error HTTP que no viene de la API', () => {
+  const pagina = (status: number) => async () =>
+    new Response('<html>Bad gateway</html>', { status })
+
+  it('502 en HTML repetido en un pedido: el otro avanza, el primero se conserva y se avisa', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    await encolar('pickup', {}, 'order-2')
+    alEnviar = async (path) =>
+      path.includes('order-1') ? pagina(502)() : new Response('{"data":{}}')
+    for (let i = 0; i < 5; i++) await flushQueue()
+    expect(peekAll().map((i) => i.orderId)).toEqual(['order-1'])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
+  })
+
+  it('el 404 del enrutador mientras se despliega no saca la entrega de la cola', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = pagina(404)
+    alLeer = pagina(404)
+    await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('el servidor niega el reenvío y al preguntarle responde un 502 en HTML: se queda, y sigue con los demás', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    await encolar('pickup', {}, 'order-2')
+    alEnviar = async (path) =>
+      path.includes('order-1') ? problema(409, 'no') : new Response('{"data":{}}')
+    alLeer = pagina(502)
+    await flushQueue()
+    expect(peekAll().map((i) => i.orderId)).toEqual(['order-1'])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('entregar con señal y recibir un 502 en HTML: queda en la cola, como antes', async () => {
+    alEnviar = pagina(502)
+    expect(await postTransition('order-1', 'deliver', { paymentReal: 'paid_cash' })).toBe('queued')
+    expect(peekAll()).toHaveLength(1)
   })
 })

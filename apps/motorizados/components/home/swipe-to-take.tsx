@@ -44,9 +44,8 @@ export function SwipeToTake({
           (await postTransition(orderId, 'take')) === 'stale' ? false : undefined,
         onDone: onTaken,
         failure: (err) => {
-          if (!(err instanceof ApiError)) {
-            return { text: 'Sin conexión · vuelve a intentar', tone: 'warning' }
-          }
+          // Sin veredicto de la API, el texto lo pone `SwipeCard`: distingue «sin red» de «el servidor falla».
+          if (!(err instanceof ApiError)) return null
           if (err.status === 409) {
             // Si se lo llevó otro, la tarjeta sobra en esta bandeja.
             return { text: 'Lo tomó otro motorizado', tone: 'danger', after: onTaken }

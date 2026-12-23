@@ -1,21 +1,25 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
+import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
-import { dismissDiscardedDelivery, recordDiscardedDelivery } from './discarded-deliveries'
+import {
+  dismissDiscardedDelivery,
+  listDiscardedDeliveries,
+  recordDiscardedDelivery,
+} from './discarded-deliveries'
+import { type Turn, withFlushTurn } from './flush-turn'
 import {
   adoptLegacy,
-  clearOptimistic,
   enqueue,
   legacyToCheck,
   markLegacyChecked,
   peekAll,
   type QueuedTransition,
-  reconcileOptimistic,
   remove,
-  setOptimistic,
+  takePlace,
   updateQueued,
 } from './offline-queue'
+import { reconcileWithOrder } from './reconcile'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 import type { OrderDetailResponse } from './types'
@@ -70,27 +74,20 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  * Lo que devuelve una transición:
  *
  * - `ok`: el servidor la registró.
- * - `queued`: falló por red y quedó en la cola, a nombre de quien tocó.
+ * - `queued`: falló por red, o con un error que no es de la API, y quedó en la cola a nombre de quien tocó.
  * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
  *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
  *   - la sesión ya no era la del toque al ir a enviar (otra época, o la lectura devuelve otra cuenta): no se envió
  *     nada, ni se encoló;
  *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
- *   - la sesión cambió y falló por red: encolada a nombre de quien tocó, que la reenvía al volver;
- *   - la sesión cambió y el servidor la RECHAZÓ (4xx/5xx), o falló por red una acción que no se encola (`take`) o sin
- *     dueño: no quedó hecha ni encolada. Si era una entrega o un «no apareció» y hay dueño, queda el aviso de D-004 a
- *     nombre de quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como
- *     lo tiene el servidor.
+ *   - la sesión cambió y no se sabe si quedó (sin red, o un fallo pasajero del servidor: `isUndecided`): encolada a
+ *     nombre de quien tocó, que al volver la reenvía o descubre que ya estaba (CAX-D-004);
+ *   - la sesión cambió y el servidor la RECHAZÓ, o no se sabe de una acción que no se encola (`take`) o sin dueño: no
+ *     queda encolada. Si era una entrega o un «no apareció» rechazado y hay dueño, queda el aviso de D-004 a nombre de
+ *     quien tocó, que lo ve al volver. Las demás no dejan rastro: al volver, quien tocó ve el pedido tal como lo tiene
+ *     el servidor.
  */
 export type TransitionResult = 'ok' | 'queued' | 'stale'
-
-/** Estado destino optimista por acción (para pintar la UI sin red). */
-const NEXT_STATUS: Record<string, string> = {
-  arrived: 'waiting_at_restaurant',
-  pickup: 'picked_up',
-  deliver: 'delivered',
-  no_show: 'cancelled',
-}
 
 /**
  * Acciones que NO se encolan aunque no haya red.
@@ -112,13 +109,58 @@ const NEVER_QUEUED = new Set(['take'])
  */
 const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
-/** Deja el aviso de una acción que cierra el pedido y no quedó registrada. Las demás no avisan. */
-function noticeIfClosing(
+/** El cuerpo de la petición. `planned` es solo para comparar al reconciliar (`DeliverPayment`): no viaja. */
+function requestBody(action: string, params: Record<string, unknown>): Record<string, unknown> {
+  const { planned: _planned, ...sent } = params
+  return { action, ...sent }
+}
+
+/** Lo que aguanta un «soltar» en la cola: un corte corto. */
+const RELEASE_TTL_MS = 10 * 60_000
+
+/**
+ * «Soltar» es lo único de la cola que es una INTENCIÓN y no un hecho: enviado tarde, quita a mitad de viaje un pedido
+ * que el motorizado siguió llevando, quizá desde otro teléfono. Por eso caduca al poco rato, y entonces se le avisa si
+ * sigue a su cargo. Llegar, recoger y llegar a la puerta ya pasaron, y la entrega que va detrás los necesita: no
+ * caducan. Lo que cierra el pedido, tampoco.
+ *
+ * Sin `touchedAt` (guardado por una versión anterior) no se sabe cuándo se tocó: cuenta como caducado.
+ */
+function isExpiredRelease(item: QueuedTransition): boolean {
+  if (item.action !== 'release') return false
+  // En valor absoluto: con el reloj atrasado, la hora guardada queda en el futuro y no caducaría.
+  return item.touchedAt == null || Math.abs(Date.now() - item.touchedAt) > RELEASE_TTL_MS
+}
+
+/** Después de soltarlo tocó algo más de ese pedido (`ts`): siguió con él, y no hay nada que avisar. */
+function isSupersededRelease(item: QueuedTransition): boolean {
+  return (
+    item.action === 'release' &&
+    peekAll().some(
+      (i) => i.ownerId === item.ownerId && i.orderId === item.orderId && i.ts > item.ts,
+    )
+  )
+}
+
+/** Quita los «no se soltó» de ese pedido: acaba de soltarlo, o de seguir con él. */
+function dismissReleaseNotices(orderId: string): void {
+  for (const d of listDiscardedDeliveries()) {
+    if (d.orderId === orderId && d.action === 'release' && !d.pending)
+      dismissDiscardedDelivery(d.key)
+  }
+}
+
+/**
+ * Deja el aviso de una acción que cierra el pedido, o de un «soltar». Las demás no avisan. Sin `unknown`, no quedó y
+ * `detail` es el motivo; con él, aún no se sabe: sigue en la cola (`pending`) o no se pudo guardar (`unsaved`).
+ */
+function leaveNotice(
   item: Omit<QueuedTransition, 'params' | 'ts'>,
   detail: string,
-  pending = false,
+  unknown?: 'pending' | 'unsaved',
 ): void {
-  if (!CLOSES_ORDER.has(item.action) || !item.ownerId) return
+  const { action } = item
+  if (!(CLOSES_ORDER.has(action) || action === 'release') || !item.ownerId) return
   recordDiscardedDelivery({
     key: item.key,
     orderId: item.orderId,
@@ -126,18 +168,16 @@ function noticeIfClosing(
     detail,
     at: Date.now(),
     ownerId: item.ownerId,
-    ...(item.action === 'no_show' ? { action: 'no_show' as const } : {}),
-    ...(pending ? { pending: true as const } : {}),
+    ...(action === 'no_show' || action === 'release' ? { action } : {}),
+    ...(unknown ? { [unknown]: true as const } : {}),
   })
 }
-
-const NOT_SAVED = 'no había señal y el teléfono no pudo guardarla. Regístrala de nuevo.'
 
 /**
  * Postea una transición. Si falla por RED (no por validación del servidor),
  * la encola con su Idempotency-Key y devuelve 'queued' — la UI avanza optimista.
  * Si el teléfono no puede guardarla, relanza el fallo de red: no se da por hecho lo que nadie va a enviar.
- * Los ApiError (4xx/5xx) se relanzan: son errores reales del dominio, y las
+ * Los ApiError (4xx/5xx) se relanzan para que la hoja los diga, y las
  * acciones de `NEVER_QUEUED` relanzan también los fallos de red. Si la sesión
  * cambió entretanto, devuelve 'stale' en vez de resultado o error (ver
  * `TransitionResult`).
@@ -154,6 +194,11 @@ export async function postTransition(
   meta: { shortId?: string; touch?: Touch } = {},
 ): Promise<TransitionResult> {
   const key = crypto.randomUUID()
+  const touchedAt = Date.now()
+  const ts = takePlace()
+  // Los «soltar» de este pedido que ya estaban en la cola: si esto sale bien, siguió con él y ya no valen. Se apuntan al
+  // tocar: uno guardado mientras esto viaja es posterior y sigue en pie.
+  const releases = peekAll().filter((i) => i.action === 'release' && i.orderId === orderId)
   // LO QUE SE FIJA AL TOCAR ES EL DUEÑO (D-005), y la época con que se tocó. El encolado y la resolución usan ese
   // dueño, no el vigente: si A toca, entra B mientras la petición espera y falla por red, el elemento sigue siendo de
   // A. Este envío firma con el token de la misma lectura de sesión que dio el dueño; el reenvío desde la cola vuelve a
@@ -172,21 +217,30 @@ export async function postTransition(
   try {
     await apiWithToken(signer?.token ?? null).post(
       `/driver/orders/${orderId}/transition`,
-      { action, ...params },
+      requestBody(action, params),
       key,
     )
-    if (owner) clearOptimistic(orderId, owner)
+    for (const release of releases) {
+      if (release.ownerId !== owner) continue
+      remove(release.key)
+      dismissDiscardedDelivery(release.key)
+    }
+    dismissReleaseNotices(orderId)
     return stale() ? 'stale' : 'ok'
   } catch (err) {
-    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó.
-    if (err instanceof ApiError) {
+    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó. Un fallo pasajero con la sesión
+    // cambiada no es un rechazo: nadie va a ver ese error, así que sigue abajo y se encola como un corte de red.
+    if (err instanceof ApiError && !(stale() && isUndecided(err))) {
       if (!stale()) throw err
       // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
       // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
-      noticeIfClosing(
-        { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
-        err.problem.detail ?? err.message,
-      )
+      // Un «soltar» no: no se sabe si el pedido sigue a su cargo, y al volver lo ve como está.
+      if (action !== 'release') {
+        leaveNotice(
+          { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
+          rejectionText(err),
+        )
+      }
       return 'stale'
     }
     if (NEVER_QUEUED.has(action) || !owner) {
@@ -194,22 +248,14 @@ export async function postTransition(
       // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
       throw err
     }
-    const saved = enqueue({
-      key,
-      orderId,
-      action,
-      params,
-      ts: Date.now(),
-      ...(meta.shortId ? { shortId: meta.shortId } : {}),
-      ownerId: owner,
-    })
-    if (!saved) {
+    const item = { key, orderId, action, shortId: meta.shortId, ownerId: owner }
+    if (!enqueue({ ...item, params, ts, touchedAt })) {
       if (!stale()) throw err
-      noticeIfClosing({ key, orderId, action, shortId: meta.shortId, ownerId: owner }, NOT_SAVED)
+      leaveNotice(item, '', 'unsaved')
       return 'stale'
     }
-    const next = NEXT_STATUS[action]
-    if (next) setOptimistic(orderId, next, owner)
+    // La hoja se cierra igual que si hubiera salido, y el tablero no cambia: hay que decirle que aún lo lleva.
+    if (action === 'release') leaveNotice(item, '', 'pending')
     return stale() ? 'stale' : 'queued'
   }
 }
@@ -231,14 +277,24 @@ function keepAfterFailure(item: QueuedTransition): void {
   for (const other of peekAll()) {
     if (other.ownerId !== item.ownerId || other.orderId !== item.orderId) continue
     if (!CLOSES_ORDER.has(other.action) || (other.noticed && !again)) continue
-    noticeIfClosing(other, '', true)
+    leaveNotice(other, '', 'pending')
     updateQueued(other.key, { noticed: true })
   }
 }
 
-/** Lo que el servidor contesta cuando no ha juzgado la acción: sesión por renovar, demasiadas peticiones o caída. */
-function isTransient(status: number): boolean {
+/**
+ * Contestaron, pero nadie juzgó la acción: sesión por renovar, demasiadas peticiones, caída, o un error que no viene de
+ * la API (`ApiHttpError`, con cualquier estado: el 404 del enrutador mientras se despliega no dice nada del pedido).
+ */
+function isUndecided(err: unknown): boolean {
+  if (err instanceof ApiHttpError) return true
+  if (!(err instanceof ApiError)) return false
+  const { status } = err
   return status === 401 || status === 408 || status === 429 || status >= 500
+}
+
+function rejectionText(err: unknown): string {
+  return err instanceof ApiError ? (err.problem.detail ?? err.message) : String(err)
 }
 
 type AfterRejection =
@@ -246,56 +302,42 @@ type AfterRejection =
   | { outcome: 'discard'; detail?: string }
 
 /**
- * El servidor negó un reenvío: ¿es que ya lo había registrado? Pasa si la primera petición llegó y se perdió la
- * respuesta: la ruta de transición no es idempotente y al segundo envío contesta 409. Se le pregunta por el pedido
- * antes de decirle al motorizado que no quedó.
+ * El servidor negó un reenvío, o es un «soltar» caducado que ya no se envía: ¿cómo está el pedido? Puede que ya lo
+ * hubiera registrado, si la primera petición llegó y se perdió la respuesta: la ruta de transición no es idempotente y
+ * al segundo envío contesta 409. Se le pregunta antes de decirle al motorizado que no quedó.
  *
- * - `done`: ya está como pedía la acción.
- * - `discard`: no lo está, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es más preciso.
+ * - `done`: ya está como pedía la acción, o es un «soltar» de un pedido que ya no lleva o ya recogió.
+ * - `discard`: no lo está, o no como se pidió, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es
+ *   más preciso.
  * - `retry`: el servidor falló de forma pasajera al preguntarle.
- * - `stop`: no hay red o cambió la sesión.
+ * - `stop`: no hay red, cambió la sesión o el turno ya es de otra pestaña.
  */
 async function afterRejection(
   item: QueuedTransition,
   token: string | null,
   epoch: number,
+  turn: Turn,
 ): Promise<AfterRejection> {
+  if (!turn.keep()) return { outcome: 'stop' }
+  const notMine = { outcome: item.action === 'release' ? 'done' : 'discard' } as const
   try {
     const { data } = await apiWithToken(token).get<{ data: OrderDetailResponse }>(
       `/driver/orders/${item.orderId}`,
     )
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
-    if (legacyVerdict(item.action, data) !== 'done') return { outcome: 'discard' }
-    // Cancelado por otro motivo no es «no apareció»: ese reporte no quedó.
-    if (item.action === 'no_show' && data.order.cancelReason !== 'no_show') {
-      return { outcome: 'discard' }
-    }
-    const sent = item.params.paymentReal
-    const saved = data.order.paymentReal
-    // «Tal cual lo planeado» no manda importes: el servidor usó los del plan y no hay nada que comparar.
-    const sameSplit =
-      saved !== 'paid_mixed' ||
-      item.params.cashAmount == null ||
-      (Number(item.params.cashAmount) === Number(data.order.cashAmount) &&
-        Number(item.params.yapeAmount) === Number(data.order.yapeAmount))
-    // Un prepago se registra como `paid_prepaid` mande lo que mande la app: ahí no hay nada que comparar.
-    const samePayment = saved === 'paid_prepaid' || (saved === sent && sameSplit)
-    if (item.action === 'deliver' && sent != null && !samePayment) {
-      return {
-        outcome: 'discard',
-        detail: 'ya figura entregado con otra forma de pago. Avísale al restaurante.',
-      }
-    }
-    return { outcome: 'done' }
+    const result = reconcileWithOrder(item, data)
+    if (result.verdict === 'different') return { outcome: 'discard', detail: result.detail }
+    return result.verdict === 'done' ? { outcome: 'done' } : notMine
   } catch (err) {
-    if (!(err instanceof ApiError) || sessionEpoch() !== epoch) return { outcome: 'stop' }
-    return { outcome: isTransient(err.status) ? 'retry' : 'discard' }
+    if (sessionEpoch() !== epoch) return { outcome: 'stop' }
+    if (isUndecided(err)) return { outcome: 'retry' }
+    return err instanceof ApiError ? notMine : { outcome: 'stop' }
   }
 }
 
 /**
  * Reintenta la cola en orden FIFO. Un fallo de red detiene el flush hasta el
- * próximo intento. Un fallo pasajero del servidor (`isTransient`) NUNCA saca el
+ * próximo intento. Un fallo pasajero del servidor (`isUndecided`) NUNCA saca el
  * item de la cola: no es un veredicto. Lo que venga detrás del MISMO pedido
  * espera con él, y si dura se avisa (`keepAfterFailure`). Un rechazo de verdad
  * lo descarta, después de comprobar que no estuviera ya registrado
@@ -304,7 +346,8 @@ async function afterRejection(
  * Una ENTREGA (o un «no apareció») descartada no se pierde en silencio: queda
  * apuntada con el texto del servidor (`discarded-deliveries.ts`) y el motorizado
  * ve un aviso hasta que lo cierra. El pedido sigue abierto en el servidor y
- * alguien tiene que saberlo.
+ * alguien tiene que saberlo. Un «soltar» que no se hizo avisa igual, solo si el
+ * pedido sigue a su cargo.
  *
  * SOLO SE REENVÍA LO DEL DUEÑO DE LA SESIÓN. El JWT decide a nombre de quién
  * sale: lo que encoló A, enviado con B dentro, saldría a nombre de B.
@@ -319,6 +362,9 @@ async function afterRejection(
  * - Si la sesión cambia a media cola (otro `epoch`), se para: lo que falta no sale con la nueva.
  * - Cada envío firma con el token de una lectura de sesión cuyo `user.id` es el `ownerId` del elemento (D-005): si
  *   la lectura devuelve otra cuenta, no se envía.
+ *
+ * SOLO UNA PESTAÑA A LA VEZ (CAX-D-005, `flush-turn.ts`). Si otra tiene el turno, esta no hace nada: lo que haya quedado
+ * sale en el siguiente sondeo.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
@@ -327,104 +373,63 @@ export async function flushQueue(): Promise<void> {
   const epoch = sessionEpoch()
   flushing = true
   try {
-    await resolveLegacy(owner, epoch)
-    const waiting = new Set<string>()
-    for (const item of peekAll()) {
-      if (item.ownerId !== owner || waiting.has(item.orderId)) continue
-      if (sessionEpoch() !== epoch) break
-      const signer = await readSigner()
-      if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch) break
-      try {
-        await apiWithToken(signer.token).post(
-          `/driver/orders/${item.orderId}/transition`,
-          { action: item.action, ...item.params },
-          item.key,
-        )
-        // El optimista no se borra aquí: puede ser el de otra acción del pedido que sigue en la cola. Lo limpia
-        // `reconcileOptimistic` al final.
-        remove(item.key)
-        dismissDiscardedDelivery(item.key)
-      } catch (err) {
-        if (err instanceof ApiError) {
-          const after: AfterRejection = isTransient(err.status)
-            ? { outcome: 'retry' }
-            : await afterRejection(item, signer.token, epoch)
-          if (after.outcome === 'stop') break
-          if (after.outcome === 'retry') {
-            keepAfterFailure(item)
-            waiting.add(item.orderId)
-            continue
-          }
-          // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
-          // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
-          if (after.outcome === 'discard') {
-            noticeIfClosing(item, after.detail ?? err.problem.detail ?? err.message)
-          } else {
-            dismissDiscardedDelivery(item.key)
-          }
-          remove(item.key)
-          continue
-        }
-        break // sigue sin red: reintentar en el próximo intento
-      }
-    }
+    await withFlushTurn((turn) => flushOwned(owner, epoch, turn))
   } finally {
-    // Última red: si quedó algún optimista sin transición detrás, fuera. Sin
-    // esto el pedido se vuelve invisible en el board de forma permanente.
-    reconcileOptimistic()
     flushing = false
   }
 }
 
-/**
- * Qué hacer con un heredado según lo que contesta el servidor del pedido (D-006):
- *
- * - `adopt`: es de esta cuenta y la acción aún no está hecha. Si el estado ya no la admite (p. ej. lo cancelaron), el
- *   servidor la negará por el camino normal y, si es una entrega, su dueño verá el aviso con el motivo.
- * - `done`: es suyo y el pedido ya está en ese estado o uno posterior. Se retira sin reenviar: la ruta de transición no
- *   es idempotente y a un pedido ya entregado le respondería 409.
- * - `expired`: un «soltar» de un pedido suyo. Una intención de soltar de hace horas está vencida: se retira sin
- *   reenviar, y si aún quiere soltarlo lo hace a mano.
- * - `keep`: no es suyo (vista previa de un pedido tomable), o es suyo con una acción que no se sabe reconciliar. Se
- *   queda intacto y no se le avisa a esta cuenta.
- */
-export function legacyVerdict(
-  action: string,
-  detail: Pick<OrderDetailResponse, 'isPreview'> & {
-    order: Pick<OrderDetailResponse['order'], 'status' | 'arrivedAtCustomerAt'>
-  },
-): 'adopt' | 'done' | 'expired' | 'keep' {
-  if (detail.isPreview) return 'keep'
-  const { status, arrivedAtCustomerAt } = detail.order
-  const rank = (STATUS_RANK as Record<string, number>)[status] ?? 0
-  switch (action) {
-    // Tomar no se encola desde hace tiempo (`NEVER_QUEUED`): si ya es suyo, está hecho; nunca se reenvía.
-    case 'take':
-      return 'done'
-    case 'arrived':
-      return rank >= STATUS_RANK.waiting_at_restaurant ? 'done' : 'adopt'
-    case 'pickup':
-      return rank >= STATUS_RANK.picked_up ? 'done' : 'adopt'
-    case 'arrived_customer':
-      return arrivedAtCustomerAt != null || status === 'delivered' ? 'done' : 'adopt'
-    case 'deliver':
-      return status === 'delivered' ? 'done' : 'adopt'
-    case 'no_show':
-      return status === 'cancelled' ? 'done' : 'adopt'
-    case 'release':
-      return 'expired'
-    default:
-      return 'keep'
+async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<void> {
+  await resolveLegacy(owner, epoch, turn)
+  // Lo que quedó sin consultar, por lo que sea: lo que venga detrás del mismo pedido espera, para no enviar una entrega
+  // antes que su recojo.
+  const waiting = new Set(legacyToCheck(owner).map((i) => i.orderId))
+  for (const item of peekAll()) {
+    if (item.ownerId !== owner || waiting.has(item.orderId)) continue
+    if (sessionEpoch() !== epoch) break
+    const signer = await readSigner()
+    if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch || !turn.keep()) break
+    // La lista se leyó al empezar: quizá otra pestaña ya la resolvió.
+    if (!peekAll().some((i) => i.key === item.key)) continue
+    if (isSupersededRelease(item)) {
+      remove(item.key)
+      dismissDiscardedDelivery(item.key)
+      continue
+    }
+    let after: AfterRejection
+    let reason = ''
+    try {
+      if (isExpiredRelease(item)) after = await afterRejection(item, signer.token, epoch, turn)
+      else {
+        await apiWithToken(signer.token).post(
+          `/driver/orders/${item.orderId}/transition`,
+          requestBody(item.action, item.params),
+          item.key,
+        )
+        dismissReleaseNotices(item.orderId)
+        after = { outcome: 'done' }
+      }
+    } catch (err) {
+      const undecided = isUndecided(err)
+      if (!undecided && !(err instanceof ApiError)) break // sigue sin red: reintentar en el próximo intento
+      after = undecided
+        ? { outcome: 'retry' }
+        : await afterRejection(item, signer.token, epoch, turn)
+      reason = rejectionText(err)
+    }
+    if (after.outcome === 'stop') break
+    if (after.outcome === 'retry') {
+      keepAfterFailure(item)
+      waiting.add(item.orderId)
+      continue
+    }
+    // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de quien la
+    // encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
+    if (after.outcome === 'discard') leaveNotice(item, after.detail ?? reason)
+    else dismissDiscardedDelivery(item.key)
+    remove(item.key)
   }
 }
-
-/** El orden del viaje, para saber si un pedido ya pasó por el estado que pedía la acción. */
-const STATUS_RANK = {
-  heading_to_restaurant: 1,
-  waiting_at_restaurant: 2,
-  picked_up: 3,
-  delivered: 4,
-} as const satisfies Record<string, number>
 
 /**
  * LO HEREDADO SIN DUEÑO, RECONCILIADO CON EL SERVIDOR (D-006, R2 de la versión final).
@@ -434,15 +439,17 @@ const STATUS_RANK = {
  * tomable. Se firma con el token de una lectura de sesión de esta cuenta, y si la sesión cambia mientras se pregunta,
  * se para sin adoptar nada.
  *
- * Un fallo de red o del servidor deja el elemento como estaba y se vuelve a preguntar en el siguiente vaciado. Lo
- * que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se vuelve a preguntar ni le avisa a esta cuenta
- * en esta pestaña.
+ * Un fallo de red corta; uno del servidor deja ese elemento como estaba y sigue con los demás. En los dos casos se
+ * vuelve a preguntar en el siguiente vaciado. Lo que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se
+ * vuelve a preguntar ni le avisa a esta cuenta en esta pestaña.
  */
-async function resolveLegacy(owner: string, epoch: number): Promise<void> {
+async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<void> {
+  const unanswered = new Set<string>()
   for (const item of legacyToCheck(owner)) {
+    if (unanswered.has(item.orderId)) continue
     if (sessionEpoch() !== epoch) return
     const signer = await readSigner()
-    if (signer?.ownerId !== owner || sessionEpoch() !== epoch) return
+    if (signer?.ownerId !== owner || sessionEpoch() !== epoch || !turn.keep()) return
     let detail: OrderDetailResponse
     try {
       const res = await apiWithToken(signer.token).get<{ data: OrderDetailResponse }>(
@@ -454,16 +461,19 @@ async function resolveLegacy(owner: string, epoch: number): Promise<void> {
         markLegacyChecked(owner, item.key)
         continue
       }
+      unanswered.add(item.orderId)
+      if (err instanceof ApiError || err instanceof ApiHttpError) continue
       return
     }
     if (sessionEpoch() !== epoch) return
-    const verdict = legacyVerdict(item.action, detail)
-    if (verdict === 'done' || verdict === 'expired') remove(item.key)
-    else if (verdict === 'adopt') {
-      adoptLegacy(item.key, owner, {
-        shortId: detail.order.shortId,
-        nextStatus: NEXT_STATUS[item.action],
-      })
+    const result = reconcileWithOrder(item, detail)
+    if (result.verdict === 'different') {
+      // El aviso va ANTES de retirarla, como en el vaciado (D-004). El servidor acaba de confirmar que el pedido es suyo.
+      leaveNotice({ ...item, ownerId: owner, shortId: detail.order.shortId }, result.detail)
+      remove(item.key)
+    } else if (result.verdict === 'done') remove(item.key)
+    else if (result.verdict === 'adopt') {
+      adoptLegacy(item.key, owner, detail.order.shortId)
     } else markLegacyChecked(owner, item.key)
   }
 }

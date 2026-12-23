@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { ApiHttpError } from '@tindivo/api-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -175,5 +176,25 @@ describe('punto 1 · con «stale» ningún gesto pinta éxito', () => {
     )
     await arrastraALaDerecha(container)
     expect(visto(container)).not.toBeNull()
+  })
+})
+
+describe('CAX-D-011 · el gesto que falla dice solo lo que se sabe', () => {
+  it.each([
+    ['sin red', new TypeError('Failed to fetch'), 'Sin conexión · vuelve a intentar'],
+    [
+      'un 502 en HTML',
+      new ApiHttpError('/driver/orders/o1/transition', 502),
+      'El servidor no responde bien · vuelve a intentar',
+    ],
+  ])('Tomar con %s', async (_caso, error, texto) => {
+    postTransition.mockRejectedValueOnce(error)
+    const { container } = render(
+      <SwipeToTake orderId="o1" onTaken={vi.fn()}>
+        <div>tarjeta</div>
+      </SwipeToTake>,
+    )
+    await arrastraALaDerecha(container)
+    expect(screen.getByText(texto)).toBeTruthy()
   })
 })

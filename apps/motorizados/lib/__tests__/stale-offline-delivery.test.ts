@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { ApiError } from '@tindivo/api-client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,13 +17,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  * `apps/api/lib/__tests__/deliver-payment-guard.integration.test.ts` (G, H, I).
  */
 
-const store = new Map<string, string>()
-vi.stubGlobal('localStorage', {
-  getItem: (k: string) => store.get(k) ?? null,
-  setItem: (k: string, v: string) => void store.set(k, v),
-  removeItem: (k: string) => void store.delete(k),
-  clear: () => store.clear(),
-})
 vi.stubGlobal('crypto', { randomUUID: () => `key-${Math.random().toString(16).slice(2)}` })
 
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
@@ -76,7 +70,7 @@ function rechazoDeGuardia() {
 }
 
 beforeEach(() => {
-  store.clear()
+  localStorage.clear()
   post.mockReset()
   resetDiscardedDeliveriesMemoryForTests()
   // El aviso es de la cuenta con sesión (D-005): aquí, la del motorizado que encoló la entrega.

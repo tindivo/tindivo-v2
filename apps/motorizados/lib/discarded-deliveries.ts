@@ -1,5 +1,6 @@
 'use client'
 
+import { createEntryStore } from './entry-store'
 import { peekAll } from './offline-queue'
 import { sessionOwner, subscribeSessionScope } from './session-scope'
 
@@ -12,8 +13,8 @@ import { sessionOwner, subscribeSessionScope } from './session-scope'
  * la 0303 niega la entrega (`payment_already_confirmed`) y el pedido vuelve a «recogido» sin que nadie se lo diga.
  *
  * Por eso se guardan aquí, en `localStorage` (sobreviven a una recarga y a cerrar la app), con el texto que mandó el
- * servidor, hasta que el motorizado cierra el aviso. Solo `deliver` y `no_show`: son las acciones que cierran
- * el pedido, y su rechazo deja al motorizado creyendo que terminó.
+ * servidor, hasta que el motorizado cierra el aviso. Solo `deliver` y `no_show`, que cierran el pedido, y `release`: su
+ * rechazo deja al motorizado creyendo que ya no lo lleva.
  *
  * DOS GARANTÍAS MÁS (R1 de la versión final, lote D):
  *
@@ -34,10 +35,15 @@ export interface DiscardedDelivery {
   detail: string
   /** Cuándo se descartó (ms epoch). */
   at: number
-  /** Sigue en la cola: el servidor lleva rato fallando y aún no se sabe si quedó. Se quita solo al resolverse. */
+  /**
+   * Sigue en la cola y aún no se sabe si quedó: el servidor lleva rato fallando, o es un «soltar» (desde el principio).
+   * Se quita solo al resolverse.
+   */
   pending?: true
-  /** Presente solo si lo descartado no fue una entrega, sino «el cliente no apareció». */
-  action?: 'no_show'
+  /** No se sabe si quedó y el teléfono no pudo guardarla para reenviarla: nadie la va a comprobar solo. */
+  unsaved?: true
+  /** Presente solo si no fue una entrega, sino «el cliente no apareció» o «soltar». */
+  action?: 'no_show' | 'release'
   /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */
   ownerId: string | null
 }
@@ -47,29 +53,20 @@ export interface DiscardedDeliveryNotice extends DiscardedDelivery {
   persisted: boolean
 }
 
-const STORAGE_KEY = 'tindivo.drv.discarded-deliveries.v1'
+const store = createEntryStore<DiscardedDelivery>({
+  prefix: 'tindivo.drv.discarded-deliveries.v2:',
+  v1Key: 'tindivo.drv.discarded-deliveries.v1',
+  time: (d) => d.at,
+})
 const CHANGE_EVENT = 'tindivo:drv:discarded-deliveries'
 
-/** Los avisos de esta pestaña, aunque `localStorage` no los haya aceptado (D-004). */
+/**
+ * Los avisos que `localStorage` no aceptó (D-004): solo viven en esta pestaña. Los guardados no se quedan aquí; si no,
+ * uno cerrado en otra pestaña volvería en esta como «sin guardar».
+ */
 const memory = new Map<string, DiscardedDelivery>()
 
-function readAll(): DiscardedDelivery[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    const parsed: unknown = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? (parsed as DiscardedDelivery[]) : []
-  } catch {
-    return []
-  }
-}
-
-function writeAll(list: DiscardedDelivery[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
-  } catch (err) {
-    // Lleno o bloqueado: el aviso sigue en `memory` y dice que no está guardado.
-    console.error('[offline] no se pudo guardar el aviso de una entrega descartada', err)
-  }
+function notify(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
@@ -77,13 +74,13 @@ function writeAll(list: DiscardedDelivery[]) {
 export function listDiscardedDeliveries(): DiscardedDeliveryNotice[] {
   const owner = sessionOwner()
   if (owner == null) return []
-  const stored = readAll()
-  const storedKeys = new Set(stored.map((d) => d.key))
   const all: DiscardedDeliveryNotice[] = [
-    ...stored.map((d) => ({ ...d, persisted: true })),
-    ...[...memory.values()]
-      .filter((d) => !storedKeys.has(d.key))
-      .map((d) => ({ ...d, persisted: false })),
+    // Lo que está en memoria es más nuevo que lo guardado con la misma clave: no cupo.
+    ...store
+      .all()
+      .filter((d) => !memory.has(d.key))
+      .map((d) => ({ ...d, persisted: true })),
+    ...[...memory.values()].map((d) => ({ ...d, persisted: false })),
   ]
   // Un pendiente que ya no está en la cola se resolvió, quizá en otra pestaña: su aviso ya no es cierto.
   const queued = new Set(peekAll().map((i) => i.key))
@@ -93,13 +90,16 @@ export function listDiscardedDeliveries(): DiscardedDeliveryNotice[] {
 export function recordDiscardedDelivery(item: DiscardedDelivery) {
   // Primero en memoria: si guardar falla, el aviso no se pierde (D-004).
   memory.set(item.key, item)
-  // La misma clave no se apunta dos veces (un flush repetido no duplica el aviso).
-  writeAll([...readAll().filter((d) => d.key !== item.key), item])
+  if (store.put(item)) memory.delete(item.key)
+  // Lleno o bloqueado: el aviso sigue en `memory` y dice que no está guardado.
+  else console.error('[offline] no se pudo guardar el aviso de una entrega descartada')
+  notify()
 }
 
 export function dismissDiscardedDelivery(key: string) {
   memory.delete(key)
-  writeAll(readAll().filter((d) => d.key !== key))
+  store.drop(key)
+  notify()
 }
 
 /**
@@ -107,7 +107,7 @@ export function dismissDiscardedDelivery(key: string) {
  */
 export function subscribeDiscardedDeliveries(onChange: () => void): () => void {
   const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) onChange()
+    if (store.owns(e.key)) onChange()
   }
   window.addEventListener(CHANGE_EVENT, onChange)
   window.addEventListener('storage', onStorage)
