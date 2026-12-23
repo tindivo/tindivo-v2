@@ -3,4 +3,8 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="tindivo_session_keyset.xml" />
     <exclude domain="root" path="no_backup/" />
+    <exclude domain="file" path="tindivo_cart.json" />
+    <exclude domain="file" path="tindivo_checkout_ledger.json" />
+    <exclude domain="file" path="tindivo_courier_ledger.json" />
+    <exclude domain="file" path="tindivo_deleted_accounts.json" />
 </full-backup-content>
