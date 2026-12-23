@@ -179,6 +179,29 @@ it('si el cierre no responde nunca, a los 60 s la cuenta que sigue dentro recupe
   }
 })
 
+it.each([
+  ['nadie más entró: se da de baja la que repuso un sondeo', null, false],
+  ['ya entró otra cuenta: la suscripción es suya y no se toca (control)', 'b', true],
+])('el cierre sale bien después de vencer el freno y %s', async (_caso, entra, queda) => {
+  await abrir()
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(screen.getByRole('button', { name: /Cerrar sesión$/ }))
+    await act(() => vi.advanceTimersByTimeAsync(170_000))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    expect(suscrita).toBe(true)
+
+    act(() => bindSessionOwner(entra))
+    await act(async () => cerrar({ error: null }))
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    expect(replace).toHaveBeenCalledWith('/')
+    expect(suscrita).toBe(queda)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('con un alta colgada, «Cerrar sesión» da de baja los avisos igual y no espera a que termine', async () => {
   suscrita = false
   colgar = (method) => method === 'POST'

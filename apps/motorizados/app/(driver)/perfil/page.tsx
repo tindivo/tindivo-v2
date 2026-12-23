@@ -168,14 +168,15 @@ export default function PerfilPage() {
    * pudo haberse hecho y sin ellos no se entera de los pedidos.
    */
   async function leave(signOut: () => Promise<SignOutResult>): Promise<SignOutResult> {
-    const letPushSignUp = holdPushSignup()
+    const hold = holdPushSignup()
     let result: SignOutResult = 'error'
     try {
       result = await signOut()
       return result
     } finally {
-      if (result !== 'ok') {
-        letPushSignUp()
+      if (result === 'ok') hold.signedOut()
+      else {
+        hold.release()
         void push.forceRefresh()
       }
     }
