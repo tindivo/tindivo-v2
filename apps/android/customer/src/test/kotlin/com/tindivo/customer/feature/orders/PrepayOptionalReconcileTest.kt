@@ -152,6 +152,25 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
         }
 
     @Test
+    fun `N-2 volver a cargar justo despues, como al girar la pantalla, tampoco levanta la duda`() =
+        runTest {
+            val env = loaded()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Network(IOException()))
+            env.viewModel.send()
+            runCurrent()
+
+            env.viewModel.load()
+            runCurrent()
+            assertTrue(env.state.proofUncertain)
+            assertEquals(PHOTO_A, env.state.photo)
+
+            passTime(polls = 1)
+            assertFalse(env.state.proofUncertain)
+            finish(env)
+        }
+
+    @Test
     fun `M-1 el sondeo posterior que ya la ve la deja enviada`() =
         runTest {
             val env = loaded()

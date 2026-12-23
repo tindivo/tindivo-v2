@@ -39,8 +39,8 @@ internal data class PendingConfirmation(
  * El envío del comprobante, en este orden y sin saltarse ninguno: recodificar la foto, pedir la URL firmada, subirla
  * con un PUT y confirmar el `path`. Si el PUT falla, no se confirma. Si la confirmación falla después de un PUT
  * correcto, el `path` queda pendiente y el próximo envío de la misma foto solo confirma: el servidor admite repetir el
- * mismo archivo sin gastar intento (0248). Un 4xx al confirmar dice que ese `path` ya no sirve: se olvida. Solo
- * se reintenta solo, una vez, el PUT que cae por la red.
+ * mismo archivo sin gastar intento (0248). Un 4xx definitivo al confirmar dice que ese `path` ya no sirve: se olvida. Un
+ * 408 o un 429 no dicen nada de él: se conserva (N-1). Solo se reintenta solo, una vez, el PUT que cae por la red.
  *
  * `beforeConfirm` corre justo antes de confirmar: desde ahí, y hasta que conteste, el servidor puede tener la captura.
  *
@@ -84,8 +84,7 @@ internal class ProofSender(
             }
 
             is ApiResult.Failure -> {
-                val known = result.error as? AppError.Known
-                if (known != null && known.status in CLIENT_ERRORS) pending = null
+                if (result.error is AppError.Known && result.error.isDefinitiveClientError()) pending = null
                 SendStep.ApiFailed(result.error, confirming = true)
             }
         }
@@ -187,8 +186,6 @@ internal class ProofSender(
     }
 
     private companion object {
-        val CLIENT_ERRORS = 400..499
-
         /** La caída de red: si es el último intento, es lo que ve la persona; si no, [putToStorage] reintenta. */
         val DROPPED = Halted(SendStep.Stopped(SendProblem.Offline))
 

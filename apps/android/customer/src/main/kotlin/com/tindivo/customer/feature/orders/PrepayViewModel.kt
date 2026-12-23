@@ -393,7 +393,8 @@ internal class PrepayViewModel
          * Publica un `prepay-info` recién leído. Con una captura incierta del prepago normal, además mira si la resuelve:
          * en revisión, llegó; con un intento más, llegó y la rechazaron; si el pedido ya no espera el pago, no hay nada que
          * reenviar; si ya había rechazado el reenvío y sigue en el mismo intento, no tiene ninguna. Si nada de eso, la duda
-         * y la foto se conservan.
+         * y la foto se conservan. En el pago opcional, que todavía no se vea la captura tampoco la levanta aquí: esta
+         * lectura puede ir pegada al envío (al girar la pantalla) y lo dirá el sondeo (N-2).
          */
         private fun settle(data: GetPrepayInfo200ResponseData) {
             val info = data.toPrepayState()
@@ -401,7 +402,10 @@ internal class PrepayViewModel
             if (data.proofOptional || !before.proofUncertain) {
                 if (before.proofUncertain) forgetDoubt()
                 knownAttempt = data.proofAttempt
-                mutableState.update { it.withoutDoubt().copy(info = info) }
+                val details = (info as? PrepayInfoState.Ready)?.details
+                val unseen = details != null && !details.proofInReview && !details.paymentConfirmed
+                val stillInDoubt = unseen && !before.resendRefused
+                mutableState.update { (if (stillInDoubt) it else it.withoutDoubt()).copy(info = info) }
                 return
             }
             mutableState.update { it.copy(info = info) }
@@ -790,7 +794,7 @@ private val CLIENT_ERROR_STATUSES = FIRST_CLIENT_ERROR..LAST_CLIENT_ERROR
  * Un 4xx que reintentar no arregla. El 408 y el 429 (`rate_limited`) son pasajeros: se reintentan en la siguiente
  * vuelta. El 401 y el 426 se tratan aparte (el 426 no es un [AppError.Known]).
  */
-private fun AppError.isDefinitiveClientError(): Boolean {
+internal fun AppError.isDefinitiveClientError(): Boolean {
     val status =
         when (this) {
             is AppError.Known -> status

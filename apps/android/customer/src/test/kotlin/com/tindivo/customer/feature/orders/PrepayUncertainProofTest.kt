@@ -336,6 +336,34 @@ class PrepayUncertainProofTest : PrepayHarness() {
         }
 
     @Test
+    fun `N-1 tras un 429 o un 408 se reenvia la misma ruta - la foto rechazada no gasta el ultimo intento`() =
+        runTest(dispatcher) {
+            for (status in listOf(429, 408)) {
+                val env = uncertain()
+                env.gateway.confirmResults +=
+                    ApiResult.Failure(AppError.Known(ApiErrorCode.RateLimited, status, "Espera un momento"))
+                env.viewModel.send()
+                runCurrent()
+
+                // El negocio la rechaza y la persona reenvía antes de que el sondeo lo diga.
+                env.gateway.confirmResults += refusal
+                env.gateway.infoResult = rejectedOnce
+                env.viewModel.send()
+                runCurrent()
+
+                assertEquals("$status", 1, env.gateway.uploaded.size)
+                assertEquals(
+                    "$status",
+                    1,
+                    env.gateway.confirmedPaths
+                        .distinct()
+                        .size,
+                )
+                assertStartsOver(env)
+            }
+        }
+
+    @Test
     fun `elegir otra captura no levanta la duda`() =
         runTest(dispatcher) {
             val env = uncertain()
