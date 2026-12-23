@@ -41,7 +41,7 @@ alter table public.migration_preimages enable row level security;
 revoke all on table public.migration_preimages from public, anon, authenticated, service_role;
 comment on table public.migration_preimages is
   'Niega todo A PROPÓSITO (RLS sin policies, sin permisos fuera de postgres; precedente 0201). '
-  'Guarda el valor previo de la configuración que cambia una migración (0304, 0305) para que su '
+  'Guarda el valor previo de la configuración que cambia una migración (0304, 0305, 0307) para que su '
   'rollback lo restaure. Solo la leen y escriben las migraciones y sus rollbacks.';
 
 insert into public.migration_preimages (migration, item, existed, value)
