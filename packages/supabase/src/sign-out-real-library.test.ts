@@ -219,6 +219,12 @@ it.each([
     'lo rechaza',
     () => Response.json({ code: 'refresh_token_not_found', msg: 'no' }, { status: 400 }),
   ],
+  // Los 5xx que auth-js 2.106.2 NO reintenta (solo 502-504, 520-524 y 530): borra la sesión guardada.
+  ['falla con 500', () => Response.json({ msg: 'no' }, { status: 500 })],
+  ['falla con 501', () => Response.json({ msg: 'no' }, { status: 501 })],
+  ['falla con 525', () => Response.json({ msg: 'no' }, { status: 525 })],
+  // Uno que sí reintenta: tampoco hace falta esperar, la sesión de A ya no está.
+  ['falla con 503', () => Response.json({ msg: 'no' }, { status: 503 })],
 ])('A sale con el token vencido y el servidor %s cuando B ya entró: B sigue dentro', async (_c, resp) => {
   const a = await abrirPestana()
   await a.quien()
@@ -231,4 +237,30 @@ it.each([
   expect(await a.quien()).toBe('cajera-b')
   expect(primero).toBe('stale')
   expect(retenidas.filter((r) => r.ruta === LOGOUT)).toHaveLength(0)
+})
+
+it.each([
+  ['a la primera', false],
+  ['en el reintento de un 503', true],
+])('A cierra sesión en otra pestaña con un refresco en vuelo que sale bien %s: A no revive', async (_c, reintenta) => {
+  const a = await abrirPestana()
+  await a.quien()
+  tarro.set(CLAVE, `base64-${b64(sesionDe('cajera-a', -60))}`)
+  const mirando = a.quien()
+  let refresco = await espera('refresh_token')
+  if (reintenta) {
+    retenidas = []
+    refresco.responder(Response.json({ msg: 'no' }, { status: 503 }))
+    refresco = await espera('refresh_token')
+  }
+  // Lo que deja la otra pestaña al salir: ninguna sesión guardada.
+  tarro.clear()
+  refresco.responder(Response.json(sesionDe('cajera-a')))
+  expect(await mirando).toBeNull()
+  expect(tarro.size).toBe(0)
+  expect(a.eventos.at(-1)).toBeNull()
+
+  // Y entrar de nuevo funciona: el ingreso no pasa por ese camino.
+  await a.entrar('cajera-b')
+  expect(await a.quien()).toBe('cajera-b')
 })

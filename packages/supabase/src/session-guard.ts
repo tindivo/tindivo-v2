@@ -57,6 +57,10 @@ function json(body: unknown, status: number): Response {
 const replaced = () =>
   json({ code: 'session_replaced', msg: 'Otra sesión entró en este navegador' }, 409)
 
+/** Para auth-js, `session_not_found` es «ya no hay sesión»: no guarda nada y avisa a la pestaña. */
+const signedOut = () =>
+  json({ error_code: 'session_not_found', msg: 'La sesión ya se cerró en este navegador' }, 403)
+
 /** `leaving`: la cuenta que pulsó «cerrar sesión», si quien llamó la dijo. */
 export function sessionGuardFetch(
   storageKey: string,
@@ -78,19 +82,21 @@ export function sessionGuardFetch(
     const isRefresh = url.searchParams.get('grant_type') === 'refresh_token'
     if (isRefresh && url.pathname.endsWith('/auth/v1/token')) {
       const res = await fetch(input, init)
-      if (res.status >= 500) return res
       const fresh = await res
         .clone()
         .json()
         .then((b: { access_token?: string }) => b.access_token)
         .catch(() => undefined)
       const now = storedSession(storageKey)
-      if (!now) return res
+      // Se cerró la sesión mientras respondía: guardar la renovada la reviviría. Solo refresca quien tenía una guardada;
+      // entrar con contraseña, OAuth o un enlace de recuperación no pasa por aquí. En el servidor no hay cookies que mirar.
+      if (!now) return typeof document === 'undefined' ? res : signedOut()
       const sent = JSON.parse(String(init?.body)) as { refresh_token?: string }
       const isReplaced = fresh
         ? identityOf(now.access_token).session !== identityOf(fresh).session
         : now.refresh_token !== sent.refresh_token
-      // Se responde con la sesión que hay: auth-js la adopta en vez de pisarla o borrarla.
+      // Se responde con la sesión que hay, sea cual sea el estado: auth-js la adopta en vez de pisarla o borrarla. También
+      // con un 5xx: solo reintenta algunos, y con un 500 borra la guardada.
       return isReplaced ? json(now, 200) : res
     }
 
