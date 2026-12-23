@@ -156,7 +156,8 @@ class BusinessCartViewModel
             launchOnce {
                 val account = sessionStore.state.value.signedInAccount()
                 val request = pending?.openFor(account) ?: return@launchOnce
-                store.replace(request.businessId, request.businessName, request.line)
+                // Si entró otra cuenta antes de escribir no se tocó nada, y la pregunta sigue sellada para quien la recibió.
+                if (!store.replace(request.businessId, request.businessName, request.line, account)) return@launchOnce
                 pending = null
                 _outcome.value = ForAccount.seal(account, AddOutcome.Added(capped = false))
             }

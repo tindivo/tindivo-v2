@@ -34,7 +34,8 @@ import java.io.File
 import java.math.BigDecimal
 
 /**
- * «Agregar» no pierde la bolsa de una cuenta con la sesión que no se lee a tiempo (arranque lento).
+ * «Agregar» y «Vaciar y empezar» no pierden la bolsa de una cuenta: ni con la sesión que no se lee a tiempo (arranque
+ * lento), ni si entra otra cuenta entre la comprobación y la escritura.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BusinessUnreadSessionTest {
@@ -155,8 +156,32 @@ class BusinessUnreadSessionTest {
             assertNull(saved()?.owner)
         }
 
+    @Test
+    fun `si entra B antes de la escritura, vaciar y empezar de A no pisa la bolsa de B`() =
+        runTest(dispatcher) {
+            session.switchTo(ACCOUNT_A)
+            store.add("n", "Negocio n", line("pollo"))
+            viewModel.add("m", "Negocio m", line("arroz"))
+            advanceUntilIdle()
+            assertEquals(AddOutcome.OtherBusiness("Negocio n", "Negocio m"), viewModel.outcome.value)
+
+            val gate = disk.holdNextBeforeTransform()
+            viewModel.replaceWithPending()
+            runCurrent()
+            assertTrue(gate.reached.isCompleted)
+            session.switchTo(ACCOUNT_B)
+            bagOf(ACCOUNT_B, "z", "ceviche")
+            gate.open()
+            advanceUntilIdle()
+
+            assertEquals(listOf("ceviche"), savedDishes())
+            assertEquals(ACCOUNT_B, saved()?.owner)
+            assertNull(viewModel.outcome.value)
+        }
+
     private companion object {
         const val ACCOUNT_A = "user-a"
+        const val ACCOUNT_B = "user-b"
 
         /** Algo más que lo que «Agregar» espera a la sesión (3 s). */
         const val PAST_SESSION_WAIT_MILLIS = 3_100L

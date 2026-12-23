@@ -128,13 +128,22 @@ class CartStore(
         return result
     }
 
-    /** Empieza una bolsa nueva con [line]: solo después de que la persona aceptó vaciar la del otro negocio. */
+    /**
+     * Empieza una bolsa nueva con [line]: solo después de que la persona ([accountId]) aceptó vaciar la del otro negocio.
+     * Como en [add], si dentro de la escritura esa cuenta ya no es la vigente no se toca nada. Devuelve si la reemplazó.
+     */
     suspend fun replace(
         businessId: String,
         businessName: String,
         line: CartLine,
-    ) {
-        store.updateData { replacedWith(businessId, businessName, line).toSnapshot() }
+        accountId: String? = currentAccount(),
+    ): Boolean {
+        var replaced = false
+        store.updateData { raw ->
+            replaced = raw.writableBy(accountId)
+            if (replaced) replacedWith(businessId, businessName, line).toSnapshot() else raw
+        }
+        return replaced
     }
 
     /**
