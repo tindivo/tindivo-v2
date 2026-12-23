@@ -1,18 +1,40 @@
 package com.tindivo.customer.feature.checkout
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.customer.feature.cart.Cart
+import com.tindivo.customer.support.SUPPORT_FALLBACK_WHATSAPP
+import com.tindivo.customer.support.accountErrorHelpLink
+import com.tindivo.customer.support.orderHelpLink
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
 import java.io.IOException
 
 /**
- * PB-1: el pedido que bloquea solo se nombra mientras el último rechazo sea ese caso.
+ * PB-1: el pedido que bloquea solo se nombra mientras el último rechazo sea ese caso, y el WhatsApp de su vista lleva el
+ * número del pedido.
  */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(qualifiers = "w411dp-h891dp-xhdpi")
 class CheckoutBlockedCaseTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
     private val paymentBlocked =
         AppError.Known(
             ApiErrorCode.Conflict,
@@ -76,6 +98,67 @@ class CheckoutBlockedCaseTest {
             }
         }
     }
+
+    @Test
+    fun `el WhatsApp del bloqueo por pago lleva el numero del pedido y la firma`() {
+        val state = CheckoutUiState(name = "Rosa Quispe", businessName = "Otro negocio").withRejection(paymentBlocked)
+
+        // Sin negocio: el de la pantalla es el de la bolsa de ahora, no el del pedido que bloquea.
+        assertEquals(
+            orderHelpLink(SUPPORT_FALLBACK_WHATSAPP, SHORT_ID, businessName = null, customerName = "Rosa Quispe"),
+            whatsappOf(state),
+        )
+    }
+
+    @Test
+    fun `el WhatsApp de la cuenta en pausa sigue sin pedido`() {
+        assertEquals(
+            accountErrorHelpLink(SUPPORT_FALLBACK_WHATSAPP),
+            whatsappOf(CheckoutUiState(phase = CheckoutPhase.Blocked, name = "Rosa Quispe")),
+        )
+    }
+
+    /** Toca «Escribir por WhatsApp» en el checkout bloqueado de [state] y devuelve el enlace que se abrió. */
+    private fun whatsappOf(state: CheckoutUiState): String {
+        val opened = mutableListOf<String>()
+        val uriHandler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    opened += uri
+                }
+            }
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalUriHandler provides uriHandler,
+                LocalSupportNumber provides SUPPORT_FALLBACK_WHATSAPP,
+            ) {
+                TindivoTheme {
+                    CheckoutScreen(state = state, actions = noActions, form = noForm, sessionSignedIn = { true })
+                }
+            }
+        }
+        composeRule.onNodeWithText("Escribir por WhatsApp").performClick()
+        return opened.single()
+    }
+
+    private val noActions =
+        CheckoutActions(onBack = {}, onOrderOpened = {}, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
+
+    private val noForm =
+        CheckoutFormActions(
+            onSetMethod = {},
+            onSelectAddress = {},
+            onName = {},
+            onNote = {},
+            onSelectPay = {},
+            onSelectCash = {},
+            onRetryQuote = {},
+            onRetryLoad = {},
+            onConfirm = {},
+            onOrdersOpened = {},
+            onAcknowledge = {},
+            sheets = CheckoutSheetActions({}, {}, {}, {}, {}, {}, onProfileCompleted = {}),
+        )
 
     private companion object {
         const val SHORT_ID = "AB2CD3EF"
