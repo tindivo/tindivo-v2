@@ -1,6 +1,7 @@
 'use client'
 
 import { api } from '@/lib/api'
+import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 
 /**
  * URLs firmadas del comprobante, memorizadas por pedido.
@@ -18,6 +19,9 @@ import { api } from '@/lib/api'
  * En memoria y no en `sessionStorage` a propósito: es una credencial de lectura
  * con caducidad sobre el comprobante de pago de un cliente, y no tiene por qué
  * sobrevivir a la pestaña.
+ *
+ * Tampoco a la sesión (CAX-D-010): al cambiar de cuenta se vacía, y una firma que llega de una sesión anterior ni se
+ * guarda ni se entrega.
  */
 
 interface Entry {
@@ -29,6 +33,7 @@ interface Entry {
 }
 
 const cache = new Map<string, Entry>()
+subscribeSessionScope(() => cache.clear())
 
 /**
  * El servidor firma para 10 minutos y aquí descontamos uno.
@@ -50,15 +55,17 @@ export function getProofUrl(orderId: string, path: string): Promise<string | nul
   if (hit?.inflight) return hit.inflight
   if (hit && Date.now() < hit.goodUntil) return Promise.resolve(hit.url)
 
-  const inflight = api
+  const epoch = sessionEpoch()
+  const inflight: Promise<string | null> = api
     .get<{ data: { url: string | null } }>(`/business/orders/${orderId}/prepay-proof`)
     .then((r) => {
+      if (sessionEpoch() !== epoch) return null
       cache.set(k, { url: r.data.url, goodUntil: Date.now() + TTL_MS })
       return r.data.url
     })
     .catch((err) => {
       // Un fallo no se cachea: la siguiente apertura vuelve a intentarlo.
-      cache.delete(k)
+      if (cache.get(k)?.inflight === inflight) cache.delete(k)
       throw err
     })
 
