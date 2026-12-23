@@ -52,7 +52,13 @@ class PrepaySectionUiTest {
         composeRule.setContent {
             TindivoTheme {
                 PrepaySection(
-                    state = PrepayUiState(info = PrepayInfoState.Ready(details), photo = photo, send = send),
+                    state =
+                        PrepayUiState(
+                            info = PrepayInfoState.Ready(details),
+                            countdown = if (details.optional) null else PrepayCountdown.Remaining(10),
+                            photo = photo,
+                            send = send,
+                        ),
                     amount = "S/ 43.50",
                     actions = PrepayActions(onForeground = {}),
                     supportLink = null,

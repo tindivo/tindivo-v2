@@ -82,6 +82,48 @@ internal abstract class PagoCapturasBase(
         )
     }
 
+    /** El prepago normal cuando no se manda transferir (C1D-001 y C1D-003). */
+    protected fun prepago(
+        nombre: String,
+        estado: PrepayUiState,
+        hasta: String,
+    ) = captura("seguimiento_$nombre", antes = { onNodeWithText(hasta).performScrollTo() }) {
+        OrderDetailScreen(
+            state =
+                OrderDetailUiState.Loaded(
+                    pedido.copy(
+                        headline = OrderHeadline.Progress(OrderHero.PayNow),
+                        offersOptionalProof = false,
+                        awaitingPrepayment = true,
+                    ),
+                ),
+            onRetry = {},
+            onOpenLink = {},
+            onBack = {},
+            prepay = estado,
+        )
+    }
+
+    private val normal = PrepayInfoState.Ready(detalles.copy(optional = false))
+
+    @Test
+    fun `C1D-001 prepago sin saber el plazo`() =
+        prepago("prepago_sin_plazo", PrepayUiState(info = normal), hasta = "Escríbenos por WhatsApp")
+
+    @Test
+    fun `C1D-003 prepago con la captura incierta`() =
+        prepago(
+            "prepago_captura_incierta",
+            PrepayUiState(
+                info = normal,
+                countdown = PrepayCountdown.Remaining(8),
+                photo = "content://captura/1",
+                send = SendState.Failed(SendProblem.Offline),
+                proofUncertain = true,
+            ),
+            hasta = "Escríbenos por WhatsApp",
+        )
+
     @Test
     fun `PAY-P3 pago opcional con Yape o Plin`() = pago("pago_opcional", foto = null)
 

@@ -250,7 +250,8 @@ private fun OrderBody(
     // También con otro intento en `awaiting_payment`: si la relectura tras enviar falló y el negocio rechazó antes de la
     // siguiente lectura buena, el detalle nunca ve `validando` y solo cambia el intento. Sin esto, «Captura enviada» se
     // quedaba mientras el servidor espera otra.
-    val needsPrepay = order.awaitingPrepayment || order.offersOptionalProof
+    // Con el pago ya confirmado en el detalle no hay nada que pedir (C1D-002).
+    val needsPrepay = order.takesPayment && !order.totalPaid
     LaunchedEffect(needsPrepay, order.proofAttempts.takeIf { order.awaitingPrepayment }) {
         if (needsPrepay) prepay.actions.load()
     }
@@ -266,7 +267,10 @@ private fun OrderBody(
         prepay.actions.onForeground()
         onPauseOrDispose {}
     }
-    val countdown = prepay.state.countdown.takeIf { order.awaitingPrepayment && prepay.state.send !is SendState.Sent }
+    val countdown =
+        prepay.state.countdown.takeIf {
+            order.awaitingPrepayment && !order.totalPaid && prepay.state.send !is SendState.Sent
+        }
     Column(modifier = Modifier.fillMaxSize()) {
         // Fija arriba, fuera del desplazamiento: el plazo para pagar se ve mientras se copia, se paga y se sube.
         if (countdown is PrepayCountdown.Remaining) {
@@ -319,7 +323,10 @@ private fun OrderScrollBody(
                         nanoClock = waitEnv.nanoClock,
                     )
                 } else {
-                    OrderHeadlineBlock(headline = order.headline.withPrepay(prepay.state), driver = order.driver)
+                    OrderHeadlineBlock(
+                        headline = order.headline.withPrepay(prepay.state, paid = order.totalPaid),
+                        driver = order.driver,
+                    )
                 }
                 if (order.phase is OrderPhase.Active || order.phase is OrderPhase.Delivered) {
                     OrderSteps(phase = order.phase, isPickup = order.isPickup)
@@ -337,7 +344,10 @@ private fun OrderScrollBody(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (order.awaitingPrepayment || (order.offersOptionalProof && prepay.state.showsOptionalCard)) {
+        if (order.takesPayment && order.totalPaid) {
+            // El detalle manda: diga lo que diga `prepay-info` (vieja, en vuelo o fallida), ya no se ofrece pagar.
+            PaidCard()
+        } else if (order.awaitingPrepayment || (order.offersOptionalProof && prepay.state.showsOptionalCard)) {
             PrepaySection(
                 state = prepay.state,
                 amount = order.total,
@@ -388,6 +398,10 @@ private data class WaitEnv(
     val customerPhone: String?,
     val nanoClock: () -> Long,
 )
+
+/** El detalle tiene sección de pago: espera el prepago, o es un pago único con captura opcional. */
+private val OrderDetailUi.takesPayment: Boolean
+    get() = awaitingPrepayment || offersOptionalProof
 
 /** La sección de pago del detalle: lo que se ve y qué hace. */
 private data class PrepayParts(

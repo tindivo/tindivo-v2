@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeBackend
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SupabaseSessionStore
@@ -53,6 +54,7 @@ internal class PrepayLateUnauthorizedTest : PrepayHarness() {
                 configService,
                 SchedulerNanos(testScheduler),
                 PollingDelay { delay(it) },
+                ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
             )
         runCurrent()
         return vm

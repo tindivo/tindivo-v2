@@ -17,6 +17,9 @@ internal enum class OrderHero {
 
     /** El plazo para pagar venció y el servidor aún no dice en qué quedó: no se manda pagar (C1-007). */
     PaymentExpired,
+
+    /** El pedido espera el pago, pero no consta que se pueda pagar ahora: lo explica la sección de pago (C1D-001). */
+    PaymentOnHold,
     VerifyingProof,
     PaymentVerified,
     Preparing,

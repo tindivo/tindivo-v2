@@ -42,6 +42,16 @@ interface NotificationPrefsStore {
 
     suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs)
 
+    /**
+     * Lo guardado DESPUÉS de las escrituras que ya se pidieron: pasa por la misma fila que [update], sin cambiar nada.
+     * [current] no espera a una escritura en curso y todavía da lo de antes.
+     */
+    suspend fun settled(): NotificationPrefs {
+        var seen: NotificationPrefs? = null
+        update { prefs -> prefs.also { seen = it } }
+        return seen ?: current()
+    }
+
     /** Sin preferencias guardadas: los avisos siempre encendidos (solo para piezas que no las necesitan). */
     object AlwaysOn : NotificationPrefsStore {
         override val prefs: Flow<NotificationPrefs> = kotlinx.coroutines.flow.flowOf(NotificationPrefs())

@@ -14,6 +14,10 @@ class CheckoutFormActions(
     val onOrdersOpened: () -> Unit,
     val onAcknowledge: () -> Unit,
     val sheets: CheckoutSheetActions,
+    /** «Ver el pedido #…» del bloqueo por pago: busca el pedido que bloquea. */
+    val onFindBlockingOrder: () -> Unit = {},
+    /** La pantalla ya fue al pedido encontrado (o a «Mis pedidos»): al volver no se va otra vez sola. */
+    val onBlockingOrderHandled: () -> Unit = {},
 ) {
     companion object {
         fun of(viewModel: CheckoutViewModel) =
@@ -30,6 +34,8 @@ class CheckoutFormActions(
                 onOrdersOpened = viewModel::ordersOpened,
                 onAcknowledge = viewModel::acknowledgeAndRetry,
                 sheets = CheckoutSheetActions.of(viewModel),
+                onFindBlockingOrder = viewModel::findBlockingOrder,
+                onBlockingOrderHandled = viewModel::blockingOrderHandled,
             )
     }
 }

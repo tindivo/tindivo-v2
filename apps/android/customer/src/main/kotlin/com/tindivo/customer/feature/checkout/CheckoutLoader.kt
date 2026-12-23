@@ -16,6 +16,9 @@ import javax.inject.Inject
 
 private const val TRUSTED = "trusted"
 
+/** Cuántas páginas del historial se miran para encontrar el pedido que bloquea. */
+private const val MAX_ORDER_PAGES = 5
+
 /** Lo que el checkout necesita saber antes de pintar: el perfil, las direcciones y, si se pudo, el negocio y el último pago. */
 data class CheckoutData(
     val profile: GetCustomerProfile200ResponseData,
@@ -67,6 +70,27 @@ class CheckoutLoader
         /** Solo el perfil, después de verificar el celular desde la hoja; `null` si no se pudo leer. Atado a [accountId]. */
         suspend fun profile(accountId: String): GetCustomerProfile200ResponseData? =
             (customer.profile(accountId) as? ApiResult.Success)?.data
+
+        /**
+         * El `id` del pedido [shortId] de [accountId], buscado en sus pedidos (del más reciente al más antiguo, hasta
+         * [MAX_ORDER_PAGES] páginas); `null` si no aparece o no se pudo leer. Es el respaldo para cuando el 409 del bloqueo
+         * por pago llega sin `blockingOrderId`.
+         */
+        suspend fun orderIdOf(
+            accountId: String,
+            shortId: String,
+        ): String? {
+            var cursor: String? = null
+            var pages = 0
+            do {
+                val page = (customer.orders(cursor, accountId) as? ApiResult.Success)?.data
+                val found = page?.items?.firstOrNull { it.shortId == shortId }
+                if (found != null) return found.id.toString()
+                cursor = page?.nextCursor
+                pages++
+            } while (cursor != null && pages < MAX_ORDER_PAGES)
+            return null
+        }
 
         suspend fun load(
             accountId: String,

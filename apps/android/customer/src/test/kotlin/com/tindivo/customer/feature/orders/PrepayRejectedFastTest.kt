@@ -68,7 +68,12 @@ class PrepayRejectedFastTest {
         var loads = 0
         val load = {
             loads++
-            prepay = PrepayUiState(info = PrepayInfoState.Ready(details(serverLastTry)), send = SendState.Idle)
+            prepay =
+                PrepayUiState(
+                    info = PrepayInfoState.Ready(details(serverLastTry)),
+                    countdown = PrepayCountdown.Remaining(10),
+                    send = SendState.Idle,
+                )
         }
         composeRule.setContent {
             TindivoTheme {

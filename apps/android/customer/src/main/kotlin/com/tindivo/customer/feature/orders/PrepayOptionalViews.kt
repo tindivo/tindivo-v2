@@ -7,11 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 
@@ -28,12 +24,7 @@ internal fun OptionalContent(
     actions: PrepayActions,
 ) {
     if (details.paymentConfirmed) {
-        Text(
-            text = stringResource(R.string.prepay_verified),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
+        PaymentVerifiedNotice()
         return
     }
     if (details.proofInReview || state.send is SendState.Sent) {

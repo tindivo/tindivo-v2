@@ -128,6 +128,16 @@ internal data class PrepayUiState(
     val refreshRequests: Int = 0,
     /** Se está releyendo `prepay-info` tras un envío incierto o un 409: hasta que llegue no hay selector ni envío. */
     val reconciling: Boolean = false,
+    /**
+     * Se mandó confirmar una captura y no se sabe si el servidor la registró (la respuesta se perdió): mientras no
+     * conste, nada vuelve a mandar pagar. Lo levanta lo que diga el servidor, no el tiempo (C1D-003).
+     */
+    val proofUncertain: Boolean = false,
+    /**
+     * Con la captura incierta, el servidor rechazó el reenvío: ya contestó, y falta releer en qué quedó el pedido. Hasta
+     * entonces no se ofrece mandar la misma: puede ser la que el negocio acaba de rechazar (I-1).
+     */
+    val resendRefused: Boolean = false,
 ) {
     /** Se puede tocar «Enviar comprobante». */
     val canSend: Boolean
@@ -162,33 +172,72 @@ internal data class PrepayUiState(
                 send !is SendState.Sent &&
                 (info as? PrepayInfoState.Ready)?.details?.optional != true
 
+    /** Consta que queda tiempo para pagar: sin esto, el prepago normal no manda transferir (C1D-001). */
+    val hasTimeLeft: Boolean
+        get() = countdown is PrepayCountdown.Remaining
+
+    /**
+     * El pedido espera el pago y no se sabe hasta cuándo: `currentWait` no llegó (el servidor no pudo leer los plazos) o es
+     * de otro tipo. No se manda transferir ni se dice que venció; se resuelve con la siguiente lectura que traiga el plazo.
+     */
+    val deadlineUnknown: Boolean
+        get() =
+            countdown == null &&
+                send !is SendState.Sent &&
+                info is PrepayInfoState.Ready &&
+                !info.details.optional
+
+    /** El modo opcional ya leído. */
+    val isOptional: Boolean
+        get() = info is PrepayInfoState.Ready && info.details.optional
+
     /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
     val showsOptionalCard: Boolean
-        get() = info is PrepayInfoState.Failed || (info is PrepayInfoState.Ready && info.details.optional)
+        get() = info is PrepayInfoState.Failed || isOptional
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
-            "refreshRequests=$refreshRequests, reconciling=$reconciling)"
+            "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain, " +
+            "resendRefused=$resendRefused)"
+
+    /** El servidor ya dijo qué pasó con la captura. */
+    fun withoutDoubt(): PrepayUiState = copy(proofUncertain = false, resendRefused = false)
 }
 
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007).
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
+ * (C1D-003). Con [paid], el detalle ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
  */
-internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
+internal fun OrderHeadline.withPrepay(
+    prepay: PrepayUiState,
+    paid: Boolean = false,
+): OrderHeadline =
     when {
         this != OrderHeadline.Progress(OrderHero.PayNow) -> {
             this
+        }
+
+        paid -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
         prepay.send is SendState.Sent -> {
             OrderHeadline.Progress(OrderHero.VerifyingProof)
         }
 
+        prepay.proofUncertain -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
+        }
+
         prepay.expiredUnpaid || prepay.info is PrepayInfoState.NotAwaiting -> {
             OrderHeadline.Progress(OrderHero.PaymentExpired)
+        }
+
+        !prepay.hasTimeLeft -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
         else -> {
@@ -203,6 +252,18 @@ private val PrepayDetails.allowsProof: Boolean
 /** Lo que se muestra en `toString` en lugar de un `Uri`, una ruta del bucket o una URL firmada. */
 internal const val REDACTED = "***"
 
+/** Para qué se ofrece subir la captura: cambia cómo se presenta, no lo que hace. */
+internal enum class ProofPickerUse {
+    /** El último de los pasos para pagar. */
+    Step,
+
+    /** Sin mandar pagar: solo para quien ya transfirió (C1D-001). */
+    AlreadyPaid,
+
+    /** Una captura que quizá llegó: se ofrece mandarla de nuevo (C1D-003). */
+    Resend,
+}
+
 /** Lo que la sección puede pedirle a su ViewModel. */
 internal data class PrepayActions(
     val load: () -> Unit = {},
@@ -216,7 +277,8 @@ internal data class PrepayActions(
     val onForeground: () -> Unit,
 )
 
-private const val AWAITING_PAYMENT = "awaiting_payment"
+internal const val AWAITING_PAYMENT = "awaiting_payment"
+private const val PROOF_IN_REVIEW = "validando"
 private const val PENDING = "pending"
 private const val REJECTED = "rejected"
 
@@ -230,11 +292,21 @@ private const val MILLIS_PER_MINUTE = 60_000L
  */
 internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
     if (proofOptional) return if (status in FINISHED_STATUSES) PrepayInfoState.NotAwaiting else optionalState()
-    if (status != AWAITING_PAYMENT || !canUploadProof) return PrepayInfoState.NotAwaiting
+    // Con el pago ya confirmado no hay nada que ofrecer, diga lo que diga el estado (C1D-002).
+    val awaiting = status == AWAITING_PAYMENT && canUploadProof && paymentVerifiedAt == null
+    if (!awaiting) return PrepayInfoState.NotAwaiting
     return PrepayInfoState.Ready(
         PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )
 }
+
+/** El servidor tiene una captura de este pedido y el negocio todavía no la revisó. */
+internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
+    status == PROOF_IN_REVIEW || (paymentProofStatus == PENDING && paymentVerifiedAt == null)
+
+/** El pedido pasó a que el negocio revise la captura. */
+internal val PaymentTurn.isProofInReview: Boolean
+    get() = status == PROOF_IN_REVIEW
 
 /**
  * El pago único con captura opcional: sin plazo (no hay cancelación por falta de pago) y con lo que dice el servidor

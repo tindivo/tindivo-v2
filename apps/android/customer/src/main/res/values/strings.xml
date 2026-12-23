@@ -623,6 +623,8 @@
     <string name="checkout_blocked_message">Tu cuenta está temporalmente pausada por incidentes reiterados en las entregas.</string>
     <string name="checkout_blocked_payment_title">Tienes un caso de pago pendiente</string>
     <string name="checkout_blocked_payment_message">No puedes hacer un pedido nuevo hasta que se resuelva tu caso de pago del pedido #%1$s.</string>
+    <string name="checkout_blocked_see_order">Ver el pedido #%1$s</string>
+    <string name="checkout_blocked_finding_order">Buscando tu pedido…</string>
     <string name="support_error_phrase">Si crees que hubo un error, escríbenos por WhatsApp.</string>
     <string name="checkout_blocked_whatsapp">Escribir por WhatsApp</string>
     <string name="checkout_blocked_home">Volver al inicio</string>
@@ -750,6 +752,19 @@
     <string name="prepay_expired_body">Estamos revisando en qué quedó tu pedido.</string>
     <!-- Quien transfirió y no alcanzó a subir la captura escribe en vez de pagar otro pedido (Jesús, 2026-12-22). -->
     <string name="prepay_expired_paid_help">Si ya pagaste, escríbenos</string>
+    <!-- El pedido espera el pago y no se sabe hasta cuándo: no se manda transferir ni se dice que venció (C1D-001). -->
+    <string name="prepay_unknown_title">Espera antes de pagar</string>
+    <string name="prepay_unknown_body">No pudimos confirmar cuánto tiempo te queda. No transfieras todavía: cuando lo sepamos, aquí verás cómo pagar.</string>
+    <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
+    <string name="prepay_help">Escríbenos por WhatsApp</string>
+    <!-- La respuesta al confirmar la captura se perdió: puede que haya llegado (C1D-003). -->
+    <string name="prepay_uncertain_title">No sabemos si llegó tu captura</string>
+    <string name="prepay_uncertain_resend">No transfieras de nuevo. Vuelve a enviar la misma captura o escríbenos.</string>
+    <string name="prepay_uncertain_checking">No transfieras de nuevo. Estamos revisando si llegó.</string>
+    <string name="prepay_refused_title">No se aceptó tu captura</string>
+    <string name="prepay_refused_checking">No transfieras de nuevo. Estamos revisando tu pedido.</string>
+    <string name="prepay_uncertain_help">No transfieras de nuevo. Escríbenos para revisarlo.</string>
+    <string name="prepay_send_again">Volver a enviar la captura</string>
     <string name="prepay_amount_label">Transfiere exacto</string>
     <string name="prepay_wallet_yape">Yape</string>
     <string name="prepay_wallet_plin">Plin</string>

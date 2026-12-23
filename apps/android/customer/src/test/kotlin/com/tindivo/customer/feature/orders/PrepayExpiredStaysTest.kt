@@ -159,5 +159,6 @@ class PrepayExpiredStaysTest : PrepayHarness() {
 
             assertNull(env.state.countdown)
             assertTrue(env.state.showsProofPicker)
+            assertTrue(env.state.deadlineUnknown)
         }
 }

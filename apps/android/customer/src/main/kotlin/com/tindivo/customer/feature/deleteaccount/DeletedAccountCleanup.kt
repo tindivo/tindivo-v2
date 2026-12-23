@@ -10,7 +10,9 @@ import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.support.ReviewPromptStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -50,9 +52,11 @@ enum class CleanupOutcome {
  *   siempre;
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
  * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
- *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso;
- * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir» es de la cuenta y
- *   se borra siempre, también al retomar en otro proceso y aunque entretanto haya entrado otra persona. Después
+ *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso; y las capturas de pago
+ *   que no se sabe si llegaron (`tindivo_proof_doubts.json`), que con la sesión cerrada ya no se vuelven a anotar;
+ * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir», y la que esa cuenta
+ *   intentó enviar (su reserva lleva el identificador), son de la cuenta y se borran siempre, también al retomar en otro
+ *   proceso y aunque entretanto haya entrado otra persona. Después
  *   [CartStore.clearIf], para la bolsa sin dueño, que es del aparato, no de una cuenta: se vacía solo si nadie entró
  *   desde que se confirmó el borrado ([SessionStore.signInGeneration]), comprobado DENTRO de la escritura, y solo si es
  *   la misma bolsa que había al borrar (su huella).
@@ -63,7 +67,10 @@ enum class CleanupOutcome {
  * La bolsa sin dueño se intenta vaciar solo en el mismo proceso que confirmó el borrado, con la condición de arriba; si
  * ahí falla, se conserva: no hay forma durable de demostrar que nadie entró entre un proceso y otro, así que tras
  * reabrir la app esa bolsa no se toca (un registro escrito por una versión anterior con su bolsa se retoma igual, sin
- * ella). La repuesta con «Volver a pedir» sí se borra al retomar: su dueño está grabado en ella.
+ * ella). La repuesta con «Volver a pedir» y la que intentó enviar sí se borran al retomar: la cuenta está grabada en ellas.
+ *
+ * Si no se pudo apuntar la cuenta y además quedó algo por soltar, lo pendiente estaría solo en memoria y moriría con el
+ * proceso: se intenta apuntar otra vez al terminar cada pasada y, si tampoco, se retoma sola con esperas crecientes.
  *
  * Lo demás que depende de la cuenta vive en memoria (ViewModels) y se suelta al ver la sesión cerrada.
  */
@@ -83,6 +90,10 @@ class DeletedAccountCleanup
         private val pending = mutableMapOf<String, CartTarget?>()
         private val mutex = Mutex()
         private var journalLoaded = false
+
+        // Cuentas pendientes que el diario no aceptó todavía. Solo se toca con [mutex].
+        private val unsaved = mutableSetOf<String>()
+        private var journalRetry: Job? = null
 
         /** La bolsa de huella [fingerprint] (o la que haya, si `null`), mientras la generación siga en [generation]. */
         private data class CartTarget(
@@ -110,11 +121,7 @@ class DeletedAccountCleanup
                         }
                     pending[accountId] = target
                     // Sin la bolsa: la bolsa no se retoma en otro proceso (ver la clase).
-                    attempt {
-                        journal.update { entries ->
-                            entries.filter { it.accountId != accountId } + PendingCleanup(accountId)
-                        }
-                    }
+                    if (!saveInJournal(accountId)) unsaved += accountId
                     val done = runStages(accountId)
                     when {
                         !isDeviceOf(accountId, generation) -> CleanupOutcome.NotMine
@@ -152,6 +159,26 @@ class DeletedAccountCleanup
             }
         }
 
+        private suspend fun saveInJournal(accountId: String): Boolean =
+            attempt {
+                journal.update { entries -> entries.filter { it.accountId != accountId } + PendingCleanup(accountId) }
+            }.isSuccess
+
+        // Vuelve a hacer la pasada entera (se repite sin riesgo) hasta que no quede nada pendiente solo en memoria.
+        private fun retryJournalLater() {
+            if (journalRetry?.isActive == true) return
+            journalRetry =
+                scope.launch {
+                    var wait = FIRST_JOURNAL_RETRY_MILLIS
+                    repeat(JOURNAL_RETRIES) {
+                        delay(wait)
+                        resume()
+                        if (mutex.withLock { unsaved.isEmpty() }) return@launch
+                        wait *= JOURNAL_RETRY_FACTOR
+                    }
+                }
+        }
+
         // Lo guardado de un proceso anterior: solo las etapas de la cuenta. Su bolsa, si la trae (versión anterior), se
         // ignora: nada durable prueba que nadie entró desde entonces.
         private suspend fun loadJournal() {
@@ -175,7 +202,7 @@ class DeletedAccountCleanup
             val ledgerDone = attempt { ledger.forgetAccount(accountId) }.isSuccess
             // La marca de «ya respondí la reseña» es de esa cuenta: se va con ella.
             val reviewDone = attempt { reviewPrompt.forgetAccount(accountId) }.isSuccess
-            // Lo que otras features guardan a nombre de esa cuenta (el intento de Entregas): cada una por su lado.
+            // Lo que otras features guardan a nombre de esa cuenta (Entregas, capturas inciertas): cada una por su lado.
             val accountDataDone =
                 accountData
                     .map { data ->
@@ -195,7 +222,10 @@ class DeletedAccountCleanup
             val done = ledgerDone && reviewDone && accountDataDone && sessionDone && purged && cleared
             if (done) {
                 pending.remove(accountId)
+                unsaved.remove(accountId)
                 attempt { journal.update { entries -> entries.filter { it.accountId != accountId } } }
+            } else if (accountId in unsaved) {
+                if (saveInJournal(accountId)) unsaved.remove(accountId) else retryJournalLater()
             }
             return done
         }
@@ -212,6 +242,11 @@ class DeletedAccountCleanup
             return current == generation && owned
         }
     }
+
+// 1 s, 5 s, 25 s, 2 min y 10 min: un tropiezo del disco se resuelve en los primeros; un disco lleno puede tardar.
+private const val JOURNAL_RETRIES = 5
+private const val FIRST_JOURNAL_RETRY_MILLIS = 1_000L
+private const val JOURNAL_RETRY_FACTOR = 5
 
 // Un fallo de disco (o cualquier otro) de una etapa se queda en el resultado: no corta las demás ni sale como
 // excepción. La cancelación sí se propaga (KT-5).

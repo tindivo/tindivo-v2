@@ -58,6 +58,7 @@ private fun artOf(
 
         OrderHero.PayNow,
         OrderHero.PaymentExpired,
+        OrderHero.PaymentOnHold,
         OrderHero.VerifyingProof,
         OrderHero.PaymentVerified,
         OrderHero.Preparing,

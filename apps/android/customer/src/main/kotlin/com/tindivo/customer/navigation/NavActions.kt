@@ -12,6 +12,9 @@ import com.tindivo.customer.feature.catalog.business.BusinessRoute
 import com.tindivo.customer.feature.orders.OrderDetailRoute
 import com.tindivo.customer.feature.orders.OrdersRoute
 
+/** Abre el detalle de un pedido encima de lo que haya: «atrás» vuelve ahí. Un doble toque no lo apila dos veces. */
+internal fun NavHostController.openOrder(id: String) = navigate(OrderDetailRoute(id)) { launchSingleTop = true }
+
 /**
  * «Ver mis pedidos» desde el detalle de un pedido. El detalle se quita y Pedidos queda una sola vez: si ya estaba
  * debajo (Inicio, Pedidos, Detalle), se reutiliza en vez de apilar otra y «atrás» no muestra dos veces la misma lista.

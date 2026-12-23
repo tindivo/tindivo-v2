@@ -51,6 +51,7 @@ sealed interface AppError {
      * @param fieldMessage el mensaje del primer campo inválido de `errors` (422), tal cual lo manda el servidor.
      * @param reason la razón estable (`reason` del Problem Details, miembro de extensión) de un pedido rechazado, o `null`.
      * @param blockingShortId solo con `reason: payment_blocked` (PB-1): el pedido cuyo pago rechazado hay que resolver.
+     * @param blockingOrderId el `id` de ese mismo pedido, si el servidor lo manda (uno anterior solo da el `short_id`).
      */
     data class Known(
         val code: ApiErrorCode,
@@ -60,6 +61,7 @@ sealed interface AppError {
         val fieldMessage: String? = null,
         val reason: String? = null,
         val blockingShortId: String? = null,
+        val blockingOrderId: UUID? = null,
     ) : AppError
 
     /**

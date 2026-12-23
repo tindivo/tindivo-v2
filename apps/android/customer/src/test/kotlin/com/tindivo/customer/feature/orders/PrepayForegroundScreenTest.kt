@@ -27,6 +27,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +99,7 @@ class PrepayForegroundScreenTest {
             configService,
             clock,
             PollingDelay { awaitCancellation() },
+            ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
         )
     }
 
@@ -351,11 +353,17 @@ class PrepayForegroundScreenTest {
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         assertNothingToPayWith()
 
-        // Otro intento (el negocio rechazó la captura): es otra vez, y lo vencido antes ya no cuenta.
+        // Otro intento (el negocio rechazó la captura): es otra vez, y lo vencido antes ya no cuenta. Pero sin saber el
+        // plazo de esta vez tampoco se manda pagar (C1D-001).
         order = order.copy(proofAttempts = 1)
         compose.waitForIdle()
 
         count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        assertNothingToPayWith()
+
+        order = order.copy(currentWait = CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 120, nanos))
+        compose.waitForIdle()
+
         count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
     }
 

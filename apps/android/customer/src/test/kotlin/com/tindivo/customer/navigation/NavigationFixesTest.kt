@@ -12,6 +12,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.tindivo.customer.feature.catalog.business.BusinessRoute
 import com.tindivo.customer.feature.orders.OrderDetailRoute
 import com.tindivo.customer.feature.orders.OrdersRoute
@@ -49,6 +50,7 @@ class NavigationFixesTest {
                     composable<CatalogHomeRoute> { Text("inicio") }
                     composable<BusinessRoute> { Text("carta") }
                     composable<CartRoute> { Text("bolsa") }
+                    composable<CheckoutRoute> { Text("checkout") }
                     composable<OrdersRoute> { Text("pedidos") }
                     composable<OrderDetailRoute> { Text("detalle") }
                     composable<AccountRoute> { Text("cuenta") }
@@ -73,6 +75,35 @@ class NavigationFixesTest {
                     ?.substringBefore('/')
                     ?.substringBefore('?')
             }
+
+    @Test
+    fun `abrir un pedido desde el checkout o desde Pedidos lo deja encima, y atras vuelve ahi`() {
+        show()
+        val origins =
+            listOf<Pair<String, () -> Unit>>(
+                "CheckoutRoute" to { nav.navigate(CheckoutRoute) },
+                "OrdersRoute" to { nav.navigate(OrdersRoute) },
+            )
+        for ((name, go) in origins) {
+            act(go)
+
+            act {
+                nav.openOrder("p1")
+                nav.openOrder("p1")
+            }
+            assertEquals(listOf("CatalogHomeRoute", name, "OrderDetailRoute"), stack())
+            assertEquals(
+                "p1",
+                nav.currentBackStackEntry
+                    ?.toRoute<OrderDetailRoute>()
+                    ?.id,
+            )
+
+            act { nav.popBackStack() }
+            assertEquals(listOf("CatalogHomeRoute", name), stack())
+            act { nav.popBackStack() }
+        }
+    }
 
     @Test
     fun `CA4_1 Ver mis pedidos desde el detalle deja una sola entrada de Pedidos`() {

@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
@@ -58,6 +59,10 @@ fun CheckoutDestination(
             onProfileCompletedHandled()
         }
     }
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onReturn()
+        onPauseOrDispose { }
+    }
     CheckoutScreen(
         state = state,
         actions = actions,
@@ -76,6 +81,13 @@ fun CheckoutScreen(
     // Una vez por pedido: la navegación reemplaza el checkout para que «atrás» no vuelva a una bolsa vacía.
     LaunchedEffect(state.createdOrderId) {
         state.createdOrderId?.let(actions.onOrderOpened)
+    }
+    LaunchedEffect(state.blockingOrder) {
+        val order = state.blockingOrder
+        // Primero se da por atendido: al volver atrás desde el pedido no se abre otra vez solo.
+        if (order is BlockingOrder.Found || order == BlockingOrder.NotFound) form.onBlockingOrderHandled()
+        if (order is BlockingOrder.Found) actions.onOpenOrder(order.orderId)
+        if (order == BlockingOrder.NotFound) actions.onOpenOrders()
     }
     // Cada apertura de una hoja lleva su número: es la clave del ViewModel de la hoja, así que reabrirla no hereda el
     // estado de la vez anterior. Sobrevive a girar la pantalla, igual que el ViewModel de la hoja abierta.
@@ -96,7 +108,7 @@ fun CheckoutScreen(
         CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
         CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
         CheckoutPhase.EmptyBag -> EmptyBagView(actions)
-        CheckoutPhase.Blocked -> BlockedView(state.blockedDetail, actions, paymentBlockShortId = state.blockedShortId)
+        CheckoutPhase.Blocked -> BlockedView(state, actions, onFindOrder = form.onFindBlockingOrder)
         CheckoutPhase.Reconcile -> ReconcileView(state, actions, form)
         CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
     }

@@ -134,6 +134,60 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
         }
 
     @Test
+    fun `M-1 la relectura inmediata que aun no la ve no levanta la duda, un sondeo posterior si`() =
+        runTest {
+            val env = loaded()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Network(IOException()))
+
+            env.viewModel.send()
+            runCurrent()
+            assertTrue(env.state.proofUncertain)
+            assertEquals(PHOTO_A, env.state.photo)
+
+            passTime(polls = 1)
+            assertFalse(env.state.proofUncertain)
+            assertEquals(PHOTO_A, env.state.photo)
+            finish(env)
+        }
+
+    @Test
+    fun `N-2 volver a cargar justo despues, como al girar la pantalla, tampoco levanta la duda`() =
+        runTest {
+            val env = loaded()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Network(IOException()))
+            env.viewModel.send()
+            runCurrent()
+
+            env.viewModel.load()
+            runCurrent()
+            assertTrue(env.state.proofUncertain)
+            assertEquals(PHOTO_A, env.state.photo)
+
+            passTime(polls = 1)
+            assertFalse(env.state.proofUncertain)
+            finish(env)
+        }
+
+    @Test
+    fun `M-1 el sondeo posterior que ya la ve la deja enviada`() =
+        runTest {
+            val env = loaded()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Network(IOException()))
+            env.viewModel.send()
+            runCurrent()
+
+            env.gateway.infoResult = optional(paymentProofStatus = "pending")
+            passTime(polls = 1)
+
+            assertEquals(SendState.Sent, env.state.send)
+            assertFalse(env.state.proofUncertain)
+            finish(env)
+        }
+
+    @Test
     fun `CAX-001b sin captura enviada la confirmacion del negocio llega por la consulta periodica`() =
         runTest {
             val env = loaded()

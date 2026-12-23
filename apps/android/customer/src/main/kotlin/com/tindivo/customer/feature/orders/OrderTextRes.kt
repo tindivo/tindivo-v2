@@ -11,6 +11,7 @@ internal fun OrderHero.titleRes(): Int =
         OrderHero.AwaitingAvailability,
         OrderHero.PayNow,
         OrderHero.PaymentExpired,
+        OrderHero.PaymentOnHold,
         OrderHero.VerifyingProof,
         OrderHero.PaymentVerified,
         -> R.string.order_hero_received
@@ -31,8 +32,8 @@ internal fun OrderHero.titleRes(): Int =
     }
 
 /**
- * El subtítulo del titular; `null` si no lleva: un estado que esta versión no conoce, o el plazo de pago vencido, que
- * lo dice la sección de pago con su aviso.
+ * El subtítulo del titular; `null` si no lleva: un estado que esta versión no conoce, o un pago que ahora no se manda
+ * hacer (plazo vencido, desconocido…), que lo dice la sección de pago con su aviso.
  */
 internal fun OrderHero.subtitleRes(): Int? =
     when (this) {
@@ -49,6 +50,7 @@ internal fun OrderHero.subtitleRes(): Int? =
         OrderHero.Delivered -> R.string.order_hero_delivered_sub
         OrderHero.PickedUp -> R.string.order_hero_picked_up_sub
         OrderHero.PaymentExpired -> null
+        OrderHero.PaymentOnHold -> null
         OrderHero.Unknown -> null
     }
 

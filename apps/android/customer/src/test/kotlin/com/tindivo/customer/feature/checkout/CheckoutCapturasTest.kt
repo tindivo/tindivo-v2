@@ -138,7 +138,10 @@ abstract class CheckoutCapturasBase(
         escalaDeFuente: Float = 1f,
         antes: ComposeContentTestRule.() -> Unit = {},
     ) = captura("checkout_$nombre", escalaDeFuente = escalaDeFuente, antes = antes) {
-        CompositionLocalProvider(LocalSupportNumber provides "51900000000") {
+        CompositionLocalProvider(
+            LocalSupportNumber provides "51900000000",
+            LocalAccountName provides "María Quispe",
+        ) {
             CheckoutScreen(state = estado, actions = sinAcciones, form = sinFormulario, sessionSignedIn = { true })
         }
     }
@@ -167,6 +170,10 @@ abstract class CheckoutCapturasBase(
             ),
             antes = alPago,
         )
+
+    @Test
+    fun `CA-CHK-11 bloqueado por un caso de pago`() =
+        checkout("bloqueo_pago", delivery.copy(phase = CheckoutPhase.Blocked, blockedShortId = "AB2CD3EF"))
 
     @Test
     fun `CHK-14 pago adelantado`() =

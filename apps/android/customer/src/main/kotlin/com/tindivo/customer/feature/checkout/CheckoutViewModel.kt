@@ -204,6 +204,9 @@ class CheckoutViewModel
             startIfReady()
         }
 
+        /** Se fue al pedido que bloquea y todavía no se volvió ([onReturn]). */
+        private var wentToBlockingOrder = false
+
         private fun startIfReady() {
             val account = accountId
             val current = cart
@@ -784,6 +787,42 @@ class CheckoutViewModel
         private fun opened(orderId: String) {
             gpsCapture = null
             mutableState.update { it.copy(phase = CheckoutPhase.Opening, createdOrderId = orderId, sending = false) }
+        }
+
+        /** «Ver el pedido #…» del bloqueo por pago (CUS-CHK-019). Sin su `id` en el 409, lo busca una vez por toque. */
+        fun findBlockingOrder() {
+            val account = accountId
+            val shortId = mutableState.value.blockedShortId
+            if (account == null || shortId == null || mutableState.value.blockingOrder != null) return
+            val known = mutableState.value.blockedOrderId
+            if (known != null) {
+                mutableState.update { it.copy(blockingOrder = BlockingOrder.Found(known)) }
+                return
+            }
+            val started = generation
+            mutableState.update { it.copy(blockingOrder = BlockingOrder.Searching) }
+            viewModelScope.launch {
+                val found = loader.orderIdOf(account, shortId)
+                if (!isCurrent(started, account)) return@launch
+                val result = found?.let(BlockingOrder::Found) ?: BlockingOrder.NotFound
+                mutableState.update { if (it.blockedShortId == shortId) it.copy(blockingOrder = result) else it }
+            }
+        }
+
+        /** La pantalla ya fue al pedido (o a «Mis pedidos»). */
+        fun blockingOrderHandled() {
+            wentToBlockingOrder = true
+            mutableState.update { it.copy(blockingOrder = null) }
+        }
+
+        /**
+         * El checkout vuelve a la vista. Si se había ido a ver el pedido que bloquea, el caso pudo resolverse: se vuelve a
+         * leer todo. Ninguna lectura dice si un pago bloquea: si sigue sin resolver, lo dirá otra vez el 409 al confirmar.
+         */
+        fun onReturn() {
+            if (!wentToBlockingOrder) return
+            wentToBlockingOrder = false
+            if (mutableState.value.blockedShortId != null) retryLoad()
         }
 
         /** La persona abrió «Mis pedidos» desde la vista de reconciliación. */

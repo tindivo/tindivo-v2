@@ -58,17 +58,18 @@ internal fun EmptyBagView(actions: CheckoutActions) {
 internal val LocalAccountName = staticCompositionLocalOf<String?> { null }
 
 /**
- * «Cuenta en pausa», o con [paymentBlockShortId] «Tienes un caso de pago pendiente» (PB-1: un pago rechazado sin
- * resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida por WhatsApp: con el pedido que bloquea,
- * el mensaje es el de «Ayuda con este pedido», con su número y la firma de la cuenta (CUS-SUP-006): el nombre del checkout
- * puede ser el de quien recibe.
+ * «Cuenta en pausa», o con [CheckoutUiState.blockedShortId] «Tienes un caso de pago pendiente» (PB-1: un pago rechazado
+ * sin resolver). El bloqueo es del servidor; aquí solo se explica y se da la salida: abrir el pedido que bloquea
+ * ([onFindOrder], CUS-CHK-019) y WhatsApp, con el mensaje de «Ayuda con este pedido», su número y la firma de la cuenta
+ * (CUS-SUP-006): el nombre del checkout puede ser el de quien recibe.
  */
 @Composable
 internal fun BlockedView(
-    reason: String?,
+    state: CheckoutUiState,
     actions: CheckoutActions,
-    paymentBlockShortId: String? = null,
+    onFindOrder: () -> Unit,
 ) {
+    val paymentBlockShortId = state.blockedShortId
     val uriHandler = LocalUriHandler.current
     val number =
         LocalSupportNumber.current ?: hiltViewModel<SupportViewModel>().number.collectAsStateWithLifecycle().value
@@ -91,8 +92,31 @@ internal fun BlockedView(
             Text(stringResource(R.string.checkout_blocked_message))
         }
         Text(stringResource(R.string.support_error_phrase))
-        reason?.let { Text(it) }
-        BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(helpLink) }
+        state.blockedDetail?.let { Text(it) }
+        if (paymentBlockShortId == null) {
+            BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(helpLink) }
+        } else {
+            val searching = state.blockingOrder == BlockingOrder.Searching
+            Button(
+                onClick = onFindOrder,
+                enabled = !searching,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(
+                    if (searching) {
+                        stringResource(R.string.checkout_blocked_finding_order)
+                    } else {
+                        stringResource(R.string.checkout_blocked_see_order, paymentBlockShortId)
+                    },
+                )
+            }
+            OutlinedButton(
+                onClick = { uriHandler.openSafely(helpLink) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.checkout_blocked_whatsapp))
+            }
+        }
         TextButton(onClick = actions.onSeeBusinesses, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(stringResource(R.string.checkout_blocked_home))
         }
