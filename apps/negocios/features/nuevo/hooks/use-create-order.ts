@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
-import { sessionOwner } from '@/lib/session-scope'
+import { StaleSessionError, sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
-import { beginAttempt, clearAttempt, mapFormError, num } from '../lib/format'
+import { mapFormError, num } from '../lib/format'
+import { type Attempt, beginAttempt, keepAttempt, releaseAttempt } from '../lib/order-attempt'
 import type { Payment } from '../types'
 
 /** Banda de distancia. `null` = la cajera todavía no eligió. */
@@ -49,9 +50,15 @@ export interface CreateOrderPayload {
   addressDirectoryId: string | null
 }
 
+/** Un doble toque no responde a un aviso que nadie alcanzó a leer. */
+const READ_NOTICE_MS = 1000
+
 export function useCreateOrder() {
   const router = useRouter()
   const submittingRef = useRef(false)
+  /** El envío sin confirmar de ESTE formulario: corregir los datos y reenviar es la misma intención. */
+  const attemptRef = useRef<Attempt | null>(null)
+  const askedAtRef = useRef(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -80,6 +87,7 @@ export function useCreateOrder() {
 
   const submit = async (payload: CreateOrderPayload, canSubmit: boolean) => {
     if (submittingRef.current || !canSubmit) return
+    if (Date.now() - askedAtRef.current < READ_NOTICE_MS) return
     const triggerKitchenSound = createKitchenSoundTrigger()
     submittingRef.current = true
     setBusy(true)
@@ -108,20 +116,37 @@ export function useCreateOrder() {
       addressDirectoryId: payload.addressDirectoryId ?? undefined,
     }
 
-    /** El servidor confirmó que el envío anterior entró. La cajera decide si este es otro pedido. */
-    const avisarYaRegistrado = () => {
-      clearAttempt()
-      setError(
-        'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
-      )
+    const account = sessionOwner()
+    /** No se envía nada más: la cajera mira el tablero y decide si este es otro pedido. */
+    const avisar = (mensaje: string) => {
+      setError(mensaje)
       setBusy(false)
       submittingRef.current = false
       // Sin esperarlo: el aviso no depende de que el tablero alcance a refrescarse.
-      void refetchOrders({ force: true })
+      if (sessionOwner() === account) void refetchOrders({ force: true })
     }
 
-    const account = sessionOwner()
-    const attempt = beginAttempt()
+    const attempt = beginAttempt(account, orderPayload, attemptRef.current)
+    if (!attempt) {
+      askedAtRef.current = Date.now()
+      avisar(
+        'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+      )
+      return
+    }
+    attemptRef.current = attempt
+
+    /** Respuesta definitiva: la clave de este envío, y solo esa, deja de estar pendiente. */
+    const soltar = () => {
+      releaseAttempt(account, attempt.key)
+      attemptRef.current = null
+    }
+    const avisarYaRegistrado = () => {
+      soltar()
+      avisar(
+        'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+      )
+    }
 
     try {
       const res = await api.post<{ data?: { replayed?: boolean } }>(
@@ -135,7 +160,7 @@ export function useCreateOrder() {
         avisarYaRegistrado()
         return
       }
-      clearAttempt()
+      soltar()
       // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
       if (sessionOwner() !== account) return
       triggerKitchenSound()
@@ -146,16 +171,24 @@ export function useCreateOrder() {
       await refetchOrders({ force: true })
       router.replace('/')
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'idempotency_conflict') {
+      if (err instanceof ApiError && String(err.code).startsWith('idempotency')) {
         // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
         // reenviaba solo con otra clave: eso era el duplicado.
         avisarYaRegistrado()
         return
       }
       // Un 4xx al PRIMER envío es definitivo: nada quedó sin confirmar. En un reintento no dice nada
-      // del envío que se perdió (p. ej. un 401 por sesión vencida), así que la clave se conserva; es
-      // seguro corregir y reenviar con ella porque un rechazo no la consume en el servidor (0311).
-      if (err instanceof ApiError && err.status < 500 && !attempt.isRetry) clearAttempt()
+      // del envío que se perdió, así que la clave se conserva; es seguro corregir y reenviar con ella
+      // porque un rechazo no la consume en el servidor (0311). Un 401 no la suelta nunca: la cajera
+      // vuelve a entrar y sigue con el mismo pedido (DA-33).
+      const seRechazo =
+        err instanceof StaleSessionError || (err instanceof ApiError && err.status < 500)
+      if (!seRechazo) keepAttempt(account, attempt.key, 'unsure')
+      else if (!attempt.isRetry) {
+        if (err instanceof ApiError && err.status === 401) {
+          keepAttempt(account, attempt.key, 'asked')
+        } else soltar()
+      }
       setError(mapFormError(err))
       setBusy(false)
       submittingRef.current = false
