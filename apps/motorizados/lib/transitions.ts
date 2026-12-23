@@ -131,7 +131,7 @@ function isExpiredRelease(item: QueuedTransition): boolean {
   return item.touchedAt == null || Math.abs(Date.now() - item.touchedAt) > RELEASE_TTL_MS
 }
 
-/** Después de soltarlo hizo algo más con ese pedido: siguió con él, y no hay nada que avisar. */
+/** Después de soltarlo tocó algo más de ese pedido (`placeInQueue`): siguió con él, y no hay nada que avisar. */
 function isSupersededRelease(item: QueuedTransition): boolean {
   return (
     item.action === 'release' &&
@@ -404,7 +404,7 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
           requestBody(item.action, item.params),
           item.key,
         )
-        if (item.action === 'release') dismissReleaseNotices(item.orderId)
+        dismissReleaseNotices(item.orderId)
         after = { outcome: 'done' }
       }
     } catch (err) {

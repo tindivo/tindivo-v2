@@ -22,12 +22,14 @@ vi.mock('../supabase/client', () => ({
 }))
 
 const envios: { path: string; key: string | null }[] = []
+const acciones: string[] = []
 let alLeer: () => Promise<Response> = async () => new Response('{}', { status: 500 })
 let alEnviar: (path: string) => Promise<Response> = async () => new Response('{"data":{}}')
 vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
   const path = new URL(url).pathname.replace('/api/v1', '')
   if ((init.method ?? 'GET') === 'GET') return alLeer()
   envios.push({ path, key: new Headers(init.headers).get('idempotency-key') })
+  acciones.push(JSON.parse(String(init.body)).action)
   return alEnviar(path)
 })
 
@@ -245,6 +247,59 @@ describe('«soltar» caduca; lo que ya pasó, no', () => {
     expect(await postTransition('order-1', 'arrived')).toBe('ok')
     expect(peekAll().map((i) => i.orderId)).toEqual(['order-2'])
     expect(listDiscardedDeliveries().map((d) => d.orderId)).toEqual(['order-2'])
+  })
+
+  /** Toca `primera`, que se queda colgada; toca `segunda`, que falla al momento; y luego falla la primera. */
+  async function seGuardanAlReves(primera: string, segunda: string) {
+    const inicio = Date.now()
+    let caer: () => void = () => {}
+    alEnviar = () =>
+      new Promise((_, rej) => {
+        caer = () => rej(new TypeError('Failed to fetch'))
+      })
+    const colgada = postTransition(
+      'order-1',
+      primera,
+      { reason: 'averia' },
+      { shortId: 'ABCD2345' },
+    )
+    await vi.waitFor(() => expect(envios).toHaveLength(1))
+    const reloj = vi.spyOn(Date, 'now').mockImplementation(() => inicio + 5_000)
+    await encolar(segunda, { reason: 'averia' })
+    caer()
+    expect(await colgada).toBe('queued')
+    reloj.mockRestore()
+    envios.length = 0
+    acciones.length = 0
+    alEnviar = async () => new Response('{"data":{}}')
+  }
+
+  it('«Llegué» se tocó antes pero se guardó después: salen los dos, en el orden en que se tocaron', async () => {
+    await seGuardanAlReves('arrived', 'release')
+    expect(aviso()).toContain('pendiente de enviar')
+    await flushQueue()
+    expect(acciones).toEqual(['arrived', 'release'])
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('«soltar» se tocó antes pero se guardó después: siguió con el pedido, solo sale «Llegué»', async () => {
+    await seGuardanAlReves('release', 'arrived')
+    await flushQueue()
+    expect(acciones).toEqual(['arrived'])
+    expect(peekAll()).toEqual([])
+  })
+
+  it('tras un «no se soltó», la cola envía bien otra acción de ese pedido: el aviso se va', async () => {
+    await encolar('release', { reason: 'averia' })
+    alEnviar = async () => problema(409, 'no')
+    alLeer = async () => detalle('heading_to_restaurant')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toHaveLength(1)
+    await encolar('arrived')
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([])
   })
 
   it('la acción directa se tocó ANTES del «soltar» y responde después: el «soltar» sigue en pie (control)', async () => {
