@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.session.SessionState
@@ -41,6 +42,11 @@ import javax.inject.Inject
  * Si al pedir la URL o al confirmar el servidor dice que el pedido ya no espera el pago ([noLongerAwaitsPayment]), la
  * oferta de pago se retira en el acto ([PrepayInfoState.NotAwaiting]: sin destinatario, importe, selector ni envío) y
  * solo vuelve con un `prepay-info` pedido DESPUÉS que diga otra vez `awaiting_payment` (CAX-002).
+ *
+ * Si se pierde la respuesta al confirmar, la captura queda incierta ([PrepayUiState.proofUncertain], C1D-003): se relee
+ * `prepay-info` y no se vuelve a mandar pagar hasta que el servidor diga que la tiene, que la rechazó o que el pedido ya
+ * no espera el pago, por esa lectura ([settle]) o por el detalle ([settleByTurn]). En el prepago normal, que siga
+ * esperando el pago no prueba que no llegó: la confirmación puede ir todavía en camino.
  */
 @HiltViewModel
 internal class PrepayViewModel
@@ -87,6 +93,9 @@ internal class PrepayViewModel
          */
         private var paymentWait: CurrentWait? = null
         private var paymentTurn: PaymentTurn? = null
+
+        /** El `proofAttempt` del último `prepay-info` leído sin una captura incierta: si sube, el servidor recibió otra. */
+        private var knownAttempt = 0
         private var loadJob: Job? = null
         private var sendJob: Job? = null
         private var countdownJob: Job? = null
@@ -124,9 +133,46 @@ internal class PrepayViewModel
         ) {
             if (ended) return
             val expired = paymentWait?.takeIf { turn == paymentTurn && it.isExpired() }
+            settleByTurn(before = paymentTurn, now = turn)
             paymentTurn = turn
             paymentWait = wait?.takeIf { it.kind == WaitKind.Payment } ?: expired
             startCountdown()
+        }
+
+        /**
+         * El detalle cambió de turno con una captura incierta: el servidor ya dijo qué pasó con ella. Mientras se reenvía
+         * decide la respuesta de ese envío. El pago opcional no pasa por `awaiting_payment`: lo resuelve su sondeo.
+         */
+        private fun settleByTurn(
+            before: PaymentTurn?,
+            now: PaymentTurn?,
+        ) {
+            val state = mutableState.value
+            if (!state.proofUncertain || state.send is SendState.Sending) return
+            if (now == null || now == before || before?.status != AWAITING_PAYMENT) return
+            when {
+                now.isProofInReview -> proofReceived(refresh = false)
+                now.status == AWAITING_PAYMENT -> startOver()
+                else -> mutableState.update { it.copy(proofUncertain = false) }
+            }
+        }
+
+        /** El servidor tiene la captura: es lo mismo que un envío que terminó bien. */
+        private fun proofReceived(refresh: Boolean) {
+            sender.forget()
+            mutableState.update {
+                it.copy(
+                    send = SendState.Sent,
+                    proofUncertain = false,
+                    refreshRequests = if (refresh) it.refreshRequests + 1 else it.refreshRequests,
+                )
+            }
+        }
+
+        /** La captura de antes ya no cuenta (la rechazaron): se vuelve a empezar, sin foto ni avisos. */
+        private fun startOver() {
+            sender.forget()
+            mutableState.update { it.copy(photo = null, send = SendState.Idle, proofUncertain = false) }
         }
 
         private fun CurrentWait.isExpired(): Boolean = countdownAt(this, nanoClock.nanos()) == PrepayCountdown.Expired
@@ -224,7 +270,7 @@ internal class PrepayViewModel
                     when (result) {
                         is ApiResult.Success -> {
                             appliedSeq = request
-                            mutableState.update { it.copy(info = result.data.toPrepayState()) }
+                            settle(result.data)
                             // El pago opcional no tiene plazo: la cuenta depende también de qué oferta es.
                             startCountdown()
                             startPolling()
@@ -236,6 +282,28 @@ internal class PrepayViewModel
                         }
                     }
                 }
+        }
+
+        /**
+         * Publica un `prepay-info` recién leído. Con una captura incierta del prepago normal, además mira si la resuelve:
+         * en revisión, llegó; con un intento más, llegó y la rechazaron; si el pedido ya no espera el pago, no hay nada que
+         * reenviar. Si nada de eso, la duda y la foto se conservan.
+         */
+        private fun settle(data: GetPrepayInfo200ResponseData) {
+            val info = data.toPrepayState()
+            if (data.proofOptional || !mutableState.value.proofUncertain) {
+                knownAttempt = data.proofAttempt
+                mutableState.update { it.copy(info = info, proofUncertain = false) }
+                return
+            }
+            mutableState.update { it.copy(info = info) }
+            if (data.hasProofInReview()) {
+                proofReceived(refresh = true)
+            } else if (info is PrepayInfoState.NotAwaiting || data.proofAttempt > knownAttempt) {
+                knownAttempt = data.proofAttempt
+                startOver()
+                mutableState.update { it.copy(refreshRequests = it.refreshRequests + 1) }
+            }
         }
 
         private fun newRead(): Int = ++readSeq
@@ -329,7 +397,9 @@ internal class PrepayViewModel
                 // Una captura en revisión manda: ya hay una enviada (de aquí, de otro envío o de otro dispositivo).
                 if (send !is SendState.Sent) {
                     sender.forget()
-                    mutableState.update { it.copy(info = info, send = SendState.Sent, photo = null) }
+                    mutableState.update {
+                        it.copy(info = info, send = SendState.Sent, photo = null, proofUncertain = false)
+                    }
                     startCountdown()
                     startPolling()
                 }
@@ -339,15 +409,17 @@ internal class PrepayViewModel
             val keepsPhoto = !offerGone && (send is SendState.Idle || send is SendState.Failed)
             if (!keepsPhoto) sender.forget()
             mutableState.update {
-                if (keepsPhoto) it.copy(info = info) else it.copy(info = info, photo = null, send = SendState.Idle)
+                val read = it.copy(info = info, proofUncertain = false)
+                if (keepsPhoto) read else read.copy(photo = null, send = SendState.Idle)
             }
             startCountdown()
         }
 
         /**
          * El envío terminó sin saber si el servidor registró la captura (corte de red, 5xx…): se vuelve a leer
-         * `prepay-info` en silencio. Si ya la tiene en revisión, se pasa a esperar al negocio y se sondea; si no, se
-         * publica con [applyPolled] (sin borrar el aviso de fallo ni la foto, para poder reintentar).
+         * `prepay-info` en silencio. En el pago opcional, si ya la tiene en revisión se pasa a esperar al negocio y se
+         * sondea; si no, se publica con [applyPolled] (sin borrar el aviso de fallo ni la foto, para poder reintentar).
+         * En el prepago normal decide [settle].
          */
         private suspend fun reconcileAfterUncertainSend(
             account: String,
@@ -374,7 +446,7 @@ internal class PrepayViewModel
             when (result) {
                 is ApiResult.Success -> {
                     appliedSeq = request
-                    applyPolled(result.data.toPrepayState())
+                    if (result.data.proofOptional) applyPolled(result.data.toPrepayState()) else settle(result.data)
                     // La consulta sigue viva mientras la tarjeta esté a la vista (si ya corre, no hace nada).
                     startPolling()
                 }
@@ -432,7 +504,7 @@ internal class PrepayViewModel
         ) {
             when (step) {
                 SendStep.Done -> {
-                    mutableState.update { it.copy(send = SendState.Sent, refreshRequests = it.refreshRequests + 1) }
+                    proofReceived(refresh = true)
                     startPolling()
                 }
 
@@ -442,13 +514,16 @@ internal class PrepayViewModel
 
                 is SendStep.ApiFailed -> {
                     val optional = ((mutableState.value.info as? PrepayInfoState.Ready)?.details?.optional) == true
-                    failApi(step.error, account, optional)
-                    // Sin 4xx, con un corte de red o con un 409 no se sabe qué quedó en el servidor: se relee, y mientras
-                    // llega no se ofrece subir de nuevo (CAX-001, R3-4). El prepago normal no pasa por aquí.
+                    // Sin 4xx o con un corte de red no se sabe qué quedó en el servidor. Si fue al confirmar, puede tener
+                    // la captura: desde ya no se vuelve a mandar pagar (C1D-003).
                     val unsure = step.error !is AppError.Known || step.error.status !in CLIENT_ERRORS
-                    if (optional && !ended && (unsure || step.error.noLongerAwaitsPayment())) {
-                        reconcileAfterUncertainSend(account, started)
-                    }
+                    val maybeReceived = unsure && step.confirming
+                    if (maybeReceived) mutableState.update { it.copy(proofUncertain = true) }
+                    failApi(step.error, account, optional)
+                    // Se relee, y mientras llega no se ofrece subir de nuevo (CAX-001, R3-4). Con un 409 el pago opcional
+                    // también relee; el prepago normal ya retiró la oferta.
+                    val reread = maybeReceived || (optional && (unsure || step.error.noLongerAwaitsPayment()))
+                    if (reread && !ended) reconcileAfterUncertainSend(account, started)
                 }
 
                 SendStep.Abandoned -> {
@@ -499,6 +574,7 @@ internal class PrepayViewModel
                             info = PrepayInfoState.NotAwaiting,
                             countdown = null,
                             photo = null,
+                            proofUncertain = false,
                         )
                     } else {
                         it

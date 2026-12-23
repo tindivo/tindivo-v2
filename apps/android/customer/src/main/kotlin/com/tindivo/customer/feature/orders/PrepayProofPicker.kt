@@ -66,7 +66,14 @@ internal fun ProofPicker(
         )
         // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4).
         TindivoPrimaryButton(
-            text = stringResource(if (sending) R.string.prepay_sending else R.string.prepay_send),
+            text =
+                stringResource(
+                    when {
+                        sending -> R.string.prepay_sending
+                        use == ProofPickerUse.Resend -> R.string.prepay_send_again
+                        else -> R.string.prepay_send
+                    },
+                ),
             onClick = actions.send,
             enabled = state.canSend,
             loading = sending,
@@ -79,7 +86,12 @@ internal fun ProofPicker(
             )
         }
     }
-    (state.send as? SendState.Failed)?.let { SendFailure(problem = it.problem, onRetry = actions.send, onPick = pick) }
+    val problem = (state.send as? SendState.Failed)?.problem
+    // Con la captura incierta, «No pudimos enviarlo» afirmaría lo que no se sabe: el aviso y el botón ya lo cubren.
+    val unknownOutcome = problem == SendProblem.Offline || problem == SendProblem.Generic
+    if (problem != null && !(use == ProofPickerUse.Resend && unknownOutcome)) {
+        SendFailure(problem = problem, onRetry = actions.send, onPick = pick)
+    }
 }
 
 /** El paso 3 de los pasos para pagar, o el bloque suelto con su propio título. */
@@ -101,6 +113,10 @@ private fun PickerFrame(
                 Text(text = stringResource(R.string.prepay_already_paid), style = MaterialTheme.typography.titleMedium)
                 content()
             }
+        }
+
+        ProofPickerUse.Resend -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
         }
     }
 }

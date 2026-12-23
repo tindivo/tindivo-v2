@@ -54,6 +54,19 @@ internal fun PrepaySection(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Con la captura ya enviada no se vuelve a ordenar pagar, diga lo que diga `prepay-info` (que quizá ya no espera
+            // el pago, justamente porque la recibió): solo que el negocio la está revisando.
+            if (state.send is SendState.Sent && !state.isOptional) {
+                PrepayHeading(stringResource(R.string.prepay_title_in_review))
+                SentNotice()
+                return@Column
+            }
+            // Quizá la captura llegó: ni se manda pagar otra vez ni se dice que se acabó el tiempo (C1D-003).
+            if (state.proofUncertain) {
+                UncertainProof(state = state, actions = actions)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                return@Column
+            }
             // Vencido no se manda pagar ni se deja a la vista con qué: la transferencia se hace fuera de la app y nadie
             // la pararía. El detalle se vuelve a consultar solo y dirá en qué quedó el pedido (C1-007).
             if (state.expiredUnpaid) {
@@ -75,9 +88,7 @@ internal fun PrepaySection(
 
                 is PrepayInfoState.Failed -> {
                     Text(text = stringResource(R.string.prepay_info_error), style = MaterialTheme.typography.bodyLarge)
-                    OutlinedButton(onClick = actions.retryInfo, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text(text = stringResource(R.string.prepay_retry))
-                    }
+                    RetryInfoButton(actions = actions)
                 }
 
                 // El detalle se vuelve a consultar solo y dirá en qué quedó el pedido.
@@ -128,12 +139,6 @@ private fun ReadyContent(
     amount: String,
     actions: PrepayActions,
 ) {
-    // Con la captura ya enviada no se vuelve a ordenar pagar: ni «Ahora te toca pagar», ni el plazo vencido, ni el
-    // importe con los pasos; solo que el negocio la está revisando.
-    if (state.send is SendState.Sent) {
-        SentNotice()
-        return
-    }
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
     if (details.lastTry) LastTryNotice()
@@ -145,17 +150,13 @@ private fun ReadyContent(
 /**
  * El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. Con el pago ya
  * confirmado por el negocio, o con la captura enviada y sin revisar, no se ordena pagar: «Pago confirmado» o «Captura
- * enviada», sin la línea de las billeteras. En el prepago normal, con la captura enviada, también «Captura enviada»; y
- * mientras cargan los datos sin que conste el plazo no hay título: «Paga tu pedido» ya sería una orden (C1D-001).
+ * enviada», sin la línea de las billeteras. En el prepago normal, mientras cargan los datos sin que conste el plazo no hay
+ * título: «Paga tu pedido» ya sería una orden (C1D-001).
  */
 @Composable
 private fun PrepayTitle(state: PrepayUiState) {
     val details = (state.info as? PrepayInfoState.Ready)?.details?.takeIf { it.optional }
     when {
-        details == null && state.send is SendState.Sent -> {
-            PrepayHeading(stringResource(R.string.prepay_title_in_review))
-        }
-
         details == null -> {
             if (state.hasTimeLeft) PrepayHeading(stringResource(R.string.prepay_title))
         }
@@ -260,6 +261,34 @@ private fun DeadlineUnknown(
     HoldNotice(title = R.string.prepay_unknown_title, body = R.string.prepay_unknown_body)
     if ((state.info as? PrepayInfoState.Ready)?.details?.lastTry == true) LastTryNotice()
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.AlreadyPaid)
+}
+
+/**
+ * Se mandó una captura y no se sabe si llegó. Reenviar la misma no gasta otro intento ni la sube dos veces ([ProofSender]);
+ * con el plazo vencido o los datos sin leer no se ofrece, y queda escribir.
+ */
+@Composable
+private fun UncertainProof(
+    state: PrepayUiState,
+    actions: PrepayActions,
+) {
+    val body =
+        when {
+            state.reconciling || state.info is PrepayInfoState.Loading -> R.string.prepay_uncertain_checking
+            state.showsProofPicker -> R.string.prepay_uncertain_resend
+            else -> R.string.prepay_uncertain_help
+        }
+    HoldNotice(title = R.string.prepay_uncertain_title, body = body)
+    if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
+    if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.Resend)
+}
+
+/** Vuelve a leer `prepay-info`. */
+@Composable
+private fun RetryInfoButton(actions: PrepayActions) {
+    OutlinedButton(onClick = actions.retryInfo, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(text = stringResource(R.string.prepay_retry))
+    }
 }
 
 /** Por qué ahora no se manda pagar: el título y qué hacer mientras tanto. Se anuncia solo. */

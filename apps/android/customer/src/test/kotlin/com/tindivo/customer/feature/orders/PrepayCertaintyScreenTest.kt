@@ -286,6 +286,116 @@ class PrepayCertaintyScreenTest {
         count("Pagaré al motorizado al llegar").assertCountEquals(0)
     }
 
+    // --- C1D-003 ---
+
+    /** Envía una captura cuya confirmación se pierde: el PUT llegó, la respuesta de confirmar no. */
+    private fun sendWithLostAnswer() {
+        gateway.confirmResults += offline()
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `C1D-003 con la respuesta perdida no se vuelve a mandar pagar y se puede reenviar la misma captura`() {
+        mount(awaitingPayment(paymentWait()))
+        assertPayable()
+
+        sendWithLostAnswer()
+
+        assertUncertain()
+        count("Volver a enviar la captura").assertCountEquals(1)
+        // No consta que no llegó: no se afirma.
+        count("No pudimos enviarlo", substring = true).assertCountEquals(0)
+
+        compose.onAllNodesWithText("Volver a enviar la captura")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+
+        count("Captura enviada").assertCountEquals(1)
+        assertNothingToPayWith()
+        assertEquals(1, gateway.uploaded.size)
+        assertEquals(1, gateway.confirmedPaths.distinct().size)
+    }
+
+    @Test
+    fun `C1D-003 con la captura incierta y los datos sin leer se pueden volver a pedir`() {
+        mount(awaitingPayment(paymentWait()))
+        sendWithLostAnswer()
+        gateway.infoResult = offline()
+
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+
+        assertUncertain()
+        count("Volver a enviar la captura").assertCountEquals(0)
+        count("Reintentar").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-003 si la relectura dice que la captura llego queda enviada`() {
+        mount(awaitingPayment(paymentWait()))
+        gateway.infoResult =
+            ApiResult.Success(prepayInfo(status = "validando", canUploadProof = false, paymentProofStatus = "pending"))
+
+        sendWithLostAnswer()
+
+        count("Captura enviada").assertCountEquals(1)
+        count("Recibimos tu comprobante. El negocio lo está revisando.").assertCountEquals(1)
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
+        assertNothingToPayWith()
+    }
+
+    @Test
+    fun `C1D-003 vencido el plazo con la captura incierta no se afirma que vencio ni se ofrece reenviar`() {
+        mount(awaitingPayment(paymentWait()))
+        sendWithLostAnswer()
+
+        nanos += SLEPT_NANOS
+        compose.runOnUiThread { viewModel.onForeground() }
+        compose.waitForIdle()
+
+        assertUncertain()
+        count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        count("Volver a enviar la captura").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1D-003 una captura que no llego a subirse no es incierta`() {
+        mount(awaitingPayment(paymentWait()))
+        gateway.slotResults += ApiResult.Failure(AppError.Network(IOException("sin red")))
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
+        count("No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.").assertCountEquals(1)
+        assertPayable()
+    }
+
+    @Test
+    fun `C1D-003 en el pago opcional con la respuesta y la relectura perdidas tampoco se manda pagar`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+        gateway.infoResult = offline()
+
+        sendWithLostAnswer()
+
+        assertUncertain()
+        count("Pagaré al motorizado al llegar").assertCountEquals(0)
+    }
+
+    private fun assertUncertain() {
+        assertNothingToPayWith()
+        count("No sabemos si llegó tu captura").assertCountEquals(1)
+        count("No transfieras de nuevo", substring = true).assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+    }
+
     private fun <T> offline(): ApiResult<T> = ApiResult.Failure(AppError.Network(IOException("sin red")))
 
     private companion object {

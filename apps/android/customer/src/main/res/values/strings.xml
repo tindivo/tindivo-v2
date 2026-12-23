@@ -757,6 +757,12 @@
     <string name="prepay_unknown_body">No pudimos confirmar cuánto tiempo te queda. No transfieras todavía: cuando lo sepamos, aquí verás cómo pagar.</string>
     <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
     <string name="prepay_help">Escríbenos por WhatsApp</string>
+    <!-- La respuesta al confirmar la captura se perdió: puede que haya llegado (C1D-003). -->
+    <string name="prepay_uncertain_title">No sabemos si llegó tu captura</string>
+    <string name="prepay_uncertain_resend">No transfieras de nuevo. Vuelve a enviar la misma captura o escríbenos.</string>
+    <string name="prepay_uncertain_checking">No transfieras de nuevo. Estamos revisando si llegó.</string>
+    <string name="prepay_uncertain_help">No transfieras de nuevo. Escríbenos para revisarlo.</string>
+    <string name="prepay_send_again">Volver a enviar la captura</string>
     <string name="prepay_amount_label">Transfiere exacto</string>
     <string name="prepay_wallet_yape">Yape</string>
     <string name="prepay_wallet_plin">Plin</string>

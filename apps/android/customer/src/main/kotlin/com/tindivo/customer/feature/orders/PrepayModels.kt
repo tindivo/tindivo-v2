@@ -128,6 +128,11 @@ internal data class PrepayUiState(
     val refreshRequests: Int = 0,
     /** Se está releyendo `prepay-info` tras un envío incierto o un 409: hasta que llegue no hay selector ni envío. */
     val reconciling: Boolean = false,
+    /**
+     * Se mandó confirmar una captura y no se sabe si el servidor la registró (la respuesta se perdió): mientras no
+     * conste, nada vuelve a mandar pagar. Lo levanta lo que diga el servidor, no el tiempo (C1D-003).
+     */
+    val proofUncertain: Boolean = false,
 ) {
     /** Se puede tocar «Enviar comprobante». */
     val canSend: Boolean
@@ -177,21 +182,25 @@ internal data class PrepayUiState(
                 info is PrepayInfoState.Ready &&
                 !info.details.optional
 
+    /** El modo opcional ya leído. */
+    val isOptional: Boolean
+        get() = info is PrepayInfoState.Ready && info.details.optional
+
     /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
     val showsOptionalCard: Boolean
-        get() = info is PrepayInfoState.Failed || (info is PrepayInfoState.Ready && info.details.optional)
+        get() = info is PrepayInfoState.Failed || isOptional
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
-            "refreshRequests=$refreshRequests, reconciling=$reconciling)"
+            "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain)"
 }
 
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001). Con [paid], el detalle ya trae el pago
- * confirmado: manda sobre lo que diga la sección (C1D-002).
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
+ * (C1D-003). Con [paid], el detalle ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
  */
 internal fun OrderHeadline.withPrepay(
     prepay: PrepayUiState,
@@ -208,6 +217,10 @@ internal fun OrderHeadline.withPrepay(
 
         prepay.send is SendState.Sent -> {
             OrderHeadline.Progress(OrderHero.VerifyingProof)
+        }
+
+        prepay.proofUncertain -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
         prepay.expiredUnpaid || prepay.info is PrepayInfoState.NotAwaiting -> {
@@ -237,6 +250,9 @@ internal enum class ProofPickerUse {
 
     /** Sin mandar pagar: solo para quien ya transfirió (C1D-001). */
     AlreadyPaid,
+
+    /** Una captura que quizá llegó: se ofrece mandarla de nuevo (C1D-003). */
+    Resend,
 }
 
 /** Lo que la sección puede pedirle a su ViewModel. */
@@ -252,7 +268,8 @@ internal data class PrepayActions(
     val onForeground: () -> Unit,
 )
 
-private const val AWAITING_PAYMENT = "awaiting_payment"
+internal const val AWAITING_PAYMENT = "awaiting_payment"
+private const val PROOF_IN_REVIEW = "validando"
 private const val PENDING = "pending"
 private const val REJECTED = "rejected"
 
@@ -271,6 +288,14 @@ internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
         PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )
 }
+
+/** El servidor tiene una captura de este pedido y el negocio todavía no la revisó. */
+internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
+    status == PROOF_IN_REVIEW || (paymentProofStatus == PENDING && paymentVerifiedAt == null)
+
+/** El pedido pasó a que el negocio revise la captura. */
+internal val PaymentTurn.isProofInReview: Boolean
+    get() = status == PROOF_IN_REVIEW
 
 /**
  * El pago único con captura opcional: sin plazo (no hay cancelación por falta de pago) y con lo que dice el servidor
