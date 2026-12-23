@@ -62,13 +62,13 @@ describe('D-005 · memoria de confirmaciones por cuenta y sesión', () => {
     const enVuelo = beginConfirmation('row-2', 1)
 
     const saliendo = signOutDevice()
-    // Antes de que la red termine de cerrar la sesión, ya no queda nada de A.
     await act(async () => {})
+    soltarSesion()
+    await saliendo
+    // Se vacía al cerrarse la sesión, no al pulsar: la salida puede fallar (CAX-D-001).
     expect(confirmationOutcome('row-1')).toBeUndefined()
     enVuelo('confirmed')
     expect(confirmationOutcome('row-2')).toBeUndefined()
-    soltarSesion()
-    await saliendo
 
     bindSessionOwner(null)
     bindSessionOwner('cajera-a')

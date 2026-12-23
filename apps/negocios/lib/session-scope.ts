@@ -11,8 +11,8 @@
  * - `epoch`: sube en cada cambio de dueño y en cada cierre de sesión, también si la misma cuenta vuelve a entrar.
  *   Una respuesta que salió con un `epoch` y vuelve con otro es de una sesión anterior y no se aplica.
  *
- * Lo alimenta `DashboardChrome` con la sesión de Supabase, y `signOutDevice` lo cierra al pulsar «cerrar sesión»,
- * antes de esperar a la red.
+ * Lo alimenta `DashboardChrome` con la sesión de Supabase, y `signOutDevice` lo cierra cuando la sesión quedó cerrada.
+ * Una salida que falla no lo toca: es la misma sesión, y lo que sabía del pago sigue valiendo (CAX-D-001).
  */
 
 let owner: string | null = null

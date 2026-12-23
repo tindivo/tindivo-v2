@@ -2,7 +2,7 @@ import { closeLocalSession } from '@tindivo/supabase'
 import { unsubscribeFromPush } from '@tindivo/ui'
 import { olvidarApagado } from '@/hooks/use-push-status'
 import { api } from './api'
-import { bindSessionOwner, endSession, sessionOwner } from './session-scope'
+import { endSession, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -13,7 +13,7 @@ export type SignOutResult = 'ok' | 'error' | 'stale'
 
 export const SIGN_OUT_ERROR = 'No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.'
 
-/** `endSession` dejó la sesión sin dueña: si ahora hay una y no es quien pulsó, entró otra cuenta. */
+/** Si ahora hay una dueña y no es quien pulsó, entró otra cuenta. */
 function entroOtra(cuenta: string | null): boolean {
   const ahora = sessionOwner()
   return ahora !== null && ahora !== cuenta
@@ -33,10 +33,6 @@ function entroOtra(cuenta: string | null): boolean {
  */
 export async function signOutDevice(): Promise<SignOutResult> {
   const cuenta = sessionOwner()
-  // Lo de esta sesión (la memoria de «Sí, me llegó») se suelta YA, antes de
-  // esperar a la red: lo que responda el servidor a partir de aquí es de una
-  // sesión que se está cerrando y no se le apunta a la siguiente (D-005).
-  endSession()
   const baja = await unsubscribeFromPush(
     (endpoint) =>
       api.request<void>('/push/subscriptions', { method: 'DELETE', body: { endpoint } }),
@@ -55,12 +51,12 @@ export async function signOutDevice(): Promise<SignOutResult> {
   if (cierre === 'stale') return 'stale'
   if (cierre === 'error') {
     console.error('[auth] no se pudo cerrar la sesión')
-    if (entroOtra(cuenta)) return 'stale'
-    // La cajera sigue dentro y vuelve a ser la dueña de lo que haga desde ahora. Lo de antes de pulsar no se recupera:
-    // si dejó un «Sí, me llegó» sin respuesta, la tarjeta ya no recuerda la duda, igual que al recargar.
-    bindSessionOwner(cuenta)
-    return 'error'
+    // La cajera sigue dentro, en la misma sesión: conserva lo que sabe de cada pago (CAX-D-001).
+    return entroOtra(cuenta) ? 'stale' : 'error'
   }
+  // Solo ahora está cerrada, y solo ahora se suelta lo suyo (la memoria de «Sí, me llegó»): lo que aún esté en vuelo no
+  // se le apunta a la siguiente (D-005). Si ya entró otra, el cambio de cuenta lo soltó.
+  if (sessionOwner() === cuenta) endSession()
   // El «apagué los avisos en esta tablet» es de quien lo decidió, no del
   // navegador. Si sobreviviera al cierre de sesión, el siguiente turno
   // arrancaría mudo sin que nadie pueda saber por qué: el estado se vería

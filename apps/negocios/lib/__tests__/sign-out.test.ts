@@ -60,14 +60,13 @@ describe('signOutDevice del panel del negocio', () => {
     expect(olvidarApagado).not.toHaveBeenCalled()
   })
 
-  it('si falla, lo dice y la cajera sigue siendo la dueña de su estado local', async () => {
+  it('si falla, lo dice y su sesión es la misma de antes: no se olvida lo que sabía ni lo que está en vuelo (CAX-D-001)', async () => {
     resultado = 'error'
     const antes = sessionEpoch()
 
     expect(await signOutDevice()).toBe('error')
     expect(sessionOwner()).toBe('cajera-a')
-    // Lo que estaba en vuelo antes de pulsar no se recupera: la época no vuelve atrás.
-    expect(sessionEpoch()).toBeGreaterThan(antes)
+    expect(sessionEpoch()).toBe(antes)
     expect(olvidarApagado).not.toHaveBeenCalled()
   })
 
