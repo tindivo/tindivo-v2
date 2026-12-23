@@ -752,6 +752,11 @@
     <string name="prepay_expired_body">Estamos revisando en qué quedó tu pedido.</string>
     <!-- Quien transfirió y no alcanzó a subir la captura escribe en vez de pagar otro pedido (Jesús, 2026-12-22). -->
     <string name="prepay_expired_paid_help">Si ya pagaste, escríbenos</string>
+    <!-- El pedido espera el pago y no se sabe hasta cuándo: no se manda transferir ni se dice que venció (C1D-001). -->
+    <string name="prepay_unknown_title">Espera antes de pagar</string>
+    <string name="prepay_unknown_body">No pudimos confirmar cuánto tiempo te queda. No transfieras todavía: cuando lo sepamos, aquí verás cómo pagar.</string>
+    <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
+    <string name="prepay_help">Escríbenos por WhatsApp</string>
     <string name="prepay_amount_label">Transfiere exacto</string>
     <string name="prepay_wallet_yape">Yape</string>
     <string name="prepay_wallet_plin">Plin</string>

@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.orders
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,6 +59,11 @@ internal fun PrepaySection(
             if (state.expiredUnpaid) {
                 ExpiredNotice(sending = state.send is SendState.Sending)
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_expired_paid_help)
+                return@Column
+            }
+            if (state.deadlineUnknown) {
+                DeadlineUnknown(state = state, actions = actions)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
@@ -118,7 +124,8 @@ private fun ReadyContent(
 /**
  * El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. Con el pago ya
  * confirmado por el negocio, o con la captura enviada y sin revisar, no se ordena pagar: «Pago confirmado» o «Captura
- * enviada», sin la línea de las billeteras. En el prepago normal, con la captura enviada, también «Captura enviada».
+ * enviada», sin la línea de las billeteras. En el prepago normal, con la captura enviada, también «Captura enviada»; y
+ * mientras cargan los datos sin que conste el plazo no hay título: «Paga tu pedido» ya sería una orden (C1D-001).
  */
 @Composable
 private fun PrepayTitle(state: PrepayUiState) {
@@ -129,7 +136,7 @@ private fun PrepayTitle(state: PrepayUiState) {
         }
 
         details == null -> {
-            PrepayHeading(stringResource(R.string.prepay_title))
+            if (state.hasTimeLeft) PrepayHeading(stringResource(R.string.prepay_title))
         }
 
         details.paymentConfirmed -> {
@@ -217,6 +224,32 @@ private fun ExpiredNotice(sending: Boolean) {
         )
         Text(text = stringResource(R.string.prepay_expired_body), style = MaterialTheme.typography.bodyMedium)
         if (sending) Text(text = stringResource(R.string.prepay_sending), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/**
+ * No se sabe cuánto queda para pagar: no se manda transferir ni se dice que venció. Quien ya transfirió puede subir su
+ * captura (el servidor decide si la acepta).
+ */
+@Composable
+private fun DeadlineUnknown(
+    state: PrepayUiState,
+    actions: PrepayActions,
+) {
+    HoldNotice(title = R.string.prepay_unknown_title, body = R.string.prepay_unknown_body)
+    if ((state.info as? PrepayInfoState.Ready)?.details?.lastTry == true) LastTryNotice()
+    if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.AlreadyPaid)
+}
+
+/** Por qué ahora no se manda pagar: el título y qué hacer mientras tanto. Se anuncia solo. */
+@Composable
+private fun HoldNotice(
+    @StringRes title: Int,
+    @StringRes body: Int,
+) {
+    Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+        PrepayHeading(stringResource(title))
+        Text(text = stringResource(body), style = MaterialTheme.typography.bodyLarge)
     }
 }
 

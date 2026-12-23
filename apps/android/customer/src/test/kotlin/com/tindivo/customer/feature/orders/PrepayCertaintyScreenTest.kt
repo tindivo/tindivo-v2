@@ -1,0 +1,248 @@
+package com.tindivo.customer.feature.orders
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.network.ApiResult
+import com.tindivo.core.network.AppError
+import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.RetryInterceptor
+import com.tindivo.core.network.SystemRepository
+import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.session.FakeSessionStore
+import com.tindivo.customer.session.SessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.GraphicsMode
+import java.io.IOException
+
+/**
+ * Lote C1 (Codex, Ronda 1), en la pantalla del detalle con el ViewModel de pago real: solo se manda transferir cuando
+ * consta que todavía se puede y que no se pagó ya. La transferencia se hace fuera de la app: nadie la para.
+ * - C1D-001: sin saber el plazo.
+ * - C1D-002: con el pago ya confirmado en el detalle, diga lo que diga `prepay-info`.
+ * - C1D-003: con una captura cuya respuesta se perdió.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(qualifiers = "w411dp-h891dp-xhdpi")
+class PrepayCertaintyScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val scopeJob = Job()
+    private var nanos = START_NANOS
+    private val clock = MonotonicClock { nanos }
+    private val gates = StepGates()
+    private val gateway = FakePrepayGateway(gates)
+    private var order by mutableStateOf(awaitingPayment(null))
+
+    @After
+    fun tearDown() {
+        scopeJob.cancel()
+    }
+
+    private val viewModel by lazy {
+        val client =
+            createOkHttpClient(
+                ClientInfo("customer", "0.1.0", "1"),
+                retry = RetryInterceptor(sleeper = { _, _ -> }),
+            )
+        PrepayViewModel(
+            SavedStateHandle(mapOf("id" to ORDER_ID.toString())),
+            gateway,
+            FakeProofEncoder(gates),
+            FakeSessionStore(SessionState.SignedIn(PREPAY_ACCOUNT)),
+            ConfigService(
+                SystemRepository("http://127.0.0.1:9/api/v1", client, Dispatchers.Unconfined),
+                "0.1.0",
+                CoroutineScope(Dispatchers.Unconfined + scopeJob),
+            ),
+            clock,
+            PollingDelay { awaitCancellation() },
+        )
+    }
+
+    private fun awaitingPayment(wait: CurrentWait?) =
+        OrderDetailUi(
+            id = ORDER_ID,
+            shortId = "ABCD2345",
+            businessName = "Pollería Rosa",
+            phase = OrderPhase.Active(TrackingStep.Preparing),
+            headline = OrderHeadline.Progress(OrderHero.PayNow),
+            isPickup = false,
+            lines = emptyList(),
+            deliveryFee = "S/ 4.00",
+            total = "S/ 43.50",
+            totalPaid = false,
+            cash = null,
+            address = "Jr. Lima 214",
+            reference = null,
+            customerNotes = null,
+            driver = null,
+            appealViaSupport = false,
+            awaitingPrepayment = true,
+            status = "awaiting_payment",
+            currentWait = wait,
+            prepaid = true,
+        )
+
+    /** Pago único: el pedido ya está en cocina y subir la captura es opcional. */
+    private fun optionalProof() =
+        awaitingPayment(null).copy(
+            headline = OrderHeadline.Progress(OrderHero.Preparing),
+            awaitingPrepayment = false,
+            offersOptionalProof = true,
+            status = "preparing",
+            prepaid = false,
+        )
+
+    private fun paymentWait(seconds: Long = 120) = CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, seconds, nanos)
+
+    private fun mount(start: OrderDetailUi) {
+        order = start
+        compose.setContent {
+            TindivoTheme {
+                PaymentWaitEffect(order, viewModel::onPaymentWait)
+                val prepay = viewModel.state.collectAsStateWithLifecycle().value
+                OrderDetailScreen(
+                    state = OrderDetailUiState.Loaded(order),
+                    onRetry = {},
+                    onOpenLink = {},
+                    onBack = {},
+                    prepay = prepay,
+                    prepayActions =
+                        PrepayActions(
+                            load = viewModel::load,
+                            retryInfo = viewModel::load,
+                            onPhotoPicked = viewModel::onPhotoPicked,
+                            send = viewModel::send,
+                            onForeground = viewModel::onForeground,
+                        ),
+                    nanoClock = clock::nanos,
+                )
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun show(next: OrderDetailUi) {
+        order = next
+        compose.waitForIdle()
+    }
+
+    private fun count(
+        text: String,
+        substring: Boolean = false,
+    ) = compose.onAllNodesWithText(text, substring = substring)
+
+    /** Ni una orden de pagar ni nada con qué hacerlo, en toda la pantalla. */
+    private fun assertNothingToPayWith() {
+        count("Paga ahora", substring = true).assertCountEquals(0)
+        count("Paga tu pedido").assertCountEquals(0)
+        count("Paga a ", substring = true).assertCountEquals(0)
+        count("Ahora te toca pagar", substring = true).assertCountEquals(0)
+        count("Con Yape o Plin").assertCountEquals(0)
+        count("Transfiere exacto").assertCountEquals(0)
+        count("Copia el número").assertCountEquals(0)
+        count("987654321").assertCountEquals(0)
+        count("Ver QR").assertCountEquals(0)
+    }
+
+    private fun assertPayable() {
+        count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
+        count("Paga tu pedido").assertCountEquals(1)
+        count("Transfiere exacto").assertCountEquals(1)
+        count("987654321").assertCountEquals(1)
+    }
+
+    // --- C1D-001 ---
+
+    @Test
+    fun `C1D-001 sin plazo no se manda transferir, no se dice que vencio y queda como avisar y subir la captura`() {
+        mount(awaitingPayment(null))
+
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(1)
+        count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        count("Te queda", substring = true).assertCountEquals(0)
+        // Quien ya transfirió antes de que se perdiera el plazo no queda sin salida.
+        count("¿Ya pagaste? Sube tu captura").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-001 un plazo de otro tipo tampoco alcanza para mandar transferir`() {
+        mount(awaitingPayment(paymentWait().copy(kind = WaitKind.ProofReview)))
+
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-001 si el plazo deja de llegar se retiran los datos y la siguiente lectura buena los devuelve`() {
+        mount(awaitingPayment(paymentWait()))
+        assertPayable()
+        count("Te quedan 2 min").assertCountEquals(1)
+
+        show(awaitingPayment(null))
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(1)
+        count("Te quedan", substring = true).assertCountEquals(0)
+
+        show(awaitingPayment(paymentWait(seconds = 60)))
+        assertPayable()
+        count("Te queda 1 min").assertCountEquals(1)
+        count("Espera antes de pagar").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1D-001 sin plazo y sin los datos del pago la pantalla tampoco manda pagar`() {
+        gateway.infoResult = offline()
+        mount(awaitingPayment(null))
+
+        assertNothingToPayWith()
+        count("No pudimos cargar los datos para pagar.").assertCountEquals(1)
+        count("Reintentar").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-001 el pago opcional no tiene plazo y sigue ofreciendo pagar`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+        count("987654321").assertCountEquals(1)
+        count("Espera antes de pagar").assertCountEquals(0)
+    }
+
+    private fun <T> offline(): ApiResult<T> = ApiResult.Failure(AppError.Network(IOException("sin red")))
+
+    private companion object {
+        const val START_NANOS = 7_000_000_000L
+        const val PAYMENT_TOTAL_MINUTES = 15
+        const val SLEPT_NANOS = 200_000_000_000L
+    }
+}

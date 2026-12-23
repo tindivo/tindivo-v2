@@ -3,6 +3,8 @@ package com.tindivo.customer.feature.orders
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +31,7 @@ import com.tindivo.customer.ui.NumberedStep
 internal fun ProofPicker(
     state: PrepayUiState,
     actions: PrepayActions,
+    use: ProofPickerUse = ProofPickerUse.Step,
 ) {
     val picker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -37,8 +40,7 @@ internal fun ProofPicker(
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val sending = state.send is SendState.Sending
     val photo = state.photo
-    NumberedStep(number = 3) {
-        Text(text = stringResource(R.string.prepay_step_upload), style = MaterialTheme.typography.titleMedium)
+    PickerFrame(use = use) {
         if (photo == null) {
             TindivoPrimaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
             Text(
@@ -78,6 +80,29 @@ internal fun ProofPicker(
         }
     }
     (state.send as? SendState.Failed)?.let { SendFailure(problem = it.problem, onRetry = actions.send, onPick = pick) }
+}
+
+/** El paso 3 de los pasos para pagar, o el bloque suelto con su propio título. */
+@Composable
+private fun PickerFrame(
+    use: ProofPickerUse,
+    content: @Composable () -> Unit,
+) {
+    when (use) {
+        ProofPickerUse.Step -> {
+            NumberedStep(number = 3) {
+                Text(text = stringResource(R.string.prepay_step_upload), style = MaterialTheme.typography.titleMedium)
+                content()
+            }
+        }
+
+        ProofPickerUse.AlreadyPaid -> {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(text = stringResource(R.string.prepay_already_paid), style = MaterialTheme.typography.titleMedium)
+                content()
+            }
+        }
+    }
 }
 
 @Composable

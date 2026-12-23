@@ -351,11 +351,17 @@ class PrepayForegroundScreenTest {
         count("Se acabó el tiempo para pagar").assertCountEquals(1)
         assertNothingToPayWith()
 
-        // Otro intento (el negocio rechazó la captura): es otra vez, y lo vencido antes ya no cuenta.
+        // Otro intento (el negocio rechazó la captura): es otra vez, y lo vencido antes ya no cuenta. Pero sin saber el
+        // plazo de esta vez tampoco se manda pagar (C1D-001).
         order = order.copy(proofAttempts = 1)
         compose.waitForIdle()
 
         count("Se acabó el tiempo para pagar").assertCountEquals(0)
+        assertNothingToPayWith()
+
+        order = order.copy(currentWait = CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 120, nanos))
+        compose.waitForIdle()
+
         count("Restaurante confirmó. Paga ahora").assertCountEquals(1)
     }
 

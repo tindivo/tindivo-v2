@@ -162,6 +162,21 @@ internal data class PrepayUiState(
                 send !is SendState.Sent &&
                 (info as? PrepayInfoState.Ready)?.details?.optional != true
 
+    /** Consta que queda tiempo para pagar: sin esto, el prepago normal no manda transferir (C1D-001). */
+    val hasTimeLeft: Boolean
+        get() = countdown is PrepayCountdown.Remaining
+
+    /**
+     * El pedido espera el pago y no se sabe hasta cuándo: `currentWait` no llegó (el servidor no pudo leer los plazos) o es
+     * de otro tipo. No se manda transferir ni se dice que venció; se resuelve con la siguiente lectura que traiga el plazo.
+     */
+    val deadlineUnknown: Boolean
+        get() =
+            countdown == null &&
+                send !is SendState.Sent &&
+                info is PrepayInfoState.Ready &&
+                !info.details.optional
+
     /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
     val showsOptionalCard: Boolean
         get() = info is PrepayInfoState.Failed || (info is PrepayInfoState.Ready && info.details.optional)
@@ -175,7 +190,7 @@ internal data class PrepayUiState(
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007).
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001).
  */
 internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
     when {
@@ -191,6 +206,10 @@ internal fun OrderHeadline.withPrepay(prepay: PrepayUiState): OrderHeadline =
             OrderHeadline.Progress(OrderHero.PaymentExpired)
         }
 
+        !prepay.hasTimeLeft -> {
+            OrderHeadline.Progress(OrderHero.PaymentOnHold)
+        }
+
         else -> {
             this
         }
@@ -202,6 +221,15 @@ private val PrepayDetails.allowsProof: Boolean
 
 /** Lo que se muestra en `toString` en lugar de un `Uri`, una ruta del bucket o una URL firmada. */
 internal const val REDACTED = "***"
+
+/** Para qué se ofrece subir la captura: cambia cómo se presenta, no lo que hace. */
+internal enum class ProofPickerUse {
+    /** El último de los pasos para pagar. */
+    Step,
+
+    /** Sin mandar pagar: solo para quien ya transfirió (C1D-001). */
+    AlreadyPaid,
+}
 
 /** Lo que la sección puede pedirle a su ViewModel. */
 internal data class PrepayActions(

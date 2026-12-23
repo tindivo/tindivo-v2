@@ -51,7 +51,8 @@ class PrepayTitleTest {
     private fun show(
         details: PrepayDetails,
         send: SendState = SendState.Idle,
-        countdown: PrepayCountdown? = null,
+        // El prepago normal solo manda pagar si consta que queda tiempo (C1D-001).
+        countdown: PrepayCountdown? = if (details.optional) null else PrepayCountdown.Remaining(10),
     ) {
         composeRule.setContent {
             TindivoTheme {
