@@ -4,8 +4,9 @@
  *
  * QUÉ AMARRA
  *  · Dos envíos con la misma `Idempotency-Key`, seguidos o a la vez, crean UN pedido y devuelven el mismo.
- *  · La misma clave con otros datos es 409 `idempotency_conflict` y no crea nada.
+ *  · La misma clave con otros datos es 409 `conflict` y no crea nada (no `idempotency_conflict`: CAX-B-004).
  *  · Si el pedido de esa clave ya se canceló, también es 409: un 201 diría «creado» sin pedido vivo.
+ *  · Con la cancelación en curso, el reintento la espera: confirmada, 409; deshecha, el mismo pedido (CAX-A-002).
  *  · Los datos opcionales (zona, pago mixto, vuelto, dirección elegida) llegan enteros al pedido.
  *  · Un rechazo no consume la clave: corregir y reenviar con ella crea el pedido.
  *  · La clave es del usuario: la misma en dos negocios son dos pedidos.
@@ -26,6 +27,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ??= LOCAL_SERVICE_ROLE_KEY
 import { POST } from '../../app/api/v1/business/orders/route'
 import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
 import { localClient as db } from './helpers/local-db'
+import { sesionRetenida } from './helpers/psql-session'
 
 /** Prefijo que barre `PREFIJO_TELEFONO_EDICION` del globalSetup; `manual-order-edit` usa desde el 101. */
 let tel = 700
@@ -185,8 +187,40 @@ describe('POST /business/orders · reintentos de la cajera', () => {
     const otro = await enviar(body, key)
 
     expect(otro.status).toBe(409)
-    expect(otro.code).toBe('idempotency_conflict')
+    expect(otro.code).toBe('conflict')
     expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+  })
+
+  it.each([
+    ['confirmada', 'COMMIT', 409],
+    ['deshecha', 'ROLLBACK', 201],
+  ] as const)('con una cancelación en curso, el reintento la espera (%s)', async (_caso, fin, status) => {
+    const body = pedido()
+    const key = clave()
+    const primero = await enviar(body, key)
+    const id = primero.data?.id as string
+
+    const { terminado } = await sesionRetenida(
+      `replay-${fin}-${id}`,
+      `SELECT public.advance_order('${id}', '${FIXTURES.BUSINESS_USER_ID}', 'business', 'cancel',
+         '{"reason":"business_cancelled","cancelReasonDetail":"other"}') IS NOT NULL;`,
+      fin,
+    )
+    const inicio = Date.now()
+    const reintento = await enviar(body, key)
+    const espera = Date.now() - inicio
+    await terminado
+
+    expect(reintento.status, JSON.stringify(reintento)).toBe(status)
+    expect(espera, 'no esperó a la cancelación').toBeGreaterThan(1000)
+    if (fin === 'ROLLBACK') expect(reintento.data).toEqual({ ...primero.data, replayed: true })
+    expect(await pedidosDe(body.customerPhone)).toEqual([id])
+    const { data: eventos } = await db
+      .from('domain_events')
+      .select('id')
+      .eq('aggregate_id', id)
+      .eq('event_type', 'OrderCreated')
+    expect(eventos).toHaveLength(1)
   })
 
   it('la zona, el pago mixto con céntimos, el vuelto y la dirección elegida llegan al pedido', async () => {
