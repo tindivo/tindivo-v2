@@ -158,6 +158,27 @@ describe.each([
   })
 })
 
+it('si el cierre no responde nunca, a los 60 s la cuenta que sigue dentro recupera sus avisos', async () => {
+  await abrir()
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(screen.getByRole('button', { name: /Cerrar sesión$/ }))
+    const sondeoA = async (ms: number) => {
+      await act(() => vi.advanceTimersByTimeAsync(ms))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await act(() => vi.advanceTimersByTimeAsync(10))
+    }
+    await sondeoA(50_000)
+    expect(salir).toHaveBeenCalled()
+    expect(suscrita).toBe(false)
+    // Dos minutos: el freno ya se soltó, y pasó también el minuto entre dos altas automáticas.
+    await sondeoA(120_000)
+    expect(suscrita).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('con un alta colgada, «Cerrar sesión» da de baja los avisos igual y no espera a que termine', async () => {
   suscrita = false
   colgar = (method) => method === 'POST'
