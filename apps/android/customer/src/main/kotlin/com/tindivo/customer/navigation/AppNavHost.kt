@@ -375,7 +375,7 @@ private fun NavGraphBuilder.ordersGraph(navController: NavHostController) {
         val review = rememberReviewController(autoPrompt = false)
         OrdersDestination(
             onBack = { navController.popBackStack() },
-            onOpenOrder = { id -> navController.navigate(OrderDetailRoute(id)) { launchSingleTop = true } },
+            onOpenOrder = navController::openOrder,
             onExplore = { navController.popBackStack(CatalogHomeRoute, inclusive = false) },
             onOpenCart = { navController.navigate(CartRoute) { launchSingleTop = true } },
             onReviewMoment = { open -> if (open) review.enableAutoPrompt() else review.disableAutoPrompt() },
@@ -411,7 +411,7 @@ private fun NavGraphBuilder.checkoutDestination(navController: NavHostController
                     onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },
                     // El pedido que bloquea pedir otro: «atrás» vuelve al checkout, con la bolsa intacta.
-                    onOpenOrder = { id -> navController.navigate(OrderDetailRoute(id)) { launchSingleTop = true } },
+                    onOpenOrder = navController::openOrder,
                 ),
         )
     }
