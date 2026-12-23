@@ -33,6 +33,8 @@ export interface DiscardedDelivery {
   detail: string
   /** Cuándo se descartó (ms epoch). */
   at: number
+  /** Sigue en la cola: el servidor lleva rato fallando y aún no se sabe si quedó. Se quita solo al resolverse. */
+  pending?: true
   /** Presente solo si lo descartado no fue una entrega, sino «el cliente no apareció». */
   action?: 'no_show'
   /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */

@@ -2,7 +2,7 @@
 
 import { ApiError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
-import { recordDiscardedDelivery } from './discarded-deliveries'
+import { dismissDiscardedDelivery, recordDiscardedDelivery } from './discarded-deliveries'
 import {
   adoptLegacy,
   clearOptimistic,
@@ -113,7 +113,11 @@ const NEVER_QUEUED = new Set(['take'])
 const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
 /** Deja el aviso de una acción que cierra el pedido y no quedó registrada. Las demás no avisan. */
-function noticeIfClosing(item: Omit<QueuedTransition, 'params' | 'ts'>, detail: string): void {
+function noticeIfClosing(
+  item: Omit<QueuedTransition, 'params' | 'ts'>,
+  detail: string,
+  pending = false,
+): void {
   if (!CLOSES_ORDER.has(item.action) || !item.ownerId) return
   recordDiscardedDelivery({
     key: item.key,
@@ -123,6 +127,7 @@ function noticeIfClosing(item: Omit<QueuedTransition, 'params' | 'ts'>, detail: 
     at: Date.now(),
     ownerId: item.ownerId,
     ...(item.action === 'no_show' ? { action: 'no_show' as const } : {}),
+    ...(pending ? { pending: true as const } : {}),
   })
 }
 
@@ -212,7 +217,19 @@ export async function postTransition(
 let flushing = false
 
 /** Fallos pasajeros que se aguantan antes de avisar: con el sondeo de 15 s, algo más de un minuto. */
-const MAX_TRANSIENT_FAILURES = 5
+const FAILURES_BEFORE_NOTICE = 5
+
+/** El servidor no ha juzgado la acción: se queda en la cola, y si ya van varios fallos se avisa (una vez). */
+function keepAfterFailure(item: QueuedTransition): void {
+  countFailure(item.key)
+  if ((item.fails ?? 0) + 1 !== FAILURES_BEFORE_NOTICE) return
+  // Lo que frena puede ser un paso anterior (recoger): se avisa del cierre que espera detrás.
+  for (const other of peekAll()) {
+    if (other.ownerId === item.ownerId && other.orderId === item.orderId) {
+      noticeIfClosing(other, '', true)
+    }
+  }
+}
 
 /** Lo que el servidor contesta cuando no ha juzgado la acción: sesión por renovar, demasiadas peticiones o caída. */
 function isTransient(status: number): boolean {
@@ -244,10 +261,19 @@ async function afterRejection(
     )
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
     if (legacyVerdict(item.action, data) !== 'done') return { outcome: 'discard' }
+    // Cancelado por otro motivo no es «no apareció»: ese reporte no quedó.
+    if (item.action === 'no_show' && data.order.cancelReason !== 'no_show') {
+      return { outcome: 'discard' }
+    }
     const sent = item.params.paymentReal
     const saved = data.order.paymentReal
+    const sameSplit =
+      saved !== 'paid_mixed' ||
+      (Number(item.params.cashAmount) === Number(data.order.cashAmount) &&
+        Number(item.params.yapeAmount) === Number(data.order.yapeAmount))
     // Un prepago se registra como `paid_prepaid` mande lo que mande la app: ahí no hay nada que comparar.
-    if (item.action === 'deliver' && sent != null && saved !== sent && saved !== 'paid_prepaid') {
+    const samePayment = saved === 'paid_prepaid' || (saved === sent && sameSplit)
+    if (item.action === 'deliver' && sent != null && !samePayment) {
       return {
         outcome: 'discard',
         detail: 'ya figura entregado con otra forma de pago. Avísale al restaurante.',
@@ -262,10 +288,10 @@ async function afterRejection(
 
 /**
  * Reintenta la cola en orden FIFO. Un fallo de red detiene el flush hasta el
- * próximo intento. Un fallo pasajero del servidor (`isTransient`) deja el item
- * en la cola, y lo que venga detrás del MISMO pedido espera con él; a los
- * `MAX_TRANSIENT_FAILURES` se descarta con aviso. Un rechazo de verdad lo
- * descarta, después de comprobar que no estuviera ya registrado
+ * próximo intento. Un fallo pasajero del servidor (`isTransient`) NUNCA saca el
+ * item de la cola: no es un veredicto. Lo que venga detrás del MISMO pedido
+ * espera con él, y si dura se avisa (`keepAfterFailure`). Un rechazo de verdad
+ * lo descarta, después de comprobar que no estuviera ya registrado
  * (`afterRejection`).
  *
  * Una ENTREGA (o un «no apareció») descartada no se pierde en silencio: queda
@@ -307,27 +333,29 @@ export async function flushQueue(): Promise<void> {
           { action: item.action, ...item.params },
           item.key,
         )
+        // El optimista no se borra aquí: puede ser el de otra acción del pedido que sigue en la cola. Lo limpia
+        // `reconcileOptimistic` al final.
         remove(item.key)
-        clearOptimistic(item.orderId, owner)
+        dismissDiscardedDelivery(item.key)
       } catch (err) {
         if (err instanceof ApiError) {
           const after: AfterRejection = isTransient(err.status)
             ? { outcome: 'retry' }
             : await afterRejection(item, signer.token, epoch)
           if (after.outcome === 'stop') break
-          if (after.outcome === 'retry' && (item.fails ?? 0) + 1 < MAX_TRANSIENT_FAILURES) {
-            countFailure(item.key)
+          if (after.outcome === 'retry') {
+            keepAfterFailure(item)
             waiting.add(item.orderId)
             continue
           }
           // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
           // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
-          if (after.outcome !== 'done') {
-            const precise = after.outcome === 'discard' ? after.detail : undefined
-            noticeIfClosing(item, precise ?? err.problem.detail ?? err.message)
+          if (after.outcome === 'discard') {
+            noticeIfClosing(item, after.detail ?? err.problem.detail ?? err.message)
+          } else {
+            dismissDiscardedDelivery(item.key)
           }
           remove(item.key)
-          clearOptimistic(item.orderId, owner)
           continue
         }
         break // sigue sin red: reintentar en el próximo intento

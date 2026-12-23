@@ -11,6 +11,9 @@ const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ''
  * Registra el service worker (instalabilidad) y gestiona la suscripción push.
  * Se auto-suscribe si el permiso ya está concedido; si está "default" y hay sesión,
  * muestra un botón flotante para activarlo (el prompt va dentro del gesto del usuario).
+ *
+ * Se repite al entrar otra cuenta: el navegador tiene una sola suscripción, y sin esto seguiría recibiendo los avisos de
+ * la anterior hasta recargar. Un refresco de token no cambia la cuenta y no repite nada.
  */
 export function PushManager() {
   const [show, setShow] = useState(false)
@@ -19,16 +22,25 @@ export function PushManager() {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {})
     }
-    getSupabaseBrowser()
-      .auth.getSession()
-      .then(async ({ data }) => {
-        if (!data.session || !VAPID || typeof Notification === 'undefined') return
-        if (Notification.permission === 'granted') {
-          await subscribeToPush(VAPID, (s) => api.post('/push/subscriptions', s)).catch(() => {})
-        } else if (Notification.permission === 'default') {
-          setShow(true)
-        }
-      })
+    let cuenta: string | null = null
+    const { data } = getSupabaseBrowser().auth.onAuthStateChange((_e, session) => {
+      const ahora = session?.user.id ?? null
+      if (ahora === cuenta) return
+      cuenta = ahora
+      if (!ahora || !VAPID || typeof Notification === 'undefined') {
+        setShow(false)
+        return
+      }
+      if (Notification.permission === 'granted') {
+        // Fuera del callback: la petición lee la sesión y supabase-js aún tiene su candado.
+        setTimeout(() => {
+          subscribeToPush(VAPID, (s) => api.post('/push/subscriptions', s)).catch(() => {})
+        }, 0)
+      } else if (Notification.permission === 'default') {
+        setShow(true)
+      }
+    })
+    return () => data.subscription.unsubscribe()
   }, [])
 
   if (!show) return null

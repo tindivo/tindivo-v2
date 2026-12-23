@@ -6,6 +6,7 @@ let cerrar: () => Promise<'ok' | 'error'> = async () => 'ok'
 let cuenta: string | null = 'admin-a'
 let alDarDeBaja: () => void = () => {}
 let sigue: boolean | undefined
+let lecturas = 0
 vi.mock('@tindivo/supabase', () => ({ closeLocalSession: () => cerrar() }))
 vi.mock('@tindivo/ui', () => ({
   unsubscribeFromPush: async (_del: unknown, seguir?: () => Promise<boolean>) => {
@@ -18,7 +19,10 @@ vi.mock('../lib/api', () => ({ api: { request: vi.fn() } }))
 vi.mock('../lib/supabase/client', () => ({
   getSupabaseBrowser: () => ({
     auth: {
-      getSession: async () => ({ data: { session: cuenta ? { user: { id: cuenta } } : null } }),
+      getSession: async () => {
+        lecturas++
+        return { data: { session: cuenta ? { user: { id: cuenta } } : null } }
+      },
     },
   }),
 }))
@@ -54,6 +58,14 @@ it('si entró otra cuenta durante la baja, no le quita los avisos ni le cierra l
   expect(await signOutDevice()).toBe('stale')
   expect(sigue).toBe(false)
   expect(cerrarla).not.toHaveBeenCalled()
+})
+
+it('sin sesión legible lee una sola vez: sin red cada lectura tarda y retrasaría el aviso', async () => {
+  cuenta = null
+  lecturas = 0
+  cerrar = async () => 'error'
+  expect(await signOutDevice()).toBe('error')
+  expect(lecturas).toBe(1)
 })
 
 it('si el cierre falla con otra cuenta ya dentro, no le avisa', async () => {

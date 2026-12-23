@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  *
  * - si el teléfono no puede guardar la acción sin señal, no se dice «entregado»;
  * - si el servidor ya la había registrado y se perdió la respuesta, no se dice «no se registró»;
- * - un fallo pasajero del servidor no la saca de la cola, pero tampoco se reintenta para siempre;
+ * - un fallo pasajero del servidor nunca la saca de la cola; si dura, se avisa de que sigue sin confirmarse;
  * - un «no apareció» rechazado avisa igual que una entrega.
  *
  * Corre el `api.ts` real y se mira cada `fetch`.
@@ -34,9 +34,11 @@ vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
 const { bindSessionOwner, resetSessionScopeForTests } = await import('../session-scope')
 const { flushQueue, postTransition } = await import('../transitions')
 const { getOptimistic, peekAll } = await import('../offline-queue')
-const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
-  '../discarded-deliveries'
-)
+const {
+  dismissDiscardedDelivery,
+  listDiscardedDeliveries,
+  resetDiscardedDeliveriesMemoryForTests,
+} = await import('../discarded-deliveries')
 const { DiscardedDeliveriesNotice } = await import('@/components/discarded-deliveries-notice')
 
 const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
@@ -44,7 +46,11 @@ const problema = (status: number, detail: string) =>
   new Response(JSON.stringify({ type: 'about:blank', title: 'x', status, code: 'x', detail }), {
     status,
   })
-const detalle = (status: string, paymentReal: string | null = null) =>
+const detalle = (
+  status: string,
+  paymentReal: string | null = null,
+  extra: Record<string, unknown> = {},
+) =>
   new Response(
     JSON.stringify({
       data: {
@@ -54,6 +60,7 @@ const detalle = (status: string, paymentReal: string | null = null) =>
           status,
           arrivedAtCustomerAt: null,
           paymentReal,
+          ...extra,
         },
         isPreview: false,
       },
@@ -177,6 +184,39 @@ describe('el servidor niega el reenvío', () => {
   })
 })
 
+describe('ya está hecho, pero no igual', () => {
+  const negado = async () => problema(409, 'El pedido no esta recogido')
+
+  it('cancelado por otro motivo: el «no apareció» no se registró, y avisa', async () => {
+    await encolar('no_show')
+    alEnviar = negado
+    alLeer = async () => detalle('cancelled', null, { cancelReason: 'admin_cancelled' })
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ action: 'no_show' })])
+  })
+
+  it('cancelado como «no apareció»: ya estaba, no avisa', async () => {
+    await encolar('no_show')
+    alEnviar = negado
+    alLeer = async () => detalle('cancelled', null, { cancelReason: 'no_show' })
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it.each([
+    [40, 10, 1],
+    [10, 40, 0],
+  ])('pago mixto registrado con %i en efectivo y %i en Yape: %i avisos', async (cash, yape, avisos) => {
+    await encolar('deliver', { paymentReal: 'paid_mixed', cashAmount: 10, yapeAmount: 40 })
+    alEnviar = negado
+    alLeer = async () => detalle('delivered', 'paid_mixed', { cashAmount: cash, yapeAmount: yape })
+    await flushQueue()
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toHaveLength(avisos)
+  })
+})
+
 describe('el servidor falla de forma pasajera', () => {
   it.each([
     401, 429, 500, 503,
@@ -209,14 +249,59 @@ describe('el servidor falla de forma pasajera', () => {
     expect(peekAll().map((i) => i.action)).toEqual(['pickup', 'deliver'])
   })
 
-  it('no reintenta para siempre: al quinto fallo se retira y avisa', async () => {
+  it('si dura, avisa de que sigue sin confirmarse, no la suelta, y el aviso se va cuando entra', async () => {
     await encolar('deliver', { paymentReal: 'paid_cash' })
     alEnviar = async () => problema(500, 'Error interno')
     for (let i = 0; i < 4; i++) await flushQueue()
-    expect(peekAll()).toHaveLength(1)
     expect(listDiscardedDeliveries()).toEqual([])
+    for (let i = 0; i < 4; i++) await flushQueue()
+    expect(peekAll()).toHaveLength(1)
+    const { unmount } = render(<DiscardedDeliveriesNotice />)
+    expect(screen.getByRole('alert').textContent).toContain(
+      'Tu entrega de #ABCD2345 sigue sin confirmarse',
+    )
+    expect(screen.getByRole('alert').textContent).not.toContain('no se registró')
+    unmount()
+
+    alEnviar = async () => new Response('{"data":{}}')
     await flushQueue()
     expect(peekAll()).toEqual([])
-    expect(listDiscardedDeliveries()[0]?.detail).toBe('Error interno')
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('una caída larga no pierde la entrega que va detrás de otra acción del mismo pedido, y avisa', async () => {
+    await encolar('pickup')
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(503, 'caído')
+    for (let i = 0; i < 8; i++) await flushQueue()
+    expect(peekAll().map((i) => i.action)).toEqual(['pickup', 'deliver'])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
+
+    envios.length = 0
+    alEnviar = async () => new Response('{"data":{}}')
+    await flushQueue()
+    expect(envios).toHaveLength(2)
+    expect(peekAll()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([])
+  })
+
+  it('cerrar el aviso de pendiente no lo hace volver en cada reintento', async () => {
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    alEnviar = async () => problema(500, 'Error interno')
+    for (let i = 0; i < 5; i++) await flushQueue()
+    dismissDiscardedDelivery(listDiscardedDeliveries()[0]?.key ?? '')
+    await flushQueue()
+    expect(listDiscardedDeliveries()).toEqual([])
+    expect(peekAll()).toHaveLength(1)
+  })
+
+  it('si entra lo de delante y la entrega sigue en cola, el pedido se sigue viendo entregado', async () => {
+    await encolar('pickup')
+    await encolar('deliver', { paymentReal: 'paid_cash' })
+    let n = 0
+    alEnviar = async () => (n++ === 0 ? new Response('{"data":{}}') : problema(503, 'caído'))
+    await flushQueue()
+    expect(peekAll().map((i) => i.action)).toEqual(['deliver'])
+    expect(getOptimistic()).toEqual({ 'order-1': 'delivered' })
   })
 })

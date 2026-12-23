@@ -32,8 +32,10 @@ async function cuentaActual(): Promise<string | null> {
 export async function signOutDevice(): Promise<SignOutResult> {
   const cuenta = await cuentaActual()
   const entroOtra = async () => {
+    // Sin saber quién pulsó no hay con qué comparar. Tampoco se lee: sin red cada lectura tarda.
+    if (cuenta === null) return false
     const ahora = await cuentaActual()
-    return cuenta !== null && ahora !== null && ahora !== cuenta
+    return ahora !== null && ahora !== cuenta
   }
   const baja = await unsubscribeFromPush(
     (endpoint) =>
