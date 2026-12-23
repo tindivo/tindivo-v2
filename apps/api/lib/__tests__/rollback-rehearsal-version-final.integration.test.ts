@@ -32,6 +32,10 @@
  *        - Tablas: tras revertir, el ACL de cada relación de `public` y los privilegios por defecto son
  *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
  *          encima de la 0306), no una lista medida a mano.
+ *   S6b · El rollback de la 0310 no toca `register_appeal_refund`: con el cuerpo de la 0124 ninguna apelación
+ *        aprobada se podría registrar.
+ *   S6c · Con una apelación aprobada y su reembolso pendiente, la 0310 se revierte (y avisa), y ese reembolso se
+ *        registra igual sin la 0310, con todo revertido hasta antes de la 0302 y después de reaplicar todo.
  *   S7 · El rollback de la 0307 se niega si falta su preimagen.
  *
  * EL APAGADO DEL PRODUCTOR (CAX-004, Codex lote A R2)
@@ -491,6 +495,7 @@ const INSTANTANEA_S9 = `select string_agg(p.proname || '|' || md5(pg_get_functio
 
 const ARCHIVO_0306 = '0306_el_pago_confirmado_se_devuelve_y_no_castiga'
 const ARCHIVO_0303 = '0303_la_entrega_respeta_el_pago_confirmado'
+const ARCHIVO_0310 = '0310_an_appeal_and_a_coverage_do_not_refund_twice'
 
 /** Vuelve a poner la 0306 y el interruptor encendido, confirmando. Idempotente. */
 async function restaurarS9() {
@@ -588,10 +593,7 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     const seed = await pagoUnicoConfirmado()
     const { data: antes } = await db.from('orders').select('*').eq('id', seed.orderId).single()
 
-    for (const n of [
-      '0306_el_pago_confirmado_se_devuelve_y_no_castiga',
-      '0303_la_entrega_respeta_el_pago_confirmado',
-    ]) {
+    for (const n of [ARCHIVO_0306, ARCHIVO_0303]) {
       const r = await sesion(rollback(n))
       expect(r.code, `${n} debió negarse`).not.toBe(0)
       expect(r.stderr).toContain('No se revierte: 1 pago(s) único(s) confirmado(s) siguen vivos')
@@ -708,18 +710,18 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     expect(tablas('base')).toEqual(tablas('preimagen'))
   })
 
-  it('S6b. revertir la 0310 devuelve los cuerpos de la 0071, la 0124 y la 0309, con los mismos permisos', async () => {
+  it('S6b. revertir la 0310 devuelve los cuerpos de la 0071 y la 0309, y deja register_appeal_refund y los permisos', async () => {
     const nombres = ['resolve_appeal', 'register_appeal_refund', 'resolve_fraud_claim']
     const r = await sesion(
       [
         marca('viva'),
         funciones(nombres),
-        rollback('0310_an_appeal_and_a_coverage_do_not_refund_twice'),
+        rollback(ARCHIVO_0310),
         marca('revertida'),
         funciones(nombres),
         // CREATE OR REPLACE conserva la ACL: solo se compara el cuerpo de cada predecesora.
         definicionEn('0071', 'resolve_appeal'),
-        definicionEn('0124', 'register_appeal_refund'),
+        definicionEn('0310', 'register_appeal_refund'),
         definicionEn('0309', 'resolve_fraud_claim'),
         marca('esperada'),
         funciones(nombres),
@@ -736,29 +738,43 @@ describe('ensayo de aplicar y revertir 0302–0310', () => {
     expect(acl('revertida')).toEqual(acl('viva'))
   })
 
-  it('S6c. con una apelación aprobada y el reembolso pendiente, la 0310 no se revierte y nada cambia', async () => {
-    const nombres = ['resolve_appeal', 'register_appeal_refund', 'resolve_fraud_claim']
+  it('S6c. una apelación aprobada con el reembolso pendiente se registra sin la 0310, con todo revertido y tras reaplicar', async () => {
+    const seed = await seedPrepaidOrder()
+    sembrados.push(seed)
+    // Cada registro se deshace (SAVEPOINT): los tres momentos parten de la misma apelación pendiente.
+    const registrar = (momento: string) => `
+      savepoint s6c;
+      select set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', (
+        select user_id from public.user_roles where role = 'admin' limit 1))::text, true) is not null;
+      select 'VAL|${momento}|' || (public.register_appeal_refund(r.id, 53, 'refunds/s6c.png', null) ->> 'refundStatus')
+        from public.reports r where r.order_id = '${seed.orderId}';
+      select 'VAL|${momento}Libro|' || count(*) || '/' || sum(c.amount)::numeric(10,2) from public.business_charges c
+       where c.order_id = '${seed.orderId}' and c.charge_type = 'refund_charge';
+      rollback to savepoint s6c`
     const r = await sesion(
       [
-        `insert into public.reports (type, status, appeal_status, refund_status, description)
-         values ('rejected_proof_disputed', 'resolved', 'approved', 'pending', 'S6c')`,
-        marca('viva'),
-        funciones(nombres),
-        'savepoint s6c',
-        `do $s6c$ begin
-           execute $rb$${rollback('0310_an_appeal_and_a_coverage_do_not_refund_twice')}$rb$;
-           raise exception 'se revirtió';
-         exception when raise_exception then
-           if sqlerrm not like 'No se revierte: 1 apelación%' then raise; end if;
-         end $s6c$`,
-        marca('despues'),
-        funciones(nombres),
+        `insert into public.reports
+           (type, status, appeal_status, refund_status, order_id, business_id, description)
+         values ('rejected_proof_disputed', 'resolved', 'approved', 'pending',
+                 '${seed.orderId}', '${seed.businessId}', 'S6c')`,
+        rollback(ARCHIVO_0310),
+        registrar('sin0310'),
+        ...MIGRACIONES.slice(0, -1).reverse().map(rollback),
+        registrar('revertido'),
+        aplicarTodo(),
+        registrar('reaplicado'),
       ].join('\n;\n'),
     )
     expect(r.code, r.stderr).toBe(0)
-    const t = tramos(r.lineas)
-    expect(conEtiqueta(t.viva ?? [], 'FN')).toHaveLength(3)
-    expect(t.despues).toEqual(t.viva)
+    expect(r.stderr).toMatch(/WARNING:.*apelación\(es\) aprobada\(s\) con el reembolso pendiente/)
+    expect(valores(r.lineas)).toEqual({
+      sin0310: 'completed',
+      sin0310Libro: '1/53.00',
+      revertido: 'completed',
+      revertidoLibro: '1/53.00',
+      reaplicado: 'completed',
+      reaplicadoLibro: '1/53.00',
+    })
   })
 
   it('S7. sin su preimagen, el rollback de la 0307 se niega', async () => {
