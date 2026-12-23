@@ -5,6 +5,9 @@
  * por RED se encolan en localStorage y se reintentan en orden al volver la
  * conexión. El estado optimista por pedido permite que la UI avance.
  *
+ * La comparten todas las pestañas: cada transición va en su propia clave
+ * (`entry-store.ts`) y solo una pestaña la vacía a la vez (`flush-turn.ts`).
+ *
  * Cada item es de quien lo encoló (`ownerId`): `flushQueue` solo reenvía los del
  * dueño de la sesión, y el contador solo cuenta esos.
  *
@@ -13,6 +16,8 @@
  * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
+import { createEntryStore } from './entry-store'
+import { NEXT_STATUS, statusRank } from './reconcile'
 import { sessionOwner } from './session-scope'
 
 export interface QueuedTransition {
@@ -34,56 +39,38 @@ export interface QueuedTransition {
   legacy?: true
 }
 
-const OUTBOX_KEY = 'tindivo.drv.outbox.v1'
-/**
- * v2: por dueño y pedido (`{ [ownerId]: { [orderId]: status } }`). En la v1 iba
- * solo por pedido: en un pedido reasignado que tenían encolado A y B, el último
- * en escribir pisaba al otro y A veía el estado de B. La v1 no se lee: sus
- * optimistas no tienen dueño, y uno sin dueño nunca se aplica.
- */
-const OPTIMISTIC_KEY = 'tindivo.drv.optimistic.v2'
-type OptimisticMap = Record<string, Record<string, string>>
-
-function read<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? (JSON.parse(raw) as T) : fallback
-  } catch {
-    return fallback
-  }
-}
-
-/** `false`: `localStorage` está lleno o bloqueado y no se guardó nada. No hay copia en memoria. */
-function write(key: string, value: unknown): boolean {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-    return true
-  } catch {
-    return false
-  }
-}
+const store = createEntryStore<QueuedTransition>({
+  prefix: 'tindivo.drv.outbox.v2:',
+  v1Key: 'tindivo.drv.outbox.v1',
+  time: (item) => item.ts,
+})
 
 const queueListeners = new Set<() => void>()
 
-function writeQueue(list: QueuedTransition[]): boolean {
-  const saved = write(OUTBOX_KEY, list)
+function notify(): void {
   for (const l of queueListeners) l()
-  return saved
 }
 
-/** Avisa de cada cambio de la cola: el aviso de lo heredado se repinta al resolverse. */
+/** Avisa de cada cambio de la cola, también desde otra pestaña: el aviso de lo heredado se repinta al resolverse. */
 export function subscribeQueue(listener: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (store.owns(e.key)) listener()
+  }
   queueListeners.add(listener)
+  window.addEventListener('storage', onStorage)
   return () => {
     queueListeners.delete(listener)
+    window.removeEventListener('storage', onStorage)
   }
 }
 
 /** Devuelve si quedó guardada. Con `false` no se va a reenviar nunca: quien llama no puede decir que está hecha. */
 export function enqueue(item: QueuedTransition): boolean {
-  const list = read<QueuedTransition[]>(OUTBOX_KEY, [])
-  list.push(item)
-  return writeQueue(list)
+  // Siempre detrás de lo que ya hay, aunque el reloj del teléfono se haya atrasado: el recojo sale antes que la entrega.
+  const ts = Math.max(item.ts, ...peekAll().map((i) => i.ts + 1))
+  const saved = store.put({ ...item, ts })
+  notify()
+  return saved
 }
 
 /** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
@@ -91,15 +78,19 @@ export function updateQueued(
   key: string,
   patch: Pick<QueuedTransition, 'fails' | 'noticed'>,
 ): void {
-  writeQueue(peekAll().map((i) => (i.key === key ? { ...i, ...patch } : i)))
+  const item = peekAll().find((i) => i.key === key)
+  if (!item) return
+  store.put({ ...item, ...patch })
+  notify()
 }
 
 export function peekAll(): QueuedTransition[] {
-  return read<QueuedTransition[]>(OUTBOX_KEY, [])
+  return store.all()
 }
 
 export function remove(key: string) {
-  writeQueue(peekAll().filter((i) => i.key !== key))
+  store.drop(key)
+  notify()
 }
 
 /** Lo que encoló la versión anterior: sin dueño. */
@@ -117,7 +108,7 @@ const checkedKey = (ownerId: string, key: string) => `${ownerId}\u0000${key}`
 
 export function markLegacyChecked(ownerId: string, key: string): void {
   checked.add(checkedKey(ownerId, key))
-  for (const l of queueListeners) l()
+  notify()
 }
 
 /** Los heredados por los que aún hay que preguntarle al servidor con esta cuenta. */
@@ -139,25 +130,19 @@ export function legacyNeedsNotice(ownerId: string): boolean {
 
 /**
  * Le pone dueño a un heredado que el servidor confirmó como suyo: desde aquí cuenta como pendiente y sale por el
- * camino normal, con su clave original. Toma el número del pedido si no lo traía, para nombrarlo en el aviso si el
- * servidor lo niega (es suyo: ya no es un dato ajeno), y pinta su estado siguiente en el tablero (`nextStatus`), como
- * cualquier transición encolada.
+ * camino normal, con su clave original, y se pinta en el tablero como cualquier transición encolada. Toma el número del
+ * pedido si no lo traía, para nombrarlo en el aviso si el servidor lo niega (es suyo: ya no es un dato ajeno).
  */
-export function adoptLegacy(
-  key: string,
-  ownerId: string,
-  opts: { shortId?: string; nextStatus?: string } = {},
-): void {
+export function adoptLegacy(key: string, ownerId: string, shortId?: string): void {
   const item = peekAll().find((i) => i.key === key && i.ownerId == null)
   if (!item) return
-  const adopted: QueuedTransition = {
+  store.put({
     ...item,
     ownerId,
     legacy: true,
-    ...(!item.shortId && opts.shortId ? { shortId: opts.shortId } : {}),
-  }
-  writeQueue(peekAll().map((i) => (i.key === key ? adopted : i)))
-  if (opts.nextStatus) setOptimistic(item.orderId, opts.nextStatus, ownerId)
+    ...(!item.shortId && shortId ? { shortId } : {}),
+  })
+  notify()
 }
 
 /** ¿Hay algo que vaciar con esta sesión? Lo suyo, o un heredado por el que aún no se preguntó. */
@@ -180,69 +165,31 @@ export function queueSize(): number {
   return peekAll().filter((i) => i.ownerId === owner).length
 }
 
-export function setOptimistic(orderId: string, status: string, ownerId: string) {
-  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
-  map[ownerId] = { ...(map[ownerId] ?? {}), [orderId]: status }
-  write(OPTIMISTIC_KEY, map)
-}
-
-export function clearOptimistic(orderId: string, ownerId: string) {
-  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
-  const mine = map[ownerId]
-  if (!mine || !(orderId in mine)) return
-  delete mine[orderId]
-  if (Object.keys(mine).length === 0) delete map[ownerId]
-  write(OPTIMISTIC_KEY, map)
-}
-
 /**
- * Los estados optimistas QUE SE APLICAN: solo los de pedidos con una transición
- * pendiente del dueño de la sesión. Lo que encoló A no pinta el board de B (ni
- * nada sin sesión); se guarda y vuelve a aplicarse cuando A entra.
+ * Los estados optimistas que se pintan encima del servidor: el de la última transición pendiente de cada pedido, solo
+ * del dueño de la sesión. Lo que encoló A no pinta el board de B, y vuelve a aplicarse cuando A entra.
+ *
+ * SALE DE LA COLA, no se guarda aparte: guardado aparte, dos pestañas se lo pisaban, y uno sin transición detrás dejaba
+ * el pedido invisible en las tres listas del board, sin que nadie lo pudiera tomar.
  */
 export function getOptimistic(): Record<string, string> {
   const owner = sessionOwner()
   if (owner == null) return {}
-  const mine = new Set(peekAll().flatMap((i) => (i.ownerId === owner ? [i.orderId] : [])))
-  const own = read<OptimisticMap>(OPTIMISTIC_KEY, {})[owner] ?? {}
-  return Object.fromEntries(Object.entries(own).filter(([orderId]) => mine.has(orderId)))
+  const map: Record<string, string> = {}
+  for (const item of peekAll()) {
+    const next = NEXT_STATUS[item.action]
+    if (item.ownerId === owner && next) map[item.orderId] = next
+  }
+  return map
 }
 
 /**
- * Borra los estados optimistas que ya no tienen transición encolada detrás.
- *
- * Un optimista huérfano no es cosmético: en el board pisa al estado real, así
- * que el pedido deja de ser `waiting_driver` y sale de "disponibles"; y como en
- * la base sigue sin motorizado, tampoco entra en "mis pedidos". Desaparece de
- * las tres listas y nadie lo puede tomar, con la comida enfriándose.
- *
- * Un item sin dueño (versión anterior) no cuenta como transición detrás: no se
- * envía hasta que el servidor confirma de quién es (ver `flushQueue`), y su
- * optimista podría ser de otra cuenta.
- *
- * El de OTRA cuenta sí se conserva (no se aplica: ver `getOptimistic`). Borrarlo
- * con B dentro, o al arrancar antes de saber el dueño, haría que A volviera a ver
- * su entrega pendiente como no hecha mientras la cola aún va a enviarla, y la
- * repitiera.
- *
- * Devuelve cuántos limpió.
+ * El estado que se pinta. El optimista nunca hace retroceder el pedido: si el servidor ya va por delante (la primera
+ * petición llegó y se perdió la respuesta), un «recogido» pendiente volvería a pedir que se cobre lo ya entregado.
  */
-export function reconcileOptimistic(): number {
-  const map = read<OptimisticMap>(OPTIMISTIC_KEY, {})
-  // Cada optimista lo respalda una transición pendiente DEL MISMO dueño y pedido.
-  const pending = new Set(
-    peekAll().flatMap((i) => (i.ownerId ? [`${i.ownerId}\u0000${i.orderId}`] : [])),
-  )
-  let cleaned = 0
-  for (const [ownerId, orders] of Object.entries(map)) {
-    for (const orderId of Object.keys(orders)) {
-      if (!pending.has(`${ownerId}\u0000${orderId}`)) {
-        delete orders[orderId]
-        cleaned++
-      }
-    }
-    if (Object.keys(orders).length === 0) delete map[ownerId]
+export function paintedStatus(real: string, optimistic: string | undefined): string {
+  if (!optimistic || statusRank(real) >= (statusRank(optimistic) || Number.POSITIVE_INFINITY)) {
+    return real
   }
-  if (cleaned > 0) write(OPTIMISTIC_KEY, map)
-  return cleaned
+  return optimistic
 }

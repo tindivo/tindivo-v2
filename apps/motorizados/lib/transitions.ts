@@ -3,20 +3,18 @@
 import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
 import { dismissDiscardedDelivery, recordDiscardedDelivery } from './discarded-deliveries'
+import { type Turn, withFlushTurn } from './flush-turn'
 import {
   adoptLegacy,
-  clearOptimistic,
   enqueue,
   legacyToCheck,
   markLegacyChecked,
   peekAll,
   type QueuedTransition,
-  reconcileOptimistic,
   remove,
-  setOptimistic,
   updateQueued,
 } from './offline-queue'
-import { NEXT_STATUS, reconcileWithOrder } from './reconcile'
+import { reconcileWithOrder } from './reconcile'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 import type { OrderDetailResponse } from './types'
@@ -170,7 +168,6 @@ export async function postTransition(
       { action, ...params },
       key,
     )
-    if (owner) clearOptimistic(orderId, owner)
     return stale() ? 'stale' : 'ok'
   } catch (err) {
     // Tampoco el error: su texto puede llevar importes del pedido de quien tocó. Un fallo pasajero con la sesión
@@ -208,8 +205,6 @@ export async function postTransition(
       )
       return 'stale'
     }
-    const next = NEXT_STATUS[action]
-    if (next) setOptimistic(orderId, next, owner)
     return stale() ? 'stale' : 'queued'
   }
 }
@@ -264,13 +259,15 @@ type AfterRejection =
  * - `discard`: no lo está, o no como se pidió, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es
  *   más preciso.
  * - `retry`: el servidor falló de forma pasajera al preguntarle.
- * - `stop`: no hay red o cambió la sesión.
+ * - `stop`: no hay red, cambió la sesión o el turno ya es de otra pestaña.
  */
 async function afterRejection(
   item: QueuedTransition,
   token: string | null,
   epoch: number,
+  turn: Turn,
 ): Promise<AfterRejection> {
+  if (!turn.keep()) return { outcome: 'stop' }
   try {
     const { data } = await apiWithToken(token).get<{ data: OrderDetailResponse }>(
       `/driver/orders/${item.orderId}`,
@@ -313,6 +310,9 @@ async function afterRejection(
  * - Si la sesión cambia a media cola (otro `epoch`), se para: lo que falta no sale con la nueva.
  * - Cada envío firma con el token de una lectura de sesión cuyo `user.id` es el `ownerId` del elemento (D-005): si
  *   la lectura devuelve otra cuenta, no se envía.
+ *
+ * SOLO UNA PESTAÑA A LA VEZ (CAX-D-005, `flush-turn.ts`). Si otra tiene el turno, esta no hace nada: lo que haya quedado
+ * sale en el siguiente sondeo.
  */
 export async function flushQueue(): Promise<void> {
   if (flushing) return
@@ -321,52 +321,53 @@ export async function flushQueue(): Promise<void> {
   const epoch = sessionEpoch()
   flushing = true
   try {
-    const waiting = await resolveLegacy(owner, epoch)
-    for (const item of peekAll()) {
-      if (item.ownerId !== owner || waiting.has(item.orderId)) continue
-      if (sessionEpoch() !== epoch) break
-      const signer = await readSigner()
-      if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch) break
-      try {
-        await apiWithToken(signer.token).post(
-          `/driver/orders/${item.orderId}/transition`,
-          { action: item.action, ...item.params },
-          item.key,
-        )
-        // El optimista no se borra aquí: puede ser el de otra acción del pedido que sigue en la cola. Lo limpia
-        // `reconcileOptimistic` al final.
-        remove(item.key)
-        dismissDiscardedDelivery(item.key)
-      } catch (err) {
-        const undecided = isUndecided(err)
-        if (undecided || err instanceof ApiError) {
-          const after: AfterRejection = undecided
-            ? { outcome: 'retry' }
-            : await afterRejection(item, signer.token, epoch)
-          if (after.outcome === 'stop') break
-          if (after.outcome === 'retry') {
-            keepAfterFailure(item)
-            waiting.add(item.orderId)
-            continue
-          }
-          // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
-          // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
-          if (after.outcome === 'discard') {
-            noticeIfClosing(item, after.detail ?? rejectionText(err))
-          } else {
-            dismissDiscardedDelivery(item.key)
-          }
-          remove(item.key)
+    await withFlushTurn((turn) => flushOwned(owner, epoch, turn))
+  } finally {
+    flushing = false
+  }
+}
+
+async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<void> {
+  const waiting = await resolveLegacy(owner, epoch, turn)
+  for (const item of peekAll()) {
+    if (item.ownerId !== owner || waiting.has(item.orderId)) continue
+    if (sessionEpoch() !== epoch) break
+    const signer = await readSigner()
+    if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch || !turn.keep()) break
+    // La lista se leyó al empezar: quizá otra pestaña ya la resolvió.
+    if (!peekAll().some((i) => i.key === item.key)) continue
+    try {
+      await apiWithToken(signer.token).post(
+        `/driver/orders/${item.orderId}/transition`,
+        { action: item.action, ...item.params },
+        item.key,
+      )
+      remove(item.key)
+      dismissDiscardedDelivery(item.key)
+    } catch (err) {
+      const undecided = isUndecided(err)
+      if (undecided || err instanceof ApiError) {
+        const after: AfterRejection = undecided
+          ? { outcome: 'retry' }
+          : await afterRejection(item, signer.token, epoch, turn)
+        if (after.outcome === 'stop') break
+        if (after.outcome === 'retry') {
+          keepAfterFailure(item)
+          waiting.add(item.orderId)
           continue
         }
-        break // sigue sin red: reintentar en el próximo intento
+        // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de
+        // quien la encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
+        if (after.outcome === 'discard') {
+          noticeIfClosing(item, after.detail ?? rejectionText(err))
+        } else {
+          dismissDiscardedDelivery(item.key)
+        }
+        remove(item.key)
+        continue
       }
+      break // sigue sin red: reintentar en el próximo intento
     }
-  } finally {
-    // Última red: si quedó algún optimista sin transición detrás, fuera. Sin
-    // esto el pedido se vuelve invisible en el board de forma permanente.
-    reconcileOptimistic()
-    flushing = false
   }
 }
 
@@ -384,13 +385,13 @@ export async function flushQueue(): Promise<void> {
  * que se queda (no es suyo, o es suyo pero no se sabe reconciliar) no se vuelve a preguntar ni le avisa a esta cuenta
  * en esta pestaña.
  */
-async function resolveLegacy(owner: string, epoch: number): Promise<Set<string>> {
+async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<Set<string>> {
   const waiting = new Set<string>()
   for (const item of legacyToCheck(owner)) {
     if (waiting.has(item.orderId)) continue
     if (sessionEpoch() !== epoch) return waiting
     const signer = await readSigner()
-    if (signer?.ownerId !== owner || sessionEpoch() !== epoch) return waiting
+    if (signer?.ownerId !== owner || sessionEpoch() !== epoch || !turn.keep()) return waiting
     let detail: OrderDetailResponse
     try {
       const res = await apiWithToken(signer.token).get<{ data: OrderDetailResponse }>(
@@ -414,10 +415,7 @@ async function resolveLegacy(owner: string, epoch: number): Promise<Set<string>>
       remove(item.key)
     } else if (result.verdict === 'done' || result.verdict === 'expired') remove(item.key)
     else if (result.verdict === 'adopt') {
-      adoptLegacy(item.key, owner, {
-        shortId: detail.order.shortId,
-        nextStatus: NEXT_STATUS[item.action],
-      })
+      adoptLegacy(item.key, owner, detail.order.shortId)
     } else markLegacyChecked(owner, item.key)
   }
   return waiting

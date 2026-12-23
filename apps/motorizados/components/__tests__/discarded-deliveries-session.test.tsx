@@ -49,7 +49,7 @@ const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = awai
 const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/session-scope')
 const { DiscardedDeliveriesNotice } = await import('../discarded-deliveries-notice')
 
-const DISCARDED_KEY = 'tindivo.drv.discarded-deliveries.v1'
+const DISCARDED_PREFIX = 'tindivo.drv.discarded-deliveries.'
 const DETALLE_0303 = 'El restaurante ya confirmó el pago por Yape o Plin: entrega sin cobrar'
 
 function rechazoDeGuardia() {
@@ -96,7 +96,7 @@ describe('D-004 · falla solo la escritura del aviso', () => {
       k: string,
       v: string,
     ) {
-      if (k === DISCARDED_KEY) throw new DOMException('lleno', 'QuotaExceededError')
+      if (k.startsWith(DISCARDED_PREFIX)) throw new DOMException('lleno', 'QuotaExceededError')
       return real.call(this, k, v)
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})

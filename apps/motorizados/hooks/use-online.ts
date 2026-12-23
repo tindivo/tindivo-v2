@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { hasQueuedWork, reconcileOptimistic } from '@/lib/offline-queue'
+import { hasQueuedWork } from '@/lib/offline-queue'
 import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 import { flushQueue } from '@/lib/transitions'
 
@@ -12,11 +12,6 @@ export function useOnline(): { online: boolean; justRestored: boolean } {
 
   useEffect(() => {
     setOnline(navigator.onLine)
-    // Al arrancar, barrer los optimistas sin transición detrás. Cubre al que ya
-    // se quedó con uno pegado de una sesión anterior: sin esto, ese pedido
-    // seguiría invisible aunque la cola esté vacía y no haya nada que
-    // reintentar, y solo se arreglaba borrando el localStorage a mano.
-    reconcileOptimistic()
     if (navigator.onLine && hasQueuedWork()) void flushQueue()
     // Al arrancar, el dueño de la sesión aún no se sabe (lo resuelve
     // `SessionScopeBinder`) y la cola solo envía lo del dueño: se vuelve a

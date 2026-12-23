@@ -22,7 +22,7 @@ import { useNow } from '@/hooks/use-now'
 import { api } from '@/lib/api'
 import { isValidPePhone, waLink } from '@/lib/deeplinks'
 import { quickPosition } from '@/lib/geo'
-import { getOptimistic } from '@/lib/offline-queue'
+import { getOptimistic, paintedStatus } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
 import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
@@ -138,8 +138,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   )
 
   // Estado efectivo (cola offline puede ir adelantada al servidor).
-  const optimisticStatus = detail ? getOptimistic()[detail.order.id] : undefined
-  const status = optimisticStatus ?? detail?.order.status
+  const status = detail && paintedStatus(detail.order.status, getOptimistic()[detail.order.id])
 
   const mode: Mode = gone
     ? 'lost'
