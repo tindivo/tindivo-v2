@@ -1,6 +1,6 @@
 'use client'
 
-import { Icon } from '@tindivo/ui'
+import { Icon, IconButton } from '@tindivo/ui'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   type DiscardedDeliveryNotice,
@@ -86,14 +86,15 @@ export function DiscardedDeliveriesNotice() {
                 </span>
               )}
             </p>
-            <button
+            <IconButton
               type="button"
+              size="sm"
               onClick={() => dismissDiscardedDelivery(d.key)}
               aria-label={`Cerrar aviso de la entrega${d.shortId ? ` #${d.shortId}` : ''}`}
-              className="-m-1.5 shrink-0 rounded-full p-1.5 active:bg-danger/10"
+              className="-m-2 shrink-0 text-danger hover:bg-danger/10"
             >
               <Icon name="close" size={18} />
-            </button>
+            </IconButton>
           </div>
         )
       })}

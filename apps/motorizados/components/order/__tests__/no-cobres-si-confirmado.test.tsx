@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrderCard } from '@/components/home/order-card'
 import { boardDeliverVerb } from '@/lib/orders/card-view-model'
@@ -139,7 +139,7 @@ describe('pago único confirmado: ninguna superficie del motorizado manda cobrar
     )
     sinOrdenDeCobro('hero', s.hero)
     // La hoja de recogida es un diálogo: se mira solo el suyo.
-    const dialogo = s.recogida.querySelector('[role="dialog"]') as HTMLElement
+    const dialogo = within(s.recogida).getByRole('dialog', { name: /./ })
     sinOrdenDeCobro('recogida', dialogo)
     sinOrdenDeCobro('bandeja', s.bandeja)
     expect(
@@ -157,7 +157,7 @@ describe('pago único confirmado: ninguna superficie del motorizado manda cobrar
 
     sinOrdenDeCobro('tarjeta', tarjeta)
     sinOrdenDeCobro('hero', s.hero)
-    sinOrdenDeCobro('recogida', s.recogida.querySelector('[role="dialog"]') as HTMLElement)
+    sinOrdenDeCobro('recogida', within(s.recogida).getByRole('dialog', { name: /./ }))
     sinOrdenDeCobro('bandeja', s.bandeja)
     expect(boardDeliverVerb(deBandeja(), true)).toBe('Entregar')
   })

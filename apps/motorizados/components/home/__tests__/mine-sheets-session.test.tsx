@@ -50,7 +50,7 @@ vi.mock('@/components/order/order-sheets', () => ({
     onAct: (a: string, params: Record<string, unknown>) => Promise<boolean>
     onReload: () => Promise<void>
   }) => (
-    <div role="dialog">
+    <div role="dialog" aria-label="Hoja del pedido">
       <span>
         #{p.detail.order.shortId} {p.detail.order.customerName}
       </span>
