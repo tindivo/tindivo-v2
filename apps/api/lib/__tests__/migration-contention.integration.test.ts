@@ -16,6 +16,7 @@
  *        la 0311, el reintento devuelve el mismo pedido.
  *   K6 · los rollbacks de la 0304 y la 0305 conservan el valor que el operador cambió después, también si lo está
  *        cambiando mientras corren, y no pisan los demás relojes.
+ *        Si esa fila está tomada más de lo que esperan, fallan solos (55P03) y devuelven `lock_timeout` a como estaba.
  *   K7 · el rollback de la 0307 conserva el permiso que alguien cambió después y repone los demás.
  */
 import { readdirSync, readFileSync } from 'node:fs'
@@ -299,6 +300,31 @@ describe('revertir sin pisar lo que el operador cambió después (CAX-A2-003)', 
       expect(error).toBeNull()
     }
   })
+
+  it.each([
+    '0304',
+    '0305',
+  ])('K6f. el rollback de la %s no espera más de lo previsto a quien tiene tomada la configuración', async (numero) => {
+    const { terminado } = await sesionRetenida(
+      `k6f-${numero}`,
+      `SELECT 1 FROM public.app_settings WHERE key IN ('timers', 'payment_block_window_hours') FOR UPDATE;
+         SELECT pg_sleep(13);`,
+      'ROLLBACK',
+    )
+    const r = await ensayo(rollback(numero))
+    await terminado
+    expect(r.code, 'debió fallar por sí solo').not.toBe(0)
+    expect(r.stderr).toMatch(/lock timeout/i)
+    expect(r.ms).toBeLessThan(13_000)
+
+    const libre = await ensayo(
+      `SET LOCAL lock_timeout = '7s';`,
+      rollback(numero),
+      `SELECT 'LT|' || current_setting('lock_timeout');`,
+    )
+    expect(libre.code, libre.stderr).toBe(0)
+    expect(libre.lineas).toContain('LT|7s')
+  }, 40_000)
 
   it('K7. el rollback de la 0307 conserva el permiso cambiado después y repone los demás', async () => {
     const privilegios = (t: string) => `
