@@ -3,6 +3,9 @@
 --     Reabre DA-28: un pago único confirmado y cancelado no genera devolución ni reporte.
 --   · advance_order                    → 0303 (el no-show con entrega pone falta aunque se haya pagado;
 --                                        conserva la negativa uniforme de CAX-003, que también es de la 0303).
+--     Reabre el motivo de cancelación libre: un negocio puede cancelar un prepago ya verificado con otro motivo,
+--     por ejemplo `customer_cancelled` o `no_show`, y evitar así la devolución: no se registra ningún cargo.
+--     La guarda de abajo solo cuenta pagos únicos: no protege a los prepagos verificados.
 --   · delivery_payment_proof_next_attempt → 0302 (segundo intento sin esperar el rechazo).
 -- No hay datos que migrar; mismas firmas y mismos permisos. Los refund_charge que la 0306
 -- haya escrito se quedan: son deuda real del negocio y se revisan a mano.
