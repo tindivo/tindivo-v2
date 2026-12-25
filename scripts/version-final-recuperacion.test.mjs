@@ -1,9 +1,11 @@
 // Pruebas de `armar`: `node --test scripts/version-final-recuperacion.test.mjs` (también en la CI). Sin base de datos.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { armar } from './version-final-recuperacion.mjs'
 
 /** Una carpeta `supabase` con solo estas migraciones; las 0302–0311 y sus rollbacks se leen siempre del repo. */
@@ -22,52 +24,81 @@ function conMigraciones(archivos, probar) {
 const define = (f) =>
   `create or replace function ${f}(p uuid) returns void language sql as $$ select 1 $$;`
 
-test('sin migraciones posteriores a la 0311, arma las dos', () => {
+const MODOS = ['apagar', 'revertir', 'recuperar', 'encender']
+/** Lo último que ejecuta un SQL, sin comentarios. */
+const ultima = (sql) => sql.replace(/--[^\n]*/g, '').trim().split(';').filter((t) => t.trim()).at(-1).trim()
+const CONFIRMAR = 'EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid)'
+
+test('sin migraciones posteriores a la 0311, arma los cuatro, todos con sus límites de espera', () => {
   conMigraciones({ '0311_a.sql': define('public.advance_order') }, (raiz) => {
-    assert.match(armar('revertir', raiz), /armar revertir/)
-    assert.match(armar('recuperar', raiz), /armar recuperar/)
+    for (const modo of MODOS) {
+      const sql = armar(modo, raiz)
+      assert.match(sql, new RegExp(`armar ${modo}\\)`))
+      assert.match(sql, /set_config\('lock_timeout', '10s', true\)/)
+      assert.match(sql, /set_config\('transaction_timeout', '30s', true\)/)
+    }
   })
 })
 
-test('se niega si una migración posterior nombra una función que va a reponer, y dice cuál y dónde', () => {
-  for (const sql of [
-    define('public.advance_order'),
-    define('"public"."advance_order"'),
-    `DO $x$ BEGIN EXECUTE $ddl$ ${define('public.advance_order')} $ddl$; END $x$;`,
-    'DROP FUNCTION IF EXISTS public.advance_order(uuid);',
-    'ALTER FUNCTION public.advance_order(uuid) SECURITY INVOKER;',
-    'DROP FUNCTION public.otra(), public.advance_order(uuid);',
-    `DO $x$ BEGIN EXECUTE format('alter function public.%I(uuid) stable', 'advance_order'); END $x$;`,
-    'REVOKE EXECUTE ON FUNCTION public.advance_order(uuid) FROM service_role;',
-    `select '--'; ${define('public.advance_order')}`,
-    `select '/*'; ${define('public.advance_order')} select '*/5 * * * *';`,
-    '-- una mención en un comentario también obliga a mirar: advance_order',
-  ]) {
+test('recuperar termina con la confirmación apagada: encenderla es otro archivo, posterior (CAX-A2-007)', () => {
+  conMigraciones({}, (raiz) => {
+    const recuperar = armar('recuperar', raiz)
+    assert.equal(ultima(recuperar), `REVOKE ${CONFIRMAR} FROM service_role`)
+    assert.equal(ultima(armar('apagar', raiz)), `REVOKE ${CONFIRMAR} FROM service_role`)
+    assert.equal(ultima(armar('encender', raiz)), `GRANT ${CONFIRMAR} TO service_role`)
+    assert.match(armar('encender', raiz), /No se enciende la confirmación/)
+  })
+})
+
+test('sin decir que los motorizados ya renovaron su app, la orden de encender no escribe nada (CAX-A2-007)', () => {
+  const script = fileURLToPath(new URL('./version-final-recuperacion.mjs', import.meta.url))
+  const r = spawnSync(process.execPath, [script, 'armar', 'encender', '9999'], { encoding: 'utf8' })
+  assert.equal(r.status, 1, r.stdout)
+  assert.match(r.stderr, /motorizado con la app anterior/)
+  assert.equal(r.stdout, '')
+})
+
+test('revertir no quita la función de los pedidos manuales: la API nueva se queda puesta (CAX-A2-005)', () => {
+  conMigraciones({}, (raiz) => {
+    const sql = armar('revertir', raiz)
+    assert.doesNotMatch(sql, /drop function if exists public\.create_manual_order_idempotently/)
+    assert.match(sql, />>> 0310_[\s\S]*>>> 0302_/)
+    assert.match(armar('recuperar', raiz), />>> 0302_[\s\S]*>>> 0311_/)
+  })
+})
+
+test('se niega ante cualquier migración posterior sin revisar, y dice cuál y qué nombra', () => {
+  const casos = [
+    [define('public.advance_order'), /0312_otra\.sql \(nombra .*advance_order/],
+    [`DO $x$ BEGIN EXECUTE format('alter function public.%I(uuid) stable', 'advance_order'); END $x$;`, /nombra .*advance_order/],
+    ['-- una mención en un comentario también obliga a mirar: advance_order', /nombra .*advance_order/],
+    // CAX-B-008: una configuración o un permiso, sin tocar ninguna función.
+    [
+      `update public.app_settings set value = jsonb_set(value, '{validationMinutes}', '12') where key = 'timers';`,
+      /nombra app_settings, timers, validationMinutes/,
+    ],
+    [`update public.app_settings set value = '48' where key = 'payment_block_window_hours';`, /payment_block_window_hours/],
+    ['grant insert, update on table public.drivers to authenticated;', /nombra grant/],
+    ['revoke update on public.menu_items from authenticated;', /nombra revoke/],
+    ['alter default privileges in schema public grant insert on tables to authenticated;', /nombra grant, privileges/],
+    [
+      'create table public.nueva (id int); grant insert on table public.nueva to authenticated;',
+      /nombra grant/,
+    ],
+    // Lo que ningún texto delata también se mira.
+    [`do $x$ begin execute convert_from(decode('…', 'base64'), 'utf8'); end $x$;`, /no nombra nada de lo que se repone/],
+    [define('public.otra_cosa'), /no nombra nada de lo que se repone/],
+  ]
+  for (const [sql, esperado] of casos) {
     conMigraciones({ '0312_otra.sql': sql }, (raiz) => {
-      for (const modo of ['revertir', 'recuperar']) {
-        assert.throws(() => armar(modo, raiz), /advance_order \(0312_otra\.sql\)/, `${modo}: ${sql}`)
+      for (const modo of ['revertir', 'recuperar', 'encender']) {
+        assert.throws(() => armar(modo, raiz), /0312_otra\.sql/, `${modo}: ${sql}`)
       }
+      assert.throws(() => armar('recuperar', raiz), esperado, sql)
+      // Apagar solo quita un permiso y no puede esperar a nadie.
+      assert.ok(armar('apagar', raiz))
     })
   }
-})
-
-test('corregir una función que la reversión conserva deja revertir, y no deja recuperar encima', () => {
-  conMigraciones({ '0312_arreglo.sql': define('public.resolve_appeal') }, (raiz) => {
-    assert.ok(armar('revertir', raiz))
-    assert.throws(() => armar('recuperar', raiz), /resolve_appeal \(0312_arreglo\.sql\)/)
-  })
-})
-
-test('recuperar no pisa los ámbitos de clave que añadió una migración posterior; revertir no los toca', () => {
-  const sql =
-    'alter table public.creation_idempotency drop constraint creation_idempotency_scope_check;'
-  conMigraciones({ '0312_ambito.sql': sql }, (raiz) => {
-    assert.ok(armar('revertir', raiz))
-    assert.throws(
-      () => armar('recuperar', raiz),
-      /creation_idempotency_scope_check \(0312_ambito\.sql\)/,
-    )
-  })
 })
 
 test('una migración ya revisada no la frena, y queda escrito; otra sin revisar, sí', () => {
@@ -80,24 +111,24 @@ test('una migración ya revisada no la frena, y queda escrito; otra sin revisar,
     assert.ok(armar('recuperar', raiz, ['0312']))
   })
   conMigraciones({ '0312_a.sql': mencion, '0313_b.sql': mencion }, (raiz) => {
-    assert.throws(() => armar('revertir', raiz, ['0312']), /advance_order \(0313_b\.sql\)/)
-  })
-})
-
-test('no la frena otra función, aunque su nombre contenga el de una suya, ni un search_path', () => {
-  const sql = `${define('public.otra_cosa')}\n${define('public.advance_order_v2')}\nset search_path = public, pg_temp;`
-  conMigraciones({ '0312_otra.sql': sql }, (raiz) => {
-    assert.ok(armar('revertir', raiz))
-    assert.ok(armar('recuperar', raiz))
+    assert.throws(() => armar('revertir', raiz, ['0312']), (e) => {
+      assert.match(e.message, /0313_b\.sql \(nombra .*advance_order/)
+      assert.doesNotMatch(e.message, /0312_a\.sql/)
+      return true
+    })
   })
 })
 
 test('lo que armó este script no frena el paso siguiente; retocado a mano, sí', () => {
-  const revertir = conMigraciones({}, (raiz) => armar('revertir', raiz))
-  conMigraciones({ '0312_se_revierte.sql': revertir.replace(/\r?\n/g, '\r\n') }, (raiz) => {
-    assert.ok(armar('recuperar', raiz))
+  const pasos = {}
+  MODOS.forEach((modo, i) => {
+    conMigraciones(pasos, (raiz) => {
+      pasos[`${312 + i}_${modo}.sql`.padStart(`0312_${modo}.sql`.length, '0')] = armar(modo, raiz).replace(/\r?\n/g, '\r\n')
+    })
   })
-  conMigraciones({ '0312_se_revierte.sql': `${revertir}\n-- retoque\n` }, (raiz) => {
-    assert.throws(() => armar('recuperar', raiz), /0312_se_revierte\.sql/)
+  assert.deepEqual(Object.keys(pasos), ['0312_apagar.sql', '0313_revertir.sql', '0314_recuperar.sql', '0315_encender.sql'])
+  const [apagar, revertir] = Object.values(pasos)
+  conMigraciones({ '0312_apagar.sql': apagar, '0313_revertir.sql': `${revertir}\n-- retoque\n` }, (raiz) => {
+    assert.throws(() => armar('recuperar', raiz), /0313_revertir\.sql/)
   })
 })
