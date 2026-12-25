@@ -844,7 +844,7 @@
                           },
                           "is_open_now": {
                             "nullable": true,
-                            "description": "Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia",
+                            "description": "Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia. Sin horario y sin confirmar el día es false: el pedido se rechazaría",
                             "type": "boolean"
                           }
                         },
