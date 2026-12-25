@@ -317,6 +317,30 @@ Un proyecto por app, todos con root del monorepo y build filtrado:
 - Install command: `pnpm install --frozen-lockfile`. Output: `apps/<app>/.next`.
 - La whitelist CORS (`apps/api/lib/http/cors.ts`) ya cubre los 4 orígenes frontend.
 
+### 3.1 Volver a una versión anterior de la web de motorizados
+
+**Lo primero es no hacerlo**: un fallo de esa web se corrige con una versión nueva. Una anterior al 2026-12-23 (`c9479390`)
+no ve lo que el teléfono guardó sin señal con la nueva: la entrega no se borra, pero no sale mientras dure esa versión, y el
+motorizado ve el pedido aún abierto. Tampoco ve los avisos de «no se registró».
+
+No se escribe también en el formato anterior, a propósito: esa versión firma lo guardado con la cuenta que esté dentro,
+descarta en silencio ante cualquier error del servidor y reescribe la lista entera, así que dos pestañas se la pisan.
+
+Si aun así hay que volver, fuera del horario de pedidos:
+
+1. Espera a que esta consulta, de solo lectura, no devuelva filas. Una entrega sin enviar deja su pedido abierto en el
+   servidor, así que aquí se ve la de cualquier teléfono:
+
+   ```sql
+   select short_id, status, driver_id from public.orders
+    where driver_id is not null and status not in ('delivered', 'cancelled');
+   ```
+
+   Si sale alguna, ese motorizado abre la app **con señal** y espera a que el pedido se cierre.
+2. Publica la versión anterior y pide a cada motorizado que cierre la app del todo y la vuelva a abrir.
+3. Al publicar otra vez la nueva no hay que hacer nada: lo que quedó guardado se compara con el servidor y, si el pedido ya
+   se entregó con otra forma de pago, se avisa.
+
 ## 4. DNS **[tú]**
 
 Apunta el apex `tindivo.com` + los CNAME `api`/`negocios`/`motorizados`/`admin` a Vercel.

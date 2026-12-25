@@ -14,6 +14,11 @@
  * y las marcas son una por elemento suyo. Se borran juntas en la versión que deje de leer `v1Key`. Lo que no se puede
  * garantizar: la versión anterior no entiende las marcas y puede reenviar lo ya retirado. Lo ya hecho, el servidor lo
  * niega.
+ *
+ * LA VERSIÓN ANTERIOR NO VE LO GUARDADO AQUÍ, y no se le deja una copia en `v1Key` (D-R2-4): firma lo guardado con la
+ * cuenta que esté dentro, lo descarta sin avisar ante cualquier error del servidor y, para dejársela, habría que
+ * reescribir la lista. Lo guardado no se pierde: sale al volver a esta versión. Cómo volver atrás sin dejar entregas
+ * esperando: `Docs/operacion/deploy.md` §3.1.
  */
 export interface EntryStore<T> {
   /** De la más antigua a la más nueva. */
