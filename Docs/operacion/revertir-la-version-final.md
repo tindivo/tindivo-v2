@@ -32,9 +32,11 @@ que alguien ya tiene abierta. Con la confirmación apagada en la base, un panel 
 puede confirmar el pago desde aquí», sea cual sea su versión.
 
 **Un archivo por push.** `supabase db push` aplica **todo** lo pendiente: arma cada archivo cuando toca, no los cuatro a
-la vez. Para que `encender` no se cuele junto a `recuperar`, el script no lo escribe sin `--motorizados-renovados`.
+la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escribe si la reversión sigue sin recuperar, ni sin
+`--motorizados-renovados`, ni sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
 
-**Si `armar` se niega** es porque hay migraciones posteriores a la `0311` que nadie ha revisado. Las pide todas, también las
+**Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
+estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
 que solo cambian un ajuste o un permiso, y dice qué nombra cada una de lo que el archivo repone. Míralas: si no cambian una
 función, una restricción, un valor de `app_settings` o el permiso de una tabla que este archivo toque, repite con
 `--revisada <número>` por cada una (queda escrito en el archivo). Si lo cambian, decide qué versión debe quedar y escribe esa
@@ -47,7 +49,9 @@ migración a mano. Ojo con las tablas creadas después: la `0307` les quita otra
 el plazo del pedido de `currentWait`. No hace falta escribir otra versión: la API de esta entrega sirve contra la base
 revertida. Lo prueba `api-contra-base-revertida.integration.test.ts` con la base revertida de verdad: cotizar, crear,
 `prepay-info`, subir la captura, cancelar, seguimiento, historial y el pedido manual de la cajera. Lo que la base ya no conoce
-(confirmar o rechazar un pago único y subir su captura) responde 409.
+(confirmar o rechazar un pago único y subir su captura) responde 409. Con la confirmación apagada o la base revertida,
+`prepay-info` de un pago único tampoco da el número, el QR ni la subida: la app deja de invitar a pagar por adelantado y el
+pedido se cobra al entregar.
 
 1. **Ensaya** (sección de abajo) y deja lista la primera migración, en una rama nueva, con el número siguiente al último:
 
@@ -55,8 +59,9 @@ revertida. Lo prueba `api-contra-base-revertida.integration.test.ts` con la base
    node scripts/version-final-recuperacion.mjs armar apagar 0312
    ```
 
-   Pásala por Codex y aplícala con `supabase db push`. Solo quita un permiso: no frena los pedidos. Desde aquí nadie confirma
-   un pago único; los que ya estaban confirmados siguen su camino.
+   Pásala por Codex. **Antes del push, resuelve los pagos únicos vivos** (sección «Quien ya transfirió»): mientras se pueda
+   confirmar, confirmarlos es lo más seguro. Aplícala con `supabase db push`: solo quita un permiso y no frena los pedidos.
+   Desde aquí nadie confirma un pago único; los que ya estaban confirmados siguen su camino. **Repite esa sección en el acto.**
 2. **Vacía los pagos únicos confirmados** (entrega o cancelación), hasta que esta consulta, de solo lectura, no devuelva
    filas:
 
@@ -86,6 +91,42 @@ revertida. Lo prueba `api-contra-base-revertida.integration.test.ts` con la base
 **Si falla**, no cambió nada y no queda registrada. Con `lock timeout`, `could not obtain lock` (55P03) o `transaction
 timeout`, algo estaba en uso: espera un minuto y repite el mismo push. Con `No se revierte…`, resuelve lo que dice el mensaje.
 
+### Quien ya transfirió
+
+Con la confirmación apagada, el motorizado sigue viendo «Mientras el restaurante no lo confirme, cobra con el QR»: a quien ya
+transfirió le cobraría otra vez. Ninguna pantalla lo evita; lo evita una persona llamando. Esta consulta, de solo lectura, da
+los pedidos y los teléfonos:
+
+```sql
+select o.short_id, o.status, o.created_at, coalesce(o.payment_proof_status::text, 'sin captura') as captura,
+       b.name as negocio, b.phone as tel_negocio, o.customer_name, o.customer_phone,
+       d.full_name as motorizado, d.phone as tel_motorizado
+  from public.orders o
+  join public.businesses b on b.id = o.business_id
+  left join public.drivers d on d.id = o.driver_id
+ where o.payment_intent = 'pending_yape' and o.delivery_method = 'delivery' and o.payment_verified_at is null
+   and o.status not in ('delivered', 'cancelled')
+ order by o.created_at;
+```
+
+**Quién:** quien corre el push llama a los negocios; no espera a que llamen ellos. **Cuándo:** antes de `apagar`, justo después, y
+cada 5 minutos hasta que se entregue o cancele el último pedido **creado antes de apagar**. Un teléfono sin conexión puede
+seguir enseñando el número que ya tenía, así que esos pedidos se siguen todos, también los que no tienen captura.
+
+1. **Tindivo llama al negocio**, pedido por pedido, con captura o sin ella: ¿entró ese monto en tu Yape o Plin? Una captura no
+   basta: cuenta lo que ve el negocio en su cuenta.
+2. Según lo que diga:
+
+   | El dinero | Antes de apagar | Con la confirmación apagada |
+   |---|---|---|
+   | **Llegó** | El negocio lo confirma en su panel y ya está | **Tindivo llama al motorizado** antes de que llegue donde el cliente: no cobra y, al entregar, registra «Yape» sin enseñar el QR. Si todavía no hay motorizado, se le llama en cuanto lo tome alguien |
+   | **No llegó y hay captura** | El negocio la rechaza en su panel | **Tindivo llama al cliente**: el pago no aparece y se cobra al entregar; que no transfiera otra vez. Si insiste en que pagó, el negocio vuelve a mirar antes de que salga el pedido |
+   | **No llegó y no hay captura** | Nada | **Tindivo llama al cliente**: que no transfiera, paga al entregar. Si dice que ya pagó, vuelve al paso 1 |
+   | **El negocio no contesta** | No se apaga todavía | **Tindivo llama al motorizado**: que pregunte al cliente si ya pagó y, si dice que sí, no cobre hasta que el negocio lo mire |
+
+3. **No se cancela un pedido con el dinero ya en el negocio** sin que Jesús diga cómo se devuelve: sin confirmar, la base no
+   crea la devolución. Lo mismo si se llegó a cobrar dos veces. Anota el código del pedido, el monto y las dos operaciones.
+
 ### Qué se queda aunque se revierta todo
 
 | Se queda | Por qué |
@@ -96,9 +137,14 @@ timeout`, algo estaba en uso: espera un minuto y repite el mismo push. Con `No s
 | Los cargos, las capturas y los pedidos cerrados | Son hechos de dinero |
 | `payment_block_window_hours`, `validationMinutes` o un permiso de tabla, si alguien los cambió después | La reversión no pisa un cambio posterior: lo dice con un NOTICE |
 
-**Qué se reabre:** dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`) y una sesión de
-admin vuelve a poder escribir tablas del servidor (`0307`). En la app, `prepay-info` de un pago único sigue diciendo que se
-puede subir captura, y al intentarlo responde 409: esa captura es opcional y el pedido sigue.
+**Qué se reabre:**
+
+- Dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`).
+- Una sesión de admin vuelve a poder escribir tablas del servidor (`0307`).
+- El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
+- Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
+- `validationMinutes` vuelve al valor que tenía antes de la `0305`, si nadie lo cambió después: el negocio puede quedarse con
+  menos de 8 minutos para validar.
 
 ## Recuperar
 
@@ -111,17 +157,19 @@ puede subir captura, y al intentarlo responde 409: esa captura es opcional y el 
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
-   'execute')` da **`false`**: todo repuesto y la confirmación apagada. Se puede quedar así el tiempo que haga falta.
+   'execute')` da **`false`**: todo repuesto y la confirmación apagada. **No se deja así de un día para otro:** mientras siga apagada, un pago por
+   adelantado que llegue igual (alguien que guardó el número) no se puede confirmar y se cobraría dos veces. Sigue
+   «Quien ya transfirió» y enciende el mismo día. Si algo lo impide, lo decide Jesús.
 4. Si alguna app se había bajado, súbela: la API primero, luego motorizados y al final el panel.
 5. **Comprueba que cada motorizado en turno cerró del todo la app y la volvió a abrir.** Este paso lo hace una persona: ni
    la base ni el script pueden verlo. Quien entre a turno después también tiene que abrirla de cero.
 6. Solo entonces:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados
+   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados --recuperada 0314
    ```
 
-   Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
+   Antes, `supabase migration list` tiene que enseñar la `0314` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
 
 **Si falla en cualquier punto**, la base queda como antes de ese push, con la confirmación apagada: no hay estado intermedio.
 

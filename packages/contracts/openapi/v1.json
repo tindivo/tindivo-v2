@@ -4518,7 +4518,7 @@
                         },
                         "paymentQr": {
                           "nullable": true,
-                          "description": "Solo el método principal: al cliente que prepaga no se le enseña el repuesto",
+                          "description": "Solo el método principal: al cliente que prepaga no se le enseña el repuesto. Null, igual que `yapeNumber` y `qrUrl`, si el negocio no puede confirmar ahora un pago único: la app no invita a pagar",
                           "type": "object",
                           "properties": {
                             "slot": {
@@ -4609,7 +4609,7 @@
                         },
                         "proofOptional": {
                           "type": "boolean",
-                          "description": "Verdadero en el pago único del cliente de confianza (`pending_yape`): la captura es opcional y no frena al pedido"
+                          "description": "Verdadero en el pago único del cliente de confianza (`pending_yape`): la captura es opcional y no frena al pedido. Falso también en ese pago si el negocio no puede confirmarlo ahora: no se paga por adelantado y se cobra al entregar"
                         },
                         "canUploadProof": {
                           "type": "boolean",

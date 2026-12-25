@@ -60,7 +60,7 @@ export function deliveryPaymentDomainError(error: RpcError): DomainError | null 
   if (error.code === 'P0002') return new DomainError('Pedido no encontrado', 'not_found')
   if (isConfirmationDisabled(error) || isMissing(error, 'confirm_delivery_payment'))
     return new DomainError(
-      'Por ahora no se puede confirmar el pago desde aquí. El pago no quedó confirmado: avisa a Tindivo.',
+      'Por ahora no se puede confirmar el pago desde aquí y no quedó confirmado. Si ya te llegó, llama al motorizado para que no lo cobre otra vez y avisa a Tindivo.',
       'conflict',
     )
   if (isMissing(error, 'reject_delivery_payment_proof'))
@@ -74,6 +74,25 @@ export function deliveryPaymentDomainError(error: RpcError): DomainError | null 
   if (hint === 'proof_attempts_exhausted') return new DomainError(error.message, 'forbidden')
   if (CONFLICT_HINTS.has(hint)) return new DomainError(error.message, 'invalid_state_transition')
   if (VALIDATION_HINTS.has(hint)) return new DomainError(error.message, 'validation_error')
+  return null
+}
+
+const NIL_UUID = '00000000-0000-0000-0000-000000000000'
+
+/**
+ * ¿Puede el negocio confirmar ahora un pago único? Se le pregunta a la misma función con un pedido que no existe: si
+ * contesta «no encontrado» (P0002), está y esta API la puede ejecutar; apagada da 42501 y revertida, PGRST202 o 42883.
+ * No escribe nada. Con cualquier otra respuesta (un corte, un plazo agotado) no se sabe, y sale `null`. Ni con `false` ni
+ * con `null` se invita a pagar: un pago que nadie puede confirmar se cobraría otra vez en la puerta.
+ */
+export async function canConfirmDeliveryPayment(db: TypedSupabaseClient): Promise<boolean | null> {
+  const { error } = await db.rpc('confirm_delivery_payment', {
+    p_order_id: NIL_UUID,
+    p_actor_user_id: NIL_UUID,
+  })
+  if (error?.code === 'P0002') return true
+  if (error && (isConfirmationDisabled(error) || isMissing(error, 'confirm_delivery_payment')))
+    return false
   return null
 }
 
@@ -186,34 +205,56 @@ export function prepayTotalText(orderAmount: unknown, deliveryFee: unknown): str
   return `${digits.slice(0, -2)}.${digits.slice(-2)}`
 }
 
+/** El pago único del cliente de confianza: paga con Yape o Plin al negocio, con captura opcional, un pedido con entrega. */
+export function isSinglePayment(order: {
+  payment_intent: string
+  delivery_method: string
+}): boolean {
+  return order.payment_intent === 'pending_yape' && order.delivery_method === 'delivery'
+}
+
 /**
  * Qué puede hacer el cliente con la captura. La regla del servidor, no la de la app: en el prepago
  * la captura es obligatoria y solo se sube esperando el pago; en el pago único del cliente de
  * confianza es opcional y se admite con el pedido aceptado, mientras el negocio no confirme el
  * ingreso. En los dos casos, dos intentos; en el pago único, el segundo solo después de que el
  * negocio rechace el primero (DA-30, 0306).
+ *
+ * `confirmable` ([canConfirmDeliveryPayment]) solo cuenta en el pago único: si el negocio no lo puede confirmar, no hay
+ * pago por adelantado que ofrecer y el pedido se cobra en la puerta como siempre. `proofOptional` sale entonces `false`,
+ * que es lo que hace a Android quitar la tarjeta entera; sigue en `true` si ya hay una captura en revisión, para que
+ * quien ya la envió no la pierda de vista. Con `null` (no se sabe) sigue en `true` pero no se puede subir: Android se
+ * queda con la tarjeta sin número y vuelve a preguntar solo, en vez de retirarla por un corte de un momento.
  */
-export function prepayProofState(order: {
-  status: string
-  payment_intent: string
-  delivery_method: string
-  proof_attempt: number | null
-  payment_proof_status: string | null
-  payment_verified_at: string | null
-}) {
+export function prepayProofState(
+  order: {
+    status: string
+    payment_intent: string
+    delivery_method: string
+    proof_attempt: number | null
+    payment_proof_status: string | null
+    payment_verified_at: string | null
+  },
+  confirmable: boolean | null,
+) {
   const attemptsLeft = (order.proof_attempt ?? 0) < 2
-  const single = order.payment_intent === 'pending_yape' && order.delivery_method === 'delivery'
+  const single = isSinglePayment(order)
   // DA-30 (0306): el segundo intento del pago único solo tras el rechazo del primero.
   const previousInReview =
     (order.proof_attempt ?? 0) >= 1 && order.payment_proof_status !== 'rejected'
   const canUploadProof = single
-    ? ACCEPTED.includes(order.status) &&
+    ? confirmable === true &&
+      ACCEPTED.includes(order.status) &&
       order.payment_verified_at === null &&
       attemptsLeft &&
       !previousInReview
     : order.payment_intent === 'prepaid' && order.status === 'awaiting_payment' && attemptsLeft
   return {
-    proofOptional: single,
+    proofOptional:
+      single &&
+      (confirmable !== false ||
+        order.payment_verified_at !== null ||
+        order.payment_proof_status === 'pending'),
     canUploadProof,
     paymentProofStatus: order.payment_proof_status ?? null,
     paymentVerifiedAt: order.payment_verified_at

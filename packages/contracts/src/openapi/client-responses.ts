@@ -97,7 +97,8 @@ export const PrepayInfoSchema = z.object({
   }),
   qrUrl: z.string().nullable(),
   paymentQr: PaymentQrViewSchema.nullable().meta({
-    description: 'Solo el método principal: al cliente que prepaga no se le enseña el repuesto',
+    description:
+      'Solo el método principal: al cliente que prepaga no se le enseña el repuesto. Null, igual que `yapeNumber` y `qrUrl`, si el negocio no puede confirmar ahora un pago único: la app no invita a pagar',
   }),
   total: legacyMoney,
   status: openEnum(ORDER_STATUSES),
@@ -116,7 +117,7 @@ export const PrepayInfoSchema = z.object({
     .meta({ description: 'Moneda de `totalText` (D-39): siempre soles, `PEN`' }),
   proofOptional: z.boolean().meta({
     description:
-      'Verdadero en el pago único del cliente de confianza (`pending_yape`): la captura es opcional y no frena al pedido',
+      'Verdadero en el pago único del cliente de confianza (`pending_yape`): la captura es opcional y no frena al pedido. Falso también en ese pago si el negocio no puede confirmarlo ahora: no se paga por adelantado y se cobra al entregar',
   }),
   canUploadProof: z.boolean().meta({
     description:

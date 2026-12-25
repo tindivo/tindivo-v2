@@ -1,6 +1,7 @@
 import type { TypedSupabaseClient } from '@tindivo/supabase'
 import { describe, expect, it } from 'vitest'
 import {
+  canConfirmDeliveryPayment,
   deliveryPaymentDomainError,
   prepayProofState,
   prepayTotalText,
@@ -163,7 +164,7 @@ describe('deliveryPaymentDomainError', () => {
     expect(deliveryPaymentDomainError(error)).toMatchObject({
       code: 'conflict',
       message:
-        'Por ahora no se puede confirmar el pago desde aquí. El pago no quedó confirmado: avisa a Tindivo.',
+        'Por ahora no se puede confirmar el pago desde aquí y no quedó confirmado. Si ya te llegó, llama al motorizado para que no lo cobre otra vez y avisa a Tindivo.',
     })
   })
 
@@ -271,7 +272,36 @@ describe('prepayTotalText: el total del prepago se suma en céntimos enteros', (
   })
 })
 
+describe('canConfirmDeliveryPayment: solo es que sí cuando la función contesta', () => {
+  const con = (error: { code: string; message: string } | null) =>
+    canConfirmDeliveryPayment(dbWith({ confirm_delivery_payment: { data: null, error } }).db)
+
+  it('«pedido no encontrado» es que la función está y se puede ejecutar', async () => {
+    expect(await con({ code: 'P0002', message: 'Pedido no encontrado' })).toBe(true)
+  })
+
+  it.each([
+    { code: '42501', message: 'permission denied for function confirm_delivery_payment' },
+    ...falta('confirm_delivery_payment'),
+  ])('$code $message: no', async (error) => {
+    expect(await con(error)).toBe(false)
+  })
+
+  it.each([
+    { code: '57014', message: 'canceling statement due to statement timeout' },
+    { code: '42501', message: 'permission denied for table orders' },
+    { code: '', message: 'TypeError: fetch failed' },
+    null,
+  ])('%j: no se sabe', async (error) => {
+    expect(await con(error)).toBeNull()
+  })
+})
+
 describe('prepayProofState: qué puede hacer el cliente con la captura', () => {
+  const estado = (
+    order: Parameters<typeof prepayProofState>[0],
+    confirmable: boolean | null = true,
+  ) => prepayProofState(order, confirmable)
   const base = {
     status: 'confirmed',
     payment_intent: 'pending_yape',
@@ -294,32 +324,32 @@ describe('prepayProofState: qué puede hacer el cliente con la captura', () => {
       [0, null],
       [1, 'rejected'],
     ] as const) {
-      const r = prepayProofState({ ...base, status, proof_attempt, payment_proof_status })
+      const r = estado({ ...base, status, proof_attempt, payment_proof_status })
       expect(r.canUploadProof).toBe(true)
       expect(r.proofOptional).toBe(true)
     }
   })
   it('con la captura 1 todavía en revisión no admite la segunda (DA-30)', () => {
-    const r = prepayProofState({ ...base, proof_attempt: 1, payment_proof_status: 'pending' })
+    const r = estado({ ...base, proof_attempt: 1, payment_proof_status: 'pending' })
     expect(r.canUploadProof).toBe(false)
   })
   it.each(['pending', 'delivered', 'cancelled'])('pago único en %s no admite captura', (status) => {
-    const r = prepayProofState({ ...base, status })
+    const r = estado({ ...base, status })
     expect(r.canUploadProof).toBe(false)
     expect(r.proofOptional).toBe(true)
   })
   it('con el ingreso ya confirmado no admite captura', () => {
-    const r = prepayProofState({ ...base, payment_verified_at: '2026-11-27T10:00:00Z' })
+    const r = estado({ ...base, payment_verified_at: '2026-11-27T10:00:00Z' })
     expect(r.canUploadProof).toBe(false)
   })
   it('con dos intentos gastados no admite captura', () => {
-    expect(prepayProofState({ ...base, proof_attempt: 2 }).canUploadProof).toBe(false)
+    expect(estado({ ...base, proof_attempt: 2 }).canUploadProof).toBe(false)
   })
   it('un intento nulo cuenta como cero', () => {
-    expect(prepayProofState({ ...base, proof_attempt: null }).canUploadProof).toBe(true)
+    expect(estado({ ...base, proof_attempt: null }).canUploadProof).toBe(true)
   })
   it('prepago esperando el pago admite captura y es obligatoria', () => {
-    const r = prepayProofState({
+    const r = estado({
       ...base,
       payment_intent: 'prepaid',
       status: 'awaiting_payment',
@@ -328,25 +358,47 @@ describe('prepayProofState: qué puede hacer el cliente con la captura', () => {
     expect(r.proofOptional).toBe(false)
   })
   it('prepago ya confirmado no admite captura', () => {
-    const r = prepayProofState({ ...base, payment_intent: 'prepaid', status: 'confirmed' })
+    const r = estado({ ...base, payment_intent: 'prepaid', status: 'confirmed' })
     expect(r.canUploadProof).toBe(false)
   })
   it('pago en efectivo no admite captura ni es opcional', () => {
-    const r = prepayProofState({ ...base, payment_intent: 'pending_cash' })
+    const r = estado({ ...base, payment_intent: 'pending_cash' })
     expect(r.canUploadProof).toBe(false)
     expect(r.proofOptional).toBe(false)
   })
   it('un pending_yape de recojo no es pago único', () => {
-    const r = prepayProofState({ ...base, delivery_method: 'pickup' })
+    const r = estado({ ...base, delivery_method: 'pickup' })
     expect(r.proofOptional).toBe(false)
     expect(r.canUploadProof).toBe(false)
   })
+  it.each(aceptados)('sin poder confirmarse, el pago único en %s no se ofrece', (status) => {
+    for (const payment_proof_status of [null, 'rejected']) {
+      expect(estado({ ...base, status, payment_proof_status }, false)).toMatchObject({
+        canUploadProof: false,
+        proofOptional: false,
+      })
+    }
+  })
+  it('sin poder confirmarse, la captura ya enviada y el pago ya confirmado se siguen viendo', () => {
+    const enviada = { ...base, proof_attempt: 1, payment_proof_status: 'pending' }
+    expect(estado(enviada, false)).toMatchObject({ canUploadProof: false, proofOptional: true })
+    const pagado = { ...base, payment_verified_at: '2026-11-27T10:00:00Z' }
+    expect(estado(pagado, false)).toMatchObject({ canUploadProof: false, proofOptional: true })
+  })
+  it('si no se sabe, no se puede subir, pero la app sigue preguntando', () => {
+    expect(estado(base, null)).toMatchObject({ canUploadProof: false, proofOptional: true })
+  })
+  it('el prepago obligatorio no depende de esa confirmación', () => {
+    const prepago = { ...base, payment_intent: 'prepaid', status: 'awaiting_payment' }
+    expect(estado(prepago, false)).toEqual(estado(prepago, true))
+    expect(estado(prepago, false).canUploadProof).toBe(true)
+  })
   it('paymentVerifiedAt sale en UTC con Z', () => {
-    const r = prepayProofState({ ...base, payment_verified_at: '2026-11-27T10:00:00-05:00' })
+    const r = estado({ ...base, payment_verified_at: '2026-11-27T10:00:00-05:00' })
     expect(r.paymentVerifiedAt).toBe('2026-11-27T15:00:00.000Z')
   })
   it('sin ingreso ni captura, paymentVerifiedAt y paymentProofStatus son null', () => {
-    const r = prepayProofState(base)
+    const r = estado(base)
     expect(r.paymentVerifiedAt).toBeNull()
     expect(r.paymentProofStatus).toBeNull()
   })
