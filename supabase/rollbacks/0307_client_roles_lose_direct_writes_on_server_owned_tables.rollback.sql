@@ -8,7 +8,11 @@
 --     ACL (SELECT, otros roles) no se mira.
 --   · Solo repone lo que sigue como la 0307 lo dejó (`relacl_after:`). Si alguien cambió después esos cuatro
 --     privilegios en una tabla, o en los privilegios por defecto, se conserva lo que haya, con un NOTICE
---     (CAX-A2-003). Un GRANT o REVOKE a la vez sobre la misma tabla hace esperar o fallar, no se pisa.
+--     (CAX-A2-003).
+--   · Antes de leer cada permiso lo toma hasta el final: vuelve a dar al dueño el SELECT que ya tiene, que no
+--     cambia nada pero escribe esa fila del catálogo (un GRANT no bloquea la tabla). Lo que otra sesión confirmó
+--     antes se ve y se conserva; si lo está cambiando en ese momento, espera 10 s como mucho y después falla
+--     todo, sin cambiar nada («lock timeout» o «tuple concurrently updated»): se repite.
 --   · Una relación de la preimagen que ya no existe se salta con un NOTICE. Una tabla creada después de la
 --     0307 no está en la preimagen y no se toca: nació cerrada y así se queda.
 --   · Al terminar borra sus filas de preimagen; la tabla `migration_preimages` es de la 0304 y se queda.
@@ -34,6 +38,7 @@ DECLARE
   v_acl aclitem[];
   v_after aclitem[];
   v_now aclitem[];
+  v_lock_timeout text := current_setting('lock_timeout');
   r record;
   g record;
 BEGIN
@@ -44,6 +49,7 @@ BEGIN
       USING HINT = 'La guarda la 0307 al aplicarse. Sin ella, restaura los privilegios a mano desde una medición de esa base.';
   END IF;
 
+  PERFORM set_config('lock_timeout', '10s', true);
   FOR r IN SELECT p.item, p.value FROM public.migration_preimages p
             WHERE p.migration = '0307' AND p.item LIKE 'relacl:%' ORDER BY p.item LOOP
     v_rel := to_regclass(substr(r.item, length('relacl:') + 1));
@@ -51,6 +57,10 @@ BEGIN
       RAISE NOTICE 'Rollback 0307: % ya no existe; se salta.', substr(r.item, length('relacl:') + 1);
       CONTINUE;
     END IF;
+
+    -- Se toma el permiso antes de leerlo. La lectura de abajo es otra sentencia: ya ve lo último confirmado.
+    EXECUTE format('GRANT SELECT ON TABLE %s TO %s', v_rel,
+                   (SELECT c.relowner::regrole FROM pg_catalog.pg_class c WHERE c.oid = v_rel));
 
     -- NULL en relacl = el ACL por defecto del dueño: ni anon ni authenticated tenían nada.
     SELECT array_agg(x)::aclitem[] INTO v_acl FROM jsonb_array_elements_text(r.value) x;
@@ -75,7 +85,8 @@ BEGIN
     END LOOP;
   END LOOP;
 
-  -- Privilegios por defecto de postgres para tablas en public.
+  -- Privilegios por defecto de postgres para tablas en public, también tomados antes de leerlos.
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO postgres;
   SELECT array_agg(x)::aclitem[] INTO v_acl
     FROM public.migration_preimages p, jsonb_array_elements_text(p.value) x
    WHERE p.migration = '0307' AND p.item = 'default_acl:postgres:public:r';
@@ -100,6 +111,7 @@ BEGIN
                    g.privilege_type, g.rol, CASE WHEN g.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END);
   END LOOP;
 
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
   DELETE FROM public.migration_preimages WHERE migration = '0307';
 END
 $preimage$;

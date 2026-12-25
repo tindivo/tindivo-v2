@@ -516,3 +516,130 @@ describe('capturar la preimagen cuando la clave todavía no existe (CAX-A-005)',
     expect(r.ms).toBeLessThan(13_000)
   }, 40_000)
 })
+
+describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', () => {
+  const POR_DEFECTO = 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public'
+  const TABLA = {
+    caso: 'una tabla',
+    cambio: 'REVOKE UPDATE ON public.menu_items FROM authenticated;',
+    deshacer: 'GRANT UPDATE ON public.menu_items TO authenticated;',
+    leer: `SELECT 'ACL|' || has_table_privilege('authenticated', 'public.menu_items', 'UPDATE');`,
+    antes: 'ACL|true',
+    despues: 'ACL|false',
+    // Dentro del bucle: solo se detiene en esa tabla, ya leída y comparada.
+    marca: "    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE %s FROM",
+    pausa: "    IF v_rel = 'public.menu_items'::regclass THEN PERFORM pg_sleep(3); END IF;",
+  }
+  const DEFECTO = {
+    caso: 'los privilegios por defecto',
+    cambio: `${POR_DEFECTO} GRANT INSERT ON TABLES TO authenticated;`,
+    deshacer: `${POR_DEFECTO} REVOKE INSERT ON TABLES FROM authenticated;`,
+    leer: `SELECT 'ACL|' || EXISTS (SELECT 1 FROM pg_default_acl d, aclexplode(d.defaclacl) a
+      WHERE d.defaclrole = 'postgres'::regrole AND d.defaclnamespace = 'public'::regnamespace
+        AND d.defaclobjtype = 'r' AND a.grantee = 'authenticated'::regrole AND a.privilege_type = 'INSERT');`,
+    antes: 'ACL|false',
+    despues: 'ACL|true',
+    marca: `  ${POR_DEFECTO}\n    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLES FROM anon, authenticated;`,
+    pausa: '  PERFORM pg_sleep(3);',
+  }
+  const valor = async (leer: string) => (await psql(leer)).lineas
+
+  it.each([
+    TABLA,
+    DEFECTO,
+  ])('K10a. entre la lectura y el primer DCL nadie cambia $caso: espera y se conserva', async (c) => {
+    expect(await valor(c.leer)).toEqual([c.antes])
+    try {
+      const revertir = ensayo(
+        `SET LOCAL application_name = 'k10a';`,
+        conPausa(rollback('0307'), c.marca, c.pausa),
+      )
+      await dormida('k10a')
+      const otra = await psql(c.cambio)
+      const r = await revertir
+      expect(r.code, r.stderr).toBe(0)
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(otra.ms, 'confirmó entre la lectura y el DCL').toBeGreaterThan(1500)
+      expect(await valor(c.leer)).toEqual([c.despues])
+    } finally {
+      expect((await psql(c.deshacer)).code).toBe(0)
+    }
+  }, 40_000)
+
+  it.each([
+    TABLA,
+    DEFECTO,
+  ])('K10b. si ya estaban cambiando $caso, el rollback aborta entero y el cambio se queda', async (c) => {
+    try {
+      const { terminado } = await sesionRetenida('k10b', c.cambio)
+      const r = await ensayo(rollback('0307'))
+      await terminado
+      expect(r.code, 'debió abortar').not.toBe(0)
+      expect(r.stderr).toMatch(/tuple concurrently updated/)
+      expect(await valor(c.leer)).toEqual([c.despues])
+      // Al repetirlo ve el cambio y lo conserva.
+      const otra = await ensayo(rollback('0307'), c.leer)
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(otra.lineas).toEqual([c.despues])
+      expect(otra.stderr).toMatch(/se conserva lo que hay/)
+    } finally {
+      expect((await psql(c.deshacer)).code).toBe(0)
+    }
+  }, 40_000)
+
+  it.each([
+    ['el rollback de la 0307', () => rollback('0307')],
+    ['la 0307', () => migracion('0307')],
+  ])(
+    'K10c. %s no espera más de lo previsto a un permiso sin confirmar',
+    async (_caso, sql) => {
+      const { terminado } = await sesionRetenida(
+        'k10c',
+        `${TABLA.cambio} SELECT pg_sleep(13);`,
+        'ROLLBACK',
+      )
+      const r = await ensayo(sql())
+      await terminado
+      expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+      expect(r.stderr).toMatch(/lock timeout/i)
+      expect(r.ms).toBeLessThan(13_000)
+      expect(await valor(TABLA.leer)).toEqual([TABLA.antes])
+    },
+    40_000,
+  )
+
+  it.each([
+    TABLA,
+    DEFECTO,
+  ])('K11. entre la captura de la 0307 y su REVOKE nadie cambia $caso', async (c) => {
+    try {
+      const aplicar = ensayo(
+        `SET LOCAL application_name = 'k11';`,
+        `DELETE FROM public.migration_preimages WHERE migration = '0307';`,
+        conPausa(migracion('0307'), '-- 1 · Fuera la escritura directa.', 'SELECT pg_sleep(3);'),
+      )
+      await dormida('k11')
+      const otra = await psql(c.cambio)
+      const r = await aplicar
+      expect(r.code, r.stderr).toBe(0)
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(otra.ms, 'confirmó entre la captura y el REVOKE').toBeGreaterThan(1500)
+      expect(await valor(c.leer)).toEqual([c.despues])
+    } finally {
+      expect((await psql(c.deshacer)).code).toBe(0)
+    }
+  }, 40_000)
+
+  it('K11b. una tabla creada entre la captura y el REVOKE no pierde permisos sin preimagen: la 0307 se niega', async () => {
+    const r = await ensayo(
+      `DELETE FROM public.migration_preimages WHERE migration = '0307';`,
+      conPausa(
+        migracion('0307'),
+        '-- 1 · Fuera la escritura directa.',
+        'CREATE TABLE public.k11_nueva (id int);',
+      ),
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.stderr).toMatch(/0307: public\.k11_nueva se creó mientras se aplicaba/)
+  })
+})
