@@ -297,6 +297,7 @@ export const QUOTE_PAYMENT_UNAVAILABLE_REASONS = [
   'prepay_required',
   'exceeds_threshold',
   'pickup_later',
+  'unverified',
 ] as const
 
 /**
@@ -343,7 +344,7 @@ export const CheckoutQuoteSchema = z.object({
             available: z.boolean(),
             unavailableReason: openEnum(QUOTE_PAYMENT_UNAVAILABLE_REASONS).nullable().meta({
               description:
-                '`prepay_required` no distingue riesgo de falta de historial (antifraude). `pickup_later` ya no se emite (0283: todo recojo solo ofrece `prepaid`); sigue en el enum por las apps instaladas',
+                '`prepay_required` no distingue riesgo de falta de historial (antifraude). `unverified`: no se pudo comprobar ahora (falló una lectura del servidor); no se atribuye al cliente. `pickup_later` ya no se emite (0283: todo recojo solo ofrece `prepaid`); sigue en el enum por las apps instaladas',
             }),
           }),
         )

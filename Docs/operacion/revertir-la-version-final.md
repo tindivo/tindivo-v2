@@ -8,7 +8,8 @@ reglas del pago viven en `Docs/producto/pagos/capacidad.md`; aquí solo está el
 
 **Quién:** cada `supabase db push` a producción lo corre Jesús, o quien Jesús autorice para ese push exacto. Es un
 cambio de dinero: pasa antes por Codex (`Docs/operacion/codex-auditor.md`). **Cuándo:** fuera del horario de pedidos.
-Los dos pasos esperan a lo que esté en curso y, mientras esperan, los pedidos nuevos hacen cola unos segundos.
+Los dos pasos esperan a lo que esté en curso, hasta 10 s por cada bloqueo, y mientras tanto los pedidos nuevos hacen
+cola: cuenta con medio minuto en el peor caso.
 
 ## Por qué un solo archivo
 
@@ -30,15 +31,17 @@ paso 1. Donde abajo dice «la API anterior», es esa.
 El orden importa: el motorizado anterior no sabe que el negocio ya confirmó un pago único y propone cobrarlo por Yape.
 Mientras quede uno vivo, motorizados sigue en la versión nueva.
 
-1. **Deja lista la migración, sin aplicarla.** En una rama nueva, con el número siguiente al último:
+1. **Ensaya y deja lista la migración, sin aplicarla.** Primero el ensayo local (sección de abajo), con la base local en
+   la `0311`. Después, en una rama nueva, con el número siguiente al último:
 
    ```bash
    node scripts/version-final-recuperacion.mjs armar revertir 0312
    ```
 
-   Revísala, ensáyala en local (sección de abajo) y pásala por Codex. Si una migración posterior a la `0311` define una
-   función que este archivo repondría, el script no lo escribe y dice cuál: hay que decidir qué versión queda y escribir
-   esa migración a mano. Lo mismo vale al recuperar.
+   Revísala y pásala por Codex. Si una migración posterior a la `0311` nombra una función o una restricción que este
+   archivo repondría, el script no lo escribe y dice cuál. Mírala: si solo la menciona, repite con `--revisada 0312` (queda
+   escrito en el archivo); si la cambia, decide qué versión debe quedar y escribe esa migración a mano. Lo mismo vale al
+   recuperar.
 2. **Vacía los pagos únicos confirmados con las apps nuevas puestas** (entrega o cancelación), hasta que esta consulta, de
    solo lectura, no devuelva filas:
 
@@ -91,16 +94,23 @@ poder escribir tablas del servidor (`0307`).
 
    El archivo trae las diez migraciones en orden y, como **última sentencia**, el
    `GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role`. Ese permiso no se da aparte ni
-   a mano: va en la misma transacción, cuando las protecciones ya están puestas.
-3. Ensáyala en local, pasa por Codex y aplícala con `supabase db push`.
+   a mano: va en la misma transacción, cuando las protecciones ya están puestas. Si después de la `0311` se creó alguna
+   tabla con escritura directa para `authenticated`, la `0307` se la quita otra vez: hay que volver a darla, y el script no
+   lo detecta.
+3. Pásala por Codex y aplícala con `supabase db push`. El ensayo del paso 1 de «Revertir» cubre la ida y la vuelta.
 4. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
    'execute')` da `true`.
 5. Después la API, luego motorizados y al final el panel de negocios: cuando el negocio pueda confirmar, el motorizado ya
-   tiene que saber que no se cobra.
+   tiene que saber que no se cobra. **Antes de subir el panel, comprueba que cada motorizado en turno cerró del todo la
+   app y la volvió a abrir:** desplegar no cambia la que ya tiene abierta, y la anterior a esta entrega propone cobrar por
+   Yape un pago que el negocio ya confirmó.
 
 **Si falla en cualquier punto**, la base sigue revertida y la confirmación, apagada: no hay estado intermedio.
 
 ## Ensayo local
+
+Va antes de `armar`, con la base local en la `0311` (`pnpm db:cycle` sin migraciones posteriores). No cubre ninguna
+migración posterior a la `0311`: si las hay en producción, esa combinación se ensaya aparte.
 
 ```bash
 node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar

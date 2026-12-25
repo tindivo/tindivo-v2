@@ -844,7 +844,7 @@
                           },
                           "is_open_now": {
                             "nullable": true,
-                            "description": "Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia",
+                            "description": "Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia. Sin horario y sin confirmar el día es false: el pedido se rechazaría",
                             "type": "boolean"
                           }
                         },
@@ -9446,12 +9446,13 @@
                                   },
                                   "unavailableReason": {
                                     "nullable": true,
-                                    "description": "`prepay_required` no distingue riesgo de falta de historial (antifraude). `pickup_later` ya no se emite (0283: todo recojo solo ofrece `prepaid`); sigue en el enum por las apps instaladas",
+                                    "description": "`prepay_required` no distingue riesgo de falta de historial (antifraude). `unverified`: no se pudo comprobar ahora (falló una lectura del servidor); no se atribuye al cliente. `pickup_later` ya no se emite (0283: todo recojo solo ofrece `prepaid`); sigue en el enum por las apps instaladas",
                                     "type": "string",
                                     "x-known-values": [
                                       "prepay_required",
                                       "exceeds_threshold",
-                                      "pickup_later"
+                                      "pickup_later",
+                                      "unverified"
                                     ]
                                   }
                                 },

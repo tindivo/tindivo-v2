@@ -11,9 +11,9 @@
  * entre la 0302 y la 0306 la confirmación del pago único ya funciona y sus protecciones todavía no. En un solo archivo,
  * o entra todo o no entra nada, y el permiso de confirmar es lo último.
  *
- * `armar` solo escribe un archivo local; no toca ninguna base. Se niega si una migración posterior a la 0311 define una
- * función que el archivo repondría: la pisaría sin avisar. `ensayar` usa la base LOCAL, bajo candado, y la deja con
- * dos migraciones de más: después hay que correr `pnpm db:cycle`.
+ * `armar` solo escribe un archivo local; no toca ninguna base. Se niega si una migración posterior a la 0311 nombra algo
+ * que el archivo repondría: podría pisarlo sin avisar. `ensayar` usa la base LOCAL en la 0311, bajo candado, y la deja
+ * con dos migraciones de más: después hay que correr `pnpm db:cycle`. Va antes de `armar` y no cubre lo posterior.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
@@ -60,38 +60,43 @@ function componer(modo) {
   return cabecera + partes.join('\n') + final
 }
 
-/** Las funciones de `public` que un SQL crea, cambia o quita, también dentro de un `EXECUTE $ddl$`. */
-function funcionesQueDefine(sql) {
+/** Las funciones de `public` y las restricciones que un SQL crea, cambia o quita, también dentro de un `EXECUTE $ddl$`. */
+function loQueDefine(sql) {
   const definicion =
-    /\b(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
+    /\b(?:(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)|(?:add|drop)\s+constraint)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
   const limpio = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '')
-  return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()))
+  // `pg_temp.f()` es una función de usar y tirar del rollback de la 0307; `pg_temp` sale en cualquier `search_path`.
+  return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()).filter((n) => n !== 'pg_temp'))
 }
 
 /**
- * El SQL de un modo, o un error si pisaría lo que definió una migración posterior a la 0311. Los archivos que armó este
- * mismo script no cuentan, mientras nadie los haya retocado.
+ * El SQL de un modo, o un error si una migración posterior a la 0311 nombra algo de lo que repone, aunque sea en un
+ * comentario: hay demasiadas formas de cambiar una función (listas, `EXECUTE format`, permisos) para reconocerlas todas,
+ * y una falsa alarma solo obliga a mirar. Los archivos que armó este mismo script no cuentan, si nadie los retocó.
  * @param {'revertir' | 'recuperar'} modo
+ * @param {string[]} revisadas números de migraciones que una persona ya miró y no se pisan; quedan escritos en el archivo
  */
-export function armar(modo, raiz = SUPABASE) {
+export function armar(modo, raiz = SUPABASE, revisadas = []) {
   const sql = componer(modo)
-  const repone = funcionesQueDefine(sql)
-  const sinCr = (texto) => texto.replace(/\r\n/g, '\n')
+  const repone = [...loQueDefine(sql)]
+  const sinCr = (texto) => texto.replace(/\r\n/g, '\n').replace(/^-- Revisadas a mano: .*\n/, '')
   const propios = Object.keys(NOMBRE).map((m) => sinCr(componer(m)))
   const choques = readdirSync(join(raiz, 'migrations'))
     .filter((a) => /^\d+_.*\.sql$/.test(a) && a.slice(0, 4) > NUMEROS.at(-1))
+    .filter((a) => !revisadas.includes(a.slice(0, 4)))
     .flatMap((a) => {
       const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
       if (propios.includes(sinCr(posterior))) return []
-      return [...funcionesQueDefine(posterior)].filter((f) => repone.has(f)).map((f) => `${f} (${a})`)
+      return repone.filter((f) => new RegExp(`\\b${f}\\b`, 'i').test(posterior)).map((f) => `${f} (${a})`)
     })
   if (choques.length > 0) {
     throw new Error(
-      `no se arma «${modo}»: pisaría lo que define una migración posterior a la 0311: ${choques.join(', ')}. ` +
-        'Decide qué versión de cada función debe quedar y escribe esa migración a mano.',
+      `no se arma «${modo}»: repondría algo que nombra una migración posterior a la 0311: ${choques.join(', ')}. ` +
+        'Mírala: si solo la menciona, repite con `--revisada <número>`; si la cambia, decide qué versión debe quedar y ' +
+        'escribe esa migración a mano.',
     )
   }
-  return sql
+  return revisadas.length > 0 ? `-- Revisadas a mano: ${revisadas.join(', ')}\n${sql}` : sql
 }
 
 /** Quita comentarios de línea y cuerpos entre `$etiqueta$`, donde un `END;` es de PL/pgSQL. */
@@ -99,15 +104,15 @@ function sinCuerpos(sql) {
   return sql.replace(/--[^\n]*/g, '').replace(/(\$[a-z_]*\$)[\s\S]*?\1/gi, '')
 }
 
-function escribir(modo, numero, raiz = SUPABASE) {
+function escribir(modo, numero, raiz = SUPABASE, revisadas = []) {
   if (!NOMBRE[modo] || !/^\d{4}$/.test(numero ?? '')) {
-    throw new Error('uso: armar <revertir|recuperar> <número de 4 cifras>')
+    throw new Error('uso: armar <revertir|recuperar> <número de 4 cifras> [--revisada <número>]…')
   }
   const carpeta = join(raiz, 'migrations')
   const ultima = readdirSync(carpeta).sort().at(-1).slice(0, 4)
   if (numero <= ultima) throw new Error(`${numero} no es posterior a la última migración (${ultima})`)
   const destino = join(carpeta, `${numero}_${NOMBRE[modo]}.sql`)
-  writeFileSync(destino, armar(modo, raiz))
+  writeFileSync(destino, armar(modo, raiz, revisadas))
   return destino
 }
 
@@ -165,6 +170,10 @@ async function ensayar() {
   mkdirSync(copia)
   for (const f of ['config.toml', 'migrations', 'templates']) {
     if (existsSync(join(SUPABASE, f))) cpSync(join(SUPABASE, f), join(copia, f), { recursive: true })
+  }
+  // Solo hasta la 0311, donde está la base: con la 0312 ya armada en el repo, el ensayo no podría escribir la suya.
+  for (const a of readdirSync(join(copia, 'migrations'))) {
+    if (/^\d{4}_/.test(a) && a.slice(0, 4) > NUMEROS.at(-1)) rmSync(join(copia, 'migrations', a))
   }
   // `supabase-go` y no `supabase`: en la CLI 2.109.1 `migration up` tiene su propio motor, y `db push` delega en
   // `supabase-go`. Con este, el archivo se aplica en local como lo aplicaría un push.
@@ -225,11 +234,15 @@ async function ensayar() {
 
 // Importado por sus pruebas no ejecuta nada.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [orden, modo, numero] = process.argv.slice(2)
-  if (orden === 'armar') console.log(escribir(modo, numero))
+  const [orden, modo, numero, ...resto] = process.argv.slice(2)
+  const revisadas = resto.filter((r) => r !== '--revisada')
+  const pares = resto.every((r, i) => (i % 2 === 0 ? r === '--revisada' : /^\d{4}$/.test(r)))
+  if (orden === 'armar' && pares && resto.length % 2 === 0) {
+    console.log(escribir(modo, numero, SUPABASE, revisadas))
+  }
   else if (orden === 'ensayar') await ensayar()
   else {
-    console.error('uso: armar <revertir|recuperar> <número> | ensayar')
+    console.error('uso: armar <revertir|recuperar> <número> [--revisada <número>]… | ensayar')
     process.exit(64)
   }
 }

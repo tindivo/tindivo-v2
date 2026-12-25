@@ -184,7 +184,7 @@ export const PublicBusinessListSchema = z.array(
     publishes_catalog: z.boolean(),
     is_open_now: z.boolean().nullable().meta({
       description:
-        'Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia',
+        'Según su horario y la apertura confirmada del día. Null = sin horario configurado: no se muestra insignia. Sin horario y sin confirmar el día es false: el pedido se rechazaría',
     }),
   }),
 )

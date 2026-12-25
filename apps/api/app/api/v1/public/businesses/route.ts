@@ -75,14 +75,18 @@ export async function GET(req: Request): Promise<Response> {
     }
 
     // Estado abierto/cerrado para el badge del home. null = sin horario configurado
-    // (se trata como siempre abierto y el cliente no muestra badge).
+    // (se trata como siempre abierto y el cliente no muestra badge), salvo que se sepa que hoy nadie
+    // confirmó: crear un pedido ahí responde 409 (C2-005). El modo catálogo no toma pedidos y queda igual.
     const now = new Date()
     const withOpenState = rows.map((b) => {
       const schedule = scheduleByBiz.get(b.id)
-      if (!schedule) return { ...b, is_open_now: null }
       // `confirmed === null` (consulta fallida) se pasa como `null` para que
       // getOpenStatus caiga en "manda solo el horario".
       const opening = confirmed === null ? null : confirmed.has(b.id)
+      if (!schedule) {
+        const closed = opening === false && b.primary_capability !== 'catalog_only'
+        return { ...b, is_open_now: closed ? false : null }
+      }
       return { ...b, is_open_now: getOpenStatus(schedule, now, opening).kind === 'open' }
     })
 

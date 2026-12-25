@@ -8,7 +8,11 @@ import {
 /** Múltiplo en que se declara el billete: S/ 0.50 (el mismo del checkout web). */
 export const CASH_STEP_TEXT = '0.50'
 
-export type QuoteUnavailableReason = 'prepay_required' | 'exceeds_threshold' | 'pickup_later'
+export type QuoteUnavailableReason =
+  | 'prepay_required'
+  | 'exceeds_threshold'
+  | 'pickup_later'
+  | 'unverified'
 
 export interface QuotePaymentInput {
   deliveryMethod: DeliveryMethod
@@ -19,6 +23,8 @@ export interface QuotePaymentInput {
   pickupTiming: PickupTiming | null
   /** `false` si `customer_contraentrega_decision` da `risk_blocked` o falla; `no_history` cuenta como `true`. */
   contraentregaAllowed: boolean
+  /** `false` si esa decisión no se pudo leer: también cierra la contraentrega, pero nadie dijo que haya faltas. */
+  decisionReliable: boolean
   /**
    * `true` solo si la decisión es `trusted`. El `no_history` puede necesitar prepago
    * (sin GPS local, la creación lo exige) y la cotización no lo sabe: a ese cliente no
@@ -59,7 +65,8 @@ export interface QuotePaymentPlan {
  * al recibir disponible y los importes ciertos (`amountsCertain`); la contraentrega solo en delivery, si el
  * cliente es de confianza y el total no pasa del umbral. Un recojo solo ofrece
  * `prepaid` (0283). El motivo no distingue riesgo de falta de historial
- * (antifraude).
+ * (antifraude). `unverified` es otra cosa: no se pudo leer la decisión o los ajustes,
+ * y la app no debe atribuirlo a pedidos anteriores (C2-003).
  *
  * `pickup_later` ya no se emite (0283): sigue en el enum de la respuesta porque
  * una app instalada pudo conocerlo (API-3).
@@ -71,11 +78,13 @@ export function planQuotePayment(input: QuotePaymentInput): QuotePaymentPlan {
       return { intent, available: true, unavailableReason: null }
     }
     const unavailableReason: QuoteUnavailableReason | null =
-      !input.contraentregaAllowed || !input.settingsReliable
+      input.decisionReliable && !input.contraentregaAllowed
         ? 'prepay_required'
-        : input.exceedsPrepayThreshold
-          ? 'exceeds_threshold'
-          : null
+        : !input.decisionReliable || !input.settingsReliable
+          ? 'unverified'
+          : input.exceedsPrepayThreshold
+            ? 'exceeds_threshold'
+            : null
     return { intent, available: unavailableReason === null, unavailableReason }
   })
   // Un confiable (`trusted`, no `no_history`) con alguna opción al recibir disponible

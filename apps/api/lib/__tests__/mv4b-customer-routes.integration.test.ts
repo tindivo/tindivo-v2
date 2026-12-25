@@ -2168,6 +2168,24 @@ describe('POST /customer/checkout/quote · payment', () => {
     expect(r.body.data.payment.cash).toBeNull()
   })
 
+  it.each([
+    'customer_contraentrega_decision',
+    'effective_max_change',
+  ])('C2-003 · falla %s: unverified, no «pedidos anteriores»', async (rpc) => {
+    const c = await clienteDeConfianza()
+    faults.state.rpcs = [rpc]
+    try {
+      const r = await cotizar(c)
+      expect(r.body.data.payment.options).toEqual([
+        { intent: 'pending_cash', available: false, unavailableReason: 'unverified' },
+        { intent: 'pending_yape', available: false, unavailableReason: 'unverified' },
+        { intent: 'prepaid', available: true, unavailableReason: null },
+      ])
+    } finally {
+      faults.state.rpcs = []
+    }
+  })
+
   it('total sobre el umbral: exceeds_threshold', async () => {
     const c = await clienteDeConfianza()
     const r = await cotizar(c, {

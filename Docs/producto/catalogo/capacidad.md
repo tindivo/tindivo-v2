@@ -40,7 +40,7 @@ reglas: [FEATURED_MAX_ITEMS, CART_MAX_QUANTITY, CART_MAX_NOTE_LENGTH, isWithinWi
 
 | ID | Requisito | Fuente | ★ |
 |---|---|---|---|
-| CUS-CAT-001 | La app debe listar los negocios publicados con nombre, eslogan, logo, color, plazo de entrega y si están abiertos; un negocio sin horario (`is_open_now` nulo) se trata como abierto. | `Docs/trabajo/app-cliente/requisitos/CAT.md` · `listBusinesses` | |
+| CUS-CAT-001 | La app debe listar los negocios publicados con nombre, eslogan, logo, color, plazo de entrega y si están abiertos; un negocio sin horario (`is_open_now` nulo) se trata como abierto; si se sabe que hoy nadie confirmó la apertura, llega `false`. | `Docs/trabajo/app-cliente/requisitos/CAT.md` · `listBusinesses` | |
 | CUS-CAT-002 | La app debe titular el Inicio con «¿Qué pedimos hoy?», sin el nombre de la persona (decisión de Jesús, 2026-11-19); el pedido en curso es CUS-CAT-031. | `CAT.md` · Canvas v35, tablero `Main` | |
 | CUS-CAT-003 | **Recortada del lanzamiento** (decisión de Jesús, 2026-11-19): la app no debe incluir buscar negocios y platos en el Inicio; al volver, serán mínimo 2 caracteres, sin distinguir mayúsculas ni tildes, y el plato lleva a su negocio. | `CAT.md` · `searchCatalog` · `DECISIONS.md §20` | |
 | CUS-CAT-004 | La app debe mostrar la página de un negocio: portada, logo, eslogan, plazo, horario semanal y secciones; el negocio se abre por id o por `slug`. | `CAT.md` · `getBusiness` | |
