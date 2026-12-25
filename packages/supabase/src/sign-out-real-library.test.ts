@@ -1,5 +1,5 @@
-import { stringToBase64URL } from '@supabase/ssr'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { stringFromBase64URL, stringToBase64URL } from '@supabase/ssr'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * CAX-D-008: la salida de A no puede borrar la sesión de B, con `@supabase/auth-js` DE VERDAD.
@@ -15,8 +15,18 @@ vi.mock('@supabase/ssr', async (importOriginal) => {
   const build = real.createBrowserClient
   return {
     ...real,
-    createBrowserClient: (url: string, key: string, options: object) =>
-      build(url, key, { ...options, isSingleton: false }),
+    createBrowserClient: (url: string, key: string, options: object) => {
+      const client = build(url, key, { ...options, isSingleton: false })
+      const { storage } = client.auth as unknown as { storage: Almacen }
+      for (const metodo of ['setItem', 'removeItem'] as const) {
+        const seguir = storage[metodo].bind(storage)
+        storage[metodo] = async (clave, valor) => {
+          if (clave === CLAVE) await alEscribir()
+          await seguir(clave, valor)
+        }
+      }
+      return client
+    },
   }
 })
 
@@ -27,6 +37,8 @@ let pestanas: Array<{ auth: { stopAutoRefresh(): Promise<void> } }> = []
 /** Lo que el servidor de auth tiene retenido, por ruta. */
 let retenidas: Array<{ ruta: string; responder: (r: Response) => void }> = []
 let sesiones = 0
+/** Lo que pasa justo antes de tocar las cookies, ya decidido que se tocan. */
+let alEscribir = async () => {}
 
 const b64 = (o: unknown) => stringToBase64URL(JSON.stringify(o))
 
@@ -51,6 +63,27 @@ function sesionDe(userId: string, segundos = 3600) {
   }
 }
 
+function pendiente() {
+  let resolve = () => {}
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+type Almacen = Record<'setItem' | 'removeItem', (clave: string, valor?: string) => Promise<void>>
+
+/** Lo que hay en las cookies, sin preguntárselo a ningún cliente. */
+function guardada(): string | null {
+  const trozos = [...tarro].filter(([k]) => k === CLAVE || k.startsWith(`${CLAVE}.`))
+  if (trozos.length === 0) return null
+  const texto = trozos.map(([, v]) => v).join('')
+  return JSON.parse(stringFromBase64URL(texto.replace('base64-', ''))).user.id
+}
+
+/** Los avisos entre pestañas viajan por `BroadcastChannel`: se les da tiempo a llegar. */
+const avisosEntregados = () => new Promise((r) => setTimeout(r, 30))
+
 async function abrirPestana() {
   vi.resetModules()
   const { createTindivoBrowserClient } = await import('./client-helpers')
@@ -71,7 +104,28 @@ async function abrirPestana() {
     const { error } = await client.auth.signInWithPassword({ email, password: 'x' })
     expect(error).toBeNull()
   }
+  /**
+   * Para a auth-js en su próxima llamada para guardar o borrar la sesión: la red ya respondió, el `fetch` de la casa ya
+   * comprobó y todavía no se tocó nada. Con `antes: false`, justo después de tocarla y antes de avisar.
+   */
+  const parar = (metodo: 'setItem' | 'removeItem', antes = true) => {
+    const { storage } = client.auth as unknown as { storage: Almacen }
+    const seguir = storage[metodo].bind(storage)
+    const llego = pendiente()
+    const suelta = pendiente()
+    storage[metodo] = async (clave, valor) => {
+      if (clave !== CLAVE) return seguir(clave, valor)
+      storage[metodo] = seguir
+      if (!antes) await seguir(clave, valor)
+      llego.resolve()
+      await suelta.promise
+      if (antes) await seguir(clave, valor)
+    }
+    return { llego: llego.promise, soltar: () => suelta.resolve() }
+  }
   return {
+    client,
+    parar,
     eventos,
     quien,
     entrar,
@@ -92,6 +146,7 @@ beforeEach(() => {
   tarro = new Map()
   pestanas = []
   retenidas = []
+  alEscribir = async () => {}
   // auth-js avisa de que hay varios clientes con la misma clave: aquí es a propósito.
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const documento = {
@@ -116,6 +171,9 @@ beforeEach(() => {
   vi.stubGlobal('fetch', (input: string, init: RequestInit) => {
     const url = new URL(input)
     const grant = url.searchParams.get('grant_type')
+    if (url.pathname.endsWith('/user')) {
+      return Promise.resolve(Response.json({ error_code: 'session_not_found' }, { status: 403 }))
+    }
     if (grant === 'password') {
       const { email } = JSON.parse(String(init.body)) as { email: string }
       return Promise.resolve(Response.json(sesionDe(email)))
@@ -263,4 +321,242 @@ it.each([
   // Y entrar de nuevo funciona: el ingreso no pasa por ese camino.
   await a.entrar('cajera-b')
   expect(await a.quien()).toBe('cajera-b')
+})
+
+/**
+ * CAX-B-007: la comprobación del `fetch` ya pasó, con la sesión de A todavía guardada, y B entra en otra pestaña antes
+ * de que auth-js guarde o borre. Con Web Locks y sin ellos.
+ */
+describe.each([
+  ['con Web Locks', true],
+  ['sin Web Locks', false],
+])('B entra entre la última comprobación y la escritura, %s', (_c, conCandado) => {
+  beforeEach(() => {
+    if (conCandado) expect(navigator.locks).toBeDefined()
+    else vi.stubGlobal('navigator', {})
+  })
+
+  /** A dentro con el token vencido: lo próximo que haga es renovarlo. La pestaña `b` ya estaba abierta. */
+  async function pestanaConTokenVencido() {
+    const a = await abrirPestana()
+    await a.quien()
+    const b = await abrirPestana()
+    await b.quien()
+    // Al abrirse, cada pestaña mira una vez si toca renovar: que lo haga antes, con nadie dentro.
+    await avisosEntregados()
+    const vencida = sesionDe('cajera-a', -60)
+    tarro.set(CLAVE, `base64-${b64(vencida)}`)
+    /** La misma sesión, renovada. */
+    const renovada = () => {
+      const nueva = sesionDe('cajera-a')
+      const [cabecera, , firma] = nueva.access_token.split('.')
+      const id = JSON.parse(
+        stringFromBase64URL(vencida.access_token.split('.')[1] ?? ''),
+      ).session_id
+      const datos = b64({ sub: 'cajera-a', session_id: id, exp: nueva.expires_at })
+      return { ...nueva, access_token: `${cabecera}.${datos}.${firma}` }
+    }
+    return { a, b, renovada }
+  }
+
+  type Pestana = Awaited<ReturnType<typeof abrirPestana>>
+  async function bSigueDentro(...pestanas: Pestana[]) {
+    await avisosEntregados()
+    expect(guardada()).toBe('cajera-b')
+    for (const p of pestanas) {
+      expect(p.eventos.at(-1)).toBe('cajera-b')
+      expect(await p.quien()).toBe('cajera-b')
+    }
+  }
+
+  it.each([
+    'otra pestaña',
+    'la misma pestaña',
+  ])('cierre de sesión de A, B entra en %s', async (donde) => {
+    const a = await abrirPestana()
+    await a.entrar('cajera-a')
+    const pausa = a.parar('removeItem')
+    const saliendo = a.salir('cajera-a')
+    ;(await espera(LOGOUT)).responder(vacia())
+    await pausa.llego
+    const b = donde === 'otra pestaña' ? await abrirPestana() : a
+    await b.entrar('cajera-b')
+    await avisosEntregados()
+    const desde = b.eventos.length
+    pausa.soltar()
+    expect(await saliendo).toBe('stale')
+    await bSigueDentro(a, b)
+    // A la pestaña de B no le llega nada de A, ni siquiera de paso.
+    expect(b.eventos.slice(desde).filter((e) => e !== 'cajera-b')).toEqual([])
+  })
+
+  it('cerrar en todos los dispositivos', async () => {
+    const a = await abrirPestana()
+    await a.entrar('cajera-a')
+    const pausa = a.parar('removeItem')
+    const saliendo = a.salirDeTodos('cajera-a')
+    ;(await espera('/auth/v1/logout?global')).responder(vacia())
+    await pausa.llego
+    const b = await abrirPestana()
+    await b.entrar('cajera-b')
+    pausa.soltar()
+    expect((await saliendo).error).not.toBeNull()
+    await bSigueDentro(a, b)
+  })
+
+  it('renovación de A que sale bien', async () => {
+    const { a, b, renovada } = await pestanaConTokenVencido()
+    const pausa = a.parar('setItem')
+    const mirando = a.quien()
+    ;(await espera('refresh_token')).responder(Response.json(renovada()))
+    await pausa.llego
+    await b.entrar('cajera-b')
+    await avisosEntregados()
+    const desde = b.eventos.length
+    pausa.soltar()
+    // Quien preguntaba recibe la sesión que hay, no la de A.
+    expect(await mirando).toBe('cajera-b')
+    await bSigueDentro(a, b)
+    expect(b.eventos.slice(desde).filter((e) => e !== 'cajera-b')).toEqual([])
+  })
+
+  it.each([400, 500])('renovación de A rechazada con %s', async (status) => {
+    const { a, b } = await pestanaConTokenVencido()
+    const pausa = a.parar('removeItem')
+    const mirando = a.quien()
+    ;(await espera('refresh_token')).responder(Response.json({ msg: 'no' }, { status }))
+    await pausa.llego
+    await b.entrar('cajera-b')
+    await avisosEntregados()
+    const desde = b.eventos.length
+    pausa.soltar()
+    expect(await mirando).toBe('cajera-b')
+    await bSigueDentro(a, b)
+    expect(b.eventos.slice(desde).filter((e) => e !== 'cajera-b')).toEqual([])
+  })
+
+  it('A se suscribe mientras renueva: su primer aviso es B, no «sin sesión»', async () => {
+    const { a, b, renovada } = await pestanaConTokenVencido()
+    const pausa = a.parar('setItem')
+    const primeros: Array<string | null> = []
+    a.client.auth.onAuthStateChange((_e, s) => {
+      primeros.push(s?.user.id ?? null)
+    })
+    ;(await espera('refresh_token')).responder(Response.json(renovada()))
+    await pausa.llego
+    await b.entrar('cajera-b')
+    pausa.soltar()
+    await avisosEntregados()
+    expect(primeros.at(-1)).toBe('cajera-b')
+    expect(primeros).not.toContain(null)
+  })
+
+  it('renovación de A que ya se guardó y todavía no avisó', async () => {
+    const { a, b, renovada } = await pestanaConTokenVencido()
+    const pausa = a.parar('setItem', false)
+    const mirando = a.quien()
+    ;(await espera('refresh_token')).responder(Response.json(renovada()))
+    await pausa.llego
+    expect(guardada()).toBe('cajera-a')
+    await b.entrar('cajera-b')
+    pausa.soltar()
+    await mirando
+    await bSigueDentro(a, b)
+  })
+
+  it('B entra con A ya decidida a borrar: espera su turno y queda dentro', async () => {
+    const a = await abrirPestana()
+    await a.entrar('cajera-a')
+    // Sin Web Locks el turno es solo de la pestaña.
+    const b = conCandado ? await abrirPestana() : a
+    const llego = pendiente()
+    const suelta = pendiente()
+    alEscribir = () => {
+      alEscribir = async () => {}
+      llego.resolve()
+      return suelta.promise
+    }
+    const saliendo = a.salir('cajera-a')
+    ;(await espera(LOGOUT)).responder(vacia())
+    await llego.promise
+    const entrando = b.entrar('cajera-b')
+    await avisosEntregados()
+    expect(guardada()).toBe('cajera-a')
+    suelta.resolve()
+    await Promise.all([saliendo, entrando])
+    await bSigueDentro(a, b)
+  })
+
+  it('A cerró en otra pestaña: su renovación no la revive', async () => {
+    const { a, renovada } = await pestanaConTokenVencido()
+    const pausa = a.parar('setItem')
+    const saliendo = a.salir('cajera-a')
+    ;(await espera('refresh_token')).responder(Response.json(renovada()))
+    await pausa.llego
+    tarro.clear()
+    pausa.soltar()
+    expect(await saliendo).toBe('ok')
+    expect(tarro.size).toBe(0)
+    expect(a.eventos.at(-1)).toBeNull()
+  })
+
+  it('una renovación más vieja no pisa la que ya guardó otra pestaña', async () => {
+    const { a, renovada } = await pestanaConTokenVencido()
+    const pausa = a.parar('setItem')
+    const mirando = a.quien()
+    ;(await espera('refresh_token')).responder(Response.json(renovada()))
+    await pausa.llego
+    const ultima = renovada()
+    const cookie = `base64-${b64({ ...ultima, expires_at: ultima.expires_at + 3600 })}`
+    tarro.set(CLAVE, cookie)
+    pausa.soltar()
+    expect(await mirando).toBe('cajera-a')
+    expect(tarro.get(CLAVE)).toBe(cookie)
+  })
+})
+
+it('sin nadie más, una renovación se guarda, avisa y deja cerrar sesión después', async () => {
+  const a = await abrirPestana()
+  await a.quien()
+  tarro.set(CLAVE, `base64-${b64(sesionDe('cajera-a', -60))}`)
+  const [cabecera = '', datos = '', firma = ''] = JSON.parse(
+    stringFromBase64URL((tarro.get(CLAVE) ?? '').slice(7)),
+  ).access_token.split('.')
+  const saliendo = a.salir('cajera-a')
+  const nueva = { ...sesionDe('cajera-a'), access_token: `${cabecera}.${datos}.${firma}` }
+  ;(await espera('refresh_token')).responder(Response.json(nueva))
+  const logout = await espera(LOGOUT)
+  expect(a.eventos.at(-1)).toBe('cajera-a')
+  expect((tarro.get(CLAVE) ?? '').slice(7)).toContain(b64(nueva).slice(0, 40))
+  logout.responder(vacia())
+  expect(await saliendo).toBe('ok')
+  expect(tarro.size).toBe(0)
+})
+
+it('si cerraron su sesión desde otro aparato, preguntar quién es la borra; si ya es de B, no', async () => {
+  const a = await abrirPestana()
+  await a.entrar('cajera-a')
+  expect((await a.client.auth.getUser()).data.user).toBeNull()
+  expect(guardada()).toBeNull()
+
+  await a.entrar('cajera-a')
+  const pausa = a.parar('removeItem')
+  const mirando = a.client.auth.getUser()
+  await pausa.llego
+  const b = await abrirPestana()
+  await b.entrar('cajera-b')
+  pausa.soltar()
+  await mirando
+  await avisosEntregados()
+  expect(guardada()).toBe('cajera-b')
+  expect(a.eventos.at(-1)).toBe('cajera-b')
+  expect(b.eventos.at(-1)).toBe('cajera-b')
+})
+
+it('dos fábricas sobre el mismo cliente no se bloquean', async () => {
+  const a = await abrirPestana()
+  const { createSessionGuard } = await import('./session-guard')
+  createSessionGuard(CLAVE, () => undefined).protect(a.client)
+  await a.entrar('cajera-a')
+  expect(guardada()).toBe('cajera-a')
 })

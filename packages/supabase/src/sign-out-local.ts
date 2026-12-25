@@ -1,4 +1,4 @@
-import { type AuthError, isAuthRetryableFetchError } from '@supabase/supabase-js'
+import { AuthApiError, type AuthError, isAuthRetryableFetchError } from '@supabase/supabase-js'
 
 /**
  * Lo mínimo que `signOutLocal` necesita del cliente, tipado por estructura.
@@ -22,6 +22,29 @@ const leaving = new WeakMap<object, string | undefined>()
 
 export function accountLeaving(client: object): string | undefined {
   return leaving.get(client)
+}
+
+/** Cómo saber, sin red, si queda una sesión guardada. Lo pone la fábrica del cliente del navegador. */
+const hasSession = new WeakMap<object, () => boolean>()
+
+export function watchSession(client: object, read: () => boolean): void {
+  hasSession.set(client, read)
+}
+
+/**
+ * Si auth-js dice que cerró y queda una sesión guardada, es de quien entró entretanto: `session-guard.ts` no dejó
+ * borrarla (CAX-B-007). Entonces es un error, no un cierre.
+ */
+async function signOut(
+  client: SignOutCapableClient,
+  scope: 'local' | 'global',
+  account?: string,
+): Promise<{ error: AuthError | null }> {
+  leaving.set(client, account)
+  const result = await client.auth.signOut({ scope })
+  if (result.error || !hasSession.get(client)?.()) return result
+  const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
+  return { error }
 }
 
 /**
@@ -48,8 +71,7 @@ export async function signOutLocal(
   client: SignOutCapableClient,
   account?: string,
 ): Promise<{ error: AuthError | null }> {
-  leaving.set(client, account)
-  return client.auth.signOut({ scope: 'local' })
+  return signOut(client, 'local', account)
 }
 
 /** Lo de `SignOutCapableClient` más leer la sesión, para saber si de verdad quedó cerrada. */
@@ -110,6 +132,5 @@ export async function signOutEverywhere(
   client: SignOutCapableClient,
   account?: string,
 ): Promise<{ error: AuthError | null }> {
-  leaving.set(client, account)
-  return client.auth.signOut({ scope: 'global' })
+  return signOut(client, 'global', account)
 }
