@@ -22,7 +22,10 @@
 -- pedido manual del mismo negocio, de las últimas 24 h, para el mismo celular o el mismo nombre, que NO tenga clave:
 -- solo la API anterior los deja así. Si lo hay, no se crea nada: la clave (y las de los demás así) quedan apuntadas a
 -- esos pedidos y se devuelve `previousShortId`; la API responde 409 y la cajera mira el tablero.
---   · Avisa UNA vez: esos pedidos ya tienen clave. Si de verdad era otro, el siguiente toque (clave nueva) lo crea.
+--   · Avisa UNA vez por envío: el aviso queda apuntado con el contenido que lo recibió. Si de verdad era otro pedido, el
+--     siguiente toque con los mismos datos lo crea. Otra venta con el mismo nombre no gasta el aviso de esta; si la cajera
+--     corrige algo entre los dos toques, se le avisa otra vez.
+--   · Un pedido cancelado no avisa: ya no hay un pedido vivo que duplicar.
 --   · Se apaga sola: todo pedido creado por esta función tiene clave, así que dos iguales seguidos no avisan nunca.
 --   · No compara el total ni la dirección: la cajera pudo corregirlos antes de reintentar.
 --   · Espera a las creaciones del negocio que estén en curso, o no vería la que todavía no confirma.
@@ -145,9 +148,12 @@ begin
      and o.created_at > now() - interval '24 hours'
      and (right(regexp_replace(o.customer_phone, '\D', '', 'g'), 9) = v_phone
           or lower(btrim(o.customer_name)) = v_name)
+     and o.status <> 'cancelled'
+     -- Con respuesta guardada lo creó esta función; sin ella es un aviso, y solo vale para el envío que avisó.
      and not exists (select 1 from public.creation_idempotency c
                       where c.user_id = p_business_user_id and c.scope = 'create_manual_order'
-                        and c.resource_id = o.id);
+                        and c.resource_id = o.id
+                        and (c.response <> '{}'::jsonb or c.request_hash = p_request_hash));
   if v_previous is not null then
     update public.creation_idempotency set resource_id = v_previous[1]
      where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key;

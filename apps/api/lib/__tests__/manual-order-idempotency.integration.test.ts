@@ -385,6 +385,48 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
   })
 
+  it('otra venta con el mismo nombre no gasta el aviso del reintento de verdad', async () => {
+    const perdido = conNombre('Cliente')
+    await crearConApiVieja(perdido)
+    const otraVenta = conNombre('Cliente', { totalAmount: 18 })
+    expect(otraVenta.customerPhone).not.toBe(perdido.customerPhone)
+    expect((await enviar(otraVenta, clave())).status).toBe(409)
+    expect((await enviar(otraVenta, clave())).status).toBe(201)
+
+    expect((await enviar(perdido, clave())).status, 'se duplicó sin avisar').toBe(409)
+    expect(await pedidosDe(perdido.customerPhone)).toHaveLength(1)
+    // Y si de verdad era otro, el segundo toque lo crea.
+    expect((await enviar(perdido, clave())).status).toBe(201)
+  })
+
+  it('corrige algo entre los dos toques: avisa otra vez, y el siguiente con eso mismo crea', async () => {
+    const body = conNombre('Vecina Entre Toques')
+    await crearConApiVieja(body)
+    expect((await enviar(body, clave())).status).toBe(409)
+    const corregido = { ...body, totalAmount: 41 }
+    expect((await enviar(corregido, clave())).status).toBe(409)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+    expect((await enviar(corregido, clave())).status).toBe(201)
+  })
+
+  it('dos cajeras a la vez, con ventas distintas del mismo nombre: cada una recibe su aviso', async () => {
+    const perdido = conNombre('Cliente De Dos Cajas')
+    await crearConApiVieja(perdido)
+    const otra = conNombre('Cliente De Dos Cajas')
+    const res = await Promise.all([enviar(perdido, clave()), enviar(otra, clave())])
+    expect(res.map((r) => r.status)).toEqual([409, 409])
+    expect(await pedidosDe(perdido.customerPhone)).toHaveLength(1)
+    expect(await pedidosDe(otra.customerPhone)).toHaveLength(0)
+  })
+
+  it('un pedido anterior ya cancelado no avisa', async () => {
+    const body = conNombre('Vecina Que Canceló')
+    const viejo = await crearConApiVieja(body)
+    const { error } = await db.from('orders').update({ status: 'cancelled' }).eq('id', viejo.id)
+    expect(error, error?.message).toBeNull()
+    expect((await enviar(body, clave())).status).toBe(201)
+  })
+
   it('la API vieja todavía no confirmó: la nueva la espera y no duplica', async () => {
     const body = conNombre('Vecina En Curso')
     const a = argsApiVieja(body)
