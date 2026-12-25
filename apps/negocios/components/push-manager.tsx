@@ -1,6 +1,6 @@
 'use client'
 
-import { registerServiceWorker } from '@tindivo/ui'
+import { hasPushHold, registerServiceWorker, subscribePushHold } from '@tindivo/ui'
 import { useEffect, useSyncExternalStore } from 'react'
 import { usePushStatus } from '@/hooks/use-push-status'
 import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
@@ -28,6 +28,12 @@ export function PushManager() {
   const { status, enable } = usePushStatus()
   // Si entra otra cuenta con el estado aún en `granted`, también a ella hay que repararle el suyo.
   const cuenta = useSyncExternalStore(subscribeSessionScope, sessionOwner, () => null)
+  // Y si la salida falló: la baja ya se hizo, y con el estado aún en `granted` nada más avisaría de que toca reparar.
+  const saliendo = useSyncExternalStore(
+    subscribePushHold,
+    () => hasPushHold(cuenta),
+    () => false,
+  )
 
   useEffect(() => {
     void registerServiceWorker()
@@ -53,7 +59,7 @@ export function PushManager() {
     return () => {
       cancelado = true
     }
-  }, [status, enable, cuenta])
+  }, [status, enable, cuenta, saliendo])
 
   return null
 }

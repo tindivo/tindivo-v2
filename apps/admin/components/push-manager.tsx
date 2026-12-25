@@ -1,6 +1,6 @@
 'use client'
 
-import { subscribeToPush } from '@tindivo/ui'
+import { hasPushHold, isPushHeld, subscribePushHold, subscribeToPush } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import { apiFor } from '@/lib/api'
 import { sessionOwner } from '@/lib/session-scope'
@@ -11,10 +11,15 @@ const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ''
 /** Los registros van de uno en uno: el servidor se queda con el último, que tiene que ser el de la última cuenta. */
 let lastRegistration: Promise<unknown> = Promise.resolve()
 
-/** El alta espera al permiso y al service worker: se registra a nombre de quien la empezó, o no se registra (CAX-D-009). */
+/**
+ * El alta espera al permiso y al service worker: se registra a nombre de quien la empezó, o no se registra (CAX-D-009).
+ * Tampoco si esa sesión se está cerrando, aunque sea desde otra pestaña (D-R2-5).
+ */
 function subscribeAs(account: string | null) {
   return subscribeToPush(VAPID, (s) => {
-    const registration = lastRegistration.then(() => apiFor(account).post('/push/subscriptions', s))
+    const registration = lastRegistration.then(() =>
+      apiFor(account, isPushHeld).post('/push/subscriptions', s),
+    )
     lastRegistration = registration.catch(() => {})
     return registration
   })
@@ -53,7 +58,15 @@ export function PushManager() {
         setShow(true)
       }
     })
-    return () => data.subscription.unsubscribe()
+    // La salida falló o no terminó: la baja ya se hizo, y sin esto no habría avisos hasta recargar.
+    const soltarFreno = subscribePushHold(() => {
+      if (!cuenta || hasPushHold(cuenta) || !VAPID || typeof Notification === 'undefined') return
+      if (Notification.permission === 'granted') subscribeAs(cuenta).catch(() => {})
+    })
+    return () => {
+      data.subscription.unsubscribe()
+      soltarFreno()
+    }
   }, [])
 
   if (!show) return null

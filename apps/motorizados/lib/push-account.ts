@@ -1,6 +1,6 @@
 'use client'
 
-import { dropLocalPushSubscription } from '@tindivo/ui'
+import { holdPush, isPushHeld, type PushHold } from '@tindivo/ui'
 import { sessionAccount, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
 
@@ -14,34 +14,17 @@ export interface PushAccount {
   readonly account: number
 }
 
-/** La cuenta que está saliendo (`sessionAccount`). */
-let leaving: { account: number } | null = null
-/** Un cierre que no responde nunca no deja a la cuenta sin avisos. Más que lo que tarda uno lento. */
-const MAX_HOLD_MS = 60_000
-
 /**
- * «Cerrar sesión» lo llama ANTES de la baja del push: desde ahí, ningún sondeo da de alta a esa cuenta, en ninguna de
- * las pantallas que montan `usePushSubscription` (la barra superior y `/perfil`).
- *
- * - `release`: la salida falló y la cuenta sigue dentro.
- * - `signedOut`: salió. El freno no se suelta: es de esa cuenta y no de la que entre. Si ya había vencido, un sondeo
- *   pudo reponer la suscripción de quien se fue: se da de baja en el navegador, salvo que ya haya otra cuenta dentro.
+ * «Cerrar sesión» lo llama ANTES de la baja del push: desde ahí, ningún sondeo da de alta a esa cuenta, en ninguna
+ * pantalla ni en ninguna otra pestaña (`tokenOf`, D-R2-5).
  */
-export function holdPushSignup(): { release: () => void; signedOut: () => void } {
-  const hold = { account: sessionAccount() }
-  leaving = hold
-  const release = () => {
-    clearTimeout(timer)
-    if (leaving === hold) leaving = null
-  }
-  const timer = setTimeout(release, MAX_HOLD_MS)
-  const signedOut = () => {
-    if (leaving === hold) return
-    void dropLocalPushSubscription(
-      async () => sessionOwner() === null || sessionAccount() === hold.account,
-    )
-  }
-  return { release, signedOut }
+export function holdPushSignup(): PushHold {
+  const account = sessionAccount()
+  return holdPush(
+    sessionOwner(),
+    async () => (await getSupabaseBrowser().auth.getSession()).data.session,
+    () => sessionOwner() === null || sessionAccount() === account,
+  )
 }
 
 /** La cuenta vigente al llamar, o `null` si no hay sesión o está cambiando. */
@@ -61,9 +44,8 @@ export async function readPushAccount(): Promise<PushAccount | null> {
  */
 export async function tokenOf(who: PushAccount): Promise<string | null> {
   const { data } = await getSupabaseBrowser().auth.getSession()
-  if (who.account === leaving?.account) return null
   if (sessionAccount() !== who.account || data.session?.user.id !== who.userId) return null
-  return data.session.access_token
+  return isPushHeld(data.session) ? null : data.session.access_token
 }
 
 /** Más que las dos peticiones de una operación. Un service worker o una sesión que no responden no bloquean el resto. */

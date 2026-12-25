@@ -7,14 +7,18 @@ const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001/api/v1
 /**
  * Cliente que solo firma como `account` (CAX-D-002). El token sale de la MISMA lectura que dice de quién es la sesión: si
  * entró otra cuenta mientras se leía, no se envía nada (`StaleSessionError`). Con `null` (todavía no se sabe quién es)
- * firma con la sesión que haya.
+ * firma con la sesión que haya. `isBlocked` mira esa misma lectura: con `true` tampoco se envía.
  */
-export function apiFor(account: string | null): ApiClient {
+export function apiFor(
+  account: string | null,
+  isBlocked: (session: { access_token: string; user: { id: string } }) => boolean = () => false,
+): ApiClient {
   return createApiClient({
     baseUrl,
     getAccessToken: async () => {
       const { data } = await getSupabaseBrowser().auth.getSession()
       if (account && data.session && data.session.user.id !== account) throw new StaleSessionError()
+      if (data.session && isBlocked(data.session)) throw new StaleSessionError()
       return data.session?.access_token ?? null
     },
   })

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * CAX-D-009 (revisión ajena): al cerrar sesión, ningún sondeo vuelve a dar de alta los avisos de quien se va. La barra
  * superior y `/perfil` montan cada una su `usePushSubscription`, con su propio freno: la baja la hacía una y el sondeo
  * de la otra la deshacía antes de que terminara el cierre. Corre la página real con los dos hooks.
+ *
+ * D-R2-5: lo mismo desde OTRA pestaña, que es una copia nueva de los módulos (su propia memoria) sobre el mismo
+ * `localStorage`, la misma sesión y la misma suscripción del navegador.
  */
 
 vi.stubEnv('NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'AAAA')
@@ -104,6 +107,16 @@ async function abrir() {
   await reposo()
 }
 
+/** La barra superior de otra pestaña, con todo lo suyo cargado de nuevo. */
+async function abrirOtraPestana() {
+  vi.resetModules()
+  const { bindSessionOwner: entrar } = await import('@/lib/session-scope')
+  entrar('a')
+  const { ShiftStatus: Barra } = await import('@/components/shift-status')
+  render(<Barra name="Ana" />)
+  await reposo()
+}
+
 beforeEach(() => {
   localStorage.clear()
   localStorage.setItem('tindivo:push:last-sent-endpoint', suscripcion.endpoint)
@@ -144,6 +157,30 @@ describe.each([
 
     await act(async () => cerrar({ error: null }))
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+  })
+
+  it('el sondeo de otra pestaña, o una que se abre entonces, tampoco (D-R2-5)', async () => {
+    await abrir()
+    await abrirOtraPestana()
+    fireEvent.click(screen.getByRole('button', { name: boton }))
+    await vi.waitFor(() => expect(salir).toHaveBeenCalled())
+    await sondeo()
+    await abrirOtraPestana()
+    expect(cuantas('POST')).toBe(0)
+    expect(suscrita).toBe(false)
+    await act(async () => cerrar({ error: null }))
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+    await sondeo()
+    expect(cuantas('POST')).toBe(0)
+  })
+
+  it('una pestaña con la versión anterior los repone mientras espera: al salir, el equipo deja de sonar (D-R2-5)', async () => {
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: boton }))
+    await vi.waitFor(() => expect(salir).toHaveBeenCalled())
+    suscrita = true
+    await act(async () => cerrar({ error: null }))
+    await vi.waitFor(() => expect(suscrita).toBe(false))
   })
 
   it('si el cierre falla y sigue dentro, recupera sus avisos sin esperar al siguiente sondeo', async () => {

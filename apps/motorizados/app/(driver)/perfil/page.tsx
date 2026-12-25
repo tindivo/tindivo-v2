@@ -176,7 +176,8 @@ export default function PerfilPage() {
     } finally {
       if (result === 'ok') hold.signedOut()
       else {
-        hold.release()
+        // `stale`: ya hay otra cuenta. El freno era de la sesión que se fue y vence solo.
+        if (result === 'error') hold.release()
         void push.forceRefresh()
       }
     }

@@ -8,7 +8,9 @@ let sigue: boolean | undefined
 vi.mock('@tindivo/supabase', () => ({
   closeLocalSession: (_client: unknown, account?: string) => cerrar(account),
 }))
+const freno = { release: vi.fn(), signedOut: vi.fn() }
 vi.mock('@tindivo/ui', () => ({
+  holdPush: () => freno,
   unsubscribeFromPush: async (_del: unknown, seguir?: () => Promise<boolean>) => {
     alDarDeBaja()
     sigue = await seguir?.()

@@ -1,5 +1,5 @@
 import { closeLocalSession } from '@tindivo/supabase'
-import { unsubscribeFromPush } from '@tindivo/ui'
+import { holdPush, unsubscribeFromPush } from '@tindivo/ui'
 import { apiFor } from './api'
 import { sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
@@ -29,6 +29,24 @@ function entroOtra(cuenta: string | null): boolean {
 export async function signOutDevice(): Promise<SignOutResult> {
   // Quién pulsó, fijado antes de la primera espera (CAX-D-002).
   const cuenta = sessionOwner()
+  // Antes de la baja: hasta que se sepa si salió, ninguna pestaña vuelve a dar de alta sus avisos (D-R2-5).
+  const freno = holdPush(
+    cuenta,
+    async () => (await getSupabaseBrowser().auth.getSession()).data.session,
+    () => !entroOtra(cuenta),
+  )
+  let cierre: SignOutResult = 'error'
+  try {
+    cierre = await cerrarComo(cuenta)
+    return cierre
+  } finally {
+    // Con `stale` no se hace nada: ya hay otra cuenta, y el freno era de la sesión que se fue.
+    if (cierre === 'ok') freno.signedOut()
+    if (cierre === 'error') freno.release()
+  }
+}
+
+async function cerrarComo(cuenta: string | null): Promise<SignOutResult> {
   const baja = await unsubscribeFromPush(
     (endpoint) =>
       apiFor(cuenta).request<void>('/push/subscriptions', {
