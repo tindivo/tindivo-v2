@@ -89,6 +89,17 @@ class OrderingModeTest {
     }
 
     @Test
+    fun `C2-005 sin horario y sin confirmar la jornada, la carta se ve cerrada y no se agrega`() {
+        val mode = orderingModeFor(business(days = emptyList(), confirmed = false), at("2026-07-07", "12:00"))
+
+        assertEquals(OrderingMode.Closed(OpenStatus.Closed(null, 0, notConfirmed = true), "mar"), mode)
+        assertFalse(mode.allowsBag)
+        assertNull(dishClickFor(mode) {})
+        val unknown = orderingModeFor(business(days = emptyList(), confirmed = null), at("2026-07-07", "12:00"))
+        assertEquals(OrderingMode.Open, unknown)
+    }
+
+    @Test
     fun `CA-CAT-04 en modo catalogo se contacta aunque este cerrado y no se agrega a la bolsa`() {
         val mode = orderingModeFor(business(catalogOnly = true, whatsapp = "+51987654321"), at("2026-07-07", "03:00"))
 

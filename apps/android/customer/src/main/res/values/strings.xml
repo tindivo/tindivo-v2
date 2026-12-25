@@ -428,8 +428,8 @@
     <string name="order_wait_title_proof">El restaurante está revisando tu pago</string>
     <string name="order_wait_respond">Responde en hasta %1$d min</string>
     <string name="order_wait_left">Quedan %1$s</string>
-    <string name="order_wait_note_call">Como es tu primer pedido por aquí, puede que te llamen al %1$s para confirmarlo.</string>
-    <string name="order_wait_note_call_no_phone">Como es tu primer pedido por aquí, puede que te llamen para confirmarlo.</string>
+    <string name="order_wait_note_call">Puede que te llamen al %1$s para confirmarlo.</string>
+    <string name="order_wait_note_call_no_phone">Puede que te llamen para confirmarlo.</string>
     <string name="order_wait_note_cancel_free">Si no responde a tiempo, el pedido se cancela solo y no pagas nada.</string>
     <string name="order_wait_note_cancel">Si no responde a tiempo, el pedido se cancela solo.</string>
     <string name="order_wait_note_pay_later">Todavía no pagues: el número te aparece aquí cuando acepte.</string>
@@ -690,7 +690,7 @@
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
     <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos confirmar que estás en la zona de reparto para que pagues al recibir. Actívalo en Ajustes y vuelve a intentar.</string>
     <string name="checkout_gps_open_settings">Abrir Ajustes</string>
-    <string name="checkout_location_reason">Al confirmar, vemos tu ubicación una sola vez para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
+    <string name="checkout_location_reason">Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>
