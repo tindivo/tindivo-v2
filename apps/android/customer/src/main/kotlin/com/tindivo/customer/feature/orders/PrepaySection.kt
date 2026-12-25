@@ -156,15 +156,15 @@ private fun ReadyContent(
 /**
  * El título: «Paga tu pedido», o, en el pago opcional, «Paga a <negocio>» con «Con Yape o Plin» debajo. Con el pago ya
  * confirmado por el negocio, o con la captura enviada y sin revisar, no se ordena pagar: «Pago confirmado» o «Captura
- * enviada», sin la línea de las billeteras. En el prepago normal, mientras cargan los datos sin que conste el plazo no hay
- * título: «Paga tu pedido» ya sería una orden (C1D-001).
+ * enviada», sin la línea de las billeteras. En el prepago normal, mientras cargan los datos sin que conste el plazo, o sin
+ * leer si quedó una captura incierta, no hay título: «Paga tu pedido» ya sería una orden (C1D-001, C1D-003).
  */
 @Composable
 private fun PrepayTitle(state: PrepayUiState) {
     val details = (state.info as? PrepayInfoState.Ready)?.details?.takeIf { it.optional }
     when {
         details == null -> {
-            if (state.hasTimeLeft) PrepayHeading(stringResource(R.string.prepay_title))
+            if (state.hasTimeLeft && !state.recordPending) PrepayHeading(stringResource(R.string.prepay_title))
         }
 
         details.paymentConfirmed -> {
@@ -296,7 +296,8 @@ private fun UncertainProof(
 
 /**
  * No se sabe si ya se mandó una captura de este pedido. Quien ya transfirió puede subirla o escribir; quien no, lo dice y ve
- * cómo pagar: sin esa salida, un fallo del celular se lo impediría para siempre.
+ * cómo pagar: sin esa salida, un registro perdido se lo impediría para siempre. Si eso no se pudo guardar se dice por qué:
+ * tampoco se podría mandar después la captura.
  */
 @Composable
 private fun RecordUnknown(
@@ -304,6 +305,14 @@ private fun RecordUnknown(
     actions: PrepayActions,
 ) {
     HoldNotice(title = R.string.prepay_unknown_title, body = R.string.prepay_record_unknown_body)
+    if (state.recordBlocked) {
+        Text(
+            text = stringResource(R.string.prepay_not_paid_blocked),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
     if ((state.info as? PrepayInfoState.Ready)?.details?.lastTry == true) LastTryNotice()
     if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.AlreadyPaid)

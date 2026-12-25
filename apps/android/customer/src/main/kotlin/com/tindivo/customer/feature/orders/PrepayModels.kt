@@ -150,16 +150,26 @@ internal data class PrepayUiState(
      * todavía no pagó.
      */
     val recordUnknown: Boolean = false,
+    /** Todavía no se leyó ese registro: no se dice «Paga», porque puede constar una captura incierta (C1D-003). */
+    val recordPending: Boolean = false,
+    /** Con [recordUnknown], la persona dijo que no pagó y el celular no lo pudo guardar: le falta espacio. */
+    val recordBlocked: Boolean = false,
+    /** Se acaba de intentar mandar una captura y el celular no la pudo anotar: quien la eligió dice que ya pagó. */
+    val proofUnsaved: Boolean = false,
 ) {
     /** Hay una captura incierta, o no se sabe si la hay. */
     val inDoubt: Boolean
         get() = proofUncertain || recordUnknown
 
-    /** Se puede tocar «Todavía no pagué»: con los datos ya leídos, para que la respuesta enseñe cómo pagar. */
+    /**
+     * Se puede tocar «Todavía no pagué»: con los datos ya leídos, para que la respuesta enseñe cómo pagar. No justo después de
+     * querer mandar una captura ([proofUnsaved]): queda volver a mandarla, escribir, o entrar otra vez al pedido.
+     */
     val canSayNotPaid: Boolean
         get() =
             recordUnknown &&
                 !proofUncertain &&
+                !proofUnsaved &&
                 !reconciling &&
                 info is PrepayInfoState.Ready &&
                 send !is SendState.Sending
@@ -224,18 +234,26 @@ internal data class PrepayUiState(
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
             "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain, " +
-            "resendRefused=$resendRefused, recordUnknown=$recordUnknown)"
+            "resendRefused=$resendRefused, recordUnknown=$recordUnknown, recordPending=$recordPending, " +
+            "recordBlocked=$recordBlocked, proofUnsaved=$proofUnsaved)"
 
     /** El servidor ya dijo qué pasó con la captura. */
-    fun withoutDoubt(): PrepayUiState = copy(proofUncertain = false, resendRefused = false, recordUnknown = false)
+    fun withoutDoubt(): PrepayUiState =
+        copy(
+            proofUncertain = false,
+            resendRefused = false,
+            recordUnknown = false,
+            recordBlocked = false,
+            proofUnsaved = false,
+        )
 }
 
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
  * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
- * (C1D-003) o sin saber si la hubo (C1D-005). Con [paid], el detalle ya trae el pago confirmado: manda sobre lo que diga la
- * sección (C1D-002).
+ * (C1D-003) o sin saber si la hubo, también mientras se lee el registro (C1D-005). Con [paid], el detalle ya trae el pago
+ * confirmado: manda sobre lo que diga la sección (C1D-002).
  */
 internal fun OrderHeadline.withPrepay(
     prepay: PrepayUiState,
@@ -262,7 +280,7 @@ internal fun OrderHeadline.withPrepay(
             OrderHeadline.Progress(OrderHero.PaymentExpired)
         }
 
-        !prepay.hasTimeLeft || prepay.recordUnknown -> {
+        !prepay.hasTimeLeft || prepay.recordUnknown || prepay.recordPending -> {
             OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
@@ -332,9 +350,21 @@ internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
 internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
     status == PROOF_IN_REVIEW || (paymentProofStatus == PENDING && paymentVerifiedAt == null)
 
+/** Los intentos que había antes de la captura que está en revisión; sin ninguna, los que hay. */
+internal fun GetPrepayInfo200ResponseData.attemptsBeforeReview(): Int =
+    if (hasProofInReview()) (proofAttempt - 1).coerceAtLeast(0) else proofAttempt
+
 /** El pedido pasó a que el negocio revise la captura. */
 internal val PaymentTurn.isProofInReview: Boolean
     get() = status == PROOF_IN_REVIEW
+
+/** El intento de la captura en revisión; `null`: ninguna. «Validando» sin intentos es la llamada de antes de aceptar. */
+internal val PaymentTurn.proofInReview: Int?
+    get() = proofAttempts.takeIf { isProofInReview && it > 0 }
+
+/** Habla de una captura anterior a la que importa: el servidor ya había dicho que llevaba [known] intentos. */
+internal fun PaymentTurn.isLate(known: Int): Boolean =
+    if (status == AWAITING_PAYMENT) proofAttempts <= known else (proofInReview ?: Int.MAX_VALUE) <= known
 
 /**
  * El estado del pedido basta para saber que no queda ninguna captura incierta: terminó, el negocio todavía no lo acepta (no

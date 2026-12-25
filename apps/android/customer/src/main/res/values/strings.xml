@@ -759,6 +759,7 @@
     <!-- El celular perdió el registro de capturas, o no lo puede leer ni escribir (C1D-005). Textos nuevos, sin aprobar aún por Jesús. -->
     <string name="prepay_record_unknown_body">Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.</string>
     <string name="prepay_not_paid_yet">Todavía no pagué</string>
+    <string name="prepay_not_paid_blocked">Tu celular no pudo guardar tu respuesta. Libera espacio e inténtalo de nuevo.</string>
     <string name="prepay_help">Escríbenos por WhatsApp</string>
     <!-- La respuesta al confirmar la captura se perdió: puede que haya llegado (C1D-003). -->
     <string name="prepay_uncertain_title">No sabemos si llegó tu captura</string>

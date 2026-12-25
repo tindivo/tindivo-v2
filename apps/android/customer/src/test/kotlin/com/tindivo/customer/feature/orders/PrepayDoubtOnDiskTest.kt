@@ -225,26 +225,24 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `con el disco fallando, decir que no se pago es la salida, y una duda que si consta manda`() =
+    fun `con el disco fallando, decir que no se pago no alcanza, y una duda que si consta manda`() =
         runTest(dispatcher) {
             memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
             failDisk(true)
             val env = open()
             env.viewModel.onNotPaidYet()
             runCurrent()
-            assertFalse(env.state.recordUnknown)
-            // Recargar (girar la pantalla) no se lo vuelve a preguntar.
-            env.viewModel.load()
-            runCurrent()
-            assertFalse(env.state.inDoubt)
+            assertTrue(env.state.recordUnknown)
+            assertTrue(env.state.recordBlocked)
+            assertNeverPayable(env)
 
-            // En otra apertura, el disco vuelve justo antes de que la persona conteste: ahí consta la captura.
-            val other = open()
-            assertTrue(other.state.recordUnknown)
+            // El disco vuelve justo antes de que la persona conteste otra vez: ahí consta la captura.
             failDisk(false)
-            other.viewModel.onNotPaidYet()
+            env.viewModel.onNotPaidYet()
             runCurrent()
-            assertTrue(other.state.proofUncertain)
+            assertTrue(env.state.proofUncertain)
+            assertFalse(env.state.recordBlocked)
+            assertNeverPayable(env)
             assertEquals(listOf(doubt), memory.data.value.doubts)
         }
 
@@ -421,17 +419,19 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `en el archivo solo van la cuenta, el pedido, el intento y si se perdio`() =
+    fun `en el archivo solo van la cuenta, el pedido, el intento, si se perdio y si falto anotar una`() =
         runTest(dispatcher) {
             val file = ByteArrayOutputStream()
             val settled = listOf(SettledOrder(PREPAY_ACCOUNT, "otro"))
-            val snapshot = ProofDoubtsSnapshot(doubts = listOf(doubt), lost = true, settled = settled, checks = 2)
+            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero"))
+            val snapshot = ProofDoubtsSnapshot(1, listOf(doubt), lost = true, settled, checks = 2, unsaved)
 
             ProofDoubtsSerializer.writeTo(snapshot, file)
 
             assertEquals(
                 """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0}],""" +
-                    """"lost":true,"settled":[{"accountId":"$PREPAY_ACCOUNT","orderId":"otro"}],"checks":2}""",
+                    """"lost":true,"settled":[{"accountId":"$PREPAY_ACCOUNT","orderId":"otro"}],"checks":2,""" +
+                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero"}]}""",
                 file.toString(Charsets.UTF_8.name()),
             )
             assertEquals(snapshot, ProofDoubtsSerializer.readFrom(file.toByteArray().inputStream()))

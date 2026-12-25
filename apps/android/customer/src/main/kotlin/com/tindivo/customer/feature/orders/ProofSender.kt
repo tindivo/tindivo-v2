@@ -42,9 +42,9 @@ internal data class PendingConfirmation(
  * mismo archivo sin gastar intento (0248). Un 4xx definitivo al confirmar dice que ese `path` ya no sirve: se olvida. Un
  * 408 o un 429 no dicen nada de él: se conserva (N-1). Solo se reintenta solo, una vez, el PUT que cae por la red.
  *
- * `beforeConfirm` corre justo antes de confirmar: desde ahí, y hasta que conteste, el servidor puede tener la captura. Si
- * devuelve `false` (no quedó constancia en disco) no se confirma: se para con [SendProblem.NotSaved] y el `path` queda
- * pendiente, así que el reintento no la sube otra vez.
+ * `beforeConfirm` corre justo antes de confirmar, con la ruta: desde ahí, y hasta que conteste, el servidor puede tener la
+ * captura. Si devuelve `false` (no quedó constancia en disco) no se confirma: se para con [SendProblem.NotSaved] y el `path`
+ * queda pendiente, así que el reintento no la sube otra vez.
  *
  * Antes de cada paso se pregunta a `stillCurrent` (la sesión del principio sigue vigente y nada dejó el envío sin
  * sentido): si no, se para sin seguir.
@@ -67,7 +67,7 @@ internal class ProofSender(
         account: String,
         orderId: UUID,
         photo: String,
-        beforeConfirm: suspend () -> Boolean = { true },
+        beforeConfirm: suspend (path: String) -> Boolean = { true },
         stillCurrent: () -> Boolean,
     ): SendStep {
         val path =
@@ -76,7 +76,7 @@ internal class ProofSender(
                     is Uploaded -> step.path
                     is Halted -> return step.step
                 }
-        val noted = stillCurrent() && beforeConfirm()
+        val noted = stillCurrent() && beforeConfirm(path)
         if (!stillCurrent() || !noted) {
             return if (stillCurrent()) SendStep.Stopped(SendProblem.NotSaved) else SendStep.Abandoned
         }
@@ -199,6 +199,17 @@ internal class ProofSender(
         /** La pausa antes del único reintento automático. */
         const val RETRY_DELAY_MS = 1_500L
     }
+}
+
+private val ATTEMPT_IN_PATH = Regex("/attempt-(\\d+)[-.]")
+
+/**
+ * Los intentos que el servidor ya tenía al dar la ruta [path]: la arma él, `<usuario>/<pedido>/attempt-<n>-<ts>.<ext>`, y solo
+ * la acepta si `n` es el intento siguiente (0248, 0302). `0` si no lo dice.
+ */
+internal fun attemptsBefore(path: String): Int {
+    val attempt = ATTEMPT_IN_PATH.find(path)?.destructured?.component1()
+    return ((attempt?.toIntOrNull() ?: 1) - 1).coerceAtLeast(0)
 }
 
 private fun EncodedProof.toProblem(): SendProblem =

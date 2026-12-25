@@ -4,6 +4,7 @@ import com.tindivo.customer.feature.orders.ProofDoubt
 import com.tindivo.customer.feature.orders.ProofDoubts
 import com.tindivo.customer.feature.orders.ProofDoubtsSnapshot
 import com.tindivo.customer.feature.orders.SettledOrder
+import com.tindivo.customer.feature.orders.UnsavedOrder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -55,13 +56,20 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
     fun `con el registro perdido se van tambien los pedidos aclarados de A, y las demas cuentas siguen protegidas`() =
         runTest {
             val settled = listOf(SettledOrder(A, "pedido-1"), SettledOrder(B, "pedido-2"))
-            proofDoubts.data.value = ProofDoubtsSnapshot(doubts = listOf(ofA), lost = true, settled = settled)
+            val unsaved = listOf(UnsavedOrder(A, "pedido-3"), UnsavedOrder(B, "pedido-4"))
+            proofDoubts.data.value =
+                ProofDoubtsSnapshot(doubts = listOf(ofA), lost = true, settled = settled, unsaved = unsaved)
             val vm = viewModel()
 
             confirmAndDelete(vm)
             answer(deleted)
 
-            val left = ProofDoubtsSnapshot(lost = true, settled = listOf(SettledOrder(B, "pedido-2")))
+            val left =
+                ProofDoubtsSnapshot(
+                    lost = true,
+                    settled = listOf(SettledOrder(B, "pedido-2")),
+                    unsaved = listOf(UnsavedOrder(B, "pedido-4")),
+                )
             assertEquals(left, proofDoubts.data.value)
         }
 
@@ -73,7 +81,9 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
 
             doubts.settle(A, UUID.randomUUID()) { false }
             doubts.notPaidYet(A, UUID.randomUUID()) { false }
+            doubts.open(A, UUID.randomUUID(), unsaved = true) { false }
 
+            assertEquals(emptyList<UnsavedOrder>(), proofDoubts.data.value.unsaved)
             assertEquals(emptyList<SettledOrder>(), proofDoubts.data.value.settled)
         }
 

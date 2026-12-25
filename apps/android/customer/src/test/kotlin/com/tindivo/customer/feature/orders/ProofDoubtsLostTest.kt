@@ -155,6 +155,43 @@ class ProofDoubtsLostTest : PrepayHarness() {
         }
 
     @Test
+    fun `C1D-003 una captura que el disco de verdad no pudo anotar queda anotada cuando vuelve a guardar`() =
+        runTest(dispatcher) {
+            val env = open(restart())
+            val blocker = blockWrites()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.viewModel.send()
+            runCurrent()
+            assertEquals(SendState.Failed(SendProblem.NotSaved), env.state.send)
+
+            blocker.deleteRecursively()
+            env.viewModel.onForeground()
+            runCurrent()
+            assertTrue(env.state.recordUnknown)
+
+            assertProtected("reabierto", open(restart()))
+        }
+
+    @Test
+    fun `con el disco de verdad lleno, decir que no se pago tiene que quedar guardado`() =
+        runTest(dispatcher) {
+            assertFalse(open(restart()).state.inDoubt)
+            val blocker = blockWrites()
+            val env = open(restart())
+            assertTrue(env.state.recordUnknown)
+
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertProtected("lleno", env)
+            assertTrue(env.state.recordBlocked)
+
+            blocker.deleteRecursively()
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertFalse(env.state.inDoubt)
+        }
+
+    @Test
     fun `quien dice que no pago ve como pagar, tambien al reabrir, y los demas pedidos siguen protegidos`() =
         runTest(dispatcher) {
             loseTheRecord("{")
@@ -171,16 +208,19 @@ class ProofDoubtsLostTest : PrepayHarness() {
     @Test
     fun `a un pedido que se vio antes de que el negocio lo aceptara no se le pregunta nada`() =
         runTest(dispatcher) {
-            loseTheRecord("{")
-            val doubts = restart()
-            val env = Env(this, doubts = doubts)
-            runCurrent()
+            // «validando» sin intentos: el negocio llama antes de aceptar.
+            for (status in listOf("pending_acceptance", "validando")) {
+                loseTheRecord("{")
+                val doubts = restart()
+                val env = Env(this, doubts = doubts)
+                runCurrent()
 
-            env.viewModel.onPaymentWait(null, PaymentTurn("pending_acceptance", 0))
-            runCurrent()
+                env.viewModel.onPaymentWait(null, PaymentTurn(status, 0))
+                runCurrent()
 
-            assertFalse(open(doubts).state.inDoubt)
-            assertFalse(open(restart()).state.inDoubt)
+                assertFalse(status, open(doubts).state.inDoubt)
+                assertFalse(status, open(restart()).state.inDoubt)
+            }
         }
 
     @Test

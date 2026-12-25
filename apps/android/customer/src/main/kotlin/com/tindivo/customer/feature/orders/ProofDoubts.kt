@@ -10,9 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Una captura que se mandó confirmar sin que conste qué hizo el servidor con ella (C1D-003), en el prepago o en el pago
@@ -33,12 +35,23 @@ data class SettledOrder(
     val orderId: String,
 )
 
+/** Un pedido del que se quiso mandar una captura y el celular no la pudo anotar: no salió, pero la persona dice que pagó. */
+@Serializable
+data class UnsavedOrder(
+    val accountId: String,
+    val orderId: String,
+)
+
 private const val PROOF_DOUBTS_VERSION = 1
+
+/** El pedido entero quedó aclarado, sea cual sea el intento ([ProofDoubts.settle]). */
+internal const val ALL_ATTEMPTS = Int.MAX_VALUE
 
 /**
  * El formato en disco de [ProofDoubts]. [lost]: el archivo de antes no se pudo leer y no se sabe qué dudas tenía ni de quién
- * (C1D-005); desde ahí, cualquier pedido que no esté en [settled] pudo tener una. [checks] cuenta las veces que se miró un
- * pedido: cambia en cada una para que DataStore escriba de verdad (no escribe lo que no cambia).
+ * (C1D-005); desde ahí, cualquier pedido que no esté en [settled] pudo tener una. Un pedido puede tener varias [doubts]: una
+ * por cada captura sin respuesta. [checks] cuenta las veces que se miró un pedido: cambia en cada una para que DataStore
+ * escriba de verdad (no escribe lo que no cambia).
  */
 @Serializable
 data class ProofDoubtsSnapshot(
@@ -47,6 +60,7 @@ data class ProofDoubtsSnapshot(
     val lost: Boolean = false,
     val settled: List<SettledOrder> = emptyList(),
     val checks: Long = 0,
+    val unsaved: List<UnsavedOrder> = emptyList(),
 )
 
 /** Lo que consta en este celular de las capturas de un pedido. */
@@ -54,11 +68,12 @@ sealed interface ProofRecord {
     /** Ninguna quedó incierta. */
     data object Clear : ProofRecord
 
+    /** [doubt] es la del intento más alto: aclarada esa, lo están todas. */
     data class InDoubt(
         val doubt: ProofDoubt,
     ) : ProofRecord
 
-    /** El registro se perdió y nada aclaró todavía este pedido: no se sabe. */
+    /** No se sabe, y nada lo aclaró todavía: el registro se perdió, o hubo una captura que no se pudo anotar. */
     data object Lost : ProofRecord
 }
 
@@ -74,68 +89,124 @@ class ProofDoubts(
     private val store: DataStore<ProofDoubtsSnapshot>,
 ) : AccountScopedData {
     /**
+     * Los pedidos con una captura que [remember] no pudo anotar, mientras viva la app: valen para cualquier pantalla del
+     * pedido, y pasan al disco en cuanto vuelva a escribir ([open]).
+     */
+    private val pendingUnsaved: MutableSet<UnsavedOrder> = ConcurrentHashMap.newKeySet()
+
+    /**
      * Lo que consta de un pedido, mirado con una escritura y no solo leído: si el celular no puede guardar, tampoco podría
-     * dejar constancia de la captura que se mande después, y eso hay que saberlo antes de enseñar a quién pagar.
+     * dejar constancia de la captura que se mande después, y eso hay que saberlo antes de enseñar a quién pagar. Con
+     * [unsaved], o si [remember] falló antes, anota de paso que hubo una captura sin anotar ([stillCurrent]: ver [remember]).
      */
     suspend fun open(
         accountId: String,
         orderId: UUID,
-    ): ProofRecord = store.updateData { it.copy(checks = it.checks + 1) }.recordOf(accountId, orderId)
+        unsaved: Boolean = false,
+        stillCurrent: () -> Boolean = { true },
+    ): ProofRecord {
+        val order = UnsavedOrder(accountId, "$orderId")
+        val pending = unsaved || order in pendingUnsaved
+        val record =
+            store
+                .updateData { current ->
+                    val mark = pending && stillCurrent() && order !in current.unsaved
+                    val marks = if (mark) current.unsaved + order else current.unsaved
+                    current.copy(checks = current.checks + 1, unsaved = marks)
+                }.recordOf(accountId, "$orderId")
+        if (pending) pendingUnsaved -= order
+        return record
+    }
 
     /**
-     * Anota [doubt], en lugar de la que hubiera de ese pedido, y dice si quedó anotada. [stillCurrent] se mira DENTRO de la
+     * Lo que consta, por si otra pantalla del mismo pedido anotó algo, o no pudo, desde [open]. No cambia nada, así que no
+     * escribe; va en la fila de las escrituras para ver las que se pidieron antes.
+     */
+    suspend fun look(
+        accountId: String,
+        orderId: UUID,
+        stillCurrent: () -> Boolean,
+    ): ProofRecord {
+        val pending = UnsavedOrder(accountId, "$orderId") in pendingUnsaved
+        if (pending) return open(accountId, orderId, stillCurrent = stillCurrent)
+        return store.updateData { it }.recordOf(accountId, "$orderId")
+    }
+
+    /**
+     * Anota [doubt] sin quitar las que hubiera de ese pedido, y dice si quedó anotada. [stillCurrent] se mira DENTRO de la
      * escritura: si la sesión ya se cerró no anota nada, y así lo que olvida [forgetAccount] al borrar la cuenta no vuelve
      * a aparecer.
      */
     suspend fun remember(
         doubt: ProofDoubt,
         stillCurrent: () -> Boolean,
-    ): Boolean =
-        store
-            .updateData { current ->
-                val others = current.without(doubt.accountId, doubt.orderId)
-                if (stillCurrent()) others.copy(doubts = others.doubts + doubt) else current
-            }.doubts
-            .contains(doubt)
-
-    /** El servidor contestó que no a la captura recién anotada: no quedó ninguna duda nueva, y de lo anterior no dice nada. */
-    suspend fun withdraw(
-        accountId: String,
-        orderId: UUID,
-    ) {
-        store.updateData { it.copy(doubts = it.doubts.filterNot { doubt -> doubt.isOf(accountId, "$orderId") }) }
+    ): Boolean {
+        val order = UnsavedOrder(doubt.accountId, doubt.orderId)
+        var noted = false
+        try {
+            store.updateData { current ->
+                noted = stillCurrent()
+                if (noted) current.copy(doubts = current.doubts + doubt, unsaved = current.unsaved - order) else current
+            }
+        } catch (e: IOException) {
+            pendingUnsaved += order
+            throw e
+        }
+        if (noted) pendingUnsaved -= order
+        return noted
     }
 
-    /** El servidor ya dijo en qué quedó el pedido: sin duda y, con el registro perdido, aclarado ([stillCurrent]: ver [remember]). */
+    /**
+     * El servidor contestó que no a la captura recién anotada con [doubt]: se retira solo esa, porque de las demás (de antes,
+     * o de otra pantalla) no dijo nada. Devuelve lo que queda.
+     */
+    suspend fun withdraw(doubt: ProofDoubt): ProofRecord =
+        store.updateData { it.copy(doubts = it.doubts - doubt) }.recordOf(doubt.accountId, doubt.orderId)
+
+    /**
+     * El servidor ya dijo en qué quedó el pedido hasta el intento [seen]: se retiran las dudas que aclara (la captura que se
+     * manda con [ProofDoubt.attempt] intentos hechos es el siguiente) y, con el registro perdido, el pedido queda aclarado
+     * ([stillCurrent]: ver [remember]). La de un intento posterior, mandada desde otra pantalla, se queda.
+     */
     suspend fun settle(
         accountId: String,
         orderId: UUID,
+        seen: Int = ALL_ATTEMPTS,
         stillCurrent: () -> Boolean,
     ) {
-        store.updateData { it.settling(accountId, "$orderId", stillCurrent) }
+        pendingUnsaved -= UnsavedOrder(accountId, "$orderId")
+        store.updateData { it.settling(accountId, "$orderId", seen, stillCurrent) }
     }
 
     /**
      * La persona dice que todavía no pagó: aclara un pedido del que no se sabía nada. Si consta una captura incierta suya,
-     * no la toca: devuelve lo que quedó.
+     * no la toca: devuelve lo que quedó. Escribe siempre, como [open]: si el celular no puede guardar, lanza.
      */
     suspend fun notPaidYet(
         accountId: String,
         orderId: UUID,
         stillCurrent: () -> Boolean,
-    ): ProofRecord =
-        store
-            .updateData { current ->
-                val known = current.recordOf(accountId, orderId) is ProofRecord.InDoubt
-                if (known) current else current.settling(accountId, "$orderId", stillCurrent)
-            }.recordOf(accountId, orderId)
+    ): ProofRecord {
+        val left =
+            store
+                .updateData { current ->
+                    val known = current.recordOf(accountId, "$orderId") is ProofRecord.InDoubt
+                    val next =
+                        if (known) current else current.settling(accountId, "$orderId", ALL_ATTEMPTS, stillCurrent)
+                    next.copy(checks = current.checks + 1)
+                }.recordOf(accountId, "$orderId")
+        pendingUnsaved -= UnsavedOrder(accountId, "$orderId")
+        return left
+    }
 
     /** Lo que nombra a esa cuenta. [ProofDoubtsSnapshot.lost] se queda: no es de nadie, y protege a las demás. */
     override suspend fun forgetAccount(accountId: String) {
+        pendingUnsaved.removeAll { it.accountId == accountId }
         store.updateData { current ->
             current.copy(
                 doubts = current.doubts.filterNot { it.accountId == accountId },
                 settled = current.settled.filterNot { it.accountId == accountId },
+                unsaved = current.unsaved.filterNot { it.accountId == accountId },
             )
         }
     }
@@ -148,39 +219,30 @@ private fun ProofDoubt.isOf(
 
 private fun ProofDoubtsSnapshot.recordOf(
     accountId: String,
-    orderId: UUID,
+    orderId: String,
 ): ProofRecord {
-    val doubt = doubts.firstOrNull { it.isOf(accountId, "$orderId") }
+    val doubt = doubts.filter { it.isOf(accountId, orderId) }.maxByOrNull { it.attempt }
     return when {
         doubt != null -> ProofRecord.InDoubt(doubt)
-        lost && SettledOrder(accountId, "$orderId") !in settled -> ProofRecord.Lost
+        UnsavedOrder(accountId, orderId) in unsaved -> ProofRecord.Lost
+        lost && SettledOrder(accountId, orderId) !in settled -> ProofRecord.Lost
         else -> ProofRecord.Clear
     }
 }
 
-private fun ProofDoubtsSnapshot.without(
-    accountId: String,
-    orderId: String,
-): ProofDoubtsSnapshot =
-    copy(
-        doubts = doubts.filterNot { it.isOf(accountId, orderId) },
-        settled = settled - SettledOrder(accountId, orderId),
-    )
-
 private fun ProofDoubtsSnapshot.settling(
     accountId: String,
     orderId: String,
+    seen: Int,
     stillCurrent: () -> Boolean,
 ): ProofDoubtsSnapshot {
-    val others = without(accountId, orderId)
-    // Sin registro perdido no hace falta anotar nada: que no haya duda ya lo dice todo.
-    return if (lost &&
-        stillCurrent()
-    ) {
-        others.copy(settled = others.settled + SettledOrder(accountId, orderId))
-    } else {
-        others
-    }
+    val order = SettledOrder(accountId, orderId)
+    return copy(
+        doubts = doubts.filterNot { it.isOf(accountId, orderId) && it.attempt < seen },
+        unsaved = unsaved - UnsavedOrder(accountId, orderId),
+        // Sin registro perdido no hace falta anotar nada: que no haya duda ya lo dice todo.
+        settled = if (lost && stillCurrent() && order !in settled) settled + order else settled,
+    )
 }
 
 /**
