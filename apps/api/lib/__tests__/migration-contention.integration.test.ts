@@ -1,6 +1,6 @@
 /**
  * Aplicar y revertir las migraciones 0304–0311 con otras sesiones escribiendo a la vez (Codex, versión final, lotes A y
- * A2: CAX-A-004, CAX-A2-002 y CAX-A2-003).
+ * A2: CAX-A-004, CAX-A-005, CAX-A2-002 y CAX-A2-003).
  *
  * CÓMO: una sesión `psql` retiene de verdad lo que le toca y la migración (o su rollback) corre en otra. Salvo en K5, la
  * segunda termina en ROLLBACK: la base compartida no cambia.
@@ -18,6 +18,13 @@
  *        cambiando mientras corren, y no pisan los demás relojes.
  *        Si esa fila está tomada más de lo que esperan, fallan solos (55P03) y devuelven `lock_timeout` a como estaba.
  *   K7 · el rollback de la 0307 conserva el permiso que alguien cambió después y repone los demás.
+ *   K8 · 0308 con la TABLA de negocios bloqueada: falla en el acto, sin límite de espera previo (`lock_timeout = 0`),
+ *        suelta los cargos, no cambia ningún saldo y al reintentar lo corrige.
+ *   K9 · 0304 y 0305 sin su clave de configuración y con otra sesión creándola a la vez: si va delante, su valor queda
+ *        en la preimagen y vuelve al revertir; si llega entre la captura y el cambio, espera y no se pierde.
+ *   K10 · el rollback de la 0307 con un permiso (de una tabla, o por defecto) que otra sesión cambia a la vez: entre la
+ *        lectura y el primer DCL no entra nadie; si lo estaban cambiando ya, aborta entero o falla por su límite.
+ *   K11 · la 0307 no captura una preimagen que otro cambie antes de su REVOKE.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -36,6 +43,21 @@ function archivo(carpeta: 'migrations' | 'rollbacks', numero: string) {
   const nombre = readdirSync(dir).find((f) => f.startsWith(`${numero}_`))
   if (!nombre) throw new Error(`no existe ${carpeta}/${numero}`)
   return `${readFileSync(join(dir, nombre), 'utf8')}\n;\n`
+}
+/** El archivo con una pausa de 3 s justo antes de `marca`: ahí entra la otra sesión. */
+function conPausa(sql: string, marca: string, pausa: string) {
+  expect(sql.split(marca), `la marca no sale una sola vez: ${marca}`).toHaveLength(2)
+  return sql.replace(marca, () => `${pausa}\n${marca}`)
+}
+/** Espera a que la sesión `app` esté dormida en su pausa. */
+async function dormida(app: string) {
+  for (let i = 0; i < 100; i++) {
+    const r = await psql(`SELECT count(*) FROM pg_stat_activity
+      WHERE application_name = '${app}' AND wait_event = 'PgSleep';`)
+    if (r.lineas[0] === '1') return
+    await espera(50)
+  }
+  throw new Error(`la sesión ${app} nunca llegó a su pausa`)
 }
 const migracion = (n: string) => archivo('migrations', n)
 const rollback = (n: string) => archivo('rollbacks', n)
@@ -350,4 +372,43 @@ describe('revertir sin pisar lo que el operador cambió después (CAX-A2-003)', 
     expect(r.stderr).toMatch(/drivers.*se conserva/)
     expect(r.stderr).toMatch(/menu_items.*se conserva/)
   })
+})
+
+describe('0308 con la tabla de negocios bloqueada (CAX-A-004)', () => {
+  it.each([
+    'SHARE',
+    'ACCESS EXCLUSIVE',
+  ])('K8. con un bloqueo %s falla en el acto, no cambia nada, suelta los cargos y el reintento corrige', async (modo) => {
+    const w = await seedLedgerWorld()
+    mundos.push(w)
+    await db.from('businesses').update({ balance_due: 7 }).eq('id', w.businessId)
+
+    const { terminado } = await sesionRetenida(
+      'k8',
+      `LOCK TABLE public.businesses IN ${modo} MODE; SELECT pg_sleep(6);`,
+      'ROLLBACK',
+    )
+    const r = await ensayo('SET LOCAL lock_timeout = 0;', migracion('0308'))
+    expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+    expect(r.stderr).toMatch(/could not obtain lock on relation "public.businesses"/)
+    expect(r.ms, 'esperó con el libro tomado').toBeLessThan(4000)
+    // El libro quedó libre aunque la otra sesión siga con los negocios.
+    const libro = await ensayo(
+      'LOCK TABLE public.business_charges IN ACCESS EXCLUSIVE MODE NOWAIT;',
+    )
+    expect(libro.code, libro.stderr).toBe(0)
+    await terminado
+
+    const saldo = `SELECT 'SALDO|' || balance_due FROM public.businesses WHERE id = '${w.businessId}';`
+    expect((await psql(saldo)).lineas).toContain('SALDO|7.00')
+    const otra = await ensayo(
+      `SET LOCAL lock_timeout = '7s';`,
+      migracion('0308'),
+      saldo,
+      `SELECT 'LT|' || current_setting('lock_timeout');`,
+    )
+    expect(otra.code, otra.stderr).toBe(0)
+    expect(otra.lineas).toContain('SALDO|0.00')
+    expect(otra.lineas).toContain('LT|7s')
+  }, 40_000)
 })

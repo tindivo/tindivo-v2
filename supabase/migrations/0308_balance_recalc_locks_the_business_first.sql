@@ -31,10 +31,11 @@
 -- ESPERAS Y ORDEN DE LA RECONCILIACIÓN (CAX-A-004, Codex, versión final)
 --   Quien escribe un cargo toma cargos → negocio (el trigger); quien liquida, `settle_business_charges`
 --   (0076), toma negocio → cargos. Bloquear antes los negocios o antes los cargos choca siempre con uno
---   de los dos. Por eso toma los cargos con un límite de 10 s y después los negocios SIN esperar
---   (NOWAIT): nunca espera con el libro tomado, así que no hay interbloqueo. Si algo no está libre,
---   falla (55P03), no cambia nada y se repite el push, que sigue desde este archivo. Mientras espera,
---   las escrituras de cargos hacen cola: aplicarla fuera del horario de pedidos.
+--   de los dos. Por eso toma los cargos con un límite de 10 s y después los negocios SIN esperar:
+--   primero la tabla, en el modo que necesita el UPDATE (el NOWAIT de un SELECT … FOR solo vale para
+--   filas), y después sus filas. Nunca espera con el libro tomado, así que no hay interbloqueo. Si algo
+--   no está libre, falla (55P03), no cambia nada y se repite el push, que sigue desde este archivo.
+--   Mientras espera, las escrituras de cargos hacen cola: aplicarla fuera del horario de pedidos.
 --
 -- QUÉ NO CAMBIA: la firma (trigger sin argumentos), SECURITY DEFINER, `search_path = ''`, la
 -- fórmula y el trigger `trg_business_charges_recalc_balance`, que no se toca. Permisos: solo
@@ -87,9 +88,9 @@ BEGIN
   -- la suma. SHARE ROW EXCLUSIVE deja leer y espera a las escrituras en curso, 10 s como mucho.
   PERFORM set_config('lock_timeout', '10s', true);
   LOCK TABLE public.business_charges IN SHARE ROW EXCLUSIVE MODE;
-  PERFORM set_config('lock_timeout', v_lock_timeout, true);
 
-  -- NOWAIT: con el libro bloqueado no se espera a nadie.
+  -- NOWAIT, primero la tabla y luego las filas: con el libro bloqueado no se espera a nadie.
+  LOCK TABLE public.businesses IN ROW EXCLUSIVE MODE NOWAIT;
   SELECT array_agg(x.id) INTO v_ids
     FROM (SELECT b.id
             FROM public.businesses b
@@ -110,6 +111,8 @@ BEGIN
          ), 0)
    WHERE b.id = ANY (v_ids);
   GET DIAGNOSTICS v_n = ROW_COUNT;
+  -- Se restaura al final: con el libro tomado, ninguna sentencia queda sin límite de espera.
+  PERFORM set_config('lock_timeout', v_lock_timeout, true);
   RAISE NOTICE '0308: % negocio(s) con balance_due recalculado', v_n;
 END
 $reconcile$;
