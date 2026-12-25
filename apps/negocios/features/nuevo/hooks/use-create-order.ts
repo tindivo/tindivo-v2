@@ -9,7 +9,13 @@ import { notifyPaymentChanged } from '@/lib/payment-change-bus'
 import { StaleSessionError, sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import { mapFormError, num } from '../lib/format'
-import { type Attempt, beginAttempt, keepAttempt, releaseAttempt } from '../lib/order-attempt'
+import {
+  type Attempt,
+  attemptCreated,
+  beginAttempt,
+  keepAttempt,
+  releaseAttempt,
+} from '../lib/order-attempt'
 import type { Payment } from '../types'
 
 /** Banda de distancia. `null` = la cajera todavía no eligió. */
@@ -167,6 +173,7 @@ export function useCreateOrder() {
       // reintento o un segundo pedido igual: va al tablero con un aviso, no con el sonido de creado. Quedarse aquí con el botón
       // activo haría que un toque de más creara el doble.
       const yaEstaba = attempt.isFromOtherForm && res?.data?.replayed === true
+      if (!res?.data?.replayed) attemptCreated(account, attempt)
       soltar()
       // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
       if (sessionOwner() !== account) return

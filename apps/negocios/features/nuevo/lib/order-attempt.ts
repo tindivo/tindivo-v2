@@ -42,13 +42,16 @@ export interface Attempt {
   isFromOtherForm: boolean
   /** Ese envío es de hace rato: si el servidor lo repite, hay que decirlo en vez de darlo por nuevo. */
   isOld: boolean
+  /** La clave salió antes con un pedido que quizá era otro: si con ella se crea este, de aquel sigue sin saberse. */
+  mayBeOther: boolean
 }
 
 const nameOf = (account: string | null, key: string) => `${PREFIX}:${account}:${key}`
 
 /**
  * FNV-1a de 32 bits, con la clave delante: la misma dirección en dos pedidos no da la misma huella. Sin el celular, dos
- * pedidos que solo difieren en él comparten clave: si el primero entró, el servidor responde conflicto y el panel avisa.
+ * pedidos que solo difieren en él comparten clave: si el primero entró, el servidor responde conflicto y el panel avisa;
+ * si no entró, el segundo se crea con ella y el recordatorio del primero se conserva (`mayBeOther`).
  */
 function fingerprint(key: string, body: unknown): string {
   let hash = 0x811c9dc5
@@ -57,6 +60,46 @@ function fingerprint(key: string, body: unknown): string {
     hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193)
   }
   return (hash >>> 0).toString(36)
+}
+
+interface Body {
+  customerName?: string
+  customerPhone?: string
+}
+
+/** Lo que esta pestaña envió con cada clave, celular incluido: solo en memoria, para saber si es el mismo pedido. */
+const sentHere = new Map<string, Body[]>()
+const isSame = (a: Body, b: Body) => JSON.stringify(a) === JSON.stringify(b)
+const isSameCustomer = (a: Body, b: Body) =>
+  a.customerName === b.customerName || a.customerPhone === b.customerPhone
+
+/**
+ * Donde guardaba su clave la versión anterior del panel: una sola por pestaña, sin cuenta ni datos. La primera es la de
+ * producción (`66658c34`); la segunda, `clave|hora`, solo estuvo en ramas de prueba.
+ */
+const OLD_STORAGE = ['tindivo:new-order-key', 'tindivo:new-order-attempt']
+/** Marca de que esta cuenta ya resolvió esa clave. No se borra de su sitio: puede ser de otra cuenta que vuelva. */
+const oldUsedName = (account: string | null, key: string) => `${PREFIX}-old-used:${account}:${key}`
+const oldUsedInMemory = new Set<string>()
+
+/**
+ * La clave que dejó la versión anterior, si esta cuenta aún no la resolvió (D-R2-1): aquel envío pudo entrar, y repetirlo
+ * con otra clave lo duplicaría. No se sabe de qué pedido era: si entró y no es este, el servidor responde conflicto.
+ */
+function oldKey(account: string | null): { key: string; at: number } | null {
+  try {
+    for (const name of OLD_STORAGE) {
+      const [key, at] = (sessionStorage.getItem(name) ?? '').split('|')
+      if (!key) continue
+      const used = oldUsedName(account, key)
+      if (oldUsedInMemory.has(used) || sessionStorage.getItem(used)) continue
+      // Sin hora, cuenta como de hace rato.
+      return { key, at: Number(at) || Date.now() - RETRY_WINDOW_MS }
+    }
+  } catch {
+    // sin almacenamiento tampoco lo tenía la versión anterior
+  }
+  return null
 }
 
 /** Por los que ya se preguntó y no se pudo anotar en disco: sin esto se preguntaría siempre y no se podría crear. */
@@ -107,12 +150,13 @@ function parse(raw: string | null): Stored | null {
  */
 export function beginAttempt(
   account: string | null,
-  body: unknown,
+  body: Body,
   previous: Attempt | null,
 ): Attempt | null {
   const pending = pendingOf(account)
-  const key =
+  let key =
     previous?.key ?? [...pending].find(([k, s]) => s.sums.includes(fingerprint(k, body)))?.[0]
+  let oldAt: number | undefined
 
   if (!key) {
     const doubtful = [...pending].filter(
@@ -122,14 +166,39 @@ export function beginAttempt(
     )
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
     if (doubtful.length > 0) return null
+    const old = oldKey(account)
+    if (old && !pending.has(old.key)) {
+      key = old.key
+      oldAt = old.at
+    }
+  }
+
+  if (!key) {
     const fresh = crypto.randomUUID()
     const at = Date.now()
     save(account, fresh, { at, sums: [fingerprint(fresh, body)], state: 'sending' })
-    return { key: fresh, at, isRetry: false, isFromOtherForm: false, isOld: false }
+    sentHere.set(fresh, [body])
+    return {
+      key: fresh,
+      at,
+      isRetry: false,
+      isFromOtherForm: false,
+      isOld: false,
+      mayBeOther: false,
+    }
   }
 
+  // Corregir los datos en el mismo formulario no lo vuelve otro pedido, salvo que ya no coincidan ni el nombre ni el
+  // celular. Desde otro formulario, solo es seguro que es el mismo si esta pestaña lo envió idéntico, celular incluido.
+  const sent = sentHere.get(key) ?? []
+  const mayBeOther = previous
+    ? previous.mayBeOther || !sent.some((s) => isSameCustomer(s, body))
+    : !sent.some((s) => isSame(s, body))
+  // Con la duda no se apunta: el siguiente formulario tampoco sabría de cuál de los dos es la clave.
+  if (!mayBeOther) sentHere.set(key, [...sent, body])
+
   const stored = pending.get(key)
-  const at = stored?.at ?? previous?.at ?? Date.now()
+  const at = stored?.at ?? previous?.at ?? oldAt ?? Date.now()
   const sums = new Set(stored?.sums).add(fingerprint(key, body))
   save(account, key, { at, sums: [...sums], state: stored?.state ?? 'unsure' })
   return {
@@ -138,6 +207,7 @@ export function beginAttempt(
     isRetry: true,
     isFromOtherForm: previous?.isFromOtherForm ?? true,
     isOld: Date.now() - at >= RETRY_WINDOW_MS,
+    mayBeOther,
   }
 }
 
@@ -153,9 +223,29 @@ export function keepAttempt(
 
 /** Respuesta definitiva: este envío, y solo este, deja de estar pendiente. */
 export function releaseAttempt(account: string | null, key: string): void {
+  sentHere.delete(key)
   try {
     localStorage.removeItem(nameOf(account, key))
   } catch {
     // sin almacenamiento no había nada guardado
   }
+  if (oldKey(account)?.key !== key) return
+  const used = oldUsedName(account, key)
+  oldUsedInMemory.add(used)
+  try {
+    sessionStorage.setItem(used, '1')
+  } catch {
+    // queda en memoria: vale hasta recargar
+  }
+}
+
+/**
+ * El servidor creó ESTE pedido con la clave: ningún envío anterior con ella había entrado. Si aquel pudo ser otro pedido
+ * (D-R2-2), se conserva su recordatorio, con una clave propia porque la suya ya es de este. Va sin huella, que sería la
+ * misma que la del que se acaba de crear: el panel lo dirá una vez, antes del siguiente pedido.
+ */
+export function attemptCreated(account: string | null, attempt: Attempt): void {
+  releaseAttempt(account, attempt.key)
+  if (!attempt.mayBeOther) return
+  save(account, crypto.randomUUID(), { at: attempt.at, sums: [], state: 'unsure' })
 }

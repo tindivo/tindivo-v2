@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * D-R2-1 y D-R2-2, contra un servidor que decide como la `0311`: la clave es de una cuenta; con el mismo cuerpo repite la
+ * respuesta, con otro responde 409, y si no la conoce crea el pedido.
+ *
+ * `recargar` deja vacía la memoria del panel (módulos nuevos) y conserva la pestaña: es lo que pasa al publicar una
+ * versión. `otraPestana`, además, empieza sin `sessionStorage`.
+ */
+
+const { post, cuenta } = vi.hoisted(() => ({
+  post: vi.fn<(path: string, body: unknown, key: string) => Promise<unknown>>(),
+  cuenta: { id: 'cajera-a' },
+}))
+vi.mock('@/lib/api', () => ({ api: { post } }))
+vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => () => {} }))
+vi.mock('@/lib/payment-change-bus', () => ({ notifyPaymentChanged: () => {} }))
+vi.mock('@/lib/session-scope', () => ({
+  sessionOwner: () => cuenta.id,
+  StaleSessionError: class extends Error {},
+}))
+vi.mock('@/components/dashboard/chrome', () => ({
+  useDashboard: () => ({ refetchOrders: async () => {} }),
+}))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: () => {} }) }))
+
+const pedido = {
+  prep: 20,
+  name: 'Vecina',
+  phone: '987654001',
+  reference: 'Portón verde',
+  payment: 'pending_cash' as const,
+  amount: '30',
+  paysWith: '',
+  walletPart: '',
+  cashPart: '',
+  band: 'near' as const,
+  addressDirectoryId: null,
+}
+const cuerpoDe = (p: typeof pedido) => ({
+  deliveryMethod: 'delivery',
+  paymentIntent: 'pending_cash',
+  customerName: p.name,
+  customerPhone: p.phone,
+  deliveryReference: p.reference,
+  deliveryDistanceBand: p.band,
+  prepTimeMinutes: p.prep,
+  totalAmount: Number(p.amount),
+})
+
+/** `cuenta:clave` → cuerpo, como `creation_idempotency`. */
+const claves = new Map<string, string>()
+let creados: { cuenta: string; celular: string; nombre: string }[] = []
+/** La próxima petición no llega al servidor, o llega y se pierde su respuesta. */
+let corte: 'ida' | 'vuelta' | null = null
+
+function servidor(quien: string, cuerpo: ReturnType<typeof cuerpoDe>, clave: string) {
+  const id = `${quien}:${clave}`
+  const texto = JSON.stringify(cuerpo)
+  const antes = claves.get(id)
+  if (antes === texto) return { data: { replayed: true } }
+  if (antes !== undefined) {
+    const detail = 'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir.'
+    throw new ApiError({ title: detail, status: 409, code: 'conflict', detail } as never)
+  }
+  claves.set(id, texto)
+  creados.push({ cuenta: quien, celular: cuerpo.customerPhone, nombre: cuerpo.customerName })
+  return { data: { replayed: false } }
+}
+
+let useCreateOrder: typeof import('../use-create-order')['useCreateOrder']
+let ApiError: typeof import('@tindivo/api-client')['ApiError']
+async function recargar() {
+  cleanup()
+  vi.resetModules()
+  ApiError = (await import('@tindivo/api-client')).ApiError
+  useCreateOrder = (await import('../use-create-order')).useCreateOrder
+}
+async function otraPestana() {
+  sessionStorage.clear()
+  await recargar()
+}
+const abrir = () => renderHook(() => useCreateOrder()).result
+async function enviar(form: ReturnType<typeof abrir>, extra: Partial<typeof pedido> = {}) {
+  await act(async () => {
+    await form.current.submit({ ...pedido, ...extra }, true)
+  })
+  return form.current.error
+}
+/** El rato que se tarda en leer un aviso: antes, otro toque no cuenta. */
+const leer = () => vi.setSystemTime(Date.now() + 2_000)
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  localStorage.clear()
+  sessionStorage.clear()
+  claves.clear()
+  creados = []
+  corte = null
+  cuenta.id = 'cajera-a'
+  post.mockReset().mockImplementation(async (_path, cuerpo, clave) => {
+    const este = corte
+    corte = null
+    if (este === 'ida') throw new TypeError('Failed to fetch')
+    const res = servidor(cuenta.id, JSON.parse(JSON.stringify(cuerpo)), clave)
+    if (este === 'vuelta') throw new TypeError('Failed to fetch')
+    return res
+  })
+  await recargar()
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
+
+describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-1)', () => {
+  const VIEJA = '11111111-1111-4111-8111-111111111111'
+  /** Los dos formatos anteriores, tal como quedaban en `sessionStorage`. */
+  const formatos: [string, () => void][] = [
+    ['el de producción', () => sessionStorage.setItem('tindivo:new-order-key', VIEJA)],
+    [
+      'el de las ramas de prueba',
+      () => sessionStorage.setItem('tindivo:new-order-attempt', `${VIEJA}|${Date.now()}`),
+    ],
+  ]
+
+  it.each(
+    formatos,
+  )('%s: el pedido había entrado; tras actualizar, el reintento no crea otro', async (_f, guardar) => {
+    guardar()
+    servidor('cajera-a', cuerpoDe(pedido), VIEJA)
+    await recargar()
+    await enviar(abrir())
+    expect(post.mock.lastCall?.[2]).toBe(VIEJA)
+    expect(creados).toHaveLength(1)
+  })
+
+  it('había entrado y el de ahora es otro: lo avisa sin crearlo, y el siguiente toque sí lo crea', async () => {
+    formatos[0]?.[1]()
+    servidor('cajera-a', cuerpoDe(pedido), VIEJA)
+    await recargar()
+    const form = abrir()
+    expect(await enviar(form, { name: 'Otro vecino' })).toContain('ya quedó registrado')
+    expect(creados).toHaveLength(1)
+    leer()
+    expect(await enviar(form, { name: 'Otro vecino' })).toBeNull()
+    expect(creados.map((c) => c.nombre)).toEqual(['Vecina', 'Otro vecino'])
+  })
+
+  it('no había entrado: se crea con esa clave, y no se vuelve a usar aunque se recargue', async () => {
+    formatos[0]?.[1]()
+    await recargar()
+    await enviar(abrir())
+    expect(creados).toHaveLength(1)
+    await recargar()
+    const form = abrir()
+    // No se sabe si lo que quedó sin confirmar era ese mismo pedido: se dice una vez.
+    expect(await enviar(form, { name: 'Otro vecino' })).toContain('no sabemos si entró')
+    leer()
+    expect(await enviar(form, { name: 'Otro vecino' })).toBeNull()
+    expect(post.mock.lastCall?.[2]).not.toBe(VIEJA)
+    expect(creados).toHaveLength(2)
+  })
+
+  it('otro corte con esa clave y se cierra la pestaña: la nueva la sigue llevando', async () => {
+    formatos[0]?.[1]()
+    servidor('cajera-a', cuerpoDe(pedido), VIEJA)
+    await recargar()
+    corte = 'vuelta'
+    await enviar(abrir())
+    await otraPestana()
+    await enviar(abrir())
+    expect(post.mock.lastCall?.[2]).toBe(VIEJA)
+    expect(creados).toHaveLength(1)
+  })
+
+  it('en esa pestaña entra antes otra cajera: su pedido se crea, y a la primera no se le pierde la clave', async () => {
+    formatos[0]?.[1]()
+    servidor('cajera-a', cuerpoDe(pedido), VIEJA)
+    await recargar()
+    cuenta.id = 'cajera-b'
+    expect(await enviar(abrir(), { name: 'De B' })).toBeNull()
+    cuenta.id = 'cajera-a'
+    await enviar(abrir())
+    expect(creados.map((c) => c.cuenta)).toEqual(['cajera-a', 'cajera-b'])
+  })
+})
+
+describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
+  const OTRO = { phone: '987654002' }
+
+  it.each([
+    ['en la misma pestaña', async () => cleanup()],
+    ['en otra pestaña', otraPestana],
+  ])('%s: el primero nunca entró y el segundo se crea; el recordatorio del primero sigue', async (_c, seguir) => {
+    corte = 'ida'
+    await enviar(abrir())
+    await seguir()
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654002'])
+
+    // El primero se vuelve a escribir, o va otro distinto: el panel lo dice antes de enviar, una sola vez.
+    const form = abrir()
+    expect(await enviar(form)).toContain('no sabemos si entró')
+    expect(creados).toHaveLength(1)
+    leer()
+    expect(await enviar(form)).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654002', '987654001'])
+    cleanup()
+    expect(await enviar(abrir(), { name: 'Otro vecino' })).toBeNull()
+  })
+
+  it('con otro corte en medio del segundo, tampoco se pierde', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    const form = abrir()
+    corte = 'ida'
+    await enviar(form, OTRO)
+    expect(await enviar(form, OTRO)).toBeNull()
+    expect(await enviar(abrir(), { name: 'Otro vecino' })).toContain('no sabemos si entró')
+  })
+
+  it('el primero sí había entrado: el servidor lo dice y no se crea nada con su clave', async () => {
+    corte = 'vuelta'
+    await enviar(abrir())
+    expect(await enviar(abrir(), OTRO)).toContain('ya quedó registrado')
+    expect(creados.map((c) => c.celular)).toEqual(['987654001'])
+  })
+
+  it('el mismo pedido, celular incluido, desde otro formulario de la pestaña: se crea sin dejar avisos (control)', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    expect(await enviar(abrir())).toBeNull()
+    expect(creados).toHaveLength(1)
+    expect(localStorage).toHaveLength(0)
+    expect(await enviar(abrir(), { name: 'Otro vecino' })).toBeNull()
+  })
+
+  it('en el MISMO formulario se borra todo y se escribe el de otro cliente: el recordatorio también sigue', async () => {
+    corte = 'ida'
+    const form = abrir()
+    await enviar(form)
+    expect(await enviar(form, { ...OTRO, name: 'Otro vecino' })).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('en el mismo formulario solo se corrige el celular: es el mismo pedido, sin avisos después (control)', async () => {
+    corte = 'ida'
+    const form = abrir()
+    await enviar(form)
+    expect(await enviar(form, OTRO)).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
+  })
+
+  it('el celular sigue sin guardarse', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    await enviar(abrir(), OTRO)
+    const guardado = JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])
+    expect(guardado).not.toContain('98765400')
+  })
+})
