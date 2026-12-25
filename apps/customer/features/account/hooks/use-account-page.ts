@@ -308,8 +308,8 @@ export function useAccountPage() {
   }
 
   async function signOut() {
-    await signOutDevice()
-    clearOnboardingResume()
+    // Sale la cuenta que enseña esta pantalla. Lo que haya a medias de otra que entró no es suyo.
+    if (await signOutDevice(sessionRef.current?.userId)) clearOnboardingResume()
     router.replace('/')
   }
 
@@ -324,8 +324,7 @@ export function useAccountPage() {
         'y esos equipos dejarán de recibir avisos de tus pedidos.',
     )
     if (!ok) return
-    await signOutEverywhereDevice()
-    clearOnboardingResume()
+    if (await signOutEverywhereDevice(sessionRef.current?.userId)) clearOnboardingResume()
     router.replace('/')
   }
 

@@ -2,6 +2,7 @@
 
 import { ApiError } from '@tindivo/api-client'
 import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
+import { savedAccount } from '@tindivo/supabase'
 import { Button } from '@tindivo/ui'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
@@ -39,11 +40,12 @@ export function DeleteAccountPanel() {
     if (!confirmed) return
     setPhase('working')
     setError(null)
+    const cuenta = savedAccount(getSupabaseBrowser())
     try {
       await api.request<void>('/customer/account', { method: 'DELETE' })
       // La cuenta ya no existe: solo queda soltar el aparato. Un fallo aquí no
       // importa (el token ya no vale), así que no se muestra como error.
-      await signOutDevice().catch(() => undefined)
+      await signOutDevice(cuenta).catch(() => undefined)
       setPhase('done')
     } catch (err) {
       setError(

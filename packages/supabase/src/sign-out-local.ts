@@ -33,6 +33,14 @@ export function watchSession(client: object, read: ReadSaved): void {
 }
 
 /**
+ * De qué cuenta es la sesión guardada en este navegador, AHORA y sin esperar: para fijar quién empieza una salida antes
+ * de la primera espera. `null` si no hay ninguna.
+ */
+export function savedAccount(client: object): string | null {
+  return savedSession.get(client)?.()?.account ?? null
+}
+
+/**
  * Sale quien pulsó, o quien tenía la sesión al llamar: se fija antes de la primera espera, porque durante una renovación
  * puede entrar otra cuenta. Si no había nadie, nadie sale (`''` no es ninguna cuenta).
  *
@@ -42,7 +50,7 @@ export function watchSession(client: object, read: ReadSaved): void {
 async function signOut(
   client: SignOutCapableClient,
   scope: 'local' | 'global',
-  account?: string,
+  account: string | null,
 ): Promise<{ error: AuthError | null }> {
   const saved = savedSession.get(client)
   leaving.set(client, account ?? (saved && (saved() ?? { account: '' }).account))
@@ -69,12 +77,14 @@ async function signOut(
  * refresh inválido hay error y además se borra. Quien
  * llama tiene que mirar `error` antes de dar la sesión por cerrada.
  *
- * `account` es quien pulsó (si no se dice, quien tenía la sesión al llamar). Si al tocarle el turno la sesión ya es de otra cuenta, o si otra entra mientras responde el
- * servidor, devuelve error y NO borra la sesión que hay (`session-guard.ts`, CAX-D-008).
+ * `account` es quien pulsó, fijado antes de la primera espera de quien llama. Es obligatorio para que nadie se lo calle:
+ * `null` es «no se sabe», y entonces sale quien tenía la sesión al llamar. Si al tocarle el turno la sesión ya es de
+ * otra cuenta, o si otra entra mientras responde el servidor, devuelve error y NO borra la sesión que hay
+ * (`session-guard.ts`, CAX-D-008).
  */
 export async function signOutLocal(
   client: SignOutCapableClient,
-  account?: string,
+  account: string | null,
 ): Promise<{ error: AuthError | null }> {
   return signOut(client, 'local', account)
 }
@@ -99,7 +109,7 @@ export interface CloseSessionCapableClient extends SignOutCapableClient {
  */
 export async function closeLocalSession(
   client: CloseSessionCapableClient,
-  account?: string,
+  account: string | null,
 ): Promise<'ok' | 'error' | 'stale'> {
   try {
     const { error } = await signOutLocal(client, account)
@@ -112,7 +122,7 @@ export async function closeLocalSession(
     const { data, error } = await client.auth.getSession()
     if (error) return 'error'
     if (!data.session) return 'ok'
-    return account !== undefined && data.session.user.id !== account ? 'stale' : 'error'
+    return account !== null && data.session.user.id !== account ? 'stale' : 'error'
   } catch {
     return 'error'
   }
@@ -135,7 +145,7 @@ export async function closeLocalSession(
  */
 export async function signOutEverywhere(
   client: SignOutCapableClient,
-  account?: string,
+  account: string | null,
 ): Promise<{ error: AuthError | null }> {
   return signOut(client, 'global', account)
 }

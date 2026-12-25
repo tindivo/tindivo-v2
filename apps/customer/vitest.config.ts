@@ -13,8 +13,11 @@ import { defineConfig } from 'vitest/config'
  *
  * TypeScript no lo detecta —resuelve por `paths` y compila igual— así que el
  * síntoma aparece solo al ejecutar los tests.
+ *
+ * El JSX automático es solo para las pruebas, igual que en `apps/negocios/vitest.config.ts` (allí está el porqué).
  */
 export default defineConfig({
+  oxc: { jsx: { runtime: 'automatic' } },
   resolve: {
     alias: {
       '@': resolve(__dirname, './'),

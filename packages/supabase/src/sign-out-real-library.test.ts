@@ -118,8 +118,8 @@ async function abrirPestana() {
     quien,
     entrar,
     salir: (cuenta: string) => closeLocalSession(client, cuenta),
-    salirDeTodos: (cuenta?: string) => signOutEverywhere(client, cuenta),
-    salirDeAqui: (cuenta?: string) => signOutLocal(client, cuenta),
+    salirDeTodos: (cuenta: string | null) => signOutEverywhere(client, cuenta),
+    salirDeAqui: (cuenta: string | null) => signOutLocal(client, cuenta),
   }
 }
 
@@ -504,7 +504,7 @@ describe.each([
     ['todos los dispositivos', 'global'],
   ] as const)('sin decir la cuenta: A sale de %s con el token vencido y B entra al renovar', async (_d, scope) => {
     const { a, b, renovada } = await pestanaConTokenVencido()
-    const saliendo = scope === 'local' ? a.salirDeAqui() : a.salirDeTodos()
+    const saliendo = scope === 'local' ? a.salirDeAqui(null) : a.salirDeTodos(null)
     const refresco = await espera('refresh_token')
     await b.entrar('cajera-b')
     refresco.responder(Response.json(renovada()))
@@ -565,7 +565,7 @@ it('dos fábricas sobre el mismo cliente no se bloquean', async () => {
 it('sin decir la cuenta y sin nadie más, la salida cierra', async () => {
   const a = await abrirPestana()
   await a.entrar('cajera-a')
-  const saliendo = a.salirDeAqui()
+  const saliendo = a.salirDeAqui(null)
   ;(await espera(LOGOUT)).responder(vacia())
   expect((await saliendo).error).toBeNull()
   expect(tarro.size).toBe(0)

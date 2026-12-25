@@ -10,6 +10,7 @@ export {
   type CloseSessionCapableClient,
   closeLocalSession,
   type SignOutCapableClient,
+  savedAccount,
   signOutEverywhere,
   signOutLocal,
 } from './sign-out-local'

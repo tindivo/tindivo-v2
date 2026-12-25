@@ -1,6 +1,11 @@
 'use client'
 
-import { sessionVerdict, shouldClearStaleSession, signOutLocal } from '@tindivo/supabase'
+import {
+  savedAccount,
+  sessionVerdict,
+  shouldClearStaleSession,
+  signOutLocal,
+} from '@tindivo/supabase'
 import { useEffect, useRef } from 'react'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
 import type { CustomerProfile, PromoReason } from '@/features/checkout/types'
@@ -41,6 +46,8 @@ export function useCheckoutAuth(state: CheckoutState) {
       return
     }
     const supabase = getSupabaseBrowser()
+    // De quién es la sesión que se pregunta: mientras responde puede entrar otra cuenta, y esa no se limpia.
+    const cuenta = savedAccount(supabase)
     // Validamos contra el servidor con getUser() (no solo getSession() cacheado):
     // una sesión obsoleta de un usuario borrado pasaría getSession() pero fallaría
     // aquí, evitando que el onboarding escriba con un user_id inexistente
@@ -72,8 +79,8 @@ export function useCheckoutAuth(state: CheckoutState) {
           // esto no es un logout que haya pedido nadie, y con scope global una
           // sesión rancia en el móvil echaría al cliente de los demás
           // dispositivos sin que tocara nada.
-          if (shouldClearStaleSession({ data: userData, error })) {
-            await signOutLocal(supabase).catch(() => {})
+          if (cuenta && shouldClearStaleSession({ data: userData, error })) {
+            await signOutLocal(supabase, cuenta).catch(() => {})
           }
           openedSheetRef.current = true
           ob.openSheet({ next: '/checkout', inPlace: true })
