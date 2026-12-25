@@ -106,17 +106,17 @@ class CartStoreTest {
             store.add("n", "Pollería", line("b"))
             val signature = checkNotNull(store.current()).lines[0].signature
 
-            store.setQuantity(signature, 4)
+            store.setQuantity(signature, 4, null)
             assertEquals(5, checkNotNull(store.current()).count)
 
-            store.remove(signature)
+            store.remove(signature, null)
             assertEquals(listOf("b"), checkNotNull(store.current()).lines.map { it.itemId })
 
-            store.remove(checkNotNull(store.current()).lines.single().signature)
+            store.remove(checkNotNull(store.current()).lines.single().signature, null)
             assertNull(store.current())
 
             store.add("n", "Pollería", line())
-            store.clear()
+            store.clear(null, checkNotNull(store.current()).fingerprint())
             assertNull(store.current())
         }
 
@@ -167,7 +167,7 @@ class CartStoreTest {
             val cart = checkNotNull(store.current())
             assertEquals(MAX_LINES, cart.lines.size)
             assertEquals(BigDecimal("5249999999475.00"), cart.subtotal)
-            val ui = cart.toUi() as CartUiState.Filled
+            val ui = cart.toUi(viewer = null) as CartUiState.Filled
             assertEquals("S/ 5,249,999,999,475.00", ui.subtotal.replace('\u00A0', ' '))
             assertEquals("S/ 104,999,999,989.50", ui.lines[0].total.replace('\u00A0', ' '))
         }
@@ -220,8 +220,8 @@ class CartStoreTest {
             val signature = checkNotNull(store.current()).lines.single().signature
 
             coroutineScope {
-                launch { store.changeQuantity(signature, 1) }
-                launch { store.changeQuantity(signature, 1) }
+                launch { store.changeQuantity(signature, 1, null) }
+                launch { store.changeQuantity(signature, 1, null) }
             }
 
             assertEquals(4, checkNotNull(store.current()).count)
@@ -234,9 +234,9 @@ class CartStoreTest {
             store.add("n", "Pollería", line(quantity = 1))
             val signature = checkNotNull(store.current()).lines.single().signature
 
-            store.changeQuantity(signature, -1)
+            store.changeQuantity(signature, -1, null)
             assertEquals(1, checkNotNull(store.current()).count)
-            store.changeQuantity(signature, MAX_QUANTITY + 5)
+            store.changeQuantity(signature, MAX_QUANTITY + 5, null)
             assertEquals(MAX_QUANTITY, checkNotNull(store.current()).count)
         }
 

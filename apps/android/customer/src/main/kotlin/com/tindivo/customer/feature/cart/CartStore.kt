@@ -214,57 +214,51 @@ class CartStore(
         return result
     }
 
+    /** Fija la cantidad de la línea en la bolsa de [accountId], la cuenta que lo pidió (ver [editAs]). */
     suspend fun setQuantity(
         signature: String,
         quantity: Int,
-    ) {
-        store.updateData { raw ->
-            if (raw.isForeign()) {
-                raw
-            } else {
-                raw
-                    ?.toCartOrNull()
-                    ?.setQuantity(signature, quantity)
-                    ?.toSnapshot()
-                    ?.keepingOf(raw)
-            }
-        }
-    }
+        accountId: String?,
+    ) = editAs(accountId) { raw -> raw.edited { it.setQuantity(signature, quantity) } }
 
-    /** Suma [delta] a la cantidad de la línea leyendo y escribiendo bajo la misma escritura: dos toques seguidos suman dos. */
+    /**
+     * Suma [delta] a la cantidad de la línea leyendo y escribiendo bajo la misma escritura: dos toques seguidos suman dos.
+     * [accountId] es la cuenta que lo pidió (ver [editAs]).
+     */
     suspend fun changeQuantity(
         signature: String,
         delta: Int,
+        accountId: String?,
+    ) = editAs(accountId) { raw -> raw.edited { it.changeQuantity(signature, delta) } }
+
+    /** Quita la línea de la bolsa de [accountId], la cuenta que lo pidió (ver [editAs]). */
+    suspend fun remove(
+        signature: String,
+        accountId: String?,
+    ) = editAs(accountId) { raw -> raw.edited { it.removeLine(signature) } }
+
+    /**
+     * Vacía la bolsa que [accountId] aceptó vaciar: la de huella [fingerprint], que es la que tenía a la vista. Si dentro
+     * de la escritura la cuenta ya es otra, o la bolsa ya no es esa, no toca nada: una confirmación no vale para otra bolsa.
+     */
+    suspend fun clear(
+        accountId: String?,
+        fingerprint: String,
+    ) = editAs(accountId) { raw -> raw.takeIf { it.toCartOrNull()?.fingerprint() != fingerprint } }
+
+    /**
+     * Cambia la bolsa a pedido de [accountId] (`null`, un invitado). El pedido puede esperar su turno para escribir y,
+     * mientras tanto, entrar otra persona: por eso la cuenta la trae quien tocó, sin valor por defecto, y se comprueba
+     * DENTRO de la escritura ([writableBy]). Si ya no es la vigente, o la bolsa es de otra cuenta, queda idéntica.
+     */
+    private suspend fun editAs(
+        accountId: String?,
+        change: (CartSnapshot) -> CartSnapshot?,
     ) {
         store.updateData { raw ->
-            if (raw.isForeign()) {
-                raw
-            } else {
-                raw
-                    ?.toCartOrNull()
-                    ?.changeQuantity(signature, delta)
-                    ?.toSnapshot()
-                    ?.keepingOf(raw)
-            }
+            val mine = raw?.takeIf { it.writableBy(accountId) }?.visibleTo(accountId)
+            if (mine == null) raw else change(mine)
         }
-    }
-
-    suspend fun remove(signature: String) {
-        store.updateData { raw ->
-            if (raw.isForeign()) {
-                raw
-            } else {
-                raw
-                    ?.toCartOrNull()
-                    ?.removeLine(signature)
-                    ?.toSnapshot()
-                    ?.keepingOf(raw)
-            }
-        }
-    }
-
-    suspend fun clear() {
-        store.updateData { raw -> if (raw.isForeign()) raw else null }
     }
 
     /**
@@ -402,6 +396,10 @@ private fun CartSnapshot.keepingReservationOf(previous: CartSnapshot?): CartSnap
 /** Editar la bolsa propia conserva la reserva y el dueño. */
 private fun CartSnapshot.keepingOf(previous: CartSnapshot?): CartSnapshot =
     copy(reservation = previous?.reservation, owner = previous?.owner)
+
+/** [change] sobre la bolsa guardada, conservando su reserva y su dueño. Una que no se puede leer cuenta como «sin bolsa». */
+private fun CartSnapshot.edited(change: (Cart) -> Cart?): CartSnapshot? =
+    toCartOrNull()?.let(change)?.toSnapshot()?.keepingOf(this)
 
 /** Lo que [account] ve de lo guardado: la bolsa con otro dueño (o con dueño y sin cuenta) no es suya. */
 private fun CartSnapshot?.visibleTo(account: String?): CartSnapshot? =

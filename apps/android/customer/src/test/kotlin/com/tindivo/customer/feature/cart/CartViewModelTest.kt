@@ -92,8 +92,8 @@ class CartViewModelTest {
 
     @Test
     fun `sin bolsa la pantalla esta vacia`() {
-        assertEquals(CartUiState.Empty, null.toUi())
-        assertEquals(CartUiState.Empty, Cart("n", "Negocio", emptyList()).toUi())
+        assertEquals(CartUiState.Empty, null.toUi(viewer = null))
+        assertEquals(CartUiState.Empty, Cart("n", "Negocio", emptyList()).toUi(viewer = null))
     }
 
     @Test
@@ -106,7 +106,7 @@ class CartViewModelTest {
                 listOf(line(price = "10.10", quantity = 3, modifiers = listOf(queso), note = "sin ají"), line("b")),
             )
 
-        val ui = cart.toUi() as CartUiState.Filled
+        val ui = cart.toUi(viewer = null) as CartUiState.Filled
 
         assertEquals("Pollería", ui.businessName)
         assertEquals(listOf(CartOptionUi("Extras", "Queso")), ui.lines[0].options)
@@ -121,14 +121,14 @@ class CartViewModelTest {
     @Test
     fun `cada linea lleva la foto de su plato, o null si no tiene`() {
         val withPhoto = line("a").copy(imageUrl = "https://img.test/a.webp")
-        val ui = Cart("n", "Negocio", listOf(withPhoto, line("b"))).toUi() as CartUiState.Filled
+        val ui = Cart("n", "Negocio", listOf(withPhoto, line("b"))).toUi(viewer = null) as CartUiState.Filled
         assertEquals("https://img.test/a.webp", ui.lines[0].imageUrl)
         assertNull(ui.lines[1].imageUrl)
     }
 
     @Test
     fun `con 50 unidades no se puede subir mas`() {
-        val ui = Cart("n", "Negocio", listOf(line(quantity = MAX_QUANTITY))).toUi() as CartUiState.Filled
+        val ui = Cart("n", "Negocio", listOf(line(quantity = MAX_QUANTITY))).toUi(viewer = null) as CartUiState.Filled
         assertFalse(ui.lines.single().canIncrease)
     }
 
@@ -141,6 +141,7 @@ class CartViewModelTest {
             store.add("n", "Pollería", line(quantity = 2))
             val viewModel = viewModel()
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
+            val bag = viewModel.filled().bag
             val signature =
                 viewModel
                     .filled()
@@ -148,15 +149,15 @@ class CartViewModelTest {
                     .single()
                     .signature
 
-            viewModel.changeQuantity(signature, 1)
+            viewModel.changeQuantity(bag, signature, 1)
             viewModel.awaitQuantity(3)
-            viewModel.changeQuantity(signature, -1)
+            viewModel.changeQuantity(bag, signature, -1)
             viewModel.awaitQuantity(2)
-            viewModel.changeQuantity(signature, -1)
+            viewModel.changeQuantity(bag, signature, -1)
             viewModel.awaitQuantity(1)
 
             // Con 1 unidad el «−» no hace nada: para sacar el plato está quitar.
-            viewModel.changeQuantity(signature, -1)
+            viewModel.changeQuantity(bag, signature, -1)
             assertEquals(1, store.current()?.count)
         }
 
@@ -167,18 +168,14 @@ class CartViewModelTest {
             store.add("n", "Pollería", line("b"))
             val viewModel = viewModel()
             backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
-            val first =
-                viewModel
-                    .filled()
-                    .lines
-                    .first()
-                    .signature
+            val shown = viewModel.filled()
+            val first = shown.lines.first().signature
 
-            viewModel.remove(first)
+            viewModel.remove(shown.bag, first)
             val after = viewModel.state.first { it is CartUiState.Filled && it.lines.size == 1 } as CartUiState.Filled
             assertEquals(listOf("Lomo b"), after.lines.map { it.name })
 
-            viewModel.clear()
+            viewModel.clear(after.bag)
             assertEquals(CartUiState.Empty, viewModel.state.first { it == CartUiState.Empty })
         }
 }

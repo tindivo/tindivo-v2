@@ -14,6 +14,7 @@ abstract class BolsaV31CapturasBase(
 ) : CapturaV31(perfil) {
     private val estado =
         CartUiState.Filled(
+            bag = BagRef(viewer = null, fingerprint = "huella"),
             businessId = "negocio-1",
             businessName = "La Florencia",
             lines =
@@ -48,7 +49,7 @@ abstract class BolsaV31CapturasBase(
 
     protected fun bolsa(escalaDeFuente: Float = 1f) =
         captura("bolsa", escalaDeFuente = escalaDeFuente) {
-            CartScreen(state = estado, actions = CartActions({}, {}, {}, { _, _ -> }, {}, {}, {}))
+            CartScreen(state = estado, actions = CartActions({}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}))
         }
 
     @Test

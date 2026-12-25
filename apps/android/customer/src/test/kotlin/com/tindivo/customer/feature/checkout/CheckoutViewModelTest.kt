@@ -107,7 +107,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
         runTest(dispatcher) {
             val vm = ready()
 
-            cartStore.setQuantity(cart().lines.first().signature, 3)
+            cartStore.setQuantity(cart().lines.first().signature, 3, "user-1")
             advanceUntilIdle()
 
             assertEquals(2, quotes().size)

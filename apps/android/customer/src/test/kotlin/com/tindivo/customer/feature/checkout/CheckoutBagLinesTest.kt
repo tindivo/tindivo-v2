@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.checkout
 
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartStore
+import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,7 +87,7 @@ class CheckoutBagLinesTest : CheckoutHarness() {
             )
             val seen = recordFromNow(viewModel)
 
-            cartStore.clear()
+            cartStore.clear("user-1", checkNotNull(cartStore.current()).fingerprint())
             advanceUntilIdle()
 
             assertTrue(seen.toString(), seen.drop(1).all { it.lines.isEmpty() })

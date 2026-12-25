@@ -32,10 +32,11 @@ abstract class BolsaCapturasBase(
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val sinAcciones = CartActions({}, {}, {}, { _, _ -> }, {}, {}, {})
+    private val sinAcciones = CartActions({}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {})
 
     private val conDosProductos =
         CartUiState.Filled(
+            bag = BagRef(viewer = null, fingerprint = "huella"),
             businessId = "negocio-1",
             businessName = "Pollería Don Lucho",
             lines =
