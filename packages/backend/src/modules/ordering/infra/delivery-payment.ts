@@ -42,12 +42,30 @@ function isConfirmationDisabled(error: RpcError): boolean {
   )
 }
 
+/**
+ * La base está revertida (CAX-A2-005): los rollbacks quitan las cuatro funciones de la 0302 y esta API se queda puesta,
+ * porque el APK publicado necesita sus campos. PGRST202 lo dice PostgREST; 42883, Postgres, mientras PostgREST no recarga
+ * su esquema. Se mira el nombre: que falte otra función es un fallo nuestro y sigue siendo 500.
+ */
+const MISSING_FUNCTION = new Set(['PGRST202', '42883'])
+function isMissing(error: RpcError, ...names: string[]): boolean {
+  return (
+    MISSING_FUNCTION.has(error.code ?? '') &&
+    names.some((name) => new RegExp(`\\bpublic\\.${name}\\b`).test(error.message))
+  )
+}
+
 /** Lo que dijo la RPC cuando se negó; `null` si el fallo no es de negocio. */
 export function deliveryPaymentDomainError(error: RpcError): DomainError | null {
   if (error.code === 'P0002') return new DomainError('Pedido no encontrado', 'not_found')
-  if (isConfirmationDisabled(error))
+  if (isConfirmationDisabled(error) || isMissing(error, 'confirm_delivery_payment'))
     return new DomainError(
       'Por ahora no se puede confirmar el pago desde aquí. El pago no quedó confirmado: avisa a Tindivo.',
+      'conflict',
+    )
+  if (isMissing(error, 'reject_delivery_payment_proof'))
+    return new DomainError(
+      'Por ahora no se puede revisar la captura desde aquí. Avisa a Tindivo.',
       'conflict',
     )
   if (error.code !== 'P0001') return null
@@ -66,7 +84,7 @@ function unexpected(what: string, error: unknown): Error {
 
 /**
  * El intento que gastaría la próxima captura del pago único, o `null` si el pedido no es de
- * ese tipo (la API entonces deja hablar al prepago). El resto de negativas sí se lanzan.
+ * ese tipo o la base no lo conoce (la API entonces deja hablar al prepago: 409). El resto de negativas sí se lanzan.
  */
 export async function deliveryProofNextAttempt(
   db: TypedSupabaseClient,
@@ -79,6 +97,7 @@ export async function deliveryProofNextAttempt(
   })
   if (error) {
     if (error.code === 'P0001' && error.hint === 'order_not_pending_yape') return null
+    if (isMissing(error, 'delivery_payment_proof_next_attempt')) return null
     throw (
       deliveryPaymentDomainError(error) ??
       unexpected('No se pudo consultar el intento de la captura', error)
@@ -96,8 +115,8 @@ export interface RegisteredDeliveryProof {
 }
 
 /**
- * El cliente registra la captura del pago único. Devuelve `null` si el pedido no es de ese tipo
- * (la API entonces deja el error del prepago). NO cambia el estado del pedido.
+ * El cliente registra la captura del pago único. Devuelve `null` si el pedido no es de ese tipo o la base no
+ * lo conoce (la API entonces deja el error del prepago). NO cambia el estado del pedido.
  */
 export async function registerDeliveryPaymentProof(
   db: TypedSupabaseClient,
@@ -112,6 +131,7 @@ export async function registerDeliveryPaymentProof(
   })
   if (error) {
     if (error.code === 'P0001' && error.hint === 'order_not_pending_yape') return null
+    if (isMissing(error, 'register_delivery_payment_proof')) return null
     throw (
       deliveryPaymentDomainError(error) ??
       unexpected('No se pudo registrar la captura del pago', error)

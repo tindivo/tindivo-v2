@@ -87,6 +87,54 @@ describe('el prepago sigue primero: el pago único solo entra cuando el prepago 
   })
 })
 
+/** Lo que responden PostgREST y Postgres cuando la función no existe. */
+const falta = (funcion: string) => [
+  {
+    code: 'PGRST202',
+    message: `Could not find the function public.${funcion}(p_order_id) in the schema cache`,
+  },
+  { code: '42883', message: `function public.${funcion}(p_order_id => uuid) does not exist` },
+]
+
+describe('con la base revertida, esta API sigue sirviendo (CAX-A2-005)', () => {
+  it.each(
+    falta('delivery_payment_proof_next_attempt'),
+  )('$code al pedir el intento: la negativa del prepago', async (error) => {
+    const { db } = dbWith({
+      prepay_proof_next_attempt: NOT_PREPAID,
+      delivery_payment_proof_next_attempt: { data: null, error },
+    })
+    await expect(nextProofAttempt(db, 'o', 'u')).rejects.toMatchObject({
+      code: 'invalid_state_transition',
+    })
+  })
+
+  it.each(
+    falta('register_delivery_payment_proof'),
+  )('$code al registrar: no es pago único', async (error) => {
+    const { db } = dbWith({ register_delivery_payment_proof: { data: null, error } })
+    expect(await registerDeliveryPaymentProof(db, 'o', 'u', 'p')).toBeNull()
+  })
+
+  it.each([
+    ...falta('confirm_delivery_payment').map((e) => ({
+      ...e,
+      texto: /no se puede confirmar el pago/,
+    })),
+    ...falta('reject_delivery_payment_proof').map((e) => ({ ...e, texto: /no se puede revisar/ })),
+  ])('$message: conflict para la cajera', ({ texto, ...error }) => {
+    const e = deliveryPaymentDomainError(error)
+    expect(e?.code).toBe('conflict')
+    expect(e?.message).toMatch(texto)
+  })
+
+  it('que falte otra función no se disfraza', () => {
+    for (const error of [...falta('advance_order'), ...falta('confirm_delivery_payment_v2')]) {
+      expect(deliveryPaymentDomainError(error)).toBeNull()
+    }
+  })
+})
+
 describe('deliveryPaymentDomainError', () => {
   it.each([
     ['P0002', undefined, 'not_found'],
