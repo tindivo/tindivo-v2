@@ -1,8 +1,6 @@
 package com.tindivo.customer.di
 
 import android.content.Context
-import androidx.datastore.core.DataStoreFactory
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.core.network.GeneratedJson
 import com.tindivo.core.network.PrepayRepository
 import com.tindivo.core.network.ProofUploader
@@ -13,10 +11,9 @@ import com.tindivo.customer.feature.orders.AndroidProofImageEncoder
 import com.tindivo.customer.feature.orders.ApiPrepayGateway
 import com.tindivo.customer.feature.orders.PrepayGateway
 import com.tindivo.customer.feature.orders.ProofDoubts
-import com.tindivo.customer.feature.orders.ProofDoubtsSerializer
-import com.tindivo.customer.feature.orders.ProofDoubtsSnapshot
 import com.tindivo.customer.feature.orders.ProofImageEncoder
 import com.tindivo.customer.feature.orders.StorageOrigin
+import com.tindivo.customer.feature.orders.proofDoubtsStore
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -69,13 +66,7 @@ internal object PrepayModule {
         @IoDispatcher io: CoroutineDispatcher,
     ): ProofDoubts =
         ProofDoubts(
-            DataStoreFactory.create(
-                serializer = ProofDoubtsSerializer,
-                corruptionHandler =
-                    ReplaceFileCorruptionHandler<ProofDoubtsSnapshot>(produceNewData = { ProofDoubtsSnapshot() }),
-                scope = CoroutineScope(io + SupervisorJob()),
-                produceFile = { File(context.filesDir, PROOF_DOUBTS_FILE) },
-            ),
+            proofDoubtsStore(CoroutineScope(io + SupervisorJob())) { File(context.filesDir, PROOF_DOUBTS_FILE) },
         )
 
     /** Al borrar una cuenta, la limpieza también olvida sus capturas inciertas. */

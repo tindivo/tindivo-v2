@@ -2,10 +2,14 @@ package com.tindivo.customer.feature.orders
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.customer.feature.AccountScopedData
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -179,7 +183,22 @@ private fun ProofDoubtsSnapshot.settling(
     }
 }
 
-/** Un archivo ilegible o de otra versión es [CorruptionException]. */
+/**
+ * El DataStore de [ProofDoubts], con lo que se hace ante un archivo ilegible o de otra versión: queda como perdido, nunca
+ * como «ninguna duda» (C1D-005). Si ni eso se puede escribir, DataStore lanza `IOException`.
+ */
+fun proofDoubtsStore(
+    scope: CoroutineScope,
+    produceFile: () -> File,
+): DataStore<ProofDoubtsSnapshot> =
+    DataStoreFactory.create(
+        serializer = ProofDoubtsSerializer,
+        corruptionHandler = ReplaceFileCorruptionHandler { ProofDoubtsSnapshot(lost = true) },
+        scope = scope,
+        produceFile = produceFile,
+    )
+
+/** Un archivo ilegible o de otra versión es [CorruptionException]: ver [proofDoubtsStore]. */
 object ProofDoubtsSerializer : Serializer<ProofDoubtsSnapshot> {
     private val json =
         Json {
