@@ -23,6 +23,12 @@
 --       lista medida en una base concreta. Si la 0307 se repite, la preimagen original se queda.
 --       Al terminar guarda también cómo dejó cada una (`relacl_after:` y `default_acl_after:`): con eso
 --       el rollback distingue lo que alguien cambió después, y no lo pisa (CAX-A2-003).
+--       Un GRANT o un REVOKE no bloquea la tabla: solo escribe su fila de `pg_class` (o la de
+--       `pg_default_acl`). Por eso, antes de leer, se vuelve a dar al dueño el SELECT que ya tiene: no
+--       cambia ningún permiso, pero toma esa fila hasta el final. Un permiso confirmado antes entra en
+--       la preimagen; uno que llegue después espera y, si esto confirma, falla él («tuple concurrently
+--       updated»): nadie pisa a nadie en silencio. Cada espera tiene 10 s como mucho; si no entra,
+--       falla sin cambiar nada y se repite el push.
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -53,7 +59,24 @@
 -- Rollback: supabase/rollbacks/0307_client_roles_lose_direct_writes_on_server_owned_tables.rollback.sql
 -- =============================================================================
 
--- 0 · Preimagen (antes de cualquier REVOKE).
+-- 0 · Preimagen (antes de cualquier REVOKE), con cada permiso ya tomado.
+do $tomar$
+declare
+  r record;
+begin
+  -- Hasta el final de la transacción: los REVOKE y GRANT de abajo también esperan con límite.
+  perform set_config('lock_timeout', '10s', true);
+  for r in select format('%I.%I', n.nspname, c.relname) as rel, c.relowner::regrole as dueno
+             from pg_class c
+             join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+            order by 1 loop
+    execute format('grant select on table %s to %s', r.rel, r.dueno);
+  end loop;
+  alter default privileges for role postgres in schema public grant select on tables to postgres;
+end
+$tomar$;
+
 insert into public.migration_preimages (migration, item, existed, value)
 select '0307', 'relacl:' || format('%I.%I', n.nspname, c.relname), true, to_jsonb(c.relacl::text[])
   from pg_class c
@@ -108,3 +131,20 @@ select '0307', 'default_acl_after:postgres:public:r', d.defaclacl is not null, t
                    and da.defaclnamespace = 'public'::regnamespace
                    and da.defaclobjtype = 'r') as defaclacl) d
 on conflict (migration, item) do nothing;
+
+-- 5 · Una tabla creada entre la captura y el REVOKE perdería permisos que nadie guardó: se repite.
+do $check$
+declare
+  v_sin text;
+begin
+  select string_agg(substr(d.item, length('relacl_after:') + 1), ', ') into v_sin
+    from public.migration_preimages d
+   where d.migration = '0307' and d.item like 'relacl_after:%'
+     and not exists (select 1 from public.migration_preimages a
+                      where a.migration = '0307'
+                        and a.item = 'relacl:' || substr(d.item, length('relacl_after:') + 1));
+  if v_sin is not null then
+    raise exception '0307: % se creó mientras se aplicaba esta migración y no se guardó qué permisos tenía. Repite el push.', v_sin;
+  end if;
+end
+$check$;

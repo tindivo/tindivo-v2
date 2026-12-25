@@ -16,13 +16,18 @@
 -- PREIMÁGENES (CAX-004, Codex lote A R1): antes del cambio guarda en `public.migration_preimages`
 -- (tabla de la 0304) si existía la fila `timers` y si existía la clave `validationMinutes`, con su
 -- valor. El rollback restaura eso, no el 5 de la semilla. ON CONFLICT DO NOTHING: re-ejecutar no
--- pisa la preimagen. Antes bloquea la fila: si alguien la está cambiando, se guarda lo que quedó
--- (CAX-A2-003).
+-- pisa la preimagen. Antes bloquea `app_settings` contra escrituras, como la 0304: si alguien está
+-- cambiando o creando la fila `timers`, se guarda lo que quedó (CAX-A2-003, CAX-A-005). Espera 10 s
+-- como mucho; si no entra, falla (55P03) sin cambiar nada y se repite el push.
 -- =============================================================================
 
 do $lock$
+declare
+  v_lock_timeout text := current_setting('lock_timeout');
 begin
-  perform 1 from public.app_settings where key = 'timers' for update;
+  perform set_config('lock_timeout', '10s', true);
+  lock table public.app_settings in share row exclusive mode;
+  perform set_config('lock_timeout', v_lock_timeout, true);
 end
 $lock$;
 

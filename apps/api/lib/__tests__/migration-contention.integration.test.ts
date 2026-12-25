@@ -412,3 +412,107 @@ describe('0308 con la tabla de negocios bloqueada (CAX-A-004)', () => {
     expect(otra.lineas).toContain('LT|7s')
   }, 40_000)
 })
+
+describe('capturar la preimagen cuando la clave todavía no existe (CAX-A-005)', () => {
+  const CASOS = [
+    {
+      numero: '0304',
+      key: 'payment_block_window_hours',
+      item: 'app_settings.payment_block_window_hours',
+      valor: '48',
+      leer: `SELECT 'V|' || value::text FROM public.app_settings WHERE key = 'payment_block_window_hours';`,
+    },
+    {
+      numero: '0305',
+      key: 'timers',
+      item: 'app_settings.timers.validationMinutes',
+      valor: '{"validationMinutes": 12}',
+      leer: `SELECT 'V|' || (value ->> 'validationMinutes') FROM public.app_settings WHERE key = 'timers';`,
+    },
+  ]
+  const upsert = (c: (typeof CASOS)[number]) =>
+    `INSERT INTO public.app_settings (key, value) VALUES ('${c.key}', '${c.valor}')
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value;`
+  const sinPreimagen = (n: string) =>
+    `DELETE FROM public.migration_preimages WHERE migration = '${n}';`
+  const preimagen = (c: (typeof CASOS)[number]) =>
+    `SELECT 'P|' || existed || '|' || coalesce(value::text, '-') FROM public.migration_preimages
+      WHERE migration = '${c.numero}' AND item = '${c.item}';`
+  const final = (c: (typeof CASOS)[number]) => (c.numero === '0304' ? 'V|48' : 'V|12')
+
+  /** Quita la clave de verdad mientras dura la prueba y la repone después. */
+  async function sinClave(c: (typeof CASOS)[number], probar: () => Promise<void>) {
+    const { data: antes } = await db.from('app_settings').select('*').eq('key', c.key)
+    expect(antes).toHaveLength(1)
+    try {
+      await db.from('app_settings').delete().eq('key', c.key)
+      await probar()
+    } finally {
+      const { error } = await db.from('app_settings').upsert(antes ?? [])
+      expect(error).toBeNull()
+    }
+  }
+
+  it.each(
+    CASOS,
+  )('K9a. $numero: quien la crea entre la captura y el cambio espera, y su valor no se pierde', async (c) => {
+    await sinClave(c, async () => {
+      const conBarrera = conPausa(
+        migracion(c.numero),
+        'insert into public.app_settings (key, value)',
+        'SELECT pg_sleep(3);',
+      )
+      const aplicar = ensayo(
+        `SET LOCAL application_name = 'k9a';`,
+        sinPreimagen(c.numero),
+        conBarrera,
+        preimagen(c),
+      )
+      await dormida('k9a')
+      const otra = await psql(upsert(c))
+      const r = await aplicar
+      expect(r.code, r.stderr).toBe(0)
+      expect(otra.code, otra.stderr).toBe(0)
+      // La preimagen dice «no existía» y es cierto: la otra sesión no confirmó hasta que esto terminó.
+      expect(r.lineas).toContain('P|false|-')
+      expect(otra.ms, 'confirmó entre la captura y el cambio').toBeGreaterThan(1500)
+      expect((await psql(c.leer)).lineas).toEqual([final(c)])
+    })
+  }, 40_000)
+
+  it.each(
+    CASOS,
+  )('K9b. $numero: si ya la estaban creando, la espera, la guarda y el rollback la devuelve', async (c) => {
+    await sinClave(c, async () => {
+      const { terminado } = await sesionRetenida('k9b', upsert(c))
+      const r = await ensayo(
+        `SET LOCAL lock_timeout = '7s';`,
+        sinPreimagen(c.numero),
+        migracion(c.numero),
+        `SELECT 'LT|' || current_setting('lock_timeout');`,
+        preimagen(c),
+        rollback(c.numero),
+        c.leer,
+      )
+      await terminado
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual(['LT|7s', `P|true|${final(c).slice(2)}`, final(c)])
+    })
+  }, 40_000)
+
+  it.each([
+    '0304',
+    '0305',
+  ])('K9c. la %s no espera más de lo previsto a quien está cambiando la configuración', async (numero) => {
+    const { terminado } = await sesionRetenida(
+      'k9c',
+      `UPDATE public.app_settings SET value = value WHERE key = 'delivery_bands'; SELECT pg_sleep(13);`,
+      'ROLLBACK',
+    )
+    const r = await ensayo(migracion(numero))
+    await terminado
+    expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+    expect(r.stderr).toMatch(/lock timeout/i)
+    expect(r.ms).toBeLessThan(13_000)
+  }, 40_000)
+})

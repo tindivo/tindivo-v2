@@ -27,6 +27,9 @@
 -- también la 0305 y la 0307); no va en `app_settings` porque `GET /admin/settings` lista todas sus claves.
 -- Sin políticas y sin permisos para nadie fuera de `postgres`: solo la leen las migraciones y
 -- sus rollbacks. La captura usa ON CONFLICT DO NOTHING: re-ejecutar no pisa la preimagen.
+-- Antes de capturar bloquea `app_settings` contra escrituras (CAX-A-005): bloquear la fila no sirve si
+-- todavía no existe, y otra sesión podría crearla entre la captura y el cambio. Leer sigue pudiéndose.
+-- Espera 10 s como mucho; si no entra, falla (55P03) sin cambiar nada y se repite el push.
 -- =============================================================================
 
 create table if not exists public.migration_preimages (
@@ -43,6 +46,16 @@ comment on table public.migration_preimages is
   'Niega todo A PROPÓSITO (RLS sin policies, sin permisos fuera de postgres; precedente 0201). '
   'Guarda el valor previo de la configuración que cambia una migración (0304, 0305, 0307) para que su '
   'rollback lo restaure. Solo la leen y escriben las migraciones y sus rollbacks.';
+
+do $lock$
+declare
+  v_lock_timeout text := current_setting('lock_timeout');
+begin
+  perform set_config('lock_timeout', '10s', true);
+  lock table public.app_settings in share row exclusive mode;
+  perform set_config('lock_timeout', v_lock_timeout, true);
+end
+$lock$;
 
 insert into public.migration_preimages (migration, item, existed, value)
 select '0304', 'app_settings.payment_block_window_hours', s.key is not null, s.value
