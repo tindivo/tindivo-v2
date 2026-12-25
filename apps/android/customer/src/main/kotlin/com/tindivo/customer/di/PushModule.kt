@@ -188,6 +188,7 @@ object PushModule {
     fun provideNotificationPrefsStore(
         @ApplicationContext context: Context,
         @IoDispatcher io: CoroutineDispatcher,
+        @ApplicationScope scope: CoroutineScope,
     ): NotificationPrefsStore =
         DataStoreNotificationPrefsStore(
             DataStoreFactory.create(
@@ -199,5 +200,6 @@ object PushModule {
                 scope = CoroutineScope(io + SupervisorJob()),
                 produceFile = { File(context.noBackupFilesDir, NOTIFICATION_PREFS_FILE) },
             ),
+            scope,
         )
 }

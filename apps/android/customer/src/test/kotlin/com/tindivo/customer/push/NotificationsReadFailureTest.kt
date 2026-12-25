@@ -42,6 +42,8 @@ class NotificationsReadFailureTest {
             override suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs) {
                 disk.updateData { it.copy(prefs = transform(it.prefs)) }
             }
+
+            override fun remember(change: (NotificationPrefs) -> NotificationPrefs) = error("Nadie respondió nada")
         }
 
     @Before

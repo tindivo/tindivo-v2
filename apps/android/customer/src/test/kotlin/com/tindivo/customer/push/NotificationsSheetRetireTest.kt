@@ -42,6 +42,10 @@ class NotificationsSheetRetireTest {
         override suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs) {
             flow.value = transform(flow.value)
         }
+
+        override fun remember(change: (NotificationPrefs) -> NotificationPrefs) {
+            flow.value = change(flow.value)
+        }
     }
 
     private val prefs = MemoryPrefsStore()

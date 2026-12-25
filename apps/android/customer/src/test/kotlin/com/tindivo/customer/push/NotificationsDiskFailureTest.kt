@@ -2,10 +2,10 @@ package com.tindivo.customer.push
 
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
+import com.tindivo.customer.support.FaultyDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -25,19 +25,6 @@ import java.io.IOException
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NotificationsDiskFailureTest {
-    private class BrokenPrefsStore(
-        private val memory: MemoryPrefsStore,
-    ) : NotificationPrefsStore {
-        var broken = true
-        override val prefs: Flow<NotificationPrefs> = memory.prefs
-
-        override suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs) {
-            // Como DataStore: lo que no cambia nada no se escribe, y no falla.
-            if (broken && transform(memory.flow.value) != memory.flow.value) throw IOException("disco lleno")
-            memory.update(transform)
-        }
-    }
-
     private class BrokenSwitch : PushSwitch {
         val calls = mutableListOf<String>()
 
@@ -54,8 +41,8 @@ class NotificationsDiskFailureTest {
         }
     }
 
-    private val memory = MemoryPrefsStore()
-    private val prefs = BrokenPrefsStore(memory)
+    private val disk = FaultyDataStore(NotificationPrefsSnapshot())
+    private val prefs by lazy { DataStoreNotificationPrefsStore(disk, CoroutineScope(Dispatchers.Main)) }
     private val push = BrokenSwitch()
 
     @Before
@@ -77,11 +64,14 @@ class NotificationsDiskFailureTest {
             val vm = viewModel()
             vm.onOrderStatus("validando")
             assertTrue(vm.state.value.sheetVisible)
+            disk.failWrites = true
 
             vm.decline()
             vm.onOrderStatus("preparing")
 
             assertFalse(vm.state.value.sheetVisible)
+            // El disco vuelve: así terminan los reintentos, que no se agotan.
+            disk.failWrites = false
         }
 
     @Test
@@ -89,17 +79,21 @@ class NotificationsDiskFailureTest {
         runTest {
             val vm = viewModel()
             vm.onOrderStatus("validando")
+            disk.failWrites = true
 
             vm.accept()
 
             assertEquals(NotificationsEvent.RequestPermission, vm.event.first())
+            // El disco vuelve: así terminan los reintentos, que no se agotan.
+            disk.failWrites = false
         }
 
     @Test
     fun `el interruptor sin poder guardar no tumba la app, ni al apagar ni al encender`() =
         runTest {
+            disk.failWrites = true
             viewModel(granted = true).toggle()
-            memory.flow.value = NotificationPrefs(enabled = false)
+            disk.disk.value = NotificationPrefsSnapshot(prefs = NotificationPrefs(enabled = false))
             viewModel(granted = true).toggle()
 
             assertEquals(listOf("optOut", "optIn"), push.calls)
@@ -108,17 +102,22 @@ class NotificationsDiskFailureTest {
     @Test
     fun `con los avisos ya encendidos, no poder guardar que paso el momento no tumba la app`() =
         runTest {
+            disk.failWrites = true
             val vm = viewModel(granted = true)
 
             vm.onOrderStatus("validando")
 
             assertFalse(vm.state.value.sheetVisible)
+            // El disco vuelve: así terminan los reintentos, que no se agotan.
+            disk.failWrites = false
         }
 
     @Test
     fun `volver a primer plano con una baja pendiente y el disco roto no tumba la app, y luego se reintenta`() =
         runTest {
-            memory.flow.value = NotificationPrefs(enabled = true, unregisterPending = true)
+            disk.disk.value =
+                NotificationPrefsSnapshot(prefs = NotificationPrefs(enabled = true, unregisterPending = true))
+            disk.failWrites = true
             val session = FakeSessionStore(SessionState.SignedIn("A", "e0"))
             val rig = PresenterRig(session)
             val registrar =
@@ -135,11 +134,11 @@ class NotificationsDiskFailureTest {
                 )
 
             registrar.refresh()
-            assertTrue(memory.flow.value.unregisterPending)
+            assertTrue(disk.disk.value.prefs.unregisterPending)
 
-            prefs.broken = false
+            disk.failWrites = false
             registrar.refresh()
-            assertFalse(memory.flow.value.unregisterPending)
+            assertFalse(disk.disk.value.prefs.unregisterPending)
         }
 
     private companion object {
