@@ -61,6 +61,6 @@ export function createTindivoBrowserClient({
     global: { fetch: guard.fetch },
   })
   guard.protect(client)
-  watchSession(client, guard.hasSession)
+  watchSession(client, guard.saved)
   return client
 }

@@ -24,14 +24,18 @@ export function accountLeaving(client: object): string | undefined {
   return leaving.get(client)
 }
 
-/** Cómo saber, sin red, si queda una sesión guardada. Lo pone la fábrica del cliente del navegador. */
-const hasSession = new WeakMap<object, () => boolean>()
+/** De quién es, sin red, la sesión guardada (`null` si no hay). Lo pone la fábrica del cliente del navegador. */
+type ReadSaved = () => { account?: string } | null
+const savedSession = new WeakMap<object, ReadSaved>()
 
-export function watchSession(client: object, read: () => boolean): void {
-  hasSession.set(client, read)
+export function watchSession(client: object, read: ReadSaved): void {
+  savedSession.set(client, read)
 }
 
 /**
+ * Sale quien pulsó, o quien tenía la sesión al llamar: se fija antes de la primera espera, porque durante una renovación
+ * puede entrar otra cuenta. Si no había nadie, nadie sale (`''` no es ninguna cuenta).
+ *
  * Si auth-js dice que cerró y queda una sesión guardada, es de quien entró entretanto: `session-guard.ts` no dejó
  * borrarla (CAX-B-007). Entonces es un error, no un cierre.
  */
@@ -40,9 +44,10 @@ async function signOut(
   scope: 'local' | 'global',
   account?: string,
 ): Promise<{ error: AuthError | null }> {
-  leaving.set(client, account)
+  const saved = savedSession.get(client)
+  leaving.set(client, account ?? (saved && (saved() ?? { account: '' }).account))
   const result = await client.auth.signOut({ scope })
-  if (result.error || !hasSession.get(client)?.()) return result
+  if (result.error || !saved?.()) return result
   const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
   return { error }
 }
@@ -64,7 +69,7 @@ async function signOut(
  * refresh inválido hay error y además se borra. Quien
  * llama tiene que mirar `error` antes de dar la sesión por cerrada.
  *
- * `account` es quien pulsó. Si al tocarle el turno la sesión ya es de otra cuenta, o si otra entra mientras responde el
+ * `account` es quien pulsó (si no se dice, quien tenía la sesión al llamar). Si al tocarle el turno la sesión ya es de otra cuenta, o si otra entra mientras responde el
  * servidor, devuelve error y NO borra la sesión que hay (`session-guard.ts`, CAX-D-008).
  */
 export async function signOutLocal(
