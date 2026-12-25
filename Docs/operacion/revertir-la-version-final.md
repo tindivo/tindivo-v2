@@ -39,8 +39,9 @@ Mientras quede uno vivo, motorizados sigue en la versión nueva.
    ```
 
    Revísala y pásala por Codex. Si una migración posterior a la `0311` nombra una función o una restricción que este
-   archivo repondría, el script no lo escribe y dice cuál: hay que mirar qué versión debe quedar y escribir esa migración
-   a mano. Lo mismo vale al recuperar.
+   archivo repondría, el script no lo escribe y dice cuál. Mírala: si solo la menciona, repite con `--revisada 0312` (queda
+   escrito en el archivo); si la cambia, decide qué versión debe quedar y escribe esa migración a mano. Lo mismo vale al
+   recuperar.
 2. **Vacía los pagos únicos confirmados con las apps nuevas puestas** (entrega o cancelación), hasta que esta consulta, de
    solo lectura, no devuelva filas:
 
@@ -93,7 +94,9 @@ poder escribir tablas del servidor (`0307`).
 
    El archivo trae las diez migraciones en orden y, como **última sentencia**, el
    `GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role`. Ese permiso no se da aparte ni
-   a mano: va en la misma transacción, cuando las protecciones ya están puestas.
+   a mano: va en la misma transacción, cuando las protecciones ya están puestas. Si después de la `0311` se creó alguna
+   tabla con escritura directa para `authenticated`, la `0307` se la quita otra vez: hay que volver a darla, y el script no
+   lo detecta.
 3. Pásala por Codex y aplícala con `supabase db push`. El ensayo del paso 1 de «Revertir» cubre la ida y la vuelta.
 4. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
    'execute')` da `true`.

@@ -65,7 +65,8 @@ function loQueDefine(sql) {
   const definicion =
     /\b(?:(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)|(?:add|drop)\s+constraint)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
   const limpio = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '')
-  return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()))
+  // `pg_temp.f()` es una función de usar y tirar del rollback de la 0307; `pg_temp` sale en cualquier `search_path`.
+  return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()).filter((n) => n !== 'pg_temp'))
 }
 
 /**
@@ -73,14 +74,16 @@ function loQueDefine(sql) {
  * comentario: hay demasiadas formas de cambiar una función (listas, `EXECUTE format`, permisos) para reconocerlas todas,
  * y una falsa alarma solo obliga a mirar. Los archivos que armó este mismo script no cuentan, si nadie los retocó.
  * @param {'revertir' | 'recuperar'} modo
+ * @param {string[]} revisadas números de migraciones que una persona ya miró y no se pisan; quedan escritos en el archivo
  */
-export function armar(modo, raiz = SUPABASE) {
+export function armar(modo, raiz = SUPABASE, revisadas = []) {
   const sql = componer(modo)
   const repone = [...loQueDefine(sql)]
-  const sinCr = (texto) => texto.replace(/\r\n/g, '\n')
+  const sinCr = (texto) => texto.replace(/\r\n/g, '\n').replace(/^-- Revisadas a mano: .*\n/, '')
   const propios = Object.keys(NOMBRE).map((m) => sinCr(componer(m)))
   const choques = readdirSync(join(raiz, 'migrations'))
     .filter((a) => /^\d+_.*\.sql$/.test(a) && a.slice(0, 4) > NUMEROS.at(-1))
+    .filter((a) => !revisadas.includes(a.slice(0, 4)))
     .flatMap((a) => {
       const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
       if (propios.includes(sinCr(posterior))) return []
@@ -89,10 +92,11 @@ export function armar(modo, raiz = SUPABASE) {
   if (choques.length > 0) {
     throw new Error(
       `no se arma «${modo}»: repondría algo que nombra una migración posterior a la 0311: ${choques.join(', ')}. ` +
-        'Decide qué versión debe quedar y escribe esa migración a mano.',
+        'Mírala: si solo la menciona, repite con `--revisada <número>`; si la cambia, decide qué versión debe quedar y ' +
+        'escribe esa migración a mano.',
     )
   }
-  return sql
+  return revisadas.length > 0 ? `-- Revisadas a mano: ${revisadas.join(', ')}\n${sql}` : sql
 }
 
 /** Quita comentarios de línea y cuerpos entre `$etiqueta$`, donde un `END;` es de PL/pgSQL. */
@@ -100,15 +104,15 @@ function sinCuerpos(sql) {
   return sql.replace(/--[^\n]*/g, '').replace(/(\$[a-z_]*\$)[\s\S]*?\1/gi, '')
 }
 
-function escribir(modo, numero, raiz = SUPABASE) {
+function escribir(modo, numero, raiz = SUPABASE, revisadas = []) {
   if (!NOMBRE[modo] || !/^\d{4}$/.test(numero ?? '')) {
-    throw new Error('uso: armar <revertir|recuperar> <número de 4 cifras>')
+    throw new Error('uso: armar <revertir|recuperar> <número de 4 cifras> [--revisada <número>]…')
   }
   const carpeta = join(raiz, 'migrations')
   const ultima = readdirSync(carpeta).sort().at(-1).slice(0, 4)
   if (numero <= ultima) throw new Error(`${numero} no es posterior a la última migración (${ultima})`)
   const destino = join(carpeta, `${numero}_${NOMBRE[modo]}.sql`)
-  writeFileSync(destino, armar(modo, raiz))
+  writeFileSync(destino, armar(modo, raiz, revisadas))
   return destino
 }
 
@@ -230,11 +234,15 @@ async function ensayar() {
 
 // Importado por sus pruebas no ejecuta nada.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [orden, modo, numero] = process.argv.slice(2)
-  if (orden === 'armar') console.log(escribir(modo, numero))
+  const [orden, modo, numero, ...resto] = process.argv.slice(2)
+  const revisadas = resto.filter((r) => r !== '--revisada')
+  const pares = resto.every((r, i) => (i % 2 === 0 ? r === '--revisada' : /^\d{4}$/.test(r)))
+  if (orden === 'armar' && pares && resto.length % 2 === 0) {
+    console.log(escribir(modo, numero, SUPABASE, revisadas))
+  }
   else if (orden === 'ensayar') await ensayar()
   else {
-    console.error('uso: armar <revertir|recuperar> <número> | ensayar')
+    console.error('uso: armar <revertir|recuperar> <número> [--revisada <número>]… | ensayar')
     process.exit(64)
   }
 }

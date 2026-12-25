@@ -70,8 +70,22 @@ test('recuperar no pisa los ámbitos de clave que añadió una migración poster
   })
 })
 
-test('no la frena otra función, aunque su nombre contenga el de una suya', () => {
-  const sql = `${define('public.otra_cosa')}\n${define('public.advance_order_v2')}`
+test('una migración ya revisada no la frena, y queda escrito; otra sin revisar, sí', () => {
+  const mencion = '-- no toca advance_order'
+  conMigraciones({ '0312_a.sql': mencion }, (raiz) => {
+    const sql = armar('revertir', raiz, ['0312'])
+    assert.match(sql, /^-- Revisadas a mano: 0312\n/)
+    // El archivo armado así tampoco frena después a la recuperación.
+    writeFileSync(join(raiz, 'migrations', '0313_se_revierte.sql'), sql)
+    assert.ok(armar('recuperar', raiz, ['0312']))
+  })
+  conMigraciones({ '0312_a.sql': mencion, '0313_b.sql': mencion }, (raiz) => {
+    assert.throws(() => armar('revertir', raiz, ['0312']), /advance_order \(0313_b\.sql\)/)
+  })
+})
+
+test('no la frena otra función, aunque su nombre contenga el de una suya, ni un search_path', () => {
+  const sql = `${define('public.otra_cosa')}\n${define('public.advance_order_v2')}\nset search_path = public, pg_temp;`
   conMigraciones({ '0312_otra.sql': sql }, (raiz) => {
     assert.ok(armar('revertir', raiz))
     assert.ok(armar('recuperar', raiz))
