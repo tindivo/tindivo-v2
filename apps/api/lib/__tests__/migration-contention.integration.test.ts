@@ -308,14 +308,14 @@ describe('revertir sin pisar lo que el operador cambió después (CAX-A2-003)', 
     const { terminado } = await sesionRetenida(
       `k6f-${numero}`,
       `SELECT 1 FROM public.app_settings WHERE key IN ('timers', 'payment_block_window_hours') FOR UPDATE;
-         SELECT pg_sleep(13);`,
+         SELECT pg_sleep(20);`,
       'ROLLBACK',
     )
     const r = await ensayo(rollback(numero))
     await terminado
     expect(r.code, 'debió fallar por sí solo').not.toBe(0)
     expect(r.stderr).toMatch(/lock timeout/i)
-    expect(r.ms).toBeLessThan(13_000)
+    expect(r.ms).toBeLessThan(18_000)
 
     const libre = await ensayo(
       `SET LOCAL lock_timeout = '7s';`,

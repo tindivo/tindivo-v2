@@ -11,9 +11,9 @@
  * entre la 0302 y la 0306 la confirmación del pago único ya funciona y sus protecciones todavía no. En un solo archivo,
  * o entra todo o no entra nada, y el permiso de confirmar es lo último.
  *
- * `armar` solo escribe un archivo local; no toca ninguna base. Se niega si una migración posterior a la 0311 define una
- * función que el archivo repondría: la pisaría sin avisar. `ensayar` usa la base LOCAL, bajo candado, y la deja con
- * dos migraciones de más: después hay que correr `pnpm db:cycle`.
+ * `armar` solo escribe un archivo local; no toca ninguna base. Se niega si una migración posterior a la 0311 nombra algo
+ * que el archivo repondría: podría pisarlo sin avisar. `ensayar` usa la base LOCAL en la 0311, bajo candado, y la deja
+ * con dos migraciones de más: después hay que correr `pnpm db:cycle`. Va antes de `armar` y no cubre lo posterior.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
@@ -60,22 +60,23 @@ function componer(modo) {
   return cabecera + partes.join('\n') + final
 }
 
-/** Las funciones de `public` que un SQL crea, cambia o quita, también dentro de un `EXECUTE $ddl$`. */
-function funcionesQueDefine(sql) {
+/** Las funciones de `public` y las restricciones que un SQL crea, cambia o quita, también dentro de un `EXECUTE $ddl$`. */
+function loQueDefine(sql) {
   const definicion =
-    /\b(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
+    /\b(?:(?:create(?:\s+or\s+replace)?|alter|drop)\s+(?:function|procedure|routine)|(?:add|drop)\s+constraint)\s+(?:if\s+exists\s+)?(?:"?public"?\s*\.\s*)?"?(\w+)/gi
   const limpio = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '')
   return new Set([...limpio.matchAll(definicion)].map((m) => m[1].toLowerCase()))
 }
 
 /**
- * El SQL de un modo, o un error si pisaría lo que definió una migración posterior a la 0311. Los archivos que armó este
- * mismo script no cuentan, mientras nadie los haya retocado.
+ * El SQL de un modo, o un error si una migración posterior a la 0311 nombra algo de lo que repone, aunque sea en un
+ * comentario: hay demasiadas formas de cambiar una función (listas, `EXECUTE format`, permisos) para reconocerlas todas,
+ * y una falsa alarma solo obliga a mirar. Los archivos que armó este mismo script no cuentan, si nadie los retocó.
  * @param {'revertir' | 'recuperar'} modo
  */
 export function armar(modo, raiz = SUPABASE) {
   const sql = componer(modo)
-  const repone = funcionesQueDefine(sql)
+  const repone = [...loQueDefine(sql)]
   const sinCr = (texto) => texto.replace(/\r\n/g, '\n')
   const propios = Object.keys(NOMBRE).map((m) => sinCr(componer(m)))
   const choques = readdirSync(join(raiz, 'migrations'))
@@ -83,12 +84,12 @@ export function armar(modo, raiz = SUPABASE) {
     .flatMap((a) => {
       const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
       if (propios.includes(sinCr(posterior))) return []
-      return [...funcionesQueDefine(posterior)].filter((f) => repone.has(f)).map((f) => `${f} (${a})`)
+      return repone.filter((f) => new RegExp(`\\b${f}\\b`, 'i').test(posterior)).map((f) => `${f} (${a})`)
     })
   if (choques.length > 0) {
     throw new Error(
-      `no se arma «${modo}»: pisaría lo que define una migración posterior a la 0311: ${choques.join(', ')}. ` +
-        'Decide qué versión de cada función debe quedar y escribe esa migración a mano.',
+      `no se arma «${modo}»: repondría algo que nombra una migración posterior a la 0311: ${choques.join(', ')}. ` +
+        'Decide qué versión debe quedar y escribe esa migración a mano.',
     )
   }
   return sql
@@ -165,6 +166,10 @@ async function ensayar() {
   mkdirSync(copia)
   for (const f of ['config.toml', 'migrations', 'templates']) {
     if (existsSync(join(SUPABASE, f))) cpSync(join(SUPABASE, f), join(copia, f), { recursive: true })
+  }
+  // Solo hasta la 0311, donde está la base: con la 0312 ya armada en el repo, el ensayo no podría escribir la suya.
+  for (const a of readdirSync(join(copia, 'migrations'))) {
+    if (/^\d{4}_/.test(a) && a.slice(0, 4) > NUMEROS.at(-1)) rmSync(join(copia, 'migrations', a))
   }
   // `supabase-go` y no `supabase`: en la CLI 2.109.1 `migration up` tiene su propio motor, y `db push` delega en
   // `supabase-go`. Con este, el archivo se aplica en local como lo aplicaría un push.
