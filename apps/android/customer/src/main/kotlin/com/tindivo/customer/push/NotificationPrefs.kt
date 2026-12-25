@@ -3,6 +3,7 @@ package com.tindivo.customer.push
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.Serializer
+import com.tindivo.customer.support.retryingReads
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -59,6 +60,13 @@ interface NotificationPrefsStore {
         override suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs) = Unit
     }
 }
+
+/**
+ * Las preferencias para quien las observa: `null` mientras el disco no deja leerlas (no se sabe si los avisos están
+ * encendidos, y no se supone), y de nuevo lo guardado en cuanto deja. No escribe nada.
+ */
+internal fun NotificationPrefsStore.observed(): Flow<NotificationPrefs?> =
+    prefs.map<NotificationPrefs, NotificationPrefs?> { it }.retryingReads { emit(null) }
 
 class DataStoreNotificationPrefsStore(
     private val store: DataStore<NotificationPrefsSnapshot>,

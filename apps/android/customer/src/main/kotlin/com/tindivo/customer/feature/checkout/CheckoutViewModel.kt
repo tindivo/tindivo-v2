@@ -837,7 +837,21 @@ class CheckoutViewModel
             if (account == null || !mutableState.value.reconcileSeen || mutableState.value.sending) return
             mutableState.update { it.copy(phase = CheckoutPhase.Form, sending = true, message = null) }
             viewModelScope.launch {
-                ledger.acknowledgeReconciled(account)
+                val forgotten =
+                    try {
+                        ledger.acknowledgeReconciled(account)
+                        true
+                    } catch (ignored: IOException) {
+                        false
+                    }
+                if (!forgotten) {
+                    // El intento anterior sigue apuntado: no se envía nada, y la persona puede volver a tocar.
+                    if (isCurrent(started, account)) {
+                        stop(CheckoutMessage.Generic)
+                        mutableState.update { it.copy(phase = CheckoutPhase.Reconcile) }
+                    }
+                    return@launch
+                }
                 submit(started, account, bag)
                 emptyBagIfNothingLeft()
             }

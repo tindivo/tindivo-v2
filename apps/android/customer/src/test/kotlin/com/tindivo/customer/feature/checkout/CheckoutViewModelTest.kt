@@ -619,6 +619,30 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `si el disco no deja olvidar el pedido anterior no se envia nada y se puede volver a tocar`() =
+        runTest(dispatcher) {
+            ledgerStore.ledger = Ledger(lost = true)
+            val vm = ready()
+            vm.confirm()
+            advanceUntilIdle()
+            vm.ordersOpened()
+            ledgerStore.failForget = true
+
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertEquals(CheckoutMessage.Generic, vm.state.value.message)
+            assertFalse(vm.state.value.sending)
+            assertTrue(orders().isEmpty())
+
+            ledgerStore.failForget = false
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+            assertEquals(1, orders().size)
+        }
+
+    @Test
     fun `una cotizacion con un importe ilegible no deja confirmar`() =
         runTest(dispatcher) {
             handlers["POST /customer/checkout/quote"] = { reply(200, quoteJson(subtotalText = "25.5")) }

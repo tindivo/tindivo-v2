@@ -5,6 +5,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.generated.model.CreateCourierOrderRequest
 import com.tindivo.customer.feature.addresses.CoverageArea
 import com.tindivo.customer.feature.addresses.GeoPoint
+import com.tindivo.customer.feature.checkout.Ledger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -373,5 +374,45 @@ class CourierRequestViewModelTest : CourierHarness() {
             assertEquals(BigDecimal("-78.5042000"), origin.lng)
             assertEquals("Puerta azul del mercado", origin.reference)
             assertNull(viewModel.state.value.sheet)
+        }
+
+    // --- El disco no responde (C3-R2-2): la app sigue y nada se pide dos veces ---
+
+    @Test
+    fun `si el disco no deja apuntar el envio no se pide, se dice, y volver a tocar pide una vez`() =
+        runTest {
+            gateway.creates += ApiResult.Success(CREATED)
+            val viewModel = viewModel()
+            viewModel.fill()
+            ledger.failNext = 1
+
+            viewModel.submit()
+            assertTrue(gateway.sentKeys.isEmpty())
+            assertFalse(viewModel.state.value.sending)
+            assertEquals(CourierMessage.StillProcessing, viewModel.state.value.message)
+
+            viewModel.submit()
+            assertEquals(1, gateway.sentKeys.size)
+            assertEquals(RequestPhase.Created, viewModel.state.value.phase)
+        }
+
+    @Test
+    fun `si el disco no deja olvidar el intento anterior sigue en revision y se puede volver a tocar`() =
+        runTest {
+            ledger.ledger = Ledger(lost = true)
+            val viewModel = viewModel()
+            viewModel.fill()
+            viewModel.submit()
+            assertEquals(RequestPhase.Review, viewModel.state.value.phase)
+            viewModel.reviewOpened()
+            ledger.failNext = 1
+
+            viewModel.acknowledgeReview()
+            assertEquals(RequestPhase.Review, viewModel.state.value.phase)
+            assertEquals(CourierMessage.Generic, viewModel.state.value.message)
+
+            viewModel.acknowledgeReview()
+            assertEquals(RequestPhase.Form, viewModel.state.value.phase)
+            assertNull(viewModel.state.value.message)
         }
 }

@@ -31,7 +31,7 @@ interface PushSwitch {
 enum class NotificationsEvent { RequestPermission, OpenSettings }
 
 data class NotificationsUi(
-    /** `null` hasta leer lo guardado. */
+    /** `null` hasta leer lo guardado, y mientras el disco no deje leerlo: no se sabe, así que no se enseña nada. */
     val status: NotificationStatus? = null,
     /** La hoja «¿Activar notificaciones?» sobre el detalle del pedido (CUS-NOT-001). */
     val sheetVisible: Boolean = false,
@@ -63,8 +63,8 @@ class NotificationsViewModel
         val event: Flow<NotificationsEvent> = events.receiveAsFlow()
 
         val state: StateFlow<NotificationsUi> =
-            combine(prefsStore.prefs, system, sheet) { prefs, sys, visible ->
-                NotificationsUi(NotificationStatus.of(prefs, sys), visible)
+            combine(prefsStore.observed(), system, sheet) { prefs, sys, visible ->
+                NotificationsUi(prefs?.let { NotificationStatus.of(it, sys) }, visible)
             }.stateIn(viewModelScope, SharingStarted.Eagerly, NotificationsUi())
 
         fun onResume() {

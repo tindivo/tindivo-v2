@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.signedInAccount
+import com.tindivo.customer.support.retryingReads
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -64,15 +65,25 @@ class CartStore(
      * La bolsa, SELLADA con la cuenta con la que se calculó (la sesión que llega al `combine`, no una lectura posterior).
      * Nadie la lee sin decir para quién: [ForAccount.openFor] al entregarla. Una caché que la guarde no puede
      * entregársela a otra cuenta.
+     *
+     * Con el disco sin dejar leer no emite nada (quien mira sigue «cargando», o con lo último que vio) y vuelve a leer
+     * solo: un fallo de lectura no es «sin bolsa» ni cierra la app ([retryingReads]).
      */
     val cart: Flow<ForAccount<Cart?>> =
-        combine(store.data, session) { snapshot, state ->
+        combine(store.data.retryingReads(), session) { snapshot, state ->
             val viewer = state.signedInAccount()
             ForAccount.seal(viewer, snapshot.visibleTo(viewer)?.toCartOrNull())
         }
 
-    /** La bolsa vigente para la cuenta vigente EN ESTE MOMENTO (una sola lectura, sin caché), o `null`. */
-    suspend fun current(): Cart? = cart.first().openFor(currentAccount())
+    /**
+     * La bolsa vigente para la cuenta vigente EN ESTE MOMENTO (una sola lectura, sin caché), o `null`. A diferencia de
+     * [cart], si el disco no deja leer lanza: quien pregunta una vez tiene que saber que no se sabe.
+     */
+    suspend fun current(): Cart? {
+        val snapshot = store.data.first()
+        // La cuenta, después de leer y sin suspensión en medio: la vigente al entregar.
+        return snapshot.visibleTo(currentAccount())?.toCartOrNull()
+    }
 
     private fun currentAccount(): String? = session.value.signedInAccount()
 

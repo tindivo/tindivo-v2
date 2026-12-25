@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
 
 /**
@@ -335,8 +336,20 @@ internal class CourierRequestViewModel
             if (!isCurrent(started, account)) return
             mutableState.update { it.copy(sending = true, message = null) }
             viewModelScope.launch {
-                val result = attempts.send(account) { key -> gateway.create(request, key, account) }
-                if (isCurrent(started, account)) onSent(result, started, account)
+                val result =
+                    try {
+                        attempts.send(account) { key -> gateway.create(request, key, account) }
+                    } catch (ignored: IOException) {
+                        null
+                    }
+                if (!isCurrent(started, account)) return@launch
+                if (result == null) {
+                    // El disco no dejó apuntar el envío, o cerrarlo cuando ya había respuesta: no se sabe si la entrega se
+                    // creó. La clave sigue siendo la misma, así que volver a tocar no crea una segunda.
+                    mutableState.update { it.copy(sending = false, message = CourierMessage.StillProcessing) }
+                } else {
+                    onSent(result, started, account)
+                }
             }
         }
 
@@ -384,8 +397,15 @@ internal class CourierRequestViewModel
             if (current.phase != RequestPhase.Review || !current.reviewSeen || current.sending) return
             val started = epoch.generation
             viewModelScope.launch {
-                attempts.acknowledge(account)
-                if (isCurrent(started, account)) mutableState.update { it.copy(phase = RequestPhase.Form) }
+                // Si el disco no deja olvidar el intento anterior, sigue en revisión: la persona puede volver a tocar.
+                val next: (CourierRequestUiState) -> CourierRequestUiState =
+                    try {
+                        attempts.acknowledge(account)
+                        ({ it.copy(phase = RequestPhase.Form, message = null) })
+                    } catch (ignored: IOException) {
+                        ({ it.copy(message = CourierMessage.Generic) })
+                    }
+                if (isCurrent(started, account)) mutableState.update(next)
             }
         }
     }
