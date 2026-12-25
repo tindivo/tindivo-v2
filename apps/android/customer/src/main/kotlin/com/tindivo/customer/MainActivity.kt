@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.feature.deleteaccount.DeletedAccountCleanup
 import com.tindivo.customer.navigation.AppNavHost
 import com.tindivo.customer.navigation.DeepLinkInbox
 import com.tindivo.customer.navigation.pushTargetFrom
@@ -31,6 +32,9 @@ class MainActivity : ComponentActivity() {
     lateinit var pushRegistrar: PushRegistrar
 
     @Inject
+    lateinit var deletedAccountCleanup: DeletedAccountCleanup
+
+    @Inject
     lateinit var deepLinks: DeepLinkInbox
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,10 +46,12 @@ class MainActivity : ComponentActivity() {
         // Abierta desde un aviso. Al recrearse (girar, volver tras morir el proceso) el intent es el mismo: no se repite.
         if (savedInstanceState == null) handlePushIntent(intent)
         // CLI-4: STARTED = la app en primer plano; cubre abrirla y volver a ella. Ahí también se reintenta en silencio un
-        // registro de avisos que falló sin red, y el servidor se entera de si el permiso cambió en Ajustes (CA-NOT-08).
+        // registro de avisos que falló sin red, el servidor se entera de si el permiso cambió en Ajustes (CA-NOT-08) y se
+        // retoma la limpieza de una cuenta borrada que quedara a medias.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 pushRegistrar.refresh()
+                deletedAccountCleanup.onForeground()
                 configService.refresh()
             }
         }

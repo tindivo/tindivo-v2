@@ -76,6 +76,9 @@ internal abstract class DeleteAccountHarness {
     protected lateinit var configService: ConfigService
     protected val journal = MemoryPendingCleanupJournal()
 
+    /** Los borrados pedidos: también «en disco». */
+    protected val intents = MemoryDeletionIntents()
+
     /** La marca de «ya respondí la reseña»: también está «en disco», la comparten todas las limpiezas. */
     protected val reviewPrompt =
         com.tindivo.customer.feature.reviews
@@ -167,6 +170,7 @@ internal abstract class DeleteAccountHarness {
             setOf(courier, ProofDoubts(flakyProofDoubts)),
             store,
             journal,
+            intents,
             backgroundScope,
         )
 
