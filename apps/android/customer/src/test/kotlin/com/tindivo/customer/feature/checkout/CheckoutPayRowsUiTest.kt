@@ -126,6 +126,16 @@ class CheckoutPayRowsUiTest {
     }
 
     @Test
+    fun `C2-003 si el servidor no pudo comprobar, no se habla de pedidos anteriores`() {
+        val cash = PayOption(PayMethod.Cash, false, "unverified")
+        val yape = PayOption(PayMethod.Yape, false, "unverified")
+        show(state(null, cash, yape, PayOption(PayMethod.Prepaid, true, null)))
+        count("Por pedidos anteriores sin recibir").assertCountEquals(0)
+        count("Por ahora no puedes elegir esta opción en este pedido.").assertCountEquals(1)
+        count("Yape o Plin por adelantado").assertCountEquals(1)
+    }
+
+    @Test
     fun `CA-CHK-P3 con Efectivo elegido la fila de Yape no lleva subtitulo`() {
         show(state(PayMethod.Cash, cashOk, yapeOk))
         count("Ves el número cuando el negocio acepte").assertCountEquals(0)

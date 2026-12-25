@@ -110,7 +110,8 @@ internal fun rememberConfirmWithLocation(
 }
 
 /**
- * Qué se hace con la ubicación al confirmar, en una tarjeta informativa encima del botón y hasta que se pregunta. La
+ * Para qué se usa la ubicación, en una tarjeta informativa encima del botón y hasta que se pregunta. No dice cuándo ni
+ * cuántas veces se lee: con el permiso ya dado se lee al abrir el checkout, y otra vez si esa lectura caducó (C2-004). La
  * ubicación es una de las evidencias para validar el pago al recibir (`antifraude.md`), pero no la única: un cliente
  * conocido paga al recibir sin ella, y el GPS mide la distancia al punto de entrega, no una «zona». Por eso el texto
  * dice que se puede pedir igual. La de direcciones ([com.tindivo.customer.feature.addresses.LocationReasonLine])

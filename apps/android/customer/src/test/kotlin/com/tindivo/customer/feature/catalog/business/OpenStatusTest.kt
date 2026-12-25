@@ -68,9 +68,18 @@ class OpenStatusTest {
 
     @Test
     fun `sin horario se trata como siempre abierto`() {
-        val status = openStatus(emptyList(), at("2026-07-07", "03:00"), false)
-        assertEquals(OpenStatus.NoSchedule, status)
-        assertTrue(status.allowsOrders)
+        for (confirmed in listOf(true, null)) {
+            val status = openStatus(emptyList(), at("2026-07-07", "03:00"), confirmed)
+            assertEquals(OpenStatus.NoSchedule, status)
+            assertTrue(status.allowsOrders)
+        }
+    }
+
+    @Test
+    fun `C2-005 sin horario, si el servidor dice que hoy no confirmaron, esta cerrado`() {
+        val status = openStatus(emptyList(), at("2026-07-07", "12:00"), false)
+        assertEquals(OpenStatus.Closed(null, 0, notConfirmed = true, usualClose = null), status)
+        assertFalse(status.allowsOrders)
     }
 
     @Test

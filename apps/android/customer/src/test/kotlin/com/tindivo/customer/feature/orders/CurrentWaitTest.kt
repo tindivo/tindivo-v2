@@ -173,7 +173,7 @@ class CurrentWaitTest {
         val validation = waitCopyOf(WaitKind.Validation, prepaid = false, proofSent = false)
         assertEquals("El restaurante está revisando tu pedido", textOf(validation.title))
         assertEquals(
-            "Como es tu primer pedido por aquí, puede que te llamen al %1\$s para confirmarlo.",
+            "Puede que te llamen al %1\$s para confirmarlo.",
             textOf(validation.notes.first().res),
         )
         assertEquals(
@@ -236,7 +236,7 @@ class CurrentWaitTest {
         val without = withPhone.withoutPhone()
         assertFalse(without.usesPhone)
         assertEquals(
-            "Como es tu primer pedido por aquí, puede que te llamen para confirmarlo.",
+            "Puede que te llamen para confirmarlo.",
             textOf(without.res),
         )
     }

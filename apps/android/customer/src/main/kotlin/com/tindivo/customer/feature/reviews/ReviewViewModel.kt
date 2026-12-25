@@ -46,7 +46,7 @@ internal class ReviewViewModel
 
         private var autoPrompt = false
 
-        /** Este ViewModel reclamó la compuerta de la sesión ([ReviewPromptMemory]) y la tiene. */
+        /** Este ViewModel tiene la compuerta ([ReviewPromptMemory]) y aún puede devolverla: la persona no ha hecho nada. */
         private var claimedHere = false
         private var loadedFor: String? = null
 
@@ -83,6 +83,7 @@ internal class ReviewViewModel
 
         /** Abre el detalle sin nota puesta (el botón «Calificar» del pedido). */
         fun openForm() {
+            consumeClaim()
             mutableState.update {
                 if (it.pending == null || it.submitting) {
                     it
@@ -95,6 +96,7 @@ internal class ReviewViewModel
         /** Cambia la nota. Tocar una estrella de la pregunta ya es la respuesta: abre el detalle con la nota puesta. */
         fun onRating(rating: Int) {
             if (rating !in MIN_RATING..MAX_RATING) return
+            consumeClaim()
             mutableState.update {
                 when {
                     it.submitting -> it
@@ -164,6 +166,7 @@ internal class ReviewViewModel
         fun dismiss() {
             val current = mutableState.value
             if (current.submitting || current.step == ReviewStep.Hidden) return
+            consumeClaim()
             if (current.step == ReviewStep.Thanks) {
                 closeThanks()
                 return
@@ -232,6 +235,11 @@ internal class ReviewViewModel
             promptJob = null
             releaseClaim()
             mutableState.value = ReviewUiState()
+        }
+
+        /** La persona ya respondió a la pregunta: la compuerta se queda reclamada hasta que muera el proceso. */
+        private fun consumeClaim() {
+            claimedHere = false
         }
 
         private fun releaseClaim() {

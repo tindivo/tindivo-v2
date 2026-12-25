@@ -42,13 +42,18 @@ internal sealed interface OpenStatus {
  * pruebas): días 0 = lunes, turno `[inicio, fin)`, el turno que cruza medianoche cubre la madrugada del día siguiente,
  * hora de Lima. [openingConfirmed] `false` cierra un negocio que por horario estaría abierto; `null` = no se sabe y
  * manda el horario.
+ *
+ * Una diferencia con la web: sin horario, `false` también cierra. Así lo decide el servidor al crear el pedido (409 «no
+ * ha confirmado que atiende hoy»), y decir «Abierto» sería dejar llenar una bolsa que no se puede pedir (C2-005).
  */
 internal fun openStatus(
     days: List<ScheduleDayUi>,
     now: Instant,
     openingConfirmed: Boolean?,
 ): OpenStatus {
-    if (days.isEmpty()) return OpenStatus.NoSchedule
+    if (days.isEmpty()) {
+        return if (openingConfirmed == false) OpenStatus.Closed(null, 0, notConfirmed = true) else OpenStatus.NoSchedule
+    }
     val byDay = days.associateBy { it.dayOfWeek }
     val lima = now.atZone(LIMA)
     val today = lima.dayOfWeek.value - 1

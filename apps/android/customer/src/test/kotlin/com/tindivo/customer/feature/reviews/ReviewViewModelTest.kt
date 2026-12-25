@@ -956,6 +956,63 @@ class ReviewViewModelTest {
             assertTrue(memory.tryClaim())
         }
 
+    /** C2-006: la pregunta de A sale, A hace [answer] y la sesión pasa a B, con su propio pendiente reciente. */
+    private fun noPromptForBAfterA(answer: (ReviewViewModel) -> Unit) =
+        runTest {
+            val viewModel = pendingViewModel()
+            viewModel.enableAutoPrompt()
+            assertEquals(ReviewStep.Prompt, viewModel.state.value.step)
+            answer(viewModel)
+
+            server.enqueue(ok(PENDING_B))
+            switchToAccountB()
+            viewModel.state.first { it.pending?.orderId == ORDER_B_ID }
+
+            assertEquals(ReviewStep.Hidden, viewModel.state.value.step)
+        }
+
+    @Test
+    fun `C2-006 tras el Ahora no de A, la pregunta no vuelve a salir para B en este proceso`() =
+        noPromptForBAfterA {
+            server.enqueue(noContent())
+            it.dismiss()
+            // El aviso de A sale antes de cambiar de cuenta: la respuesta encolada es la suya.
+            repeat(2) { server.takeRequest() }
+        }
+
+    @Test
+    fun `C2-006 si A toco una estrella y se fue, la pregunta no vuelve a salir para B`() =
+        noPromptForBAfterA { it.onRating(4) }
+
+    @Test
+    fun `C2-006 contestada por A, no sale en otra pantalla ni con B ni al volver A con un pedido posterior`() =
+        runTest {
+            val memory = ReviewPromptMemory()
+            server.enqueue(ok(PENDING))
+            val home = viewModel(memory = memory)
+            home.state.first { it.pending != null }
+            home.enableAutoPrompt()
+            server.enqueue(noContent())
+            home.dismiss()
+            repeat(2) { server.takeRequest() }
+
+            for (account in listOf("user-2", userId)) {
+                // Consultan las pantallas que ya estaban y una nueva con la misma compuerta.
+                val later = PENDING_B.replace("2026-10-26T15:00:00.000Z", "2026-10-27T10:00:00.000Z")
+                repeat(3) { server.enqueue(ok(later)) }
+                store.signInUserId = account
+                store.signInWithGoogle("token", "nonce", termsPending = false)
+                home.state.first { it.pending?.orderId == ORDER_B_ID }
+                val other = viewModel(memory = memory)
+                other.state.first { it.pending?.orderId == ORDER_B_ID }
+                other.enableAutoPrompt()
+
+                assertEquals(account, ReviewStep.Hidden, home.state.value.step)
+                assertEquals(account, ReviewStep.Hidden, other.state.value.step)
+                store.signOut()
+            }
+        }
+
     @Test
     fun `CA2_5 cerrar un detalle abierto con Calificar no avisa al servidor ni anota la marca`() =
         runTest {
