@@ -47,11 +47,14 @@ import javax.inject.Inject
  *
  * Si se pierde la respuesta al confirmar, la captura queda incierta ([PrepayUiState.proofUncertain], C1D-003): se relee
  * `prepay-info` y no se vuelve a mandar pagar hasta que el servidor diga que la tiene, que la rechazó o que el pedido ya
- * no espera el pago, por esa lectura ([settle]) o por el detalle ([settleByTurn]). En el prepago normal, que siga
- * esperando el pago no prueba que no llegó: la confirmación puede ir todavía en camino. En el prepago normal la duda está
- * también en disco ([ProofDoubts]), anotada antes de confirmar: sobrevive a cerrar la pantalla o la app, y al reabrir se
- * lee antes que `prepay-info` ([recallDoubt]). El pago opcional nunca ordena pagar: su duda vive aquí y la levanta un
- * sondeo posterior a la relectura inmediata, que puede llegar antes que la confirmación (M-1).
+ * no espera el pago, por una lectura ([answersDoubt]) o por el detalle ([settleByTurn]). Que todavía no se vea no prueba
+ * que no llegó, pasen los sondeos que pasen: la confirmación puede ir en camino. Que rechace un reenvío, tampoco. La duda
+ * está también en disco ([ProofDoubts]), anotada antes de confirmar: sobrevive a cerrar la pantalla o la app, y al reabrir
+ * se lee antes que `prepay-info` ([recallDoubt]). Vale igual para el prepago y para el pago opcional.
+ *
+ * Sin constancia en disco no se confirma nada ([SendProblem.NotSaved]). Y si el registro no se puede leer ni escribir, o se
+ * perdió (C1D-005), no se sabe si hay una duda ([PrepayUiState.recordUnknown]): no se enseña a quién pagar hasta que el
+ * servidor lo aclare o la persona diga que todavía no pagó ([onNotPaidYet]).
  *
  * Una captura que el negocio rechazó no se reenvía sin elegir otra (I-1): el segundo rechazo cancela el pedido. Si el
  * rechazo se ve durante un envío, este se para ([rejectedSince]); si el servidor rechaza un reenvío, se relee antes de
@@ -107,8 +110,11 @@ internal class PrepayViewModel
         /** El `proofAttempt` del último `prepay-info` leído sin una captura incierta: si sube, el servidor recibió otra. */
         private var knownAttempt = 0
 
-        /** Ya se leyó del disco si quedó una duda; desde ahí manda [mutableState]. */
+        /** Ya se leyó del disco si quedó una duda; desde ahí manda [mutableState]. Si el disco falla sigue en `false`. */
         private var doubtRecalled = false
+
+        /** La persona dijo en esta pantalla que todavía no pagó, y desde entonces no envió ninguna captura. */
+        private var saidNotPaid = false
         private var loadJob: Job? = null
         private var sendJob: Job? = null
         private var countdownJob: Job? = null
@@ -155,8 +161,8 @@ internal class PrepayViewModel
         /**
          * El detalle cambió de turno con una captura incierta: el servidor ya dijo qué pasó con ella. Mientras se reenvía
          * no se toca: al terminar se atiende ([catchUpWithTurn]). El pago opcional no pasa por `awaiting_payment`: lo
-         * resuelve su sondeo. Fuera de `awaiting_payment` se retira también la que dejó en disco una pantalla anterior,
-         * que aquí puede no haberse leído: ya no se pide `prepay-info`.
+         * resuelve su sondeo. Con un turno que la resuelve ([PaymentTurn.settlesDoubt]) se retira también la que dejó en
+         * disco una pantalla anterior, que aquí puede no haberse leído: ya no se pide `prepay-info`.
          */
         private fun settleByTurn(
             before: PaymentTurn?,
@@ -164,11 +170,11 @@ internal class PrepayViewModel
         ) {
             val state = mutableState.value
             if (state.send is SendState.Sending || now == null || now == before) return
-            if (now.status != AWAITING_PAYMENT) forgetDoubt()
-            if (!state.proofUncertain || before?.status != AWAITING_PAYMENT) return
+            if (now.settlesDoubt) settleOnDisk()
+            if (!state.inDoubt || before?.status != AWAITING_PAYMENT) return
             when {
                 now.isProofInReview -> proofReceived(refresh = false)
-                now.status == AWAITING_PAYMENT -> startOver()
+                now.status == AWAITING_PAYMENT -> if (state.proofUncertain) startOver()
                 else -> mutableState.update { it.withoutDoubt() }
             }
         }
@@ -189,54 +195,90 @@ internal class PrepayViewModel
         }
 
         /**
-         * Lee del disco, una sola vez, si una pantalla anterior dejó una captura incierta. `false`: no se pudo leer, así
-         * que no se sabe si se puede mandar pagar.
+         * Lee del disco si una pantalla anterior dejó una captura incierta. Si falla no se sabe si se puede mandar pagar
+         * ([PrepayUiState.recordUnknown]), y se vuelve a leer en el próximo [load]; `prepay-info` se pide igual, porque el
+         * servidor puede aclararlo.
          */
         private suspend fun recallDoubt(
-            account: String,
-            id: UUID,
-        ): Boolean {
-            if (doubtRecalled) return true
-            val doubt =
-                try {
-                    doubts.find(account, id)
-                } catch (ignored: IOException) {
-                    return false
-                }
-            doubtRecalled = true
-            if (doubt != null) {
-                knownAttempt = doubt.attempt
-                mutableState.update { it.copy(proofUncertain = true) }
-            }
-            return true
-        }
-
-        /** La anota antes de confirmar. Si el disco falla se envía igual: mientras la pantalla viva, basta la memoria. */
-        private suspend fun rememberDoubt(
+            started: Int,
             account: String,
             id: UUID,
         ) {
-            val signIns = accountSignIns
-            try {
-                doubts.remember(ProofDoubt(account, id.toString(), knownAttempt)) {
-                    sessionStore.signInGeneration.value == signIns && sessionStore.isSignedInAs(account)
+            if (doubtRecalled) return
+            val record =
+                try {
+                    doubts.open(account, id)
+                } catch (ignored: IOException) {
+                    null
                 }
-            } catch (ignored: IOException) {
-                Unit
+            if (isCurrent(started, account)) applyRecord(record)
+        }
+
+        /** Publica lo que dijo el registro; `null`: no contestó. Lo que la persona ya dijo no se le vuelve a preguntar. */
+        private fun applyRecord(record: ProofRecord?) {
+            doubtRecalled = record != null
+            if (record is ProofRecord.InDoubt) knownAttempt = record.doubt.attempt
+            val unknown = (record == null || record == ProofRecord.Lost) && !saidNotPaid
+            mutableState.update {
+                it.copy(proofUncertain = it.proofUncertain || record is ProofRecord.InDoubt, recordUnknown = unknown)
             }
         }
 
         /**
-         * El servidor ya dijo qué pasó: tampoco queda en disco, aunque la pantalla se cierre ahora. Si el disco falla, se
-         * lee al reabrir y la resuelve el mismo servidor.
+         * «Todavía no pagué»: con el registro perdido o sin leer, la salida de quien nunca transfirió. Se vuelve a mirar el
+         * disco: si ahí consta una captura incierta, manda ella. Si sigue fallando, basta la palabra de la persona mientras
+         * viva esta pantalla.
          */
-        private fun forgetDoubt(account: String? = accountId) {
+        fun onNotPaidYet() {
+            val account = accountId
             val id = orderId
-            if (account == null || id == null) return
+            if (ended || !mutableState.value.canSayNotPaid || account == null || id == null) return
+            val started = generation
+            if (!isCurrent(started, account)) return
+            viewModelScope.launch {
+                val record =
+                    try {
+                        doubts.notPaidYet(account, id, whileSignedInAs(account))
+                    } catch (ignored: IOException) {
+                        null
+                    }
+                if (!isCurrent(started, account) || mutableState.value.send is SendState.Sending) return@launch
+                saidNotPaid = true
+                applyRecord(record)
+            }
+        }
+
+        /** Sigue la misma sesión. Se mira DENTRO de la escritura: nada de una cuenta que ya salió se vuelve a anotar. */
+        private fun whileSignedInAs(account: String): () -> Boolean {
+            val signIns = accountSignIns
+            return { sessionStore.signInGeneration.value == signIns && sessionStore.isSignedInAs(account) }
+        }
+
+        /** La anota antes de confirmar. `false`: no quedó constancia en disco, así que no se puede confirmar. */
+        private suspend fun rememberDoubt(
+            account: String,
+            id: UUID,
+        ): Boolean =
+            try {
+                doubts.remember(ProofDoubt(account, id.toString(), knownAttempt), whileSignedInAs(account))
+            } catch (ignored: IOException) {
+                false
+            }
+
+        /** El servidor ya dijo qué pasó: el pedido queda resuelto también en disco. */
+        private fun settleOnDisk() {
+            val account = accountId ?: return
+            val current = whileSignedInAs(account)
+            editRecord { doubts.settle(account, it, current) }
+        }
+
+        /** Escribe en el registro aunque la pantalla se cierre ahora. Si falla, al reabrir lo resuelve el mismo servidor. */
+        private fun editRecord(edit: suspend (UUID) -> Unit) {
+            val id = orderId ?: return
             viewModelScope.launch {
                 withContext(NonCancellable) {
                     try {
-                        doubts.forget(account, id)
+                        edit(id)
                     } catch (ignored: IOException) {
                         Unit
                     }
@@ -246,7 +288,7 @@ internal class PrepayViewModel
 
         /** El servidor tiene la captura: es lo mismo que un envío que terminó bien. */
         private fun proofReceived(refresh: Boolean) {
-            forgetDoubt()
+            settleOnDisk()
             sender.forget()
             mutableState.update {
                 it.withoutDoubt().copy(
@@ -258,7 +300,7 @@ internal class PrepayViewModel
 
         /** La captura de antes ya no cuenta (la rechazaron): se vuelve a empezar, sin foto ni avisos. */
         private fun startOver() {
-            forgetDoubt()
+            settleOnDisk()
             sender.forget()
             mutableState.update { it.withoutDoubt().copy(photo = null, send = SendState.Idle) }
         }
@@ -320,16 +362,19 @@ internal class PrepayViewModel
             dropReadsInFlight()
             mutableState.update { it.copy(send = SendState.Sending) }
             val turn = paymentTurn
-            val noteDoubt: suspend () -> Unit = { if (!current.isOptional) rememberDoubt(account, id) }
+            // El detalle puede saber antes que `prepay-info` que hubo otro intento: la duda se compara con el mayor.
+            if (!current.proofUncertain) knownAttempt = maxOf(knownAttempt, turn?.proofAttempts ?: 0)
+            // Quien manda una captura dice que ya pagó.
+            saidNotPaid = false
             sendJob =
                 viewModelScope.launch {
                     val step =
-                        sender.deliver(account, id, photo, noteDoubt) {
+                        sender.deliver(account, id, photo, { rememberDoubt(account, id) }) {
                             isCurrent(started, account) && !rejectedSince(turn)
                         }
                     // Contestó que no a esta: solo sigue la duda de una anterior, si la había.
                     val refused = step is SendStep.ApiFailed && step.confirming && !step.mayHaveArrived
-                    if (refused && !current.proofUncertain) forgetDoubt(account)
+                    if (refused && !current.proofUncertain) editRecord { doubts.withdraw(account, it) }
                     if (!isCurrent(started, account)) return@launch
                     // Se paró a mitad: rechazaron la captura de antes, y esta foto puede ser esa misma.
                     if (step == SendStep.Abandoned) startOver() else publish(step, account, started)
@@ -364,12 +409,8 @@ internal class PrepayViewModel
             mutableState.update { it.copy(info = PrepayInfoState.Loading) }
             loadJob =
                 viewModelScope.launch {
-                    val recalled = recallDoubt(account, id)
+                    recallDoubt(started, account, id)
                     if (!isCurrent(started, account)) return@launch
-                    if (!recalled) {
-                        mutableState.update { it.copy(info = PrepayInfoState.Failed(DOUBT_UNREADABLE)) }
-                        return@launch
-                    }
                     val result = gateway.info(account, id)
                     if (!isCurrent(started, account) || !isFresh(request)) return@launch
                     when (result) {
@@ -390,36 +431,46 @@ internal class PrepayViewModel
         }
 
         /**
-         * Publica un `prepay-info` recién leído. Con una captura incierta del prepago normal, además mira si la resuelve:
-         * en revisión, llegó; con un intento más, llegó y la rechazaron; si el pedido ya no espera el pago, no hay nada que
-         * reenviar; si ya había rechazado el reenvío y sigue en el mismo intento, no tiene ninguna. Si nada de eso, la duda
-         * y la foto se conservan. En el pago opcional, que todavía no se vea la captura tampoco la levanta aquí: esta
-         * lectura puede ir pegada al envío (al girar la pantalla) y lo dirá el sondeo (N-2).
+         * Publica un `prepay-info` recién leído. Con una captura incierta, o sin saber si la hay, además mira si la resuelve
+         * ([answersDoubt]); si no, la duda y la foto se conservan.
          */
         private fun settle(data: GetPrepayInfo200ResponseData) {
             val info = data.toPrepayState()
-            val before = mutableState.value
-            if (data.proofOptional || !before.proofUncertain) {
-                if (before.proofUncertain) forgetDoubt()
-                knownAttempt = data.proofAttempt
-                val details = (info as? PrepayInfoState.Ready)?.details
-                val unseen = details != null && !details.proofInReview && !details.paymentConfirmed
-                val stillInDoubt = unseen && !before.resendRefused
-                mutableState.update { (if (stillInDoubt) it else it.withoutDoubt()).copy(info = info) }
-                return
-            }
+            val answered = noteAttempt(data, info)
             mutableState.update { it.copy(info = info) }
+            if (!answered) return
             if (data.hasProofInReview()) {
                 proofReceived(refresh = true)
-            } else if (info is PrepayInfoState.NotAwaiting || data.proofAttempt > knownAttempt) {
-                knownAttempt = data.proofAttempt
+            } else {
                 startOver()
                 mutableState.update { it.copy(refreshRequests = it.refreshRequests + 1) }
-            } else if (before.resendRefused) {
-                forgetDoubt()
-                mutableState.update { it.withoutDoubt() }
             }
         }
+
+        /** Mira si esta lectura resuelve la duda. El intento leído solo se guarda si no queda una captura incierta. */
+        private fun noteAttempt(
+            data: GetPrepayInfo200ResponseData,
+            info: PrepayInfoState,
+        ): Boolean {
+            val before = mutableState.value
+            val answered = before.inDoubt && answersDoubt(data, info)
+            if (!before.proofUncertain || answered) knownAttempt = data.proofAttempt
+            return answered
+        }
+
+        /**
+         * Lo único que resuelve una duda desde `prepay-info`: la captura está en revisión, el pago está confirmado, el
+         * pedido ya no espera el pago, o hay un intento más que antes de enviarla (la recibió y la rechazaron). Con el
+         * registro perdido, un intento gastado no dice nada: puede ser de otra captura. Que no se vea ninguna, tampoco.
+         */
+        private fun answersDoubt(
+            data: GetPrepayInfo200ResponseData,
+            info: PrepayInfoState,
+        ): Boolean =
+            data.hasProofInReview() ||
+                data.paymentVerifiedAt != null ||
+                info is PrepayInfoState.NotAwaiting ||
+                (mutableState.value.proofUncertain && data.proofAttempt > knownAttempt)
 
         private fun newRead(): Int = ++readSeq
 
@@ -487,7 +538,7 @@ internal class PrepayViewModel
             return when (result) {
                 is ApiResult.Success -> {
                     appliedSeq = request
-                    applyPolled(result.data.toPrepayState())
+                    applyPolled(result.data)
                     // Solo decide cuándo dejar de preguntar, no qué se permite: lo demás lo dice `canUploadProof`.
                     result.data.status !in FINISHED_ORDER
                 }
@@ -501,17 +552,17 @@ internal class PrepayViewModel
         /**
          * Publica lo que dijo el servidor. Una captura en revisión pasa a «enviada» (o no cambia nada si ya lo está). Si no,
          * la foto elegida y sin enviar ([SendState.Idle] o [SendState.Failed]) se conserva salvo que el pago esté
-         * confirmado o la oferta se haya retirado; una captura enviada que ya no está en revisión se olvida. Mientras se
-         * envía no se toca nada. Con [tooSoon] (la relectura pegada al envío), que todavía no se vea la captura no levanta
-         * la duda: la confirmación puede ir en camino, y lo dirá un sondeo posterior (M-1).
+         * confirmado, la oferta se haya retirado o esa captura resulte rechazada; una captura enviada que ya no está en
+         * revisión se olvida. Mientras se envía no se toca nada. La duda solo la levanta [answersDoubt]: que la captura
+         * todavía no se vea, en esta vuelta o en cualquiera, no la levanta (M-1).
          */
-        private fun applyPolled(
-            info: PrepayInfoState,
-            tooSoon: Boolean = false,
-        ) {
+        private fun applyPolled(data: GetPrepayInfo200ResponseData) {
+            val info = data.toPrepayState()
             val details = (info as? PrepayInfoState.Ready)?.details
             val send = mutableState.value.send
             if (send is SendState.Sending) return
+            val answered = noteAttempt(data, info)
+            if (answered) settleOnDisk()
             if (details != null && details.optional && details.proofInReview) {
                 // Una captura en revisión manda: ya hay una enviada (de aquí, de otro envío o de otro dispositivo).
                 if (send !is SendState.Sent) {
@@ -523,11 +574,10 @@ internal class PrepayViewModel
                 return
             }
             val offerGone = details == null || details.paymentConfirmed
-            val keepsPhoto = !offerGone && (send is SendState.Idle || send is SendState.Failed)
+            val keepsPhoto = !offerGone && !answered && (send is SendState.Idle || send is SendState.Failed)
             if (!keepsPhoto) sender.forget()
             mutableState.update {
-                val stillInDoubt = tooSoon && keepsPhoto && !it.resendRefused
-                val read = (if (stillInDoubt) it else it.withoutDoubt()).copy(info = info)
+                val read = (if (answered) it.withoutDoubt() else it).copy(info = info)
                 if (keepsPhoto) read else read.copy(photo = null, send = SendState.Idle)
             }
             startCountdown()
@@ -565,7 +615,7 @@ internal class PrepayViewModel
                 is ApiResult.Success -> {
                     appliedSeq = request
                     if (result.data.proofOptional) {
-                        applyPolled(result.data.toPrepayState(), tooSoon = true)
+                        applyPolled(result.data)
                     } else {
                         settle(result.data)
                     }
@@ -636,6 +686,8 @@ internal class PrepayViewModel
 
                 is SendStep.Stopped -> {
                     fail(step.problem, refresh = false, withdraw = false)
+                    // Sin constancia en disco tampoco se sabría al reabrir: desde ya no se enseña a quién pagar.
+                    if (step.problem == SendProblem.NotSaved) applyRecord(null)
                 }
 
                 is SendStep.ApiFailed -> {
@@ -694,7 +746,8 @@ internal class PrepayViewModel
             withdraw: Boolean,
         ) {
             if (withdraw) {
-                forgetDoubt()
+                // Un 409 no dice qué pasó con una captura de antes: si la oferta vuelve, se mira otra vez el registro.
+                doubtRecalled = false
                 loadJob?.cancel()
                 dropReadsInFlight()
                 countdownJob?.cancel()
@@ -773,15 +826,15 @@ internal class PrepayViewModel
         private companion object {
             val CLIENT_ERRORS = 400..499
             val FINISHED_ORDER = setOf("delivered", "cancelled")
-
-            /** No se pudo leer si quedó una captura incierta: se dice que no cargó y se ofrece reintentar. */
-            val DOUBT_UNREADABLE = AppError.Unknown(code = null, detail = null)
         }
     }
 
-/** No contestó un 4xx (se cortó, un 5xx…): si iba a confirmar, el servidor puede haberla registrado. */
+/**
+ * No contestó un 4xx (se cortó, un 5xx…), o contestó un 408, que no dice nada de ella: si iba a confirmar, el servidor
+ * puede haberla registrado.
+ */
 private val SendStep.ApiFailed.mayHaveArrived: Boolean
-    get() = error !is AppError.Known || error.status !in CLIENT_ERROR_STATUSES
+    get() = error !is AppError.Known || error.status !in CLIENT_ERROR_STATUSES || error.status == HTTP_REQUEST_TIMEOUT
 
 private const val HTTP_CONFLICT = 409
 private const val FIRST_CLIENT_ERROR = 400

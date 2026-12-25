@@ -1,13 +1,16 @@
 package com.tindivo.customer.feature.deleteaccount
 
 import com.tindivo.customer.feature.orders.ProofDoubt
+import com.tindivo.customer.feature.orders.ProofDoubts
 import com.tindivo.customer.feature.orders.ProofDoubtsSnapshot
+import com.tindivo.customer.feature.orders.SettledOrder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
+import java.util.UUID
 
 /** C1D-003: al borrar la cuenta A se van también sus capturas inciertas (`tindivo_proof_doubts.json`), no las de B. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -45,6 +48,33 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
 
             assertEquals(listOf(ofB), proofDoubts.data.value.doubts)
             assertEquals(emptyList<PendingCleanup>(), journal.entries)
+        }
+
+    /** C1D-005: con el registro perdido, lo aclarado también nombra a la cuenta. La marca no es de nadie y sigue. */
+    @Test
+    fun `con el registro perdido se van tambien los pedidos aclarados de A, y las demas cuentas siguen protegidas`() =
+        runTest {
+            val settled = listOf(SettledOrder(A, "pedido-1"), SettledOrder(B, "pedido-2"))
+            proofDoubts.data.value = ProofDoubtsSnapshot(doubts = listOf(ofA), lost = true, settled = settled)
+            val vm = viewModel()
+
+            confirmAndDelete(vm)
+            answer(deleted)
+
+            val left = ProofDoubtsSnapshot(lost = true, settled = listOf(SettledOrder(B, "pedido-2")))
+            assertEquals(left, proofDoubts.data.value)
+        }
+
+    @Test
+    fun `lo que se aclara despues de cerrar la sesion no vuelve a anotar la cuenta borrada`() =
+        runTest {
+            proofDoubts.data.value = ProofDoubtsSnapshot(lost = true)
+            val doubts = ProofDoubts(proofDoubts)
+
+            doubts.settle(A, UUID.randomUUID()) { false }
+            doubts.notPaidYet(A, UUID.randomUUID()) { false }
+
+            assertEquals(emptyList<SettledOrder>(), proofDoubts.data.value.settled)
         }
 
     /** Hilt no se monta en estas pruebas: que la app la aporte de verdad al conjunto del borrado se mira en el módulo. */

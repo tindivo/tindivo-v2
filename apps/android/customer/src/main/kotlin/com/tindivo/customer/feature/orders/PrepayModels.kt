@@ -67,6 +67,8 @@ internal sealed interface PrepayCountdown {
 internal data class PaymentTurn(
     val status: String,
     val proofAttempts: Int,
+    /** El prepago obligatorio; `false`: el pago único con captura opcional, o un pedido que no se paga por adelantado. */
+    val prepaid: Boolean = true,
 )
 
 private const val URGENT_BELOW_MINUTES = 3
@@ -98,6 +100,9 @@ internal sealed interface SendProblem {
     data class Rejected(
         val detail: String?,
     ) : SendProblem
+
+    /** El celular no pudo dejar constancia del envío: no se confirmó nada y se puede reintentar (C1D-003). */
+    data object NotSaved : SendProblem
 
     /** Algo que no se pudo leer o no se esperaba. */
     data object Generic : SendProblem
@@ -135,10 +140,30 @@ internal data class PrepayUiState(
     val proofUncertain: Boolean = false,
     /**
      * Con la captura incierta, el servidor rechazó el reenvío: ya contestó, y falta releer en qué quedó el pedido. Hasta
-     * entonces no se ofrece mandar la misma: puede ser la que el negocio acaba de rechazar (I-1).
+     * entonces no se ofrece mandar la misma: puede ser la que el negocio acaba de rechazar (I-1). Si al releer no consta
+     * nada, la de antes sigue incierta y se puede mandar otra.
      */
     val resendRefused: Boolean = false,
+    /**
+     * El registro de capturas inciertas de este celular se perdió, o no se puede leer o escribir: no se sabe si ya se mandó
+     * una de este pedido, así que no se enseña a quién pagar (C1D-005). Lo levanta el servidor, o la persona si dice que
+     * todavía no pagó.
+     */
+    val recordUnknown: Boolean = false,
 ) {
+    /** Hay una captura incierta, o no se sabe si la hay. */
+    val inDoubt: Boolean
+        get() = proofUncertain || recordUnknown
+
+    /** Se puede tocar «Todavía no pagué»: con los datos ya leídos, para que la respuesta enseñe cómo pagar. */
+    val canSayNotPaid: Boolean
+        get() =
+            recordUnknown &&
+                !proofUncertain &&
+                !reconciling &&
+                info is PrepayInfoState.Ready &&
+                send !is SendState.Sending
+
     /** Se puede tocar «Enviar comprobante». */
     val canSend: Boolean
         get() =
@@ -199,17 +224,18 @@ internal data class PrepayUiState(
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
             "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain, " +
-            "resendRefused=$resendRefused)"
+            "resendRefused=$resendRefused, recordUnknown=$recordUnknown)"
 
     /** El servidor ya dijo qué pasó con la captura. */
-    fun withoutDoubt(): PrepayUiState = copy(proofUncertain = false, resendRefused = false)
+    fun withoutDoubt(): PrepayUiState = copy(proofUncertain = false, resendRefused = false, recordUnknown = false)
 }
 
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
  * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
- * (C1D-003). Con [paid], el detalle ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
+ * (C1D-003) o sin saber si la hubo (C1D-005). Con [paid], el detalle ya trae el pago confirmado: manda sobre lo que diga la
+ * sección (C1D-002).
  */
 internal fun OrderHeadline.withPrepay(
     prepay: PrepayUiState,
@@ -236,7 +262,7 @@ internal fun OrderHeadline.withPrepay(
             OrderHeadline.Progress(OrderHero.PaymentExpired)
         }
 
-        !prepay.hasTimeLeft -> {
+        !prepay.hasTimeLeft || prepay.recordUnknown -> {
             OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
@@ -270,6 +296,7 @@ internal data class PrepayActions(
     val retryInfo: () -> Unit = {},
     val onPhotoPicked: (String?) -> Unit = {},
     val send: () -> Unit = {},
+    val notPaidYet: () -> Unit = {},
     /**
      * La pantalla volvió a la vista (STARTED o RESUMED): la cuenta del plazo se vuelve a mirar con el reloj de ahora.
      * Sin valor por defecto a propósito: quien arma las acciones tiene que decir qué hace (C1-002).
@@ -279,6 +306,7 @@ internal data class PrepayActions(
 
 internal const val AWAITING_PAYMENT = "awaiting_payment"
 private const val PROOF_IN_REVIEW = "validando"
+private const val PENDING_ACCEPTANCE = "pending_acceptance"
 private const val PENDING = "pending"
 private const val REJECTED = "rejected"
 
@@ -307,6 +335,13 @@ internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
 /** El pedido pasó a que el negocio revise la captura. */
 internal val PaymentTurn.isProofInReview: Boolean
     get() = status == PROOF_IN_REVIEW
+
+/**
+ * El estado del pedido basta para saber que no queda ninguna captura incierta: terminó, el negocio todavía no lo acepta (no
+ * se pudo mandar ninguna) o, en el prepago, ya no espera el pago. El pago opcional sigue su curso con la captura en duda.
+ */
+internal val PaymentTurn.settlesDoubt: Boolean
+    get() = status in FINISHED_STATUSES || status == PENDING_ACCEPTANCE || (prepaid && status != AWAITING_PAYMENT)
 
 /**
  * El pago único con captura opcional: sin plazo (no hay cancelación por falta de pago) y con lo que dice el servidor

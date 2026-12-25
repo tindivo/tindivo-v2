@@ -20,6 +20,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.feature.deleteaccount.FlakyDataStore
 import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.session.SessionState
@@ -43,7 +44,8 @@ import java.io.IOException
  * consta que todavía se puede y que no se pagó ya. La transferencia se hace fuera de la app: nadie la para.
  * - C1D-001: sin saber el plazo.
  * - C1D-002: con el pago ya confirmado en el detalle, diga lo que diga `prepay-info`.
- * - C1D-003: con una captura cuya respuesta se perdió.
+ * - C1D-003: con una captura cuya respuesta se perdió, o que el celular no pudo anotar.
+ * - C1D-005: sin saber si hubo una captura así, porque el registro se perdió.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -59,6 +61,7 @@ class PrepayCertaintyScreenTest {
     private val gates = StepGates()
     private val gateway = FakePrepayGateway(gates)
     private val doubts = MemoryDataStore(ProofDoubtsSnapshot())
+    private val disk = FlakyDataStore(doubts)
     private var order by mutableStateOf(awaitingPayment(null))
 
     @After
@@ -84,7 +87,7 @@ class PrepayCertaintyScreenTest {
             ),
             clock,
             PollingDelay { awaitCancellation() },
-            ProofDoubts(doubts),
+            ProofDoubts(disk),
         )
     }
 
@@ -142,6 +145,7 @@ class PrepayCertaintyScreenTest {
                             retryInfo = viewModel::load,
                             onPhotoPicked = viewModel::onPhotoPicked,
                             send = viewModel::send,
+                            notPaidYet = viewModel::onNotPaidYet,
                             onForeground = viewModel::onForeground,
                         ),
                     nanoClock = clock::nanos,
@@ -433,6 +437,73 @@ class PrepayCertaintyScreenTest {
 
         assertUncertain()
         count("Pagaré al motorizado al llegar").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1D-003 si el celular no guarda el envio se dice, no se manda pagar y se puede reintentar`() {
+        mount(awaitingPayment(paymentWait()))
+        disk.failWrites = true
+
+        sendWithLostAnswer()
+
+        assertEquals(0, gateway.confirmedPaths.size)
+        assertRecordUnknown()
+        val notSaved = "No pudimos enviarla: tu celular no guardó el envío. Libera espacio e inténtalo de nuevo."
+        count(notSaved).assertCountEquals(1)
+        count("Reintentar").assertCountEquals(1)
+    }
+
+    // --- C1D-005 ---
+
+    @Test
+    fun `C1D-005 con el registro perdido no se manda pagar, y quien no pago lo dice y ve como`() {
+        doubts.data.value = ProofDoubtsSnapshot(lost = true)
+        mount(awaitingPayment(paymentWait()))
+
+        assertRecordUnknown()
+        count("¿Ya pagaste? Sube tu captura").assertCountEquals(1)
+        count("Subir captura").assertCountEquals(1)
+
+        compose.onAllNodesWithText("Todavía no pagué")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+
+        assertPayable()
+        count("Espera antes de pagar").assertCountEquals(0)
+    }
+
+    @Test
+    fun `C1D-005 con el registro perdido el pago opcional tampoco se ofrece, y tiene la misma salida`() {
+        doubts.data.value = ProofDoubtsSnapshot(lost = true)
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+
+        assertRecordUnknown()
+
+        compose.onAllNodesWithText("Todavía no pagué")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+
+        count("Paga a Pollería Rosa").assertCountEquals(1)
+        count("987654321").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C1D-005 con el registro perdido y los datos sin leer quedan reintentar y escribir`() {
+        doubts.data.value = ProofDoubtsSnapshot(lost = true)
+        gateway.infoResult = offline()
+        mount(awaitingPayment(paymentWait()))
+
+        assertNothingToPayWith()
+        count("Reintentar").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+        count("Todavía no pagué").assertCountEquals(0)
+    }
+
+    private fun assertRecordUnknown() {
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(1)
+        count("Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.").assertCountEquals(1)
+        count("Todavía no pagué").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
     }
 
     private fun assertUncertain() {

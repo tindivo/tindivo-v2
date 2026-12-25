@@ -134,7 +134,7 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
         }
 
     @Test
-    fun `M-1 la relectura inmediata que aun no la ve no levanta la duda, un sondeo posterior si`() =
+    fun `M-1 ni la relectura inmediata ni los sondeos que aun no la ven levantan la duda`() =
         runTest {
             val env = loaded()
             env.viewModel.onPhotoPicked(PHOTO_A)
@@ -145,9 +145,11 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
             assertTrue(env.state.proofUncertain)
             assertEquals(PHOTO_A, env.state.photo)
 
-            passTime(polls = 1)
-            assertFalse(env.state.proofUncertain)
+            passTime(polls = 5)
+            assertEquals(7, env.gateway.count("info"))
+            assertTrue(env.state.proofUncertain)
             assertEquals(PHOTO_A, env.state.photo)
+            assertTrue(env.state.canSend)
             finish(env)
         }
 
@@ -166,7 +168,7 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
             assertEquals(PHOTO_A, env.state.photo)
 
             passTime(polls = 1)
-            assertFalse(env.state.proofUncertain)
+            assertTrue(env.state.proofUncertain)
             finish(env)
         }
 
@@ -179,11 +181,41 @@ class PrepayOptionalReconcileTest : PrepayHarness() {
             env.viewModel.send()
             runCurrent()
 
+            // La confirmación llega tarde al servidor, después de varios sondeos que no la vieron.
+            passTime(polls = 3)
+            assertTrue(env.state.proofUncertain)
             env.gateway.infoResult = optional(paymentProofStatus = "pending")
             passTime(polls = 1)
 
             assertEquals(SendState.Sent, env.state.send)
             assertFalse(env.state.proofUncertain)
+            finish(env)
+        }
+
+    @Test
+    fun `M-1 un sondeo con otro intento dice que la recibieron y la rechazaron - se empieza de cero`() =
+        runTest {
+            val env = loaded()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Network(IOException()))
+            env.viewModel.send()
+            runCurrent()
+
+            env.gateway.infoResult =
+                ApiResult.Success(
+                    prepayInfo(
+                        status = "preparing",
+                        proofOptional = true,
+                        proofAttempt = 1,
+                        paymentProofStatus = "rejected",
+                    ),
+                )
+            passTime(polls = 1)
+
+            assertFalse(env.state.proofUncertain)
+            assertNull(env.state.photo)
+            assertEquals(SendState.Idle, env.state.send)
+            assertTrue(details(env).lastTry)
             finish(env)
         }
 

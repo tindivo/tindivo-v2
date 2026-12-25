@@ -286,7 +286,7 @@ class PrepayUncertainProofTest : PrepayHarness() {
         }
 
     @Test
-    fun `M-2 si tras el rechazo sigue el mismo intento, ya no hay duda y queda el motivo`() =
+    fun `M-2 si tras el rechazo sigue el mismo intento, queda el motivo, se puede mandar otra y no se manda pagar`() =
         runTest(dispatcher) {
             val env = uncertain()
             env.gateway.confirmResults += refusal
@@ -294,12 +294,15 @@ class PrepayUncertainProofTest : PrepayHarness() {
             env.viewModel.send()
             runCurrent()
 
-            assertFalse(env.state.proofUncertain)
+            // El «no» al reenvío no prueba que la primera no llegara; la pantalla dice que no se aceptó, no que no se sabe.
+            assertTrue(env.state.proofUncertain)
+            assertTrue(env.state.resendRefused)
             assertEquals(
                 SendState.Failed(SendProblem.Rejected("Ruta de comprobante inválida")),
                 env.state.send,
             )
             assertTrue(env.state.info is PrepayInfoState.Ready)
+            assertTrue(env.state.showsProofPicker)
         }
 
     @Test

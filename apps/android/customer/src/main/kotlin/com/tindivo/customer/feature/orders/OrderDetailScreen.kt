@@ -115,6 +115,7 @@ internal fun OrderDetailDestination(
                 retryInfo = prepayViewModel::load,
                 onPhotoPicked = prepayViewModel::onPhotoPicked,
                 send = prepayViewModel::send,
+                notPaidYet = prepayViewModel::onNotPaidYet,
                 onForeground = prepayViewModel::onForeground,
             ),
         cancel =
@@ -158,7 +159,7 @@ internal fun PaymentWaitEffect(
     order: OrderDetailUi?,
     onPaymentWait: (CurrentWait?, PaymentTurn) -> Unit,
 ) {
-    val turn = order?.let { PaymentTurn(it.status, it.proofAttempts) }
+    val turn = order?.let { PaymentTurn(it.status, it.proofAttempts, it.prepaid) }
     LaunchedEffect(order?.currentWait, turn) {
         if (order != null && turn != null) onPaymentWait(order.currentWait, turn)
     }

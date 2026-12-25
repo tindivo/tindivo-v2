@@ -79,6 +79,12 @@ internal fun PrepaySection(
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
+            // Quizá ya se mandó una captura y el celular perdió la constancia: no se enseña a quién pagar (C1D-005).
+            if (state.recordUnknown && state.info !is PrepayInfoState.NotAwaiting) {
+                RecordUnknown(state = state, actions = actions)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                return@Column
+            }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
             if (state.info !is PrepayInfoState.NotAwaiting) PrepayTitle(state)
             when (val info = state.info) {
@@ -266,7 +272,8 @@ private fun DeadlineUnknown(
 /**
  * Se mandó una captura y no se sabe si llegó. Reenviar la misma no gasta otro intento ni la sube dos veces ([ProofSender]);
  * con el plazo vencido o los datos sin leer no se ofrece, y queda escribir. Si el servidor rechazó el reenvío, ya no se
- * dice que no se sabe: se relee el pedido y, si no se puede, queda reintentar esa lectura o escribir.
+ * dice que no se sabe: se relee el pedido y, si no se puede, queda reintentar esa lectura o escribir. Si al releer no consta
+ * ninguna, sigue sin mandarse pagar y se puede enviar otra.
  */
 @Composable
 private fun UncertainProof(
@@ -285,6 +292,24 @@ private fun UncertainProof(
     HoldNotice(title = if (refused) R.string.prepay_refused_title else R.string.prepay_uncertain_title, body = body)
     if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.Resend)
+}
+
+/**
+ * No se sabe si ya se mandó una captura de este pedido. Quien ya transfirió puede subirla o escribir; quien no, lo dice y ve
+ * cómo pagar: sin esa salida, un fallo del celular se lo impediría para siempre.
+ */
+@Composable
+private fun RecordUnknown(
+    state: PrepayUiState,
+    actions: PrepayActions,
+) {
+    HoldNotice(title = R.string.prepay_unknown_title, body = R.string.prepay_record_unknown_body)
+    if ((state.info as? PrepayInfoState.Ready)?.details?.lastTry == true) LastTryNotice()
+    if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
+    if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = ProofPickerUse.AlreadyPaid)
+    if (state.canSayNotPaid) {
+        TindivoTextButton(text = stringResource(R.string.prepay_not_paid_yet), onClick = actions.notPaidYet)
+    }
 }
 
 /** Vuelve a leer `prepay-info`. */
