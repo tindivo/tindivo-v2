@@ -11,6 +11,8 @@
  *  · Un rechazo no consume la clave: corregir y reenviar con ella crea el pedido.
  *  · La clave es del usuario: la misma en dos negocios son dos pedidos.
  *  · Sin clave válida no se crea nada: un pedido sin ella no se podría reintentar sin riesgo.
+ *  · Un pedido que creó la API anterior, sin clave, no se duplica al reintentarlo aquí: un aviso y nada creado. El
+ *    siguiente toque sí crea, y dos pedidos iguales hechos con esta API no avisan nunca (CAX-B-006).
  */
 import { createClient } from '@supabase/supabase-js'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -110,6 +112,7 @@ beforeAll(async () => {
 afterEach(async () => {
   for (const phone of telefonos.splice(0)) {
     for (const id of await pedidosDe(phone)) {
+      await db.from('creation_idempotency').delete().eq('resource_id', id)
       await db.from('domain_events').delete().eq('aggregate_id', id)
       await db.from('order_event_log').delete().eq('order_id', id)
       await db.from('orders').delete().eq('id', id)
@@ -302,6 +305,117 @@ describe('POST /business/orders · reintentos de la cajera', () => {
     const res = await enviar(body, key)
     expect(res.status).toBe(422)
     expect(await pedidosDe(body.customerPhone)).toHaveLength(0)
+  })
+})
+
+/** Los datos de `pedido()` tal como se los pasaba a la base la API de 66658c34: sin clave en ningún sitio. */
+const argsApiVieja = (body: ReturnType<typeof pedido>) => ({
+  p_business_user_id: FIXTURES.BUSINESS_USER_ID,
+  p_delivery_method: 'delivery' as const,
+  p_payment_intent: 'pending_cash' as const,
+  p_customer_name: body.customerName,
+  p_customer_phone: body.customerPhone,
+  p_total_amount: body.totalAmount,
+  p_prep_time_minutes: 20,
+  p_delivery_reference: body.deliveryReference,
+  p_delivery_distance_band: 'near' as const,
+})
+async function crearConApiVieja(body: ReturnType<typeof pedido>) {
+  const { data, error } = await db.rpc('create_business_manual_order', argsApiVieja(body))
+  if (error) throw new Error(error.message)
+  return data as unknown as { id: string; shortId: string }
+}
+const conNombre = (customerName: string, extra: Record<string, unknown> = {}) =>
+  pedido({ customerName, ...extra })
+const AVISO = /Ya hay un pedido reciente de este cliente \(#\w+\).*vuelve a tocar el botón/
+
+describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
+  it('se perdió la respuesta: el reintento avisa y no crea; el siguiente toque sí crea', async () => {
+    const body = conNombre('Vecina Sin Clave')
+    const viejo = await crearConApiVieja(body)
+    const key = clave()
+
+    const reintento = await enviar(body, key)
+    expect(await pedidosDe(body.customerPhone), 'se duplicó').toEqual([viejo.id])
+    expect(reintento.status).toBe(409)
+    expect(reintento.code).toBe('conflict')
+    expect(reintento.detail).toMatch(AVISO)
+    expect(reintento.detail).toContain(viejo.shortId)
+    // El panel de 66658c34 reenvía solo si lee esa palabra (CAX-B-004).
+    expect(JSON.stringify(reintento).toLowerCase()).not.toContain('idempotency')
+
+    // La misma clave otra vez (otro corte): tampoco crea.
+    const otraVez = await enviar(body, key)
+    expect(otraVez.status).toBe(409)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+
+    // Era de verdad otro pedido: clave nueva, se crea y no vuelve a avisar.
+    expect((await enviar(body, clave())).status).toBe(201)
+    expect((await enviar(body, clave())).status).toBe(201)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
+  })
+
+  it.each([
+    ['el total', { totalAmount: 45 }],
+    ['la referencia', { deliveryReference: 'Casa azul de la esquina, segundo piso' }],
+    ['el nombre', { customerName: 'Vecina Corregida' }],
+  ])('la cajera corrigió %s antes de reintentar: también avisa', async (_que, cambio) => {
+    const body = conNombre('Vecina Que Corrige')
+    await crearConApiVieja(body)
+    const res = await enviar({ ...body, ...cambio }, clave())
+    expect(res.status).toBe(409)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+  })
+
+  it('corrigió el celular: lo reconoce por el nombre', async () => {
+    const body = conNombre('Vecina Otro Celular')
+    await crearConApiVieja(body)
+    const corregido = { ...body, customerName: ' vecina otro CELULAR ', customerPhone: nextTel() }
+    telefonos.push(corregido.customerPhone)
+    expect((await enviar(corregido, clave())).status).toBe(409)
+    expect(await pedidosDe(corregido.customerPhone)).toHaveLength(0)
+  })
+
+  it('con dos pedidos así del mismo cliente avisa una sola vez', async () => {
+    const body = conNombre('Vecina Repetida')
+    await crearConApiVieja(body)
+    await crearConApiVieja(body)
+    expect((await enviar(body, clave())).status).toBe(409)
+    expect((await enviar(body, clave())).status).toBe(201)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
+  })
+
+  it('la API vieja todavía no confirmó: la nueva la espera y no duplica', async () => {
+    const body = conNombre('Vecina En Curso')
+    const a = argsApiVieja(body)
+    const { terminado } = await sesionRetenida(
+      `api-vieja-${body.customerPhone}`,
+      `SELECT public.create_business_manual_order(
+         p_business_user_id => '${a.p_business_user_id}', p_delivery_method => '${a.p_delivery_method}',
+         p_payment_intent => '${a.p_payment_intent}', p_customer_name => '${a.p_customer_name}',
+         p_customer_phone => '${a.p_customer_phone}', p_total_amount => ${a.p_total_amount},
+         p_prep_time_minutes => 20, p_delivery_reference => '${a.p_delivery_reference}',
+         p_delivery_distance_band => 'near') IS NOT NULL;`,
+    )
+    const res = await enviar(body, clave())
+    await terminado
+    expect(await pedidosDe(body.customerPhone), 'se duplicó').toHaveLength(1)
+    expect(res.status, JSON.stringify(res)).toBe(409)
+  })
+
+  it('no estorba: otro cliente, otro negocio, uno de hace más de 24 h o dos iguales con clave', async () => {
+    const body = conNombre('Vecina Con Pedido Viejo')
+    const viejo = await crearConApiVieja(body)
+    expect((await enviar(conNombre('Otra Persona'), clave())).status).toBe(201)
+    expect((await enviar(body, clave(), tokens.b)).status).toBe(201)
+
+    const { error } = await db
+      .from('orders')
+      .update({ created_at: new Date(Date.now() - 25 * 3_600_000).toISOString() })
+      .eq('id', viejo.id)
+    expect(error, error?.message).toBeNull()
+    expect((await enviar(body, clave())).status).toBe(201)
+    expect((await enviar(body, clave())).status).toBe(201)
   })
 })
 

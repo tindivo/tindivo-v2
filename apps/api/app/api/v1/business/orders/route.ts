@@ -86,7 +86,8 @@ export function OPTIONS(req: Request): Response {
  * El negocio crea un pedido manual (por teléfono). 403 si está bloqueado.
  *
  * Exige `Idempotency-Key` (0311): el pedido y su clave se guardan en una transacción, así que
- * reintentar tras un corte devuelve el mismo pedido en vez de crear otro.
+ * reintentar tras un corte devuelve el mismo pedido en vez de crear otro. Un pedido que creó la API
+ * anterior no tiene clave: si es del mismo cliente y reciente, se avisa una vez (409) y no se crea.
  */
 export async function POST(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
@@ -124,7 +125,7 @@ export async function POST(req: Request): Promise<Response> {
       if (error.code === 'IK409') {
         // CAX-B-004: `conflict`, no `idempotency_conflict`, y sin esa palabra en el texto. Una pestaña del panel
         // anterior, al leer cualquiera de las dos, genera otra clave y reenvía sola: un pedido que nadie pidió.
-        // Es el único 409 de esta ruta. El aviso lo lee la cajera tal cual en ese panel.
+        // Todos los 409 de esta ruta son `conflict`. El aviso lo lee la cajera tal cual en ese panel.
         throw new DomainError(
           'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
           'conflict',
@@ -133,6 +134,13 @@ export async function POST(req: Request): Promise<Response> {
       if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')
       if (error.code === 'P0001') throw new DomainError(error.message, 'forbidden')
       throw new Error(error.message)
+    }
+    if (data?.previousShortId) {
+      // CAX-B-006: tampoco lleva la palabra «idempotency», por lo mismo de arriba.
+      throw new DomainError(
+        `Ya hay un pedido reciente de este cliente (#${data.previousShortId}). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.`,
+        'conflict',
+      )
     }
     // `replayed` va también en el cuerpo: CORS no expone la cabecera y el panel la necesita.
     const replayed = data?.replayed === true

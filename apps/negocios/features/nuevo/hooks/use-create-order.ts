@@ -186,11 +186,13 @@ export function useCreateOrder() {
       router.replace('/')
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: es el
-        // único 409 de esta ruta.
-        // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
-        // reenviaba solo con otra clave: eso era el duplicado.
-        avisarYaRegistrado()
+        // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: todos los
+        // 409 de esta ruta quieren decir que no se creó nada y que hay un pedido que mirar.
+        // O esta clave ya creó uno y los datos no coinciden (o aquel se canceló), o hay uno reciente del
+        // mismo cliente hecho antes de que la API guardara las claves (CAX-B-006). El texto lo pone el
+        // servidor, que sabe cuál de los dos es. Antes se reenviaba solo con otra clave: eso era el duplicado.
+        // La API anterior a la 0311 respondía `idempotency_conflict` con un texto técnico: ese no se enseña.
+        avisarYaRegistrado(err.code === 'conflict' ? err.message : undefined)
         return
       }
       // Un 4xx al PRIMER envío es definitivo: nada quedó sin confirmar. En un reintento no dice nada

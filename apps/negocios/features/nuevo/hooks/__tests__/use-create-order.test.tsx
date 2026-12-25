@@ -455,6 +455,25 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     expect(guardado[1]).toBe(guardado[0])
   })
 
+  it('el 409 puede ser un pedido de la API anterior: se enseña el texto del servidor y el otro toque sale con otra clave (CAX-B-006)', async () => {
+    const texto =
+      'Ya hay un pedido reciente de este cliente (#ABCD2345). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.'
+    post
+      .mockRejectedValueOnce(corte())
+      .mockRejectedValueOnce(problema(409, 'conflict', texto))
+      .mockResolvedValue({})
+    const { result } = renderHook(() => useCreateOrder())
+    await enviar(result)
+    await enviar(result)
+
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(result.current.error).toBe(texto)
+    leerAviso()
+    await enviar(result)
+    expect(claveDe(1)).toBe(claveDe(0))
+    expect(claveDe(2)).not.toBe(claveDe(0))
+  })
+
   it('dos pedidos que solo difieren en el celular: el servidor ve el conflicto y el panel avisa', async () => {
     post.mockRejectedValueOnce(corte()).mockRejectedValueOnce(yaRegistrado()).mockResolvedValue({})
     const antes = abrir()

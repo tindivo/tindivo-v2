@@ -41,6 +41,8 @@ const pantalla = { error: null as string | null, navegoA: null as string | null 
 /** Claves de cada envío que salió del panel. */
 let envios: string[] = []
 let perderRespuesta = false
+/** El próximo envío lo atiende la API de 66658c34: crea el pedido y no guarda la clave (CAX-B-006). */
+let apiVieja = false
 let token = ''
 
 const requireReal = createRequire(import.meta.url)
@@ -127,6 +129,7 @@ beforeEach(() => {
   guardado.clear()
   envios = []
   perderRespuesta = false
+  apiVieja = false
   pantalla.error = null
   pantalla.navegoA = null
   vi.stubGlobal('window', {})
@@ -141,6 +144,23 @@ beforeEach(() => {
     if (typeof url !== 'string' || !url.startsWith(API)) return red(url, init)
     envios.push(new Headers(init?.headers).get('idempotency-key') ?? '')
     const { signal: _s, credentials: _c, ...resto } = init ?? {}
+    if (apiVieja) {
+      apiVieja = false
+      const b = JSON.parse(String(init?.body))
+      const { error } = await db.rpc('create_business_manual_order', {
+        p_business_user_id: FIXTURES.BUSINESS_USER_ID,
+        p_delivery_method: b.deliveryMethod,
+        p_payment_intent: b.paymentIntent,
+        p_customer_name: b.customerName,
+        p_customer_phone: b.customerPhone,
+        p_total_amount: b.totalAmount,
+        p_prep_time_minutes: b.prepTimeMinutes,
+        p_delivery_reference: b.deliveryReference,
+        p_delivery_distance_band: b.deliveryDistanceBand,
+      })
+      if (error) throw new Error(error.message)
+      throw new TypeError('fetch failed')
+    }
     const res = await POST(new Request(url, resto))
     if (perderRespuesta) {
       perderRespuesta = false
@@ -155,6 +175,7 @@ afterEach(async () => {
   for (const { id } of await pedidosEnBase()) {
     await db.from('domain_events').delete().eq('aggregate_id', id)
     await db.from('order_event_log').delete().eq('order_id', id)
+    await db.from('creation_idempotency').delete().eq('resource_id', id)
     await db.from('orders').delete().eq('id', id)
   }
   await db.from('address_directory').delete().eq('phone', TEL)
@@ -182,6 +203,24 @@ describe('el panel de 66658c34 contra la API nueva', () => {
 
     // Si de verdad es otro pedido, la cajera lo decide tocando otra vez: no se queda atascada.
     await submit({ ...PEDIDO, amount: '35' }, true)
+    expect(await pedidosEnBase()).toHaveLength(2)
+    expect(pantalla.navegoA).toBe('/')
+  })
+
+  it('lo creó la API vieja y se perdió la respuesta: el reintento contra la nueva no lo duplica (CAX-B-006)', async () => {
+    const { submit } = panelAntiguo()
+    apiVieja = true
+    await submit(PEDIDO, true)
+    expect(await pedidosEnBase()).toHaveLength(1)
+    expect(pantalla.error).toMatch(/conexión/)
+
+    await submit(PEDIDO, true)
+    expect(await pedidosEnBase(), 'se duplicó').toHaveLength(1)
+    expect(envios, 'el panel antiguo reenvió solo').toHaveLength(2)
+    expect(pantalla.error).toMatch(/Ya hay un pedido reciente de este cliente/)
+    expect(pantalla.navegoA).toBeNull()
+
+    await submit(PEDIDO, true)
     expect(await pedidosEnBase()).toHaveLength(2)
     expect(pantalla.navegoA).toBe('/')
   })

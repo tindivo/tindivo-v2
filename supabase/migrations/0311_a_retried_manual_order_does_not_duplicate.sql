@@ -17,6 +17,16 @@
 --     cuando no hay ningún pedido vivo (si lo están cancelando en ese momento, espera a ver cómo queda);
 --   · si la creación se rechaza, se revierte todo, clave incluida.
 --
+-- PEDIDOS DE LA API ANTERIOR (CAX-B-006, Codex, versión final). Esa API creaba el pedido sin guardar la clave: si
+-- se perdió la respuesta, el reintento llega aquí con una clave que parece nueva. Por eso, antes de crear, se busca un
+-- pedido manual del mismo negocio, de las últimas 24 h, para el mismo celular o el mismo nombre, que NO tenga clave:
+-- solo la API anterior los deja así. Si lo hay, no se crea nada: la clave (y las de los demás así) quedan apuntadas a
+-- esos pedidos y se devuelve `previousShortId`; la API responde 409 y la cajera mira el tablero.
+--   · Avisa UNA vez: esos pedidos ya tienen clave. Si de verdad era otro, el siguiente toque (clave nueva) lo crea.
+--   · Se apaga sola: todo pedido creado por esta función tiene clave, así que dos iguales seguidos no avisan nunca.
+--   · No compara el total ni la dirección: la cajera pudo corregirlos antes de reintentar.
+--   · Espera a las creaciones del negocio que estén en curso, o no vería la que todavía no confirma.
+--
 -- POR QUÉ UNA FUNCIÓN APARTE y no otro `p_scope` de `create_order_idempotently`: esa función
 -- es la que crea los pedidos de los clientes y además escribe en la tabla antigua
 -- `idempotency_keys`, que este canal nunca usó. Así no se redefine.
@@ -65,6 +75,10 @@ declare
   v_existing record;
   v_status public.order_status;
   v_data jsonb;
+  v_phone text;
+  v_name text;
+  v_previous uuid[];
+  v_previous_short_id text;
 begin
   if p_business_user_id is null or p_key is null or p_request_hash is null or p_args is null then
     raise exception 'idempotency_invalid_request' using errcode = 'P0001';
@@ -95,7 +109,8 @@ begin
           where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key
             and expires_at < now();
       else
-        if v_existing.request_hash <> p_request_hash then
+        -- Sin respuesta guardada: esta clave ya avisó de un pedido anterior (abajo) y no creó ninguno.
+        if v_existing.request_hash <> p_request_hash or v_existing.response = '{}'::jsonb then
           raise exception 'idempotency_conflict' using errcode = 'IK409';
         end if;
         -- FOR SHARE (CAX-A-002): si alguien está cancelando ese pedido, espera y decide con lo que quedó.
@@ -109,6 +124,39 @@ begin
       end if;
     end if;
   end loop;
+
+  -- CAX-B-006: ¿hay un pedido de la API anterior que podría ser este mismo? (ver la cabecera)
+  -- Primero, esperar a las creaciones en curso: el INSERT de un pedido toma FOR KEY SHARE sobre su negocio. El
+  -- bloqueo se suelta en el acto, al deshacer el bloque: no se crea el pedido con la fila del negocio tomada.
+  begin
+    perform 1 from public.businesses where user_id = p_business_user_id for update;
+    raise exception using errcode = 'TV311';
+  exception when sqlstate 'TV311' then
+    null;
+  end;
+  v_phone := nullif(right(regexp_replace(p_args ->> 'p_customer_phone', '\D', '', 'g'), 9), '');
+  v_name := nullif(lower(btrim(p_args ->> 'p_customer_name')), '');
+  select array_agg(o.id order by o.created_at desc), (array_agg(o.short_id order by o.created_at desc))[1]
+    into v_previous, v_previous_short_id
+    from public.orders o
+    join public.businesses b on b.id = o.business_id
+   where b.user_id = p_business_user_id
+     and o.source = 'business_manual'
+     and o.created_at > now() - interval '24 hours'
+     and (right(regexp_replace(o.customer_phone, '\D', '', 'g'), 9) = v_phone
+          or lower(btrim(o.customer_name)) = v_name)
+     and not exists (select 1 from public.creation_idempotency c
+                      where c.user_id = p_business_user_id and c.scope = 'create_manual_order'
+                        and c.resource_id = o.id);
+  if v_previous is not null then
+    update public.creation_idempotency set resource_id = v_previous[1]
+     where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key;
+    insert into public.creation_idempotency (user_id, scope, key, request_hash, resource_id)
+    select p_business_user_id, 'create_manual_order', gen_random_uuid(), p_request_hash, x.id
+      from unnest(v_previous[2:]) as x(id);
+    -- Se devuelve y no se lanza: un error desharía lo que se acaba de apuntar y avisaría siempre.
+    return jsonb_build_object('replayed', false, 'data', null, 'previousShortId', v_previous_short_id);
+  end if;
 
   -- El dueño sale de `p_business_user_id`, nunca de `p_args`. `p_prep_time_minutes` ausente
   -- pasa como NULL, que la función resuelve a 20, su valor por defecto.
@@ -138,7 +186,7 @@ end;
 $$;
 
 comment on function public.create_manual_order_idempotently(uuid, uuid, text, jsonb) is
-  'Crea un pedido manual de la cajera y registra su clave de idempotencia (user_id, create_manual_order, key) en la misma transaccion. Reintento con la misma clave = misma respuesta, sin segundo pedido. IK409 = misma clave con otro payload, o de un pedido ya cancelado. Solo service_role.';
+  'Crea un pedido manual de la cajera y registra su clave de idempotencia (user_id, create_manual_order, key) en la misma transaccion. Reintento con la misma clave = misma respuesta, sin segundo pedido. IK409 = misma clave con otro payload, o de un pedido ya cancelado. previousShortId = no creo nada: hay un pedido reciente del mismo cliente creado por la API anterior, sin clave (CAX-B-006). Solo service_role.';
 
 -- Los default privileges de Supabase dejan EXECUTE a anon y authenticated.
 revoke all on function public.create_manual_order_idempotently(uuid, uuid, text, jsonb)
