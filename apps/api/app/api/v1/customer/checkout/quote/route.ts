@@ -253,6 +253,7 @@ export async function POST(req: Request): Promise<Response> {
       deliveryMethod: body.deliveryMethod,
       pickupTiming: body.pickupTiming ?? null,
       contraentregaAllowed: decisionErr === null && decision !== 'risk_blocked',
+      decisionReliable: decisionErr === null,
       customerTrusted: decisionErr === null && decision === 'trusted',
       amountsCertain,
       settingsReliable: settingsErr === null && changeErr === null,

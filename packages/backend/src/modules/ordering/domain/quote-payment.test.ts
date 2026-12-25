@@ -5,6 +5,7 @@ const base: QuotePaymentInput = {
   deliveryMethod: 'delivery',
   pickupTiming: null,
   contraentregaAllowed: true,
+  decisionReliable: true,
   customerTrusted: true,
   amountsCertain: true,
   exceedsPrepayThreshold: false,
@@ -129,21 +130,32 @@ describe('planQuotePayment', () => {
     expect(planQuotePayment(input).options.map((o) => o.unavailableReason)).toEqual([null])
   })
 
-  it('lectura de ajustes fallida: solo prepaid, prepay_required y cash null', () => {
-    for (const allowed of [true, false]) {
-      const input = { ...base, settingsReliable: false, contraentregaAllowed: allowed }
-      const r = planQuotePayment(input)
-      expect(opt(input, 'pending_cash')).toMatchObject({
-        available: false,
-        unavailableReason: 'prepay_required',
-      })
-      expect(opt(input, 'pending_yape')).toMatchObject({
-        available: false,
-        unavailableReason: 'prepay_required',
-      })
-      expect(opt(input, 'prepaid').available).toBe(true)
-      expect(r.cash).toBeNull()
-    }
+  it.each([
+    ['fallan los ajustes', { settingsReliable: false }, 'unverified'],
+    ['falla la decisión', { decisionReliable: false, contraentregaAllowed: false }, 'unverified'],
+    [
+      'fallan los ajustes y hay faltas',
+      { settingsReliable: false, contraentregaAllowed: false },
+      'prepay_required',
+    ],
+    [
+      'fallan los ajustes y pasa del umbral',
+      { settingsReliable: false, exceedsPrepayThreshold: true },
+      'unverified',
+    ],
+  ])('C2-003 · %s: solo prepaid, cash null y sin inventar el motivo', (_titulo, cambio, reason) => {
+    const input: QuotePaymentInput = { ...base, ...cambio }
+    const r = planQuotePayment(input)
+    expect(opt(input, 'pending_cash')).toMatchObject({
+      available: false,
+      unavailableReason: reason,
+    })
+    expect(opt(input, 'pending_yape')).toMatchObject({
+      available: false,
+      unavailableReason: reason,
+    })
+    expect(opt(input, 'prepaid').available).toBe(true)
+    expect(r.cash).toBeNull()
   })
 
   it('delivery ignora pickupTiming nulo: contraentrega disponible', () => {
