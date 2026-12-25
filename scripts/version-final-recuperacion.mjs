@@ -6,7 +6,7 @@
  *   node scripts/version-final-recuperacion.mjs armar apagar 0312      escribe supabase/migrations/0312_….sql
  *   node scripts/version-final-recuperacion.mjs armar revertir 0313
  *   node scripts/version-final-recuperacion.mjs armar recuperar 0314
- *   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados
+ *   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados --recuperada 0314
  *   node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ensayo.log
  *
  * Por qué un archivo y no diez: la CLI aplica cada archivo en su propia transacción. Con las migraciones sueltas,
@@ -17,13 +17,14 @@
  * desde antes de revertir podría confirmar en cuanto la base lo permita, y un motorizado con la app vieja abierta
  * cobraría otra vez ese pago. `encender` es el último paso, cuando todos los motorizados ya renovaron la suya; hasta
  * entonces la base se niega, venga de donde venga la petición. `apagar` es lo mismo a la ida. Un `db push` aplica todo lo
- * pendiente: para que `encender` no entre junto a `recuperar`, no se escribe sin `--motorizados-renovados`, que es quien lo
- * corre diciendo que ya lo comprobó.
+ * pendiente: para que `encender` no entre junto a `recuperar`, no se escribe sin `--motorizados-renovados` ni sin
+ * `--recuperada <número>`: quien lo corre dice que ya comprobó las dos cosas.
  *
- * `armar` solo escribe un archivo local; no toca ninguna base. Se niega mientras haya una migración posterior a la 0311
- * que nadie haya declarado revisada: el archivo repone funciones, restricciones, configuración y permisos, y podría
- * pisarla sin avisar. `ensayar` usa la base LOCAL en la 0311, bajo candado, y la deja con cuatro migraciones de más:
- * después hay que correr `pnpm db:cycle`. Va antes de `armar` y no cubre lo posterior.
+ * `armar` solo escribe un archivo local; no toca ninguna base. Se niega mientras haya una migración posterior a la 0311,
+ * o con un número anterior que estaba libre, que nadie haya declarado revisada: el archivo repone funciones,
+ * restricciones, configuración y permisos, y podría pisarla sin avisar. `ensayar` usa la base LOCAL en la 0311, bajo
+ * candado, y la deja con cuatro migraciones de más: después hay que correr `pnpm db:cycle`. Va antes de `armar` y no
+ * cubre lo posterior.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -45,6 +46,11 @@ import { assertDbLock } from './db-lock-guard.mjs'
 
 const SUPABASE = join(dirname(fileURLToPath(import.meta.url)), '..', 'supabase')
 const NUMEROS = Array.from({ length: 10 }, (_, i) => String(302 + i).padStart(4, '0'))
+/**
+ * Números hasta la 0311 que este repo no usaba al escribir el script (los tienen ramas sin fusionar: 0294, 0296–0300…).
+ * Una migración que llegue con uno de estos es nueva aunque su número sea bajo, y puede no estar aplicada.
+ */
+const HUECOS = ['0091', '0257', '0288', '0289', '0294', '0296', '0297', '0298', '0299', '0300']
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',
   revertir: 'se_revierte_la_version_final',
@@ -122,16 +128,20 @@ const TAMBIEN_REPONE = ['app_settings', 'timers', 'validationMinutes', 'payment_
  * saber por dónde empezar. Los archivos que armó este mismo script no cuentan, si nadie los retocó. `apagar` no lo
  * comprueba: solo quita un permiso y tiene que poder salir ya.
  * @param {'apagar' | 'revertir' | 'recuperar' | 'encender'} modo
+ * `encender` tampoco sale con la base sin recuperar: `db push` aplicaría los dos archivos seguidos, antes de que nadie
+ * comprobara a los motorizados. Que `recuperar` ya está aplicada no se ve desde aquí: quien lo comprobó da su número.
  * @param {string[]} revisadas números de migraciones que una persona ya miró y no se pisan; quedan escritos en el archivo
+ * @param {string} [recuperada] número de la migración `recuperar` que una persona ya vio aplicada en el remoto
  */
-export function armar(modo, raiz = SUPABASE, revisadas = []) {
+export function armar(modo, raiz = SUPABASE, revisadas = [], recuperada = undefined) {
   const sql = componer(modo)
   if (modo === 'apagar') return sql
+  if (modo === 'encender') exigirRecuperada(raiz, recuperada)
   const repone = [...loQueDefine(sql), 'confirm_delivery_payment', ...TAMBIEN_REPONE]
   const sinCr = (texto) => texto.replace(/\r\n/g, '\n').replace(/^-- Revisadas a mano: .*\n/, '')
   const propios = Object.keys(NOMBRE).map((m) => sinCr(componer(m)))
   const pendientes = readdirSync(join(raiz, 'migrations'))
-    .filter((a) => /^\d+_.*\.sql$/.test(a) && a.slice(0, 4) > NUMEROS.at(-1))
+    .filter((a) => /^\d+_.*\.sql$/.test(a) && (a.slice(0, 4) > NUMEROS.at(-1) || HUECOS.includes(a.slice(0, 4))))
     .filter((a) => !revisadas.includes(a.slice(0, 4)))
     .flatMap((a) => {
       const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
@@ -141,7 +151,7 @@ export function armar(modo, raiz = SUPABASE, revisadas = []) {
     })
   if (pendientes.length > 0) {
     throw new Error(
-      `no se arma «${modo}»: hay migraciones posteriores a la 0311 sin revisar: ${pendientes.join('; ')}. ` +
+      `no se arma «${modo}»: hay migraciones posteriores a la 0311, o con un número anterior que estaba libre, sin revisar: ${pendientes.join('; ')}. ` +
         'Mira en cada una si cambia una función, una restricción, un ajuste de `app_settings` o el permiso de una tabla ' +
         'que este archivo repone. Si no, repite con `--revisada <número>` por cada una; si lo cambia, decide qué versión ' +
         'debe quedar y escribe esa migración a mano.',
@@ -150,12 +160,40 @@ export function armar(modo, raiz = SUPABASE, revisadas = []) {
   return revisadas.length > 0 ? `-- Revisadas a mano: ${revisadas.join(', ')}\n${sql}` : sql
 }
 
+/** El último archivo de la carpeta que armó este script con ese modo; `undefined` si no hay. */
+function armada(raiz, modo) {
+  const marca = `-- Generado por scripts/version-final-recuperacion.mjs (armar ${modo}).`
+  return readdirSync(join(raiz, 'migrations'))
+    .filter((a) => /^\d{4}_.*\.sql$/.test(a) && readFileSync(join(raiz, 'migrations', a), 'utf8').includes(marca))
+    .map((a) => a.slice(0, 4))
+    .sort()
+    .at(-1)
+}
+
+function exigirRecuperada(raiz, recuperada) {
+  const revertir = armada(raiz, 'revertir')
+  const recuperar = armada(raiz, 'recuperar')
+  if (revertir && !(recuperar > revertir)) {
+    throw new Error(
+      `no se arma «encender»: la ${revertir} revierte la versión final y ninguna posterior la recupera. ` +
+        'Primero va `armar recuperar`, en su propio push.',
+    )
+  }
+  if (recuperar && recuperada !== recuperar) {
+    throw new Error(
+      `no se arma «encender»: falta decir que la ${recuperar} (recuperar) ya está aplicada. Si no lo está, el mismo push ` +
+        'aplicaría las dos seguidas. Compruébalo con `supabase migration list` (tiene que salir en la columna del remoto) ' +
+        `y repite con \`--recuperada ${recuperar}\`.`,
+    )
+  }
+}
+
 /** Quita comentarios de línea y cuerpos entre `$etiqueta$`, donde un `END;` es de PL/pgSQL. */
 function sinCuerpos(sql) {
   return sql.replace(/--[^\n]*/g, '').replace(/(\$[a-z_]*\$)[\s\S]*?\1/gi, '')
 }
 
-function escribir(modo, numero, raiz = SUPABASE, revisadas = []) {
+function escribir(modo, numero, raiz = SUPABASE, revisadas = [], recuperada = undefined) {
   if (!NOMBRE[modo] || !/^\d{4}$/.test(numero ?? '')) {
     throw new Error(`uso: armar <${Object.keys(NOMBRE).join('|')}> <número de 4 cifras> [--revisada <número>]…`)
   }
@@ -163,7 +201,7 @@ function escribir(modo, numero, raiz = SUPABASE, revisadas = []) {
   const ultima = readdirSync(carpeta).sort().at(-1).slice(0, 4)
   if (numero <= ultima) throw new Error(`${numero} no es posterior a la última migración (${ultima})`)
   const destino = join(carpeta, `${numero}_${NOMBRE[modo]}.sql`)
-  writeFileSync(destino, armar(modo, raiz, revisadas))
+  writeFileSync(destino, armar(modo, raiz, revisadas, recuperada))
   return destino
 }
 
@@ -315,9 +353,18 @@ async function ensayar() {
     iguales('se conservan las claves de pedidos manuales', antes.filter((l) => l.startsWith('CLAVE|')), revertida.filter((l) => l.startsWith('CLAVE|')))
 
     decir('\nEncender sin haber recuperado')
-    const antesDeTiempo = escribir('encender', '0314', copia)
+    let negativa = ''
+    try {
+      escribir('encender', '0314', copia)
+    } catch (error) {
+      negativa = error.message
+    }
+    comprobar('`armar encender` se niega', /ninguna posterior la recupera/.test(negativa), negativa)
+    // Aunque alguien lo escribiera a mano, la base también se niega.
+    const antesDeTiempo = join(copia, 'migrations', `0314_${NOMBRE.encender}.sql`)
+    writeFileSync(antesDeTiempo, componer('encender'))
     r = aplicar()
-    comprobar('se niega', r.code !== 0 && /No se enciende la confirmación/.test(r.salida), r.salida)
+    comprobar('y la base también', r.code !== 0 && /No se enciende la confirmación/.test(r.salida), r.salida)
     comprobar('ni registró la versión', version() === '0313')
     rmSync(antesDeTiempo)
 
@@ -334,7 +381,7 @@ async function ensayar() {
     iguales('todo lo demás vuelve a estar igual que al empezar', sinConfirmar(antes), sinConfirmar(recuperada))
 
     decir('\nEncender')
-    escribir('encender', '0315', copia)
+    escribir('encender', '0315', copia, [], '0314')
     comprobar('entra', aplicar().code === 0 && version() === '0315')
     iguales('la base queda igual que al empezar: funciones, permisos, configuración, claves y saldos', antes, foto())
     decir(`historial: ${consulta("select string_agg(version || ' ' || name, ', ' order by version) from supabase_migrations.schema_migrations where version > '0310'")[0]}`)
@@ -348,7 +395,10 @@ async function ensayar() {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const RENOVADOS = '--motorizados-renovados'
   const renovados = process.argv.includes(RENOVADOS)
-  const [orden, modo, numero, ...resto] = process.argv.slice(2).filter((a) => a !== RENOVADOS)
+  const argumentos = process.argv.slice(2).filter((a) => a !== RENOVADOS)
+  const dice = argumentos.indexOf('--recuperada')
+  const recuperada = dice < 0 ? undefined : argumentos.splice(dice, 2)[1]
+  const [orden, modo, numero, ...resto] = argumentos
   const revisadas = resto.filter((r) => r !== '--revisada')
   const pares = resto.every((r, i) => (i % 2 === 0 ? r === '--revisada' : /^\d{4}$/.test(r)))
   if (orden === 'armar' && modo === 'encender' && !renovados) {
@@ -358,7 +408,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     )
     process.exit(1)
   } else if (orden === 'armar' && pares && resto.length % 2 === 0) {
-    console.log(escribir(modo, numero, SUPABASE, revisadas))
+    try {
+      console.log(escribir(modo, numero, SUPABASE, revisadas, recuperada))
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error)
+      process.exit(1)
+    }
   } else if (orden === 'ensayar' && (modo === undefined || (modo === '--log' && numero && resto.length === 0))) {
     if (numero) {
       registro = resolve(numero)
@@ -372,7 +427,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.exitCode = 1
     }
   } else {
-    console.error(`uso: armar <${Object.keys(NOMBRE).join('|')}> <número> [--revisada <número>]… | ensayar [--log <archivo>]`)
+    console.error(`uso: armar <${Object.keys(NOMBRE).join('|')}> <número> [--revisada <número>]… [--recuperada <número>] | ensayar [--log <archivo>]`)
     process.exit(64)
   }
 }

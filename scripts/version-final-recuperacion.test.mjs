@@ -101,6 +101,41 @@ test('se niega ante cualquier migración posterior sin revisar, y dice cuál y q
   }
 })
 
+test('una migración con un número bajo que estaba libre también se pide: puede no estar aplicada', () => {
+  for (const nombre of ['0296_de_otra_rama.sql', '0300_de_otra_rama.sql', '0294_de_otra_rama.sql']) {
+    conMigraciones({ [nombre]: define('public.advance_order') }, (raiz) => {
+      for (const modo of ['revertir', 'recuperar', 'encender']) {
+        assert.throws(() => armar(modo, raiz), new RegExp(`sin revisar: ${nombre} \\(`), modo)
+        assert.ok(armar(modo, raiz, [nombre.slice(0, 4)]))
+      }
+      assert.ok(armar('apagar', raiz))
+    })
+  }
+  // Las que el repo ya tenía no se piden.
+  conMigraciones({ '0295_a.sql': define('public.advance_order'), '0301_b.sql': '-- advance_order' }, (raiz) => {
+    for (const modo of MODOS) assert.ok(armar(modo, raiz))
+  })
+})
+
+test('encender se niega con la base sin recuperar o sin decir que la recuperación ya está aplicada', () => {
+  conMigraciones({}, (raiz) => {
+    const poner = (nombre, sql) => writeFileSync(join(raiz, 'migrations', nombre), sql)
+    // Solo se apagó: no hay nada que recuperar.
+    poner('0312_apagar.sql', armar('apagar', raiz))
+    assert.ok(armar('encender', raiz))
+    poner('0313_revertir.sql', armar('revertir', raiz))
+    assert.throws(() => armar('encender', raiz), /la 0313 revierte la versión final y ninguna posterior la recupera/)
+    assert.throws(() => armar('encender', raiz, [], '0313'), /ninguna posterior la recupera/)
+    poner('0314_recuperar.sql', armar('recuperar', raiz))
+    assert.throws(() => armar('encender', raiz), /la 0314 \(recuperar\) ya está aplicada[\s\S]*migration list/)
+    assert.throws(() => armar('encender', raiz, [], '0313'), /--recuperada 0314/)
+    assert.ok(armar('encender', raiz, [], '0314'))
+    // Una segunda reversión vuelve a exigir su recuperación.
+    poner('0316_revertir.sql', armar('revertir', raiz))
+    assert.throws(() => armar('encender', raiz, [], '0314'), /la 0316 revierte/)
+  })
+})
+
 test('una migración ya revisada no la frena, y queda escrito; otra sin revisar, sí', () => {
   const mencion = '-- no toca advance_order'
   conMigraciones({ '0312_a.sql': mencion }, (raiz) => {
@@ -123,7 +158,7 @@ test('lo que armó este script no frena el paso siguiente; retocado a mano, sí'
   const pasos = {}
   MODOS.forEach((modo, i) => {
     conMigraciones(pasos, (raiz) => {
-      pasos[`${312 + i}_${modo}.sql`.padStart(`0312_${modo}.sql`.length, '0')] = armar(modo, raiz).replace(/\r?\n/g, '\r\n')
+      pasos[`${312 + i}_${modo}.sql`.padStart(`0312_${modo}.sql`.length, '0')] = armar(modo, raiz, [], '0314').replace(/\r?\n/g, '\r\n')
     })
   })
   assert.deepEqual(Object.keys(pasos), ['0312_apagar.sql', '0313_revertir.sql', '0314_recuperar.sql', '0315_encender.sql'])
