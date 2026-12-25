@@ -19,7 +19,8 @@ vi.mock('../supabase/client', () => ({
 /** Lo que llegó al servidor. */
 const llegaron: string[] = []
 /** Las acciones que se quedan en el aire, sin llegar, hasta que la prueba decide. */
-let retenidas: Record<string, { llega: (status?: number) => void; cae: () => void } | null> = {}
+type Viaje = { llega: (status?: number) => void; cae: () => void }
+let retenidas: Record<string, Viaje | null> = {}
 let sinRed = false
 const respuesta = (status: number) =>
   status < 400
@@ -65,7 +66,7 @@ async function abrirPestana() {
       const fin = postTransition('order-1', action, {}, { shortId: 'ABCD2345' })
       fin.catch(() => {})
       await vi.waitFor(() => expect(retenidas[action]).not.toBeNull())
-      const viaje = retenidas[action]
+      const viaje = retenidas[action] as Viaje | null
       delete retenidas[action]
       return { fin, llega: (s?: number) => viaje?.llega(s), cae: () => viaje?.cae() }
     },
