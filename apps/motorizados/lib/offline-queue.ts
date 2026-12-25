@@ -16,6 +16,7 @@
  * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
+import { lastDirectPlace } from './direct-actions'
 import { createEntryStore } from './entry-store'
 import { NEXT_STATUS, statusRank } from './reconcile'
 import { sessionOwner } from './session-scope'
@@ -67,7 +68,7 @@ export function subscribeQueue(listener: () => void): () => void {
   }
 }
 
-/** El último sitio dado en esta pestaña: el de algo que aún viaja no está en la cola. */
+/** El último sitio dado en esta pestaña. Lo que tocó otra y aún viaja, o ya se hizo, está en `direct-actions.ts`. */
 let lastPlace = 0
 
 /**
@@ -76,7 +77,12 @@ let lastPlace = 0
  * de ella, y la entrega no puede salir antes que su recojo.
  */
 export function takePlace(): number {
-  lastPlace = Math.max(Date.now(), lastPlace + 1, ...peekAll().map((i) => i.ts + 1))
+  lastPlace = Math.max(
+    Date.now(),
+    lastPlace + 1,
+    lastDirectPlace() + 1,
+    ...peekAll().map((i) => i.ts + 1),
+  )
   return lastPlace
 }
 
