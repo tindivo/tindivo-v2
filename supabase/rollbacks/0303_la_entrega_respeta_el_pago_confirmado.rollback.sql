@@ -1,14 +1,19 @@
--- Rollback de 0303: vuelve a `advance_order` de la 0224 (sin la guardia del pago único ya confirmado).
+-- Rollback de 0303: vuelve a `advance_order` de la 0224 (sin la guardia del pago único ya confirmado), con una sola
+-- diferencia: el motivo de cancelación lo sigue fijando el rol, como en la 0306. Con otro motivo, un negocio podría
+-- cancelar un prepago ya verificado sin que se registre la devolución (CAX-A2-006).
 -- Reabre: un motorizado puede registrar efectivo sobre un pedido que el negocio ya confirmó por Yape (doble cobro).
 -- No hay datos que migrar; misma firma y mismos permisos.
 --
 -- QUÉ PERMANECE: los `refund_charge` ya escritos (deuda real del negocio: siguen en `balance_due`), las
 -- capturas subidas a Storage y los pedidos cerrados con su `payment_verified_at`.
--- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
--- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
+-- VOLVER A ENCENDER: reaplicar la protección (la migración) y, en un paso aparte y posterior, cuando cada motorizado
+-- ya renovó su app, `GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role` (CAX-A2-007);
+-- la guarda de abajo se lo quita. Cómo: Docs/operacion/revertir-la-version-final.md.
 
--- ORDEN: se NIEGA, sin cambiar nada, si `advance_order` todavía es la de la 0306 (la reconoce por su negativa del
--- motivo de cancelación): la pisaría y se perderían sus protecciones. Primero se revierte la 0306.
+-- ORDEN: se NIEGA, sin cambiar nada, si la 0306 sigue aplicada: pisaría su `advance_order` y se perderían sus
+-- protecciones. La reconoce, como el rollback de la 0302, por el hint `proof_in_review` de
+-- `delivery_payment_proof_next_attempt`: su rollback cambia las dos funciones en una sola sentencia, y el motivo por
+-- rol ya no la distingue. Primero se revierte la 0306.
 
 -- ── GUARDA (CAX-004, Codex lote A R1 y R2) ────────────────────────────────────
 -- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
@@ -33,8 +38,8 @@ DECLARE
 BEGIN
   -- El orden va antes que la guarda: no hace falta bloquear `orders` para negarse.
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
-              WHERE p.oid = to_regprocedure('public.advance_order(uuid,uuid,public.user_role,text,jsonb)')
-                AND position('Motivo de cancelacion no valido para quien cancela' IN p.prosrc) > 0) THEN
+              WHERE p.oid = to_regprocedure('public.delivery_payment_proof_next_attempt(uuid,uuid)')
+                AND position('proof_in_review' IN p.prosrc) > 0) THEN
     RAISE EXCEPTION 'No se revierte la 0303: advance_order todavía es la de la 0306 y se perderían sus protecciones. Revierte primero la 0306.'
       USING errcode = 'P0001';
   END IF;
@@ -549,6 +554,14 @@ BEGIN
       IF p_actor_role NOT IN ('business', 'admin') THEN RAISE EXCEPTION 'No autorizado para cancelar' USING errcode = 'P0001'; END IF;
       IF v_order.status IN ('delivered', 'cancelled') THEN RAISE EXCEPTION 'El pedido ya esta cerrado' USING errcode = 'P0001'; END IF;
       v_new_status := 'cancelled';
+
+      -- EL MOTIVO LO FIJA EL ROL: se conserva de la 0306 al revertir (CAX-A2-006). Con otro motivo
+      -- (`customer_cancelled`, `no_show`...) un negocio cancelaria un prepago ya verificado sin que el
+      -- trigger registre la devolucion. Las apps, tambien las de antes de la 0302, mandan solo estos dos.
+      IF COALESCE(p_params ->> 'reason', 'business_cancelled')
+           IS DISTINCT FROM (CASE WHEN p_actor_role = 'admin' THEN 'admin_cancelled' ELSE 'business_cancelled' END) THEN
+        RAISE EXCEPTION 'Motivo de cancelacion no valido para quien cancela' USING errcode = 'P0001';
+      END IF;
 
     ELSE
       RAISE EXCEPTION 'Accion desconocida: %', p_action USING errcode = 'P0001';

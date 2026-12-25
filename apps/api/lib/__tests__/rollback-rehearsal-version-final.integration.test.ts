@@ -29,6 +29,7 @@
  *          y después los REVOKE/GRANT de su última migración antes de la 0302 (0220, 0283, 0089, 0204 y
  *          0302). Los REVOKE/GRANT anteriores solo tocan esos mismos roles, así que el último manda.
  *          Las cuatro que solo impiden una segunda devolución o la registran (ver S6b) no vuelven: se quedan.
+ *          `advance_order` vuelve a la 0224 y a la 0303 con una sola diferencia: el motivo por rol (ver S6f).
  *        - Tablas: tras revertir, el ACL de cada relación de `public` y los privilegios por defecto son
  *          los que la 0307 guardó en `migration_preimages` al aplicarse de verdad (en el `db reset`,
  *          encima de la 0306), no una lista medida a mano.
@@ -40,6 +41,8 @@
  *        reembolso ya enviado se registra (CAX-A2-004).
  *   S6e · Una apelación aprobada con el reembolso pendiente no frena la reversión, y se registra sin la 0310, con todo
  *        revertido hasta antes de la 0302 y después de reaplicar todo.
+ *   S6f · Revertida solo la 0306, o todo, el negocio no puede cancelar un prepago verificado con un motivo que no
+ *        devuelve: se niega sin cambiar nada. Con el suyo queda un cargo (CAX-A2-006).
  *   S7 · El rollback de la 0307 se niega si falta su preimagen.
  *
  * EL APAGADO DEL PRODUCTOR (CAX-004, Codex lote A R2)
@@ -62,7 +65,7 @@
  * EL ORDEN DE REVERSIÓN
  *   S13 · Un rollback que pisaría lo que definió una migración posterior todavía aplicada (0303 y 0302 con la
  *        0306) se niega, dice cuál revertir primero y no cambia nada. El orden inverso lo
- *        prueba S1. Por eso S4, S8 y S12 ponen antes el `advance_order` de la 0303 (`antesDe`).
+ *        prueba S1. Por eso S4, S8 y S12 ponen antes las funciones de antes de la 0306 (`antesDe`).
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -511,10 +514,23 @@ const ARCHIVO_0303 = '0303_la_entrega_respeta_el_pago_confirmado'
 const ARCHIVO_0310 = '0310_an_appeal_and_a_coverage_do_not_refund_twice'
 
 /**
- * Lo que hay que correr antes de un rollback para llegar a su guarda de CAX-004. El de la 0303 se niega antes si
- * `advance_order` todavía es la de la 0306 (S13), y el de la 0306 no puede ir delante: apaga la confirmación.
+ * Lo que hay que correr antes de un rollback para llegar a su guarda de CAX-004. El de la 0303 se niega antes si la
+ * 0306 sigue aplicada (S13), y el de la 0306 no puede ir delante: apaga la confirmación.
  */
-const antesDe = (n: string) => (n === ARCHIVO_0303 ? migracion(ARCHIVO_0303) : '')
+const antesDe = (n: string) =>
+  n === ARCHIVO_0303
+    ? `${migracion(ARCHIVO_0303)}\n;\n${definicionEn('0302', 'delivery_payment_proof_next_attempt')}`
+    : ''
+
+/** La negativa del motivo por rol, tal como está en la 0306, sin el comentario que lleva encima. */
+const MOTIVO_POR_ROL = (() => {
+  const sql = migracionPorNumero('0306')
+  const inicio = sql.indexOf("      IF COALESCE(p_params ->> 'reason', 'business_cancelled')")
+  const cierre = '      END IF;\n'
+  const fin = sql.indexOf(cierre, inicio)
+  if (inicio < 0 || fin < 0) throw new Error('no encuentro el motivo por rol en la 0306')
+  return sql.slice(inicio, fin + cierre.length)
+})()
 
 /** Vuelve a poner la 0306 y el interruptor encendido, confirmando. Idempotente. */
 async function restaurarS9() {
@@ -701,6 +717,18 @@ describe('ensayo de aplicar y revertir 0302–0311', () => {
         marca('base'),
         TABLAS_VIVAS,
         funciones(nombres),
+        // Lo único que se conserva en `advance_order` es el motivo por rol: sin él, es byte a byte la de la 0224.
+        `do $sin$ declare v text := pg_get_functiondef(
+             'public.advance_order(uuid,uuid,public.user_role,text,jsonb)'::regprocedure);
+           v_motivo text := $motivo$${MOTIVO_POR_ROL}$motivo$;
+           v_desde int := strpos(v, '      -- EL MOTIVO LO FIJA EL ROL: se conserva de la 0306');
+           v_hasta int := strpos(v, v_motivo);
+         begin
+           if v_desde = 0 or v_hasta = 0 then raise exception 'S6: falta el motivo por rol'; end if;
+           execute left(v, v_desde - 2) || substr(v, v_hasta + length(v_motivo));
+         end $sin$`,
+        marca('baseSinMotivo'),
+        funciones(nombres),
         ...BASE.map(([cuerpo, acl, f]) => predecesora(cuerpo, acl, f)),
         marca('baseEsperada'),
         funciones(nombres),
@@ -717,7 +745,9 @@ describe('ensayo de aplicar y revertir 0302–0311', () => {
     expect(fn('en0302')).toHaveLength(1)
     expect(fn('en0302')).toEqual(fn('en0302Esperado'))
     expect(fn('base')).toHaveLength(3)
-    expect(fn('base')).toEqual(fn('baseEsperada'))
+    expect(fn('baseSinMotivo')).toEqual(fn('baseEsperada'))
+    const sinAdvance = (k: string) => fn(k).filter((l) => !l.startsWith('advance_order|'))
+    expect(sinAdvance('base')).toEqual(sinAdvance('baseEsperada'))
     // Ninguna lleva EXECUTE para los clientes: solo el dueño y service_role.
     for (const l of fn('base'))
       expect(l.split('|')[2]).toBe('postgres:EXECUTE,service_role:EXECUTE')
@@ -816,6 +846,58 @@ describe('ensayo de aplicar y revertir 0302–0311', () => {
     )
     expect(r.code, r.stderr).toBe(0)
     expect(valores(r.lineas)).toEqual({ cobertura: 'OK', libro: '1/53.00', revision: '1' })
+  })
+
+  it.each([
+    ['0306', ARCHIVO_0306],
+    ['0302', MIGRACIONES[0]],
+  ])('S6f. revertido hasta la %s, el negocio no cancela un prepago verificado con un motivo que no devuelve', async (_n, hasta) => {
+    const seed = await seedPrepaidOrder()
+    sembrados.push(seed)
+    const estado = (momento: string) => `
+      select 'VAL|${momento}|' || o.status || '/' || coalesce(o.cancel_reason::text, '-') || '/' ||
+             (select count(*) from public.business_charges c where c.order_id = o.id) || '/' ||
+             (select count(*) from public.reports r where r.order_id = o.id)
+        from public.orders o where o.id = '${seed.orderId}'`
+    const cancelar = (rol: string, reason: string) =>
+      `perform public.advance_order('${seed.orderId}', '${seed.userId}', '${rol}', 'cancel',
+         '{"reason":"${reason}","cancelReasonDetail":"other"}')`
+    // `raise_exception` sin hint: se guarda el mensaje.
+    const intentarMotivo = (momento: string, sentencia: string) => `
+      do $i$ declare v_msg text; begin
+        perform set_config('tindivo.i', 'OK', true);
+        begin
+          ${sentencia};
+        exception when raise_exception then
+          get stacked diagnostics v_msg = message_text;
+          perform set_config('tindivo.i', v_msg, true);
+        end;
+      end $i$;
+      select 'VAL|${momento}|' || current_setting('tindivo.i')`
+    const OTROS = ['customer_cancelled', 'no_show', 'proof_rejected_final', 'admin_cancelled']
+    const r = await sesion(
+      [
+        `update public.orders set status = 'preparing', payment_proof_status = 'verified',
+                payment_verified_at = now() where id = '${seed.orderId}'`,
+        revertirTodo(hasta),
+        ...OTROS.map((m) => intentarMotivo(m, cancelar('business', m))),
+        intentarMotivo('adminComoNegocio', cancelar('admin', 'business_cancelled')),
+        estado('sinCambios'),
+        intentarMotivo('suyo', cancelar('business', 'business_cancelled')),
+        estado('cancelado'),
+        devoluciones(seed, 'libro'),
+      ].join('\n;\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const NEGADO = 'Motivo de cancelacion no valido para quien cancela'
+    expect(valores(r.lineas)).toMatchObject({
+      ...Object.fromEntries(OTROS.map((m) => [m, NEGADO])),
+      adminComoNegocio: NEGADO,
+      sinCambios: 'preparing/-/0/0',
+      suyo: 'OK',
+      libro: '1/53.00',
+    })
+    expect(valores(r.lineas).cancelado).toMatch(/^cancelled\/business_cancelled\/1\//)
   })
 
   it('S6d. con todo revertido, cobertura y apelación no se aprueban las dos y el reembolso enviado se registra', async () => {

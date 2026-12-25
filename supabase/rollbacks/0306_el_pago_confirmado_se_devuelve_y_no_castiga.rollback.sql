@@ -6,17 +6,18 @@
 --     devolviendo al cancelar.
 --   · advance_order                    → 0303 (el no-show con entrega pone falta aunque se haya pagado;
 --                                        conserva la negativa uniforme de CAX-003, que también es de la 0303).
---     Reabre el motivo de cancelación libre: un negocio puede cancelar un prepago ya verificado con otro motivo,
---     por ejemplo `customer_cancelled` o `no_show`, y evitar así la devolución: no se registra ningún cargo.
---     La guarda de abajo solo cuenta pagos únicos: no protege a los prepagos verificados.
+--     Se queda con UNA protección de la 0306 (CAX-A2-006): el motivo de cancelación lo fija el rol. Sin ella un
+--     negocio podría cancelar un prepago ya verificado como `customer_cancelled` o `no_show` y no se registraría
+--     la devolución; la guarda de abajo solo cuenta pagos únicos y no cubre ese caso.
 --   · delivery_payment_proof_next_attempt → 0302 (segundo intento sin esperar el rechazo).
 -- No hay datos que migrar; mismas firmas y mismos permisos. Los refund_charge que la 0306
 -- haya escrito se quedan: son deuda real del negocio y se revisan a mano.
 --
 -- QUÉ PERMANECE: los `refund_charge` ya escritos (deuda real del negocio: siguen en `balance_due`), las
 -- capturas subidas a Storage y los pedidos cerrados con su `payment_verified_at`.
--- VOLVER A ENCENDER: reaplicar la protección (la migración) y `GRANT EXECUTE ON FUNCTION
--- public.confirm_delivery_payment(uuid, uuid) TO service_role`; la guarda de abajo se lo quita.
+-- VOLVER A ENCENDER: reaplicar la protección (la migración) y, en un paso aparte y posterior, cuando cada motorizado
+-- ya renovó su app, `GRANT EXECUTE ON FUNCTION public.confirm_delivery_payment(uuid, uuid) TO service_role` (CAX-A2-007);
+-- la guarda de abajo se lo quita. Cómo: Docs/operacion/revertir-la-version-final.md.
 
 -- ── GUARDA (CAX-004, Codex lote A R1 y R2) ────────────────────────────────────
 -- Precondición verificable: no se retira esta protección con un pago único confirmado vivo
@@ -630,6 +631,14 @@ BEGIN
       IF p_actor_role NOT IN ('business', 'admin') THEN RAISE EXCEPTION 'No autorizado para cancelar' USING errcode = 'P0001'; END IF;
       IF v_order.status IN ('delivered', 'cancelled') THEN RAISE EXCEPTION 'El pedido ya esta cerrado' USING errcode = 'P0001'; END IF;
       v_new_status := 'cancelled';
+
+      -- EL MOTIVO LO FIJA EL ROL: se conserva de la 0306 al revertir (CAX-A2-006). Con otro motivo
+      -- (`customer_cancelled`, `no_show`...) un negocio cancelaria un prepago ya verificado sin que el
+      -- trigger registre la devolucion. Las apps, tambien las de antes de la 0302, mandan solo estos dos.
+      IF COALESCE(p_params ->> 'reason', 'business_cancelled')
+           IS DISTINCT FROM (CASE WHEN p_actor_role = 'admin' THEN 'admin_cancelled' ELSE 'business_cancelled' END) THEN
+        RAISE EXCEPTION 'Motivo de cancelacion no valido para quien cancela' USING errcode = 'P0001';
+      END IF;
 
     ELSE
       RAISE EXCEPTION 'Accion desconocida: %', p_action USING errcode = 'P0001';
