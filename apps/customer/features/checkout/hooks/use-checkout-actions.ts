@@ -2,11 +2,11 @@
 
 import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
 import type { PaymentIntent } from '@tindivo/contracts'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
-import { cashError } from '@/features/checkout/lib/cash'
+import { cashError, payingAmount } from '@/features/checkout/lib/cash'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
@@ -83,6 +83,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     setBlocked,
     setShowOtpSheet,
     maxCashBill,
+    maxChange,
     refreshMaxChange,
     customerNote,
     hasDeliveryHistory,
@@ -183,16 +184,17 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
   }
 
-  function payingWithCash(): number {
-    return cashChoice === 'exact'
-      ? total
-      : cashChoice === 'custom'
-        ? Number.parseFloat(cashCustom) || 0
-        : Number(cashChoice)
-  }
+  // Quien sale con «Volver» antes de que el pedido se envíe, lo deja sin enviar: puede regresar, marcar otro pago y ver
+  // Yape mientras el intento anterior sale en efectivo.
+  const enPantalla = useRef(false)
+  useEffect(() => {
+    enPantalla.current = true
+    return () => {
+      enPantalla.current = false
+    }
+  }, [])
 
-  // Un solo intento de pedido a la vez: entre el toque y `setLoading(true)` hay
-  // esperas (el techo del efectivo) y un segundo toque no debe abrir otro flujo.
+  // Un solo intento de pedido a la vez: un segundo toque no debe abrir otro flujo.
   const placingRef = useRef(false)
 
   async function placeOrder(options?: PlaceOrderOptions) {
@@ -202,6 +204,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   async function placeOrderOnce(options?: PlaceOrderOptions) {
     const triggerSubmittedSound = createAudioTrigger('orderSubmitted')
     const selectedPayment = options?.paymentIntent ?? payment
+    const paying = payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange })
     setError(null)
 
     // Validar cambio de teléfono.
@@ -219,6 +222,10 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       return
     }
 
+    // Ocupado desde aquí, antes de cualquier espera: `loading` apaga las opciones de la pantalla. Sin eso, quien tocaba
+    // Yape mientras se consultaba el vuelto o el GPS veía Yape marcado y el pedido salía en efectivo.
+    setLoading(true)
+
     // `deliveryMethod !== 'pickup'`: en recojo no se pregunta el billete ni se
     // manda, así que este techo —que es el del sencillo del motorizado— no
     // tiene nada contra qué comparar. Ver el `cashPayingWith` de más abajo.
@@ -228,16 +235,16 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       // confirmar, la cajera pudo declarar otro sencillo. Y la regla es la
       // misma función que pinta el selector — ver `lib/cash.ts`.
       const freshMaxChange = await refreshMaxChange()
-      const mal = cashError(payingWithCash(), { total, maxCashBill, maxChange: freshMaxChange })
+      const mal = cashError(paying, { total, maxCashBill, maxChange: freshMaxChange })
       if (mal) {
         setError(mal)
+        setLoading(false)
         return
       }
     }
 
-    // El botón queda ocupado desde aquí: la bolsa se revisa contra el menú de
-    // este momento (el negocio pudo cambiar un plato desde que se validó).
-    setLoading(true)
+    // La bolsa se revisa contra el menú de este momento (el negocio pudo
+    // cambiar un plato desde que se validó).
     const cartValidation = await refreshCartValidation(
       (businessId) => api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
       useCart.getState,
@@ -305,9 +312,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       // Mandarlo dispararia los topes R2/R3 de `create_customer_order` contra un
       // vuelto que la propia caja tiene.
       cashPayingWith:
-        selectedPayment === 'pending_cash' && deliveryMethod !== 'pickup'
-          ? Math.round(Math.round(payingWithCash() / 0.5) * 0.5 * 100) / 100
-          : undefined,
+        selectedPayment === 'pending_cash' && deliveryMethod !== 'pickup' ? paying : undefined,
       /*
         EL ÚNICO CAMPO DE LOGÍSTICA QUE SE ESCAPABA.
         Sus cinco vecinos —`deliveryReference`, `customerNotes`,
@@ -366,6 +371,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       setLoading(false)
       return
     }
+
+    if (!enPantalla.current) return
 
     const currentKey = getIdempotencyKey()
 

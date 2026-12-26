@@ -1,5 +1,6 @@
 import { customerPaymentIntents, type DeliveryMethod, type PaymentIntent } from '@tindivo/contracts'
 import type { SavedAddress } from '@/lib/address-record'
+import type { CashChoice } from '@/lib/cart'
 
 // Vive en `lib/` porque los términos y condiciones prometen este mismo número y
 // no pueden importar de una feature. Ver `lib/prepay.ts`.
@@ -30,7 +31,6 @@ export interface PrepayTimers {
 
 export const DEFAULT_MAX_CASH_BILL = 100
 export const DEFAULT_MAX_CHANGE = 50
-export const CASH_STEP = 0.5 // redondeo del input libre: múltiplos de S/0.50
 
 /**
  * Tope de la nota al motorizado. Coincide a propósito con el `max(200)` del
@@ -146,7 +146,7 @@ export interface GpsValidationPayload {
   method: 'gps_high_accuracy' | 'gps_low_accuracy' | 'manual_skip_prepaid' | 'failed'
 }
 
-export type CashChoice = 'exact' | '20' | '50' | '100' | 'custom'
+export type { CashChoice }
 
 export const CASH_CHIPS: { value: CashChoice; label: string; amount: number | null }[] = [
   { value: 'exact', label: 'Exacto', amount: null },
