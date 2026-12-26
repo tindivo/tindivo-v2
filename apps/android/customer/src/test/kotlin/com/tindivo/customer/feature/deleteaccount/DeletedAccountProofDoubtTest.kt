@@ -3,14 +3,17 @@ package com.tindivo.customer.feature.deleteaccount
 import com.tindivo.customer.feature.orders.ProofDoubt
 import com.tindivo.customer.feature.orders.ProofDoubts
 import com.tindivo.customer.feature.orders.ProofDoubtsSnapshot
+import com.tindivo.customer.feature.orders.ProofRecord
 import com.tindivo.customer.feature.orders.SettledOrder
 import com.tindivo.customer.feature.orders.UnsavedOrder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /** C1D-003: al borrar la cuenta A se van también sus capturas inciertas (`tindivo_proof_doubts.json`), no las de B. */
@@ -71,6 +74,25 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
                     unsaved = listOf(UnsavedOrder(B, "pedido-4")),
                 )
             assertEquals(left, proofDoubts.data.value)
+        }
+
+    @Test
+    fun `borrar A olvida tambien la captura que solo consta en memoria porque no se pudo anotar`() =
+        runTest {
+            val doubts = ProofDoubts(flakyProofDoubts)
+            val order = UUID.randomUUID()
+            flakyProofDoubts.failWrites = true
+            for (account in listOf(A, B)) {
+                val failure = runCatching { doubts.remember(ProofDoubt(account, "$order", attempt = 0)) { true } }
+                assertTrue(failure.exceptionOrNull() is IOException)
+            }
+            flakyProofDoubts.failWrites = false
+
+            doubts.forgetAccount(A)
+
+            assertEquals(ProofRecord.Clear, doubts.open(A, order))
+            assertEquals(ProofRecord.Lost, doubts.open(B, order))
+            assertEquals(listOf(UnsavedOrder(B, "$order")), proofDoubts.data.value.unsaved)
         }
 
     @Test

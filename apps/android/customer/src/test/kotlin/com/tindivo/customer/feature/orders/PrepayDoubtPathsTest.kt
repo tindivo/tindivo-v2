@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.datastore.core.DataStore
 import androidx.lifecycle.SavedStateHandle
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
@@ -7,11 +8,14 @@ import com.tindivo.core.network.AppError
 import com.tindivo.customer.feature.deleteaccount.FlakyDataStore
 import com.tindivo.customer.push.MemoryDataStore
 import com.tindivo.customer.session.SessionState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -359,6 +363,66 @@ class PrepayDoubtPathsTest : PrepayHarness() {
 
             assertEquals(1, env.gateway.confirmedPaths.size)
             assertTrue(env.state.proofUncertain)
+        }
+
+    @Test
+    fun `un envio parado por un rechazo cuando ya se habia anotado no deja una duda falsa`() =
+        runTest(dispatcher) {
+            var afterWrite: () -> Unit = {}
+            val hooked =
+                object : DataStore<ProofDoubtsSnapshot> by disk {
+                    override suspend fun updateData(
+                        transform: suspend (t: ProofDoubtsSnapshot) -> ProofDoubtsSnapshot,
+                    ) = disk.updateData(transform).also { afterWrite() }
+                }
+            val env = open(ProofDoubts(hooked))
+            env.gateway.infoResult = firstRejected
+            env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
+            // El rechazo de la primera llega entre la nota y la confirmación de la segunda.
+            afterWrite = {
+                afterWrite = {}
+                assertEquals(listOf(doubt.copy(attempt = 1)), memory.data.value.doubts)
+                env.detail(awaiting.copy(proofAttempts = 1))
+            }
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.viewModel.send()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), env.gateway.confirmedPaths)
+            assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
+            assertFalse(env.state.inDoubt)
+        }
+
+    @Test
+    fun `una lectura vieja del registro que llega despues de otra mas nueva no se aplica`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            var parked = false
+            val slow =
+                object : DataStore<ProofDoubtsSnapshot> by disk {
+                    override suspend fun updateData(
+                        transform: suspend (t: ProofDoubtsSnapshot) -> ProofDoubtsSnapshot,
+                    ): ProofDoubtsSnapshot {
+                        val read = disk.updateData(transform)
+                        if (!parked) {
+                            parked = true
+                            // Llega aunque quien la pidió ya esté cancelado.
+                            withContext(NonCancellable) { gate.await() }
+                        }
+                        return read
+                    }
+                }
+            val env = open(ProofDoubts(slow))
+            assertTrue(env.state.recordPending)
+            memory.data.value = ProofDoubtsSnapshot(lost = true)
+            env.viewModel.load()
+            runCurrent()
+            assertTrue(env.state.recordUnknown)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertNotPayable(env)
         }
 
     @Test
