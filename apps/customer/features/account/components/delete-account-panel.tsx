@@ -4,11 +4,12 @@ import { ApiError } from '@tindivo/api-client'
 import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
 import { Button } from '@tindivo/ui'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { apiFor } from '@/lib/api'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
+import { takeShownAccount } from '../shown-account'
 
 /** La palabra que hay que escribir: un toque sin querer no borra una cuenta. */
 export const CONFIRM_WORD = 'BORRAR'
@@ -22,18 +23,24 @@ type Phase = 'loading' | 'signed-out' | 'ready' | 'working' | 'done'
  */
 export function DeleteAccountPanel() {
   const [phase, setPhase] = useState<Phase>('loading')
-  /** De quién es este panel. Se fija al quedar listo: si luego entra otra persona en otra pestaña, no se borra la suya. */
+  /**
+   * De quién es este panel: la que enseñaba Cuenta o, al entrar directo, la de la sesión al quedar listo. Si entra otra
+   * persona en otra pestaña, no se borra la suya.
+   */
   const [cuenta, setCuenta] = useState<string | null>(null)
+  /** En un `ref`, porque React repite el efecto en desarrollo y solo se puede leer una vez. */
+  const mostrada = useRef<string | null>(null)
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [wa, setWa] = useState(TINDIVO_SUPPORT_WHATSAPP)
 
   useEffect(() => {
     getSupportWhatsapp().then(setWa)
+    mostrada.current ??= takeShownAccount()
     getSupabaseBrowser()
       .auth.getSession()
       .then(({ data }) => {
-        setCuenta(data.session?.user.id ?? null)
+        setCuenta(mostrada.current ?? data.session?.user.id ?? null)
         setPhase(data.session ? 'ready' : 'signed-out')
       })
   }, [])

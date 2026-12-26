@@ -3,6 +3,7 @@
 import { AppealStatusSchema, RefundStatusSchema } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { rememberShownAccount, takeShownAccount } from '@/features/account/shown-account'
 import type {
   Address,
   AppealSummary,
@@ -327,7 +328,13 @@ export function useAccountPage() {
     }
     // Lo que haya a medias de otra cuenta que entró no es suyo.
     if (result === 'ok') clearOnboardingResume()
+    // Si abrió «Borrar mi cuenta» aparte, esa marca no es de quien entre después en esta pestaña.
+    takeShownAccount()
     router.replace('/')
+  }
+
+  function rememberForDeletion() {
+    rememberShownAccount(sessionRef.current?.userId)
   }
 
   async function signOut() {
@@ -362,6 +369,7 @@ export function useAccountPage() {
     setDefault,
     remove,
     updateName,
+    rememberForDeletion,
     signOut,
     signOutEverywhere,
     signingOut,

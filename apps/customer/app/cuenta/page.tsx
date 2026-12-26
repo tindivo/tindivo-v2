@@ -33,6 +33,7 @@ export default function CuentaPage() {
     setDefault,
     remove,
     updateName,
+    rememberForDeletion,
     signOut,
     signOutEverywhere,
     signingOut,
@@ -92,6 +93,7 @@ export default function CuentaPage() {
           <RecentOrdersPreview orders={orders} />
 
           <AccountMenu
+            onDeleteAccount={rememberForDeletion}
             onSignOut={signOut}
             onSignOutEverywhere={signOutEverywhere}
             signingOut={signingOut}
