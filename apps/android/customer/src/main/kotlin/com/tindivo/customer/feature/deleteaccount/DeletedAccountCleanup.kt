@@ -120,9 +120,9 @@ class DeletedAccountCleanup
         private val unsaved = mutableSetOf<String>()
         private var retry: Job? = null
 
-        /** La bolsa de huella [fingerprint] (o la que haya, si `null`), mientras la generación siga en [generation]. */
+        /** La bolsa de huella [fingerprint], mientras la generación siga en [generation]. */
         private data class CartTarget(
-            val fingerprint: String?,
+            val fingerprint: String,
             val generation: Long,
         )
 
@@ -166,15 +166,10 @@ class DeletedAccountCleanup
         ): CleanupOutcome =
             withContext(NonCancellable) {
                 mutex.withLock {
-                    // Si no se pudo leer la bolsa, se vacía la que haya (con la misma condición de que nadie entró).
-                    val read = attempt { cartStore.current()?.fingerprint() }
-                    val target =
-                        when {
-                            read.isFailure -> CartTarget(null, generation)
-                            read.getOrNull() == null -> null
-                            else -> CartTarget(read.getOrNull(), generation)
-                        }
-                    pending[accountId] = target
+                    // Una bolsa que no se pudo leer no se apunta: sin su huella, un reintento tardío vaciaría la que un
+                    // invitado armó después. La que tiene dueño se borra igual ([CartStore.purgeOwnedBy]).
+                    val bag = attempt { cartStore.current()?.fingerprint() }.getOrNull()
+                    pending[accountId] = bag?.let { CartTarget(it, generation) }
                     doubts.remove(accountId)
                     if (!record(accountId)) unsaved += accountId
                     val done = runStages(accountId)

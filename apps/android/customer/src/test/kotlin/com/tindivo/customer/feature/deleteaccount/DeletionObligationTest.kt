@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -214,6 +215,28 @@ internal class DeletionObligationTest : DeleteAccountHarness() {
 
             assertEquals(emptyMap<String, Boolean>(), intents.entries)
             assertUntouched()
+        }
+
+    @Test
+    fun `la bolsa que no se pudo leer al borrar no se apunta - la nueva de un invitado sobrevive al reintento`() =
+        runTest {
+            val vm = viewModel()
+            confirmAndDelete(vm)
+            cartData.failReads = true
+            cartData.failWrites = true
+            answer(deleted)
+            assertEquals(DeletePhase.Deleted, vm.state.value.phase)
+            advanceTimeBy(TWO_HOURS_MILLIS)
+            runCurrent()
+
+            cartData.failReads = false
+            cartData.failWrites = false
+            fillCart()
+            advanceTimeBy(HALF_HOUR_MILLIS)
+            runCurrent()
+
+            assertNotNull(cart())
+            assertCleaned()
         }
 
     @Test
