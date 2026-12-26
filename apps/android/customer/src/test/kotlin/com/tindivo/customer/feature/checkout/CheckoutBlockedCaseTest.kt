@@ -162,6 +162,27 @@ class CheckoutBlockedCaseTest {
         composeRule.onAllNodesWithText("Ver el pedido", substring = true).assertCountEquals(0)
     }
 
+    /**
+     * La restricción pudo venir con el número: la vista no atribuye faltas ni incidentes (C2-003).
+     * Las dos entradas: el perfil ya bloqueado y el rechazo del pedido.
+     */
+    @Test
+    fun `la cuenta en pausa no atribuye incidentes`() {
+        val byProfile = CheckoutUiState().withLoaded(loaded(blocked = true), Cart("n", "Pollería", emptyList()))
+        val byRejection = CheckoutUiState().withRejection(rejection("account_blocked", "Por incidentes reiterados."))
+        var state by mutableStateOf(byProfile)
+        show(state = { state })
+        for (blocked in listOf(byProfile, byRejection)) {
+            state = blocked
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Tu cuenta está en pausa por ahora.").assertExists()
+            composeRule.onNodeWithText("Si crees que hubo un error, escríbenos por WhatsApp.").assertExists()
+            for (blame in listOf("incidente", "reiterad", "falta", "entregas")) {
+                composeRule.onAllNodesWithText(blame, substring = true, ignoreCase = true).assertCountEquals(0)
+            }
+        }
+    }
+
     private fun show(
         state: () -> CheckoutUiState,
         actions: CheckoutActions = checkoutActions(),

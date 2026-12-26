@@ -619,7 +619,7 @@
     <string name="checkout_msg_options_changed">Cambiaron las opciones de tu pedido. Revísalas y vuelve a confirmar.</string>
 
     <string name="checkout_blocked_title">Cuenta en pausa</string>
-    <string name="checkout_blocked_message">Tu cuenta está temporalmente pausada por incidentes reiterados en las entregas.</string>
+    <string name="checkout_blocked_message">Tu cuenta está en pausa por ahora.</string>
     <string name="checkout_blocked_payment_title">Tienes un caso de pago pendiente</string>
     <string name="checkout_blocked_payment_message">No puedes hacer un pedido nuevo hasta que se resuelva tu caso de pago del pedido #%1$s.</string>
     <string name="checkout_blocked_see_order">Ver el pedido #%1$s</string>
