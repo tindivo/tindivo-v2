@@ -85,7 +85,7 @@ pedido se cobra al entregar.
    |---|---|
    | API | Se queda en esta versión |
    | Motorizados | Se queda en esta versión |
-   | Panel de negocios | Puede quedarse: el botón de confirmar responde el aviso de arriba. Bajarlo solo lo esconde |
+   | Panel de negocios | **Se queda en esta versión.** El botón de confirmar responde el aviso de arriba. La versión anterior no ve los envíos sin confirmar que guardó esta, y la cajera puede volver a crear esos pedidos. Si aun así hay que bajarlo, primero lo que dice `Docs/operacion/deploy.md` §3.1 |
    | Admin y web del cliente | No se tocan |
 
 **Si falla**, no cambió nada y no queda registrada. Con `lock timeout`, `could not obtain lock` (55P03) o `transaction
@@ -160,7 +160,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
    'execute')` da **`false`**: todo repuesto y la confirmación apagada. **No se deja así de un día para otro:** mientras siga apagada, un pago por
    adelantado que llegue igual (alguien que guardó el número) no se puede confirmar y se cobraría dos veces. Sigue
    «Quien ya transfirió» y enciende el mismo día. Si algo lo impide, lo decide Jesús.
-4. Si alguna app se había bajado, súbela: la API primero, luego motorizados y al final el panel.
+4. Si, pese a lo de arriba, alguna app se había bajado, súbela: la API primero, luego motorizados y al final el panel.
 5. **Comprueba que cada motorizado en turno cerró del todo la app y la volvió a abrir.** Este paso lo hace una persona: ni
    la base ni el script pueden verlo. Quien entre a turno después también tiene que abrirla de cero.
 6. Solo entonces:
