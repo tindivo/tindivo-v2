@@ -14,9 +14,13 @@ export const api = createApiClient({
 
 /**
  * Cliente que solo firma como `account`: el token sale de la misma lectura que dice de quién es la sesión, y si ya es
- * de otra cuenta no se envía nada. Lo usan los cierres de sesión, que esperan antes de llamar.
+ * de otra cuenta no se envía nada. Lo usan los cierres de sesión, que esperan antes de llamar. `isBlocked` mira esa misma
+ * lectura: con `true` tampoco se envía.
  */
-export function apiFor(account: string | null): ApiClient {
+export function apiFor(
+  account: string | null,
+  isBlocked: (session: { access_token: string; user: { id: string } }) => boolean = () => false,
+): ApiClient {
   return createApiClient({
     baseUrl,
     getAccessToken: async () => {
@@ -24,6 +28,7 @@ export function apiFor(account: string | null): ApiClient {
       if (data.session && data.session.user.id !== account) {
         throw new Error('La sesión cambió antes de enviar')
       }
+      if (data.session && isBlocked(data.session)) throw new Error('La sesión se está cerrando')
       return data.session?.access_token ?? null
     },
   })

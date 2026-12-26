@@ -115,6 +115,7 @@ beforeEach(() => {
     location: { href: 'http://localhost/' },
     addEventListener: () => {},
     removeEventListener: () => {},
+    dispatchEvent: () => true,
     PushManager: class {},
     Notification: class {},
   })
@@ -132,7 +133,9 @@ beforeEach(() => {
       `${quien} ${init.method} ${ruta}${url.host === 'api.test' ? ` ${init.body}` : ''}`,
     )
     const retenida = Object.keys(retener).find((r) => ruta.includes(r))
-    return retenida ? retener[retenida] : new Response(null, { status: 204 })
+    if (retenida) return retener[retenida]
+    if (ruta.endsWith('/user')) return Response.json(sesionDe(quien).user)
+    return new Response(null, { status: 204 })
   })
 })
 
@@ -169,13 +172,15 @@ describe.each([
     const cerro = await salidas[salida]()
     const cuerpo = scope === 'local' ? { endpoint: 'https://push/aparato' } : { all: true }
     expect(llegaron).toEqual([
+      // Antes de cerrar todas se pregunta si el servidor aún acepta esta sesión.
+      ...(scope === 'global' ? ['cliente-a GET /auth/v1/user'] : []),
       `cliente-a DELETE /push/subscriptions ${JSON.stringify(cuerpo)}`,
       `cliente-a POST /auth/v1/logout?scope=${scope}`,
     ])
     expect(bajaLocal).toHaveBeenCalledOnce()
     expect(guardada()).toBeNull()
     expect(pedidos()).toBe(0)
-    expect(cerro).toBe(true)
+    expect(cerro).toBe('ok')
   })
 
   it('B entra durante la baja del push: conserva sesión, avisos y pedidos', async () => {
@@ -192,7 +197,7 @@ describe.each([
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('A sale con el token vencido y B entra al renovar: ninguna llamada sale firmada por B', async () => {
@@ -211,7 +216,7 @@ describe.each([
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('B entra mientras responde el cierre de A: conserva sesión y pedidos', async () => {
@@ -229,7 +234,7 @@ describe.each([
     expect(guardada()).toBe('cliente-b')
     nadaDeB()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('la pantalla enseña a A y la sesión ya es de B: no se cierra la de B', async () => {
@@ -240,7 +245,7 @@ describe.each([
     expect(guardada()).toBe('cliente-b')
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 })
 

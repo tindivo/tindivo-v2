@@ -363,6 +363,37 @@ describe('se cierra la app, o hay otra pestaña', () => {
     expect(a.cola()).toEqual([])
   })
 
+  it('la otra pestaña ya la envió y después entró otra cuenta: la que esperaba no dice «ok», que enseñaría el cobro', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const { entrega } = await enEspera(a)
+    // Para la otra pestaña el apunte venció; la que espera sigue parada.
+    vi.spyOn(performance, 'now').mockImplementation(() => 0)
+    pasan(46_000, false)
+    await b.vaciar()
+    entra('driver-b')
+    expect(await entrega).toBe('stale')
+    expect(acciones()).toEqual(['deliver'])
+  })
+
+  it('tras esperar 20 s, la entrega viaja 30 s más: su apunte se renovó y la otra pestaña no la envía a la vez', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const { entrega } = await enEspera(a)
+    retenidas.deliver = null
+    pasan(20_500)
+    await vi.waitFor(() => expect(retenidas.deliver).not.toBeNull())
+    const viaje = retenidas.deliver as Viaje | null
+    delete retenidas.deliver
+    pasan(30_000)
+    await b.vaciar()
+    expect(llegaron).toEqual([])
+    viaje?.llega()
+    expect(await entrega).toBe('ok')
+    await b.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+  })
+
   it('con dos pestañas, entra otra cuenta y vuelve la primera: la envía una sola', async () => {
     const a = await abrirPestana()
     const b = await abrirPestana()

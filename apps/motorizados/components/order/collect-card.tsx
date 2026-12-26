@@ -103,7 +103,7 @@ export function CollectCard({ detail }: { detail: OrderDetailResponse }) {
         <div className="mb-3 rounded-xl bg-surface px-3 py-2.5">
           <p className="text-body font-semibold text-ink">El cliente envió su captura</p>
           <p className="mt-0.5 text-caption text-ink-muted">
-            Mientras el restaurante no lo confirme, cobra con el QR.
+            Antes de cobrar, llama al restaurante: quizá ya le llegó. Si no lo ve, cobra con el QR.
           </p>
           <div className="mt-2">
             <PaymentProofViewer orderId={order.id} />

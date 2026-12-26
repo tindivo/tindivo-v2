@@ -57,6 +57,7 @@ puede todavía; pide escribir `BORRAR` y recién entonces habilita «Borrar mi c
 | Sin direcciones | «Aún no tienes ninguna.» | CUS-ACC-006 |
 | Dirección sin punto en el mapa | «Sin ubicación» · «Sin punto en el mapa. Márcalo para que el motorizado no se pierda.» | CUS-ACC-002 |
 | Avisos desactivados | Interruptor apagado; con el permiso del sistema denegado, el interruptor lleva a Ajustes | CUS-ACC-005, CA-ACC-P2 |
+| No se pudo cerrar la sesión (web) | «No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.»; la sesión sigue abierta. En todos los dispositivos sale también si esta sesión ya no servía para cerrar las demás | CUS-AUT-013, CA-ACC-10 |
 | Sesión terminada por otra cuenta | La pantalla se cierra sin tocar la sesión nueva | CUS-AUT-013 |
 | Borrar con pedido en curso | «Si tienes un pedido en curso, o una apelación o devolución sin resolver, tienes que esperar a que termine.»; la sesión sigue abierta | CUS-AUT-017, CA-ACC-04 |
 | Borrar: escribir | El botón está deshabilitado hasta escribir exactamente `BORRAR` | CUS-AUT-017, CA-ACC-P3 |
