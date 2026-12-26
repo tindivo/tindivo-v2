@@ -323,9 +323,11 @@ private fun AppError.toNotice(): DeleteNotice =
         else -> DeleteNotice.Failed
     }
 
-/** El servidor reconoció a la cuenta y se negó (409, 403): sigue viva, también si hubo otro intento antes. */
-private fun AppError.provesAlive(): Boolean =
-    this is AppError.Known && (status == HTTP_CONFLICT || status == HTTP_FORBIDDEN)
+/**
+ * El servidor reconoció a la cuenta y se negó (409): sigue viva, también si hubo otro intento antes. Un 403 no lo prueba:
+ * es la respuesta a una sesión sin permiso, y la de una cuenta ya borrada puede quedar así.
+ */
+private fun AppError.provesAlive(): Boolean = this is AppError.Known && status == HTTP_CONFLICT
 
 /** Este pedido se rechazó sin hacer nada. No lo prueban un corte, un 5xx ni un 401 (ver [DeletePhase.Unconfirmed]). */
 private fun AppError.provesNotDone(): Boolean =

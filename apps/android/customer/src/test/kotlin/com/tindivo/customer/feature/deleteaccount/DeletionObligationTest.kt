@@ -200,6 +200,23 @@ internal class DeletionObligationTest : DeleteAccountHarness() {
         }
 
     @Test
+    fun `un 403 tras una respuesta perdida conserva la duda, y un 409 la quita`() =
+        runTest {
+            val vm = viewModel()
+            confirmAndDelete(vm)
+            answer(offline)
+            confirmAndDelete(vm)
+            answer(known(ApiErrorCode.Forbidden, 403, null))
+            assertEquals(mapOf(A to false), intents.entries)
+
+            confirmAndDelete(vm)
+            answer(known(ApiErrorCode.Conflict, 409, MOTIVO))
+
+            assertEquals(emptyMap<String, Boolean>(), intents.entries)
+            assertUntouched()
+        }
+
+    @Test
     fun `la pantalla se cierra con el borrado en vuelo y su 204 limpia igual`() =
         runTest {
             val owner = androidx.lifecycle.ViewModelStore()
