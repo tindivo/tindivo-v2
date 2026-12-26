@@ -317,29 +317,75 @@ Un proyecto por app, todos con root del monorepo y build filtrado:
 - Install command: `pnpm install --frozen-lockfile`. Output: `apps/<app>/.next`.
 - La whitelist CORS (`apps/api/lib/http/cors.ts`) ya cubre los 4 orígenes frontend.
 
-### 3.1 Volver a una versión anterior de la web de motorizados
+### 3.1 Volver a una versión anterior de motorizados o del panel de negocios
 
-**Lo primero es no hacerlo**: un fallo de esa web se corrige con una versión nueva. Una anterior al 2026-12-23 (`c9479390`)
-no ve lo que el teléfono guardó sin señal con la nueva: la entrega no se borra, pero no sale mientras dure esa versión, y el
-motorizado ve el pedido aún abierto. Tampoco ve los avisos de «no se registró».
+Los teléfonos y las tablets guardan cosas que el servidor todavía no sabe: entregas cobradas sin señal y pedidos manuales sin
+confirmar. Una versión que no las entiende las deja sin enviar o las duplica. Si además se revierte la base, manda
+`Docs/operacion/revertir-la-version-final.md`: ahí motorizados **no se baja**.
 
-No se escribe también en el formato anterior, a propósito: esa versión firma lo guardado con la cuenta que esté dentro,
-descarta en silencio ante cualquier error del servidor y reescribe la lista entera, así que dos pestañas se la pisan.
+**Autoriza:** Jesús, para esa publicación exacta. **Lo hace y llama:** quien publica. **Cuándo:** fuera del horario de pedidos.
 
-Si aun así hay que volver, fuera del horario de pedidos:
+**Qué se publica.** Lo normal es una versión nueva que deshaga solo el cambio roto (`git revert` de ese commit), que conserva
+todo lo guardado. Si no se puede, la mínima es `b87e5aa1` en las dos webs:
 
-1. Espera a que esta consulta, de solo lectura, no devuelva filas. Una entrega sin enviar deja su pedido abierto en el
-   servidor, así que aquí se ve la de cualquier teléfono:
+| Versión | Motorizados: lo guardado sin señal | Panel: el pedido manual sin confirmar |
+|---|---|---|
+| `b87e5aa1` o posterior | Sale con su dueño, y un «soltar» viejo caduca | Lo reconoce y usa la misma clave |
+| `c9479390` (motorizados), `a6aae8d4` (panel) | La entrega sale, pero **también un «soltar» de hace horas**: el pedido cambia de manos | No lo reconoce: avisa una vez y el siguiente toque lo crea con otra clave |
+| `66658c34` (la de producción hasta esta entrega) | No lo ve: no sale nada, tampoco los avisos de «no se registró» | No lo ve ni avisa: **lo duplica** |
+
+Comprobado el 2026-12-25 ejecutando el código de cada versión con datos guardados por la actual; no en teléfonos.
+
+**Por debajo de `b87e5aa1` no se publica.** Si Jesús lo autoriza igual, para motorizados:
+
+1. Corre esta consulta, de solo lectura. Da los pedidos abiertos con motorizado y los cancelados en las últimas 48 h: a uno
+   cancelado pudo llegarle la entrega cobrada, y el aviso vive en ese teléfono.
 
    ```sql
-   select short_id, status, driver_id from public.orders
-    where driver_id is not null and status not in ('delivered', 'cancelled');
+   select o.short_id, o.status, o.payment_intent, o.order_amount + o.delivery_fee as total, o.cancelled_at,
+          d.full_name as motorizado, d.phone as tel_motorizado, b.name as negocio, b.phone as tel_negocio
+     from public.orders o
+     join public.drivers d on d.id = o.driver_id
+     join public.businesses b on b.id = o.business_id
+    where o.status not in ('delivered', 'cancelled')
+       or (o.status = 'cancelled' and o.cancelled_at > now() - interval '48 hours')
+    order by d.full_name, o.created_at;
    ```
 
-   Si sale alguna, ese motorizado abre la app **con señal** y espera a que el pedido se cierre.
-2. Publica la versión anterior y pide a cada motorizado que cierre la app del todo y la vuelva a abrir.
-3. Al publicar otra vez la nueva no hay que hacer nada: lo que quedó guardado se compara con el servidor y, si el pedido ya
-   se entregó con otra forma de pago, se avisa.
+2. **Llama a cada motorizado que salga**, y a los demás que trabajaron ese día: que abra la app **con señal**, espere un minuto y lea
+   en voz alta cualquier aviso. Por cada pedido abierto: ¿ya lo entregó, y cómo le pagaron? Por cada cancelado: ¿llegó a
+   entregarlo o a cobrar? Anota código, monto y forma de pago.
+3. Repite la consulta. Se publica solo sin pedidos abiertos y con todos los cancelados preguntados. Si alguien no contesta, no se
+   publica: su teléfono puede tener una entrega cobrada.
+4. Publica, y que cada motorizado cierre la app del todo y la vuelva a abrir.
+5. **Repite la consulta después de publicar**, y otra vez a los 15 minutos: alguien pudo tocar algo entre medias. Un pedido
+   abierto que el motorizado dice haber entregado se registra de nuevo en su app, con la forma de pago real.
+6. Al volver a la versión buena, lo guardado se compara solo con el servidor. Si el pedido ya se entregó con otra forma de pago, se
+   le avisa al motorizado. Un dinero que no cuadre lo decide Jesús.
+
+Para el panel de negocios no hay consulta que valga: un envío sin confirmar solo lo sabe esa tablet.
+
+1. Antes de publicar, **llama a cada negocio abierto**: ¿algún pedido manual les dijo que no se pudo confirmar? Que lo busquen en
+   Pedidos y en Historial. Si no está, que lo creen **ahora**, con la versión actual.
+2. Publica y pide que recarguen el panel. Desde ahí, y mientras dure esa versión, un pedido manual que falle se busca en Pedidos
+   antes de volver a escribirlo.
+3. Después, corre esta consulta, de solo lectura, y llama por cada pareja que salga. Con el sí del negocio, el repetido se cancela.
+
+   ```sql
+   select b.name as negocio, b.phone as tel_negocio, x.short_id as primero, y.short_id as segundo,
+          y.customer_name, y.created_at - x.created_at as separacion
+     from public.orders x
+     join public.orders y on y.business_id = x.business_id and y.id <> x.id and y.source = 'business_manual'
+          and y.created_at between x.created_at and x.created_at + interval '2 hours'
+          and (y.customer_phone = x.customer_phone or lower(btrim(y.customer_name)) = lower(btrim(x.customer_name)))
+     join public.businesses b on b.id = x.business_id
+    where x.source = 'business_manual' and x.created_at > now() - interval '24 hours'
+      and x.status <> 'cancelled' and y.status <> 'cancelled'
+    order by y.created_at desc;
+   ```
+
+**Por qué no se guarda también en el formato anterior de motorizados:** esa versión firma lo guardado con la cuenta que esté dentro,
+lo descarta en silencio ante cualquier error del servidor y reescribe la lista entera, así que dos pestañas se la pisan.
 
 ## 4. DNS **[tú]**
 
