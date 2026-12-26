@@ -40,7 +40,9 @@ estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no e
 que solo cambian un ajuste o un permiso, y dice qué nombra cada una de lo que el archivo repone. Míralas: si no cambian una
 función, una restricción, un valor de `app_settings` o el permiso de una tabla que este archivo toque, repite con
 `--revisada <número>` por cada una (queda escrito en el archivo). Si lo cambian, decide qué versión debe quedar y escribe esa
-migración a mano. Ojo con las tablas creadas después: la `0307` les quita otra vez la escritura directa de `authenticated`.
+migración a mano, y conserva la primera línea que genera el script (`-- Generado por…`): sin ella, `armar encender` no reconoce
+que la base ya se recuperó. Ojo con las tablas creadas después: la `0307` les quita otra vez la escritura directa de
+`authenticated`.
 
 ## Revertir
 
