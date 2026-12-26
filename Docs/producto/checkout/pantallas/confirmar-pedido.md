@@ -59,7 +59,7 @@ codigo:
 | Permiso de ubicación negado o sin GPS | El pedido sigue; el cliente pasa a prepago o a llamada según el servidor | CUS-CHK-009 |
 | Negocio cerrado o pausado | Aviso y botón deshabilitado | CUS-CAT-012 y CUS-CAT-014 (catálogo, aún sin migrar) |
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |
-| Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp | CUS-CHK-012 |
+| Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp. Android dice «Tu cuenta está en pausa por ahora.» | CUS-CHK-012 |
 | Error del servidor | Mensaje comprensible según el `code`, nunca el texto crudo | CUS-CHK-020 |
 | El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
