@@ -201,16 +201,15 @@ export function useCreateOrder() {
       // (CAX-B-006). Lo que antes viajó con ella sigue sin confirmarse.
       if (err instanceof ApiError && 'previousShortId' in err.problem) {
         toldRef.current = settleAttempt(account, attempt, 'new')
+      } else if (err instanceof ApiError && err.status === 409 && attempt.wasMixed) {
+        // Con esta clave viajaron dos pedidos y entró uno solo: del otro sigue sin saberse (D-R2-2).
+        toldRef.current = settleAttempt(account, attempt, 'replayed')
       }
       if (err instanceof ApiError && err.status === 409) {
         // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: es el
         // único 409 de esta ruta.
         // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
         // reenviaba solo con otra clave: eso era el duplicado.
-        // Si con ella viajó antes otro pedido, el que entró es uno solo: de los demás sigue sin saberse (D-R2-2).
-        if (attempt.wasMixed && !('previousShortId' in err.problem)) {
-          toldRef.current = settleAttempt(account, attempt, 'replayed')
-        }
         avisarYaRegistrado()
         return
       }
