@@ -89,6 +89,40 @@ class PushInstallationStoreTest {
         }
 
     @Test
+    fun `olvidar una cuenta borrada deja el token pendiente sin nombrarla, y un cierre tardio no la trae`() =
+        runTest {
+            val memory = MemoryDataStore(PushInstallationSnapshot())
+            val store = DataStorePushInstallationStore(memory, newId = { ids[next++] })
+            store.bindTo("A")
+
+            store.forgetAccount("A")
+            assertNull(store.beginSignOut("A"))
+            store.forgetAccount("A")
+
+            assertEquals(PushInstallation(ids[1].toString(), accountId = null), store.current())
+            assertEquals(listOf(PendingCleanup(ids[0].toString(), null, serverDone = true)), store.pending())
+            store.tokenDone(setOf(ids[0].toString()))
+            assertEquals(emptyList<PendingCleanup>(), store.pending())
+        }
+
+    @Test
+    fun `olvidar una cuenta borrada tras su cierre quita sus limpiezas y no toca las de otra`() =
+        runTest {
+            val store = store()
+            store.bindTo("A")
+            store.beginSignOut("A")
+            store.tokenDone(setOf(ids[0].toString()))
+            store.bindTo("B")
+            store.beginSignOut("B")
+            store.bindTo("C")
+
+            store.forgetAccount("A")
+
+            assertEquals(PushInstallation(ids[2].toString(), "C"), store.current())
+            assertEquals(listOf(PendingCleanup(ids[1].toString(), "B")), store.pending())
+        }
+
+    @Test
     fun `cerrar sesion de otra cuenta no toca la identidad ni anota limpieza`() =
         runTest {
             val store = store()

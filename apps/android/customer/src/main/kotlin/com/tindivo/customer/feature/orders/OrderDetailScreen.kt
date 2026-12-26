@@ -141,7 +141,7 @@ internal fun OrderDetailDestination(
         },
         notificationsBanner = {
             NotificationsOffBanner(
-                exit = push.status?.banner,
+                exit = push.banner,
                 onOpenSettings = notifications::openSettings,
                 onOpenAccount = onOpenAccount,
             )

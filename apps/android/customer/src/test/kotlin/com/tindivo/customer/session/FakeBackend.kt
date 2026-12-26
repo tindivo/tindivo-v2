@@ -86,6 +86,15 @@ internal class FakeBackend : AuthBackend {
         revoked += snapshot.accessToken
     }
 
+    /** Lo que Auth contesta a [askAccount], y los tokens con que se le preguntó. */
+    var accountAnswer: suspend () -> AccountAnswer = { AccountAnswer.NotProven }
+    val askedWith = mutableListOf<String>()
+
+    override suspend fun askAccount(snapshot: TokenSnapshot): AccountAnswer {
+        askedWith += snapshot.accessToken
+        return accountAnswer()
+    }
+
     /** Lo que responde [closePending] al restaurar: un cierre que quedó a medias en el aparato. */
     var closePendingFlag = false
 

@@ -25,8 +25,13 @@ import javax.inject.Inject
 /** La palabra que hay que escribir, la misma que en la web: un toque sin querer no borra una cuenta. */
 internal const val CONFIRM_WORD = "BORRAR"
 
+private const val HTTP_BAD_REQUEST = 400
+private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_FORBIDDEN = 403
+private const val HTTP_REQUEST_TIMEOUT = 408
 private const val HTTP_CONFLICT = 409
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private const val HTTP_SERVER_ERROR = 500
 
 internal enum class DeletePhase {
     /** Se puede escribir la palabra y borrar. */
@@ -58,6 +63,9 @@ internal sealed interface DeleteNotice {
 
     /** Sin conexión, un 5xx o una respuesta que no se entiende: no se sabe si se borró; se puede volver a intentar. */
     data object Failed : DeleteNotice
+
+    /** El celular no deja anotar el borrado (sin espacio): no se pidió. */
+    data object NoSpace : DeleteNotice
 
     /** Un 401: no se pudo confirmar que se borró. La sesión ya está cerrada; al volver a entrar se ve qué pasó. */
     data object Unconfirmed : DeleteNotice
@@ -157,7 +165,42 @@ internal class DeleteAccountViewModel
                 return
             }
             _state.update { it.copy(phase = DeletePhase.Deleting, notice = null) }
-            work = viewModelScope.launch { settle(confirmation, deleter.delete(account)) }
+            // Sin cortarse aunque la pantalla se cierre: la respuesta decide si hay algo que limpiar.
+            work = viewModelScope.launch { withContext(NonCancellable) { ask(confirmation) } }
+        }
+
+        // Primero la obligación queda en disco; solo entonces sale el borrado (ver DeletedAccountCleanup.prepare).
+        private suspend fun ask(confirmation: Confirmation) {
+            val note = cleanup.prepare(confirmation.account, confirmation.generation)
+            if (note == DeletionNote.Unwritable) {
+                notDeleted(confirmation, DeleteNotice.NoSpace)
+                return
+            }
+            // Mientras se anotaba pudo cambiar la sesión: ya no se pide.
+            if (!isOwnerSignedIn(confirmation)) {
+                if (note == DeletionNote.New) cleanup.refused(confirmation.account)
+                notDeleted(confirmation, DeleteNotice.Failed)
+                return
+            }
+            val result = deleter.delete(confirmation.account)
+            val error = (result as? ApiResult.Failure)?.error
+            // Un «no» a este pedido no dice nada de uno anterior sin respuesta, salvo que pruebe que la cuenta vive.
+            val refused = error != null && (error.provesAlive() || (note == DeletionNote.New && error.provesNotDone()))
+            if (refused) cleanup.refused(confirmation.account)
+            settle(confirmation, result)
+            if (error != null && !refused) cleanup.unanswered()
+        }
+
+        // La cuenta sigue (o eso se sabe): el aviso es solo para quien confirmó; si ya no está, la pantalla se cierra.
+        private fun notDeleted(
+            confirmation: Confirmation,
+            notice: DeleteNotice,
+        ) = _state.update {
+            if (isOwnerSignedIn(confirmation)) {
+                it.copy(phase = DeletePhase.Ready, notice = notice)
+            } else {
+                it.copy(phase = DeletePhase.Left, notice = null)
+            }
         }
 
         // Primero la generación y luego el estado (ver SessionStore.signInGeneration).
@@ -213,7 +256,7 @@ internal class DeleteAccountViewModel
             val error = (result as? ApiResult.Failure)?.error
             if (error == null) {
                 // 204: la cuenta ya no existe. Soltar lo local no se corta a medias ni lanza; si una etapa falla, queda
-                // pendiente y se retoma al siguiente arranque o entrada (la cuenta igual ya no existe: se dice borrada).
+                // apuntada y se retoma sola (la cuenta igual ya no existe: se dice borrada).
                 val outcome = cleanup.clean(confirmation.account, confirmation.generation)
                 val mine = outcome != CleanupOutcome.NotMine && isStillOwners(confirmation)
                 if (mine) deletedBy = confirmation
@@ -226,14 +269,7 @@ internal class DeleteAccountViewModel
                 return
             }
             configService.reportIfUpgradeRequired(error)
-            _state.update {
-                if (isOwnerSignedIn(confirmation)) {
-                    it.copy(phase = DeletePhase.Ready, notice = error.toNotice())
-                } else {
-                    // La sesión ya no es la de la cuenta que confirmó: el aviso no es para quien está ahora.
-                    it.copy(phase = DeletePhase.Left, notice = null)
-                }
-            }
+            notDeleted(confirmation, error.toNotice())
         }
 
         // Un 401 sin confirmación: el cierre de sesión de siempre (si sigue la de esa cuenta; si el refresco falló, el
@@ -285,4 +321,27 @@ private fun AppError.toNotice(): DeleteNotice =
         this is AppError.Known && status == HTTP_CONFLICT -> DeleteNotice.Blocked(detail, showOrders = true)
         this is AppError.Known && status == HTTP_FORBIDDEN -> DeleteNotice.Blocked(detail, showOrders = false)
         else -> DeleteNotice.Failed
+    }
+
+/**
+ * El servidor reconoció a la cuenta y se negó (409): sigue viva, también si hubo otro intento antes. Un 403 no lo prueba:
+ * es la respuesta a una sesión sin permiso, y la de una cuenta ya borrada puede quedar así.
+ */
+private fun AppError.provesAlive(): Boolean = this is AppError.Known && status == HTTP_CONFLICT
+
+/** Este pedido se rechazó sin hacer nada. No lo prueban un corte, un 5xx ni un 401 (ver [DeletePhase.Unconfirmed]). */
+private fun AppError.provesNotDone(): Boolean =
+    when (this) {
+        is AppError.UpgradeRequired -> {
+            true
+        }
+
+        is AppError.Known -> {
+            status in HTTP_BAD_REQUEST until HTTP_SERVER_ERROR && status != HTTP_UNAUTHORIZED &&
+                status != HTTP_REQUEST_TIMEOUT && status != HTTP_TOO_MANY_REQUESTS
+        }
+
+        else -> {
+            false
+        }
     }

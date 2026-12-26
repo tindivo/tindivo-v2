@@ -72,7 +72,7 @@ class CartStoreOwnerGuardTest {
             open()
             val hidden = hiddenBagOfA()
 
-            cart.setQuantity(signature, 3)
+            cart.setQuantity(signature, 3, USER_B)
 
             assertEquals(hidden, raw())
         }
@@ -83,7 +83,7 @@ class CartStoreOwnerGuardTest {
             open()
             val hidden = hiddenBagOfA()
 
-            cart.remove(signature)
+            cart.remove(signature, USER_B)
 
             assertEquals(hidden, raw())
         }
@@ -94,7 +94,7 @@ class CartStoreOwnerGuardTest {
             open()
             val hidden = hiddenBagOfA()
 
-            cart.clear()
+            cart.clear(USER_B, fingerprint)
 
             assertEquals(hidden, raw())
         }
@@ -128,7 +128,7 @@ class CartStoreOwnerGuardTest {
             open()
             val hidden = hiddenBagOfA()
 
-            cart.changeQuantity(signature, 1)
+            cart.changeQuantity(signature, 1, USER_B)
 
             assertEquals(hidden, raw())
         }
@@ -140,7 +140,7 @@ class CartStoreOwnerGuardTest {
             val hidden = hiddenBagOfA()
             session.switchTo(USER_A)
 
-            cart.changeQuantity(signature, 1)
+            cart.changeQuantity(signature, 1, USER_A)
 
             val edited = checkNotNull(raw())
             assertEquals(2, edited.lines.single().quantity)

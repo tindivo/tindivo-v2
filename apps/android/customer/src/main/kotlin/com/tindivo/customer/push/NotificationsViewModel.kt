@@ -31,11 +31,16 @@ interface PushSwitch {
 enum class NotificationsEvent { RequestPermission, OpenSettings }
 
 data class NotificationsUi(
-    /** `null` hasta leer lo guardado. */
+    /** `null` hasta leer lo guardado, y mientras el disco no deje leerlo: no se sabe, así que no se enseña nada. */
     val status: NotificationStatus? = null,
     /** La hoja «¿Activar notificaciones?» sobre el detalle del pedido (CUS-NOT-001). */
     val sheetVisible: Boolean = false,
-)
+    /** La hoja se está ofreciendo: ya anotada, a la vista o a punto de salir. */
+    val offering: Boolean = false,
+) {
+    /** La franja del detalle. Mientras se ofrece la hoja, esa es la única pregunta. */
+    val banner: BannerExit? get() = status?.banner?.takeUnless { offering }
+}
 
 /**
  * Los avisos desde la UI: la hoja del primer pedido vivo que se abre, la franja del detalle y el interruptor de Cuenta. Lo
@@ -51,20 +56,24 @@ class NotificationsViewModel
         @param:DeviceSdkInt private val sdkInt: Int,
     ) : ViewModel() {
         private val system = MutableStateFlow(readSystem())
-        private val sheet = MutableStateFlow(false)
+        private val offer = MutableStateFlow(Offer.None)
 
         /** Sube con cada estado del pedido: una decisión de mostrar la hoja tomada con un número anterior ya no vale. */
         private var offerTurn = 0
 
-        /** Ya respondió la hoja en esta pantalla: no vuelve a salir aunque el disco no haya podido guardarlo. */
-        private var answered = false
+        /** El último estado del pedido admite la hoja. */
+        private var moment = false
         private val events = Channel<NotificationsEvent>(Channel.BUFFERED)
 
         val event: Flow<NotificationsEvent> = events.receiveAsFlow()
 
         val state: StateFlow<NotificationsUi> =
-            combine(prefsStore.prefs, system, sheet) { prefs, sys, visible ->
-                NotificationsUi(NotificationStatus.of(prefs, sys), visible)
+            combine(prefsStore.observed(), system, offer) { prefs, sys, now ->
+                NotificationsUi(
+                    status = prefs?.let { NotificationStatus.of(it, sys) },
+                    sheetVisible = now == Offer.Visible,
+                    offering = now != Offer.None,
+                )
             }.stateIn(viewModelScope, SharingStarted.Eagerly, NotificationsUi())
 
         fun onResume() {
@@ -78,12 +87,13 @@ class NotificationsViewModel
          * (la lectura de preferencias aún en vuelo) ya no la muestra.
          */
         fun onOrderStatus(status: String) {
-            if (!pushOfferMoment(status)) {
+            moment = pushOfferMoment(status)
+            if (!moment) {
                 offerTurn++
-                sheet.value = false
+                withdraw()
                 return
             }
-            if (sheet.value || answered) return
+            if (offer.value != Offer.None) return
             val turn = ++offerTurn
             launchTolerant {
                 // Lo normal: ya se ofreció, y no hay nada que esperar.
@@ -94,41 +104,57 @@ class NotificationsViewModel
                 if (turn != offerTurn || prefs.offered) return@launchTolerant
                 if (NotificationStatus.of(prefs, system.value).on) {
                     // Ya llegan (Android anterior a 13, o el permiso ya estaba): no se pregunta, pero el momento pasó.
-                    prefsStore.update { it.copy(offered = true) }
+                    prefsStore.remember { it.copy(offered = true) }
                 } else {
-                    sheet.value = true
+                    present()
                 }
             }
         }
 
+        /**
+         * Se ofrece una sola vez aunque después falle todo: primero queda en disco que se ofreció, y solo entonces sale
+         * la hoja. Si el disco no deja anotarlo, esta vez no sale (se intenta con el siguiente estado del pedido). No se
+         * corta a medias: si la pantalla se cierra mientras se anota, se deshace.
+         */
+        private suspend fun present() =
+            withContext(NonCancellable) {
+                offer.value = Offer.Preparing
+                try {
+                    prefsStore.update { it.copy(offered = true) }
+                } catch (ignored: IOException) {
+                    offer.value = Offer.None
+                    return@withContext
+                }
+                if (moment) offer.value = Offer.Visible else giveBack()
+            }
+
+        private fun withdraw() {
+            if (offer.value == Offer.Visible) giveBack()
+        }
+
+        // Nadie respondió: no cuenta como ofrecida.
+        private fun giveBack() {
+            prefsStore.remember { it.copy(offered = false) }
+            offer.value = Offer.None
+        }
+
+        // La pantalla se cierra con la hoja sin responder.
+        override fun onCleared() {
+            moment = false
+            withdraw()
+        }
+
         /** «Sí, activar». */
         fun accept() {
-            sheet.value = false
-            answered = true
-            launchTolerant {
-                saveAnswer { it.copy(offered = true) }
-                turnOn()
-            }
+            prefsStore.remember { it.copy(offered = true) }
+            offer.value = Offer.None
+            launchTolerant { turnOn() }
         }
 
         /** «Ahora no»: no se vuelve a ofrecer; queda la franja y el interruptor de Cuenta. */
         fun decline() {
-            sheet.value = false
-            answered = true
-            launchTolerant { saveAnswer { it.copy(offered = true, enabled = false) } }
-        }
-
-        // La respuesta se guarda aunque la pantalla se cierre en ese instante: si no, la hoja volvería a salir.
-        private suspend fun saveAnswer(answer: (NotificationPrefs) -> NotificationPrefs) =
-            withContext(NonCancellable) { save(answer) }
-
-        // Si el disco no deja guardar, lo que la persona pidió sigue: se le volverá a preguntar en otra ocasión.
-        private suspend fun save(change: (NotificationPrefs) -> NotificationPrefs) {
-            try {
-                prefsStore.update(change)
-            } catch (ignored: IOException) {
-                Unit
-            }
+            prefsStore.remember { it.copy(offered = true, enabled = false) }
+            offer.value = Offer.None
         }
 
         // Un fallo del disco (también el que venga de [push]) deja los avisos como estaban; nunca cierra la app.
@@ -172,13 +198,13 @@ class NotificationsViewModel
                 }
 
                 ToggleAction.AskSystem -> {
-                    save { it.copy(enabled = true, systemAsked = true) }
+                    prefsStore.remember { it.copy(enabled = true, systemAsked = true) }
                     events.send(NotificationsEvent.RequestPermission)
                 }
 
                 ToggleAction.OpenSettings -> {
                     // Al volver con los avisos permitidos, quedan encendidos sin otro toque.
-                    save { it.copy(enabled = true) }
+                    prefsStore.remember { it.copy(enabled = true) }
                     events.send(NotificationsEvent.OpenSettings)
                 }
             }
@@ -186,4 +212,12 @@ class NotificationsViewModel
 
         private fun readSystem() =
             SystemNotifications(access.permissionGranted(), access.notificationsEnabled(), sdkInt)
+
+        private enum class Offer {
+            None,
+
+            /** Se está anotando en disco que se ofreció; todavía no se ve. */
+            Preparing,
+            Visible,
+        }
     }

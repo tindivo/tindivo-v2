@@ -394,7 +394,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             assertTrue("la cotización no llegó", arrived.await(WAIT_SECONDS, TimeUnit.SECONDS))
             val quotesBefore = sent("POST", "/customer/checkout/quote").size
 
-            cartStore.clear()
+            cartStore.clear(USER_A, cart().fingerprint())
             runCurrent()
             release.countDown()
             settle()
@@ -429,8 +429,8 @@ class CheckoutReservationTest : CheckoutHarness() {
             fillCart()
             assertEquals(ReserveResult.Reserved, cartStore.reserve(USER_A, cart().fingerprint()) { true })
             val signature = checkNotNull(cartStore.current()).lines.single().signature
-            cartStore.setQuantity(signature, 3)
-            cartStore.setQuantity(signature, 2)
+            cartStore.setQuantity(signature, 3, USER_A)
+            cartStore.setQuantity(signature, 2, USER_A)
             switchToB()
 
             val vm = viewModel()
@@ -449,7 +449,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             fillCart()
             cartStore.reserve(USER_A, cart().fingerprint()) { true }
             val signature = checkNotNull(cartStore.current()).lines.single().signature
-            cartStore.setQuantity(signature, 3)
+            cartStore.setQuantity(signature, 3, USER_A)
             switchToB()
 
             val vm = viewModel()

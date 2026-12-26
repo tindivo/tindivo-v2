@@ -83,11 +83,15 @@ class PushRegistrar(
      */
     @Volatile private var unreleased: String? = null
 
+    /** Al cerrarse la sesión no se pudo leer si quedaba una cuenta atada: se reintenta en [refresh]. */
+    @Volatile private var releasePending = false
+
     /** Empieza a seguir la sesión. Se llama una vez, al arrancar el proceso. */
     fun start() {
         scope.launch {
-            // El borrado del token pendiente, bajo el mismo candado que los registros.
-            mutex.withLock { cleanTokenLocked() }
+            // El borrado del token pendiente, bajo el mismo candado que los registros. Si el disco no deja leerlo, queda
+            // para antes del siguiente registro.
+            ifDiskAllows { mutex.withLock { cleanTokenLocked() } }
             // El estado Y la generación: la sesión publica primero el estado y después la generación, así que la última
             // emisión trae los dos al día aunque el estado no cambie (A -> B -> A visto como A).
             // La entrada que este colector VIO (el estado pasó de otra cosa a esta cuenta) y en qué generación: la que
@@ -106,14 +110,7 @@ class PushRegistrar(
                             closing = null
                             seenAccount = null
                             entryAt = generation
-                            // Con la cuenta atada, no `null`: una escritura tardía solo puede soltar ESA cuenta (H3).
-                            val bound = installations.current()?.accountId
-                            // Sin cuenta atada no hay nada que soltar, pero la bandeja se vacía igual (RV-1).
-                            if (bound == null) {
-                                presenter.clearTray()
-                            } else {
-                                closeAccount(accountId = bound, hasSession = false)
-                            }
+                            releaseClosed()
                         }
 
                         is SessionState.SignedIn -> {
@@ -124,38 +121,75 @@ class PushRegistrar(
                             }
                             val sameAccount = seenAccount == session.userId
                             seenAccount = session.userId
-                            val before = installations.current()
-                            if (adoptGeneration(session, generation, entryAt)) entryAt = null
-                            // Solo subió la generación de una entrada ya registrada: la identidad no cambió, no se repite.
-                            // Con otra entrada de sesión no está «sin cambios»: se registra y la instalación rota (PS202-001).
-                            val unchanged =
-                                sameAccount && before?.belongsTo(session) == true && installations.current() == before
-                            // Sin la generación adoptada (no se pudo soltar la identidad vieja) no se registra: se reintenta en el
-                            // próximo `refresh`, al volver a primer plano.
-                            val adopted = presenter.adoptedGeneration == generation
-                            if (!unchanged && adopted) mutex.withLock { registerLocked(session.userId) }
-                            retryServerCleanup(session.userId)
+                            // Si el disco no deja leer la identidad no se registra ni se adopta (los avisos siguen
+                            // rechazados): se reintenta en el próximo `refresh`, al volver a primer plano.
+                            ifDiskAllows {
+                                val before = installations.current()
+                                if (adoptGeneration(session, generation, entryAt)) entryAt = null
+                                // Solo subió la generación de una entrada ya registrada: la identidad no cambió, no se
+                                // repite. Con otra entrada de sesión no está «sin cambios»: se registra y la instalación
+                                // rota (PS202-001).
+                                val unchanged =
+                                    sameAccount && before?.belongsTo(session) == true &&
+                                        installations.current() == before
+                                // Sin la generación adoptada (no se pudo soltar la identidad vieja) tampoco se registra.
+                                val adopted = presenter.adoptedGeneration == generation
+                                if (!unchanged && adopted) mutex.withLock { registerLocked(session.userId) }
+                                retryServerCleanup(session.userId)
+                            }
                         }
                     }
                 }
         }
     }
 
-    /** FCM rotó el token (`onNewToken`), o se acaba de conceder el permiso: se vuelve a registrar la cuenta vigente. */
+    /** La sesión se cerró: se suelta la identidad que quedara atada y se vacía la bandeja. */
+    private suspend fun releaseClosed() {
+        try {
+            // Con la cuenta atada, no `null`: una escritura tardía solo puede soltar ESA cuenta (H3).
+            val bound = installations.current()?.accountId
+            // Sin cuenta atada no hay nada que soltar, pero la bandeja se vacía igual (RV-1).
+            if (bound == null) {
+                presenter.clearTray()
+                // La cuenta borrada pudo soltarse antes de llegar aquí ([forgetAccount]): falta su token.
+                finishClose(pending = null, hasSession = false)
+            } else {
+                closeAccount(accountId = bound, hasSession = false)
+            }
+            releasePending = false
+        } catch (ignored: IOException) {
+            // No se sabe si queda una cuenta atada: falla cerrada. Ningún aviso se pinta hasta que una entrada suelte lo
+            // que haya y se adopte, y soltarlo se reintenta en el próximo `refresh`.
+            releasePending = true
+            presenter.revoke()
+            presenter.clearTray()
+        }
+    }
+
+    /** Corre [block]; si el disco no deja leer o guardar, lo que faltó queda para el próximo intento: nunca cierra la app. */
+    private suspend fun ifDiskAllows(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (ignored: IOException) {
+            Unit
+        }
+    }
+
+    /**
+     * FCM rotó el token (`onNewToken`), se acaba de conceder el permiso o la app volvió a primer plano: se vuelve a
+     * registrar la cuenta vigente. Lo que el disco no dejó hacer se reintenta en el siguiente.
+     */
     override fun refresh() {
         scope.launch {
             val generation = sessionStore.signInGeneration.value
-            val session = sessionStore.state.value as? SessionState.SignedIn ?: return@launch
-            // Una adopción que quedó pendiente (el disco falló al soltar la identidad vieja) se reintenta aquí, sin
-            // historial: la identidad que haya se suelta antes de adoptar. Sin adoptar, no se registra.
-            if (generation != presenter.adoptedGeneration && !adoptGeneration(session, generation, entryAt = null)) {
-                return@launch
-            }
-            try {
-                mutex.withLock { applyPrefsLocked(session) }
-            } catch (ignored: IOException) {
-                // El disco no dejó leer o guardar las preferencias: lo pendiente se reintenta en el próximo `refresh`.
-                Unit
+            val session = sessionStore.state.value
+            if (session is SessionState.SignedOut && releasePending) releaseClosed()
+            if (session !is SessionState.SignedIn) return@launch
+            ifDiskAllows {
+                // Una adopción que quedó pendiente (el disco falló al soltar la identidad vieja) se reintenta aquí, sin
+                // historial: la identidad que haya se suelta antes de adoptar. Sin adoptar, no se registra.
+                val adopted = generation == presenter.adoptedGeneration || adoptGeneration(session, generation, null)
+                if (adopted) mutex.withLock { applyPrefsLocked(session) }
             }
         }
     }
@@ -249,6 +283,21 @@ class PushRegistrar(
         withContext(NonCancellable) { closeAccount(accountId, hasSession = true) }
     }
 
+    /**
+     * [accountId] se borró en el servidor: su identificador sale de lo guardado. Con el [mutex], y con su sesión ya
+     * cerrada por quien llama: un registro suyo en vuelo termina antes y ninguno posterior vuelve a atarla. El token de FCM
+     * que falte borrar queda pendiente, sin la cuenta. Si el registro en vuelo no termina a tiempo, lanza: se reintenta.
+     */
+    suspend fun forgetAccount(accountId: String) {
+        withTimeoutOrNull(registrationWaitMs) { mutex.lock() }
+            ?: throw IOException("Hay un registro de avisos en curso")
+        try {
+            installations.forgetAccount(accountId)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     private suspend fun closeAccount(
         accountId: String?,
         hasSession: Boolean,
@@ -284,12 +333,24 @@ class PushRegistrar(
                 // Un aviso que esperaba el candado pudo pintarse entre el `finally` y `revoke`: se vacía otra vez.
                 presenter.clearTray()
                 deleteTokenAfterFailure(accountId)
-                null
-            } ?: return
+                return
+            }
+        if (pending == null) ifDiskAllows { finishClose(null, hasSession) } else finishClose(pending, hasSession)
+    }
+
+    /**
+     * La baja de [pending] y el borrado del token. Sin [pending] no había nada atado, o la cuenta se borró y ya se soltó
+     * ([forgetAccount]): solo puede faltar el token.
+     */
+    private suspend fun finishClose(
+        pending: PendingCleanup?,
+        hasSession: Boolean,
+    ) {
+        if (pending == null && tokenPending().isEmpty()) return
         val locked = withTimeoutOrNull(registrationWaitMs) { mutex.lock() } != null
         try {
             if (locked) {
-                if (hasSession) withTimeoutOrNull(unregisterTimeoutMs) { unregisterServer(pending) }
+                if (hasSession && pending != null) withTimeoutOrNull(unregisterTimeoutMs) { unregisterServer(pending) }
                 withTimeoutOrNull(unregisterTimeoutMs) { cleanTokenLocked() }
             }
         } finally {
@@ -333,16 +394,17 @@ class PushRegistrar(
     /** La baja de [pending] en el servidor, con la sesión de su cuenta: un 409 o un fallo de red se reintentan. */
     private suspend fun unregisterServer(pending: PendingCleanup) {
         val installId = pending.installId.toUuidOrNull()
-        if (installId == null) {
+        val account = pending.accountId
+        if (installId == null || account == null) {
             installations.serverDone(pending.installId)
             return
         }
-        var result = devices.unregister(installId, pending.accountId)
+        var result = devices.unregister(installId, account)
         var retries = 0
         while (result is ApiResult.Failure && retries < UNREGISTER_RETRIES && result.retryable()) {
             retries++
             delay(RETRY_DELAY_MS * retries)
-            result = devices.unregister(installId, pending.accountId)
+            result = devices.unregister(installId, account)
         }
         if (result is ApiResult.Success) installations.serverDone(pending.installId)
     }

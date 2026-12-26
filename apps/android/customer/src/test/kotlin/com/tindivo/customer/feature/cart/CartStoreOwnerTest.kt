@@ -202,7 +202,7 @@ class CartStoreOwnerTest {
                     .single()
                     .signature
 
-            cart.setQuantity(signature, 2)
+            cart.setQuantity(signature, 2, USER_A)
 
             assertEquals(USER_A, raw()?.owner)
         }

@@ -8,6 +8,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.PushDeviceInfo
 import com.tindivo.core.network.PushRepository
 import com.tindivo.customer.BuildConfig
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.push.AndroidNotificationAccess
 import com.tindivo.customer.push.DataStoreNotificationPrefsStore
 import com.tindivo.customer.push.DataStorePushInstallationStore
@@ -35,6 +36,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -165,6 +167,12 @@ object PushModule {
             prefs = prefs,
         )
 
+    /** Al borrar una cuenta, la limpieza también saca su identificador de la identidad de avisos. */
+    @Provides
+    @IntoSet
+    fun providePushAccountData(registrar: PushRegistrar): AccountScopedData =
+        AccountScopedData(registrar::forgetAccount)
+
     @Provides
     fun providePushSignOut(registrar: PushRegistrar): PushSignOut = registrar
 
@@ -188,6 +196,7 @@ object PushModule {
     fun provideNotificationPrefsStore(
         @ApplicationContext context: Context,
         @IoDispatcher io: CoroutineDispatcher,
+        @ApplicationScope scope: CoroutineScope,
     ): NotificationPrefsStore =
         DataStoreNotificationPrefsStore(
             DataStoreFactory.create(
@@ -199,5 +208,6 @@ object PushModule {
                 scope = CoroutineScope(io + SupervisorJob()),
                 produceFile = { File(context.noBackupFilesDir, NOTIFICATION_PREFS_FILE) },
             ),
+            scope,
         )
 }

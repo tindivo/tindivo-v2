@@ -1,10 +1,11 @@
 package com.tindivo.customer.push
 
+import androidx.datastore.core.DataStore
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,12 +28,10 @@ class NotificationsAnswerSlowWriteTest {
      * Como DataStore: las escrituras van en fila y la lectura da lo último escrito, sin esperar a la que está en curso.
      * Con [hold], la siguiente escritura se queda esperando hasta [release].
      */
-    private class SlowPrefsStore : NotificationPrefsStore {
-        val flow = MutableStateFlow(NotificationPrefs())
+    private class SlowDisk : DataStore<NotificationPrefsSnapshot> {
+        override val data = MutableStateFlow(NotificationPrefsSnapshot())
         private val queue = Mutex()
         private var gate: CompletableDeferred<Unit>? = null
-
-        override val prefs: Flow<NotificationPrefs> = flow
 
         fun hold() {
             gate = CompletableDeferred()
@@ -43,17 +42,20 @@ class NotificationsAnswerSlowWriteTest {
             gate = null
         }
 
-        override suspend fun update(transform: (NotificationPrefs) -> NotificationPrefs) {
+        override suspend fun updateData(
+            transform: suspend (t: NotificationPrefsSnapshot) -> NotificationPrefsSnapshot,
+        ): NotificationPrefsSnapshot =
             queue.withLock {
-                val next = transform(flow.value)
+                val next = transform(data.value)
                 // Lo que no cambia nada no se escribe: no espera al disco.
-                if (next != flow.value) gate?.await()
-                flow.value = next
+                if (next != data.value) gate?.await()
+                data.value = next
+                next
             }
-        }
     }
 
-    private val prefs = SlowPrefsStore()
+    private val disk = SlowDisk()
+    private val prefs by lazy { DataStoreNotificationPrefsStore(disk, CoroutineScope(Dispatchers.Main)) }
     private val access = FakeNotificationAccess(granted = false)
     private val push = FakePushSwitch(MemoryPrefsStore())
 
@@ -78,19 +80,19 @@ class NotificationsAnswerSlowWriteTest {
     @Test
     fun `respondida con la escritura en curso, un cambio de estado no la hace reaparecer`() {
         for ((label, answer) in answers) {
-            prefs.flow.value = NotificationPrefs()
+            disk.data.value = NotificationPrefsSnapshot()
             val vm = viewModel()
             vm.onOrderStatus("validando")
             assertTrue(label, vm.state.value.sheetVisible)
-            prefs.hold()
+            disk.hold()
             answer(vm)
 
             vm.onOrderStatus("pending_acceptance")
             assertFalse("$label: con la escritura en curso", vm.state.value.sheetVisible)
 
-            prefs.release()
+            disk.release()
             assertFalse("$label: ya guardada", vm.state.value.sheetVisible)
-            assertTrue(label, prefs.flow.value.offered)
+            assertTrue(label, disk.data.value.prefs.offered)
         }
     }
 
@@ -98,31 +100,31 @@ class NotificationsAnswerSlowWriteTest {
     fun `respondida con la escritura en curso, otro pedido que se abre tampoco la muestra`() {
         val first = viewModel()
         first.onOrderStatus("validando")
-        prefs.hold()
+        disk.hold()
         first.decline()
 
         val second = viewModel()
         second.onOrderStatus("preparing")
         assertFalse(second.state.value.sheetVisible)
 
-        prefs.release()
+        disk.release()
         assertFalse(second.state.value.sheetVisible)
     }
 
     @Test
     fun `cerrar la pantalla justo despues de responder no pierde la respuesta`() {
         for ((label, answer) in answers) {
-            prefs.flow.value = NotificationPrefs()
+            disk.data.value = NotificationPrefsSnapshot()
             val owner = ViewModelStore()
             val vm = viewModel().also { owner.put("avisos", it) }
             vm.onOrderStatus("validando")
-            prefs.hold()
+            disk.hold()
             answer(vm)
 
             owner.clear()
-            prefs.release()
+            disk.release()
 
-            assertTrue(label, prefs.flow.value.offered)
+            assertTrue(label, disk.data.value.prefs.offered)
         }
     }
 

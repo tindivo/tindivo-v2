@@ -211,6 +211,7 @@ private fun Notice(
         when (notice) {
             is DeleteNotice.Blocked -> notice.detail ?: stringResource(R.string.delete_account_failed)
             DeleteNotice.Failed -> stringResource(R.string.delete_account_failed)
+            DeleteNotice.NoSpace -> stringResource(R.string.delete_account_no_space)
             DeleteNotice.Unconfirmed -> stringResource(R.string.delete_account_unconfirmed)
         }
     Column(

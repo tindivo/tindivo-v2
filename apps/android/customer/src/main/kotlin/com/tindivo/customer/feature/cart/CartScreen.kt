@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -104,9 +105,9 @@ class CartActions(
     val onBack: () -> Unit,
     val onAddMore: (String) -> Unit,
     val onSeeBusinesses: () -> Unit,
-    val onChangeQuantity: (signature: String, delta: Int) -> Unit,
-    val onRemove: (String) -> Unit,
-    val onClear: () -> Unit,
+    val onChangeQuantity: (bag: BagRef, signature: String, delta: Int) -> Unit,
+    val onRemove: (bag: BagRef, signature: String) -> Unit,
+    val onClear: (BagRef) -> Unit,
     val onCheckout: () -> Unit,
     /** «Reintentar» cuando la carta no respondió: vuelve a pedirla y la validación se repite. */
     val onRetry: () -> Unit = {},
@@ -122,7 +123,10 @@ fun CartScreen(
     state: CartUiState,
     actions: CartActions,
 ) {
-    var confirmingClear by rememberSaveable { mutableStateOf(false) }
+    // «Vaciar» vale para la bolsa que se veía al tocarlo (su huella): si cambia, o entra otra cuenta, la pregunta se va.
+    val bag = (state as? CartUiState.Filled)?.bag
+    var confirmingClear by rememberSaveable(bag?.viewer) { mutableStateOf<String?>(null) }
+    LaunchedEffect(bag) { if (confirmingClear != bag?.fingerprint) confirmingClear = null }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -153,17 +157,17 @@ fun CartScreen(
                 }
 
                 is CartUiState.Filled -> {
-                    FilledBag(state = state, actions = actions, onClear = { confirmingClear = true })
+                    FilledBag(state = state, actions = actions, onClear = { confirmingClear = state.bag.fingerprint })
                 }
             }
         }
     }
-    if (confirmingClear) {
+    if (bag != null && confirmingClear == bag.fingerprint) {
         ClearDialog(
-            onCancel = { confirmingClear = false },
+            onCancel = { confirmingClear = null },
             onConfirm = {
-                confirmingClear = false
-                actions.onClear()
+                confirmingClear = null
+                actions.onClear(bag)
             },
         )
     }
@@ -380,7 +384,7 @@ private fun FilledBag(
                                 color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
-                        CartLineRow(line = line, actions = actions)
+                        CartLineRow(line = line, bag = state.bag, actions = actions)
                     }
                 }
             }
@@ -439,6 +443,7 @@ private fun RoundIcon(
 @Composable
 private fun CartLineRow(
     line: CartLineUi,
+    bag: BagRef,
     actions: CartActions,
 ) {
     Row(
@@ -491,7 +496,7 @@ private fun CartLineRow(
                     }
                 }
             }
-            QuantityControls(line = line, actions = actions)
+            QuantityControls(line = line, bag = bag, actions = actions)
         }
     }
 }
@@ -514,6 +519,7 @@ private fun Chip(
 @Composable
 private fun QuantityControls(
     line: CartLineUi,
+    bag: BagRef,
     actions: CartActions,
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -528,7 +534,7 @@ private fun QuantityControls(
             if (line.minusRemoves) {
                 // Con una sola unidad el «−» es un tacho: quita el plato, y por eso «Quitar» ya no hace falta.
                 IconButton(
-                    onClick = { actions.onRemove(line.signature) },
+                    onClick = { actions.onRemove(bag, line.signature) },
                     modifier = Modifier.size(TindivoSpacing.touchTarget),
                 ) {
                     Icon(
@@ -539,7 +545,7 @@ private fun QuantityControls(
                 }
             } else {
                 IconButton(
-                    onClick = { actions.onChangeQuantity(line.signature, -1) },
+                    onClick = { actions.onChangeQuantity(bag, line.signature, -1) },
                     modifier = Modifier.size(TindivoSpacing.touchTarget),
                 ) {
                     Icon(TindivoIcons.Remove, contentDescription = stringResource(R.string.cart_line_less, line.name))
@@ -547,7 +553,7 @@ private fun QuantityControls(
             }
             Text(text = line.quantity.toString(), style = MaterialTheme.typography.titleMedium)
             IconButton(
-                onClick = { actions.onChangeQuantity(line.signature, 1) },
+                onClick = { actions.onChangeQuantity(bag, line.signature, 1) },
                 enabled = line.canIncrease,
                 modifier = Modifier.size(TindivoSpacing.touchTarget),
             ) {
@@ -557,7 +563,7 @@ private fun QuantityControls(
         Spacer(modifier = Modifier.weight(1f))
         if (!line.minusRemoves) {
             TextButton(
-                onClick = { actions.onRemove(line.signature) },
+                onClick = { actions.onRemove(bag, line.signature) },
                 modifier = Modifier.heightIn(min = TindivoSpacing.touchTarget),
             ) {
                 Text(text = stringResource(R.string.cart_remove), fontWeight = FontWeight.SemiBold)
@@ -711,8 +717,15 @@ private fun CartPreview() {
         )
     TindivoTheme {
         CartScreen(
-            state = CartUiState.Filled("n", "Pollería Don Lucho", listOf(line), "S/ 25.00"),
-            actions = CartActions({}, {}, {}, { _, _ -> }, {}, {}, {}),
+            state =
+                CartUiState.Filled(
+                    bag = BagRef(viewer = null, fingerprint = "a"),
+                    businessId = "n",
+                    businessName = "Pollería Don Lucho",
+                    lines = listOf(line),
+                    subtotal = "S/ 25.00",
+                ),
+            actions = CartActions({}, {}, {}, { _, _, _ -> }, { _, _ -> }, {}, {}),
         )
     }
 }

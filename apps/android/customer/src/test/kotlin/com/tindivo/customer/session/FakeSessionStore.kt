@@ -45,6 +45,25 @@ class FakeSessionStore(
     /** La `entry` (claim `session_id`) con la que entra [signInWithGoogle]. */
     var signInEntry: String? = null
 
+    /** Lo que Auth contesta de cada cuenta (las demás: no prueba nada), y por cuáles se le preguntó. */
+    val accountAnswers = mutableMapOf<String, AccountAnswer>()
+    val asked = mutableListOf<String>()
+
+    /** El token de la cuenta ya venció: ni la pregunta guardada sirve. */
+    var tokenExpired = false
+
+    override fun accountQuestion(accountId: String): AccountQuestion? {
+        if (tokenExpired || (mutableState.value as? SessionState.SignedIn)?.userId != accountId) return null
+        return object : AccountQuestion {
+            override val expired: Boolean get() = tokenExpired
+
+            override suspend fun ask(): AccountAnswer {
+                asked += accountId
+                return accountAnswers[accountId] ?: AccountAnswer.NotProven
+            }
+        }
+    }
+
     override suspend fun accessToken(): String? = null
 
     override suspend fun refresh(rejected: String): String? = refresh()

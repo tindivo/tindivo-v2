@@ -136,6 +136,7 @@ internal fun ReconcileView(
     CheckoutFrame(actions.onBack) {
         Text(stringResource(R.string.checkout_reconcile_title), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.checkout_reconcile_message))
+        state.message?.let { Text(text = it.text(), color = MaterialTheme.colorScheme.error) }
         OutlinedButton(
             onClick = {
                 form.onOrdersOpened()

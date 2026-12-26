@@ -25,6 +25,13 @@ class ForAccount<out T> private constructor(
     /** Transforma el dato conservando el sello. */
     fun <R> map(transform: (T) -> R): ForAccount<R> = ForAccount(viewer, transform(value))
 
+    /**
+     * Como [map], y además le dice a [transform] para qué cuenta es el dato: así lo que se toque en pantalla puede llevar
+     * esa cuenta, no la que esté vigente al escribir. El resultado sigue sellado: solo le llega a ella.
+     */
+    fun <R> mapWithViewer(transform: (viewer: String?, value: T) -> R): ForAccount<R> =
+        ForAccount(viewer, transform(viewer, value))
+
     override fun toString(): String = "ForAccount(viewer=$viewer)"
 
     companion object {

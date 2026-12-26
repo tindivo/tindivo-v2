@@ -178,7 +178,7 @@ private fun RequestPhaseView(
         }
 
         RequestPhase.Review -> {
-            ReviewView(reviewSeen = state.reviewSeen, nav = nav, review = review)
+            ReviewView(state = state, nav = nav, review = review)
         }
     }
 }
@@ -189,7 +189,7 @@ private fun RequestPhaseView(
  */
 @Composable
 private fun ReviewView(
-    reviewSeen: Boolean,
+    state: CourierRequestUiState,
     nav: CourierRequestNav,
     review: ReviewActions,
 ) {
@@ -203,6 +203,9 @@ private fun ReviewView(
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
         )
+        state.message?.let {
+            Text(text = sendMessageText(it), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+        }
         TindivoPrimaryButton(
             text = stringResource(R.string.courier_review_open),
             onClick = {
@@ -213,7 +216,7 @@ private fun ReviewView(
         TindivoSecondaryButton(
             text = stringResource(R.string.courier_review_confirm),
             onClick = review.onConfirm,
-            enabled = reviewSeen,
+            enabled = state.reviewSeen,
         )
     }
 }

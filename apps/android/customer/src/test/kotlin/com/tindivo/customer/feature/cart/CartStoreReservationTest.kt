@@ -168,7 +168,7 @@ class CartStoreReservationTest {
             store.reserve("a", fingerprint) { true }
             val signature = checkNotNull(store.current()).lines.single().signature
 
-            store.setQuantity(signature, 2)
+            store.setQuantity(signature, 2, null)
             assertEquals(CartReservation("a", fingerprint), storedReservation())
             // La versión nueva no es ajena: B la puede reservar y no se le descarta.
             assertFalse(store.discardForeign("b") { true })
@@ -184,8 +184,8 @@ class CartStoreReservationTest {
             store.reserve("a", fingerprint) { true }
             val signature = checkNotNull(store.current()).lines.single().signature
 
-            store.setQuantity(signature, 2)
-            store.setQuantity(signature, 1)
+            store.setQuantity(signature, 2, null)
+            store.setQuantity(signature, 1, null)
 
             assertTrue(store.discardForeign("b") { true })
             assertNull(store.current())
@@ -201,7 +201,7 @@ class CartStoreReservationTest {
             store.add("n", "Pollería", line(itemId = "otro"), accountId = "a")
             assertEquals(CartReservation("a", fingerprint), storedReservation())
             val other = checkNotNull(store.current()).lines.first { it.itemId == "otro" }
-            store.remove(other.signature)
+            store.remove(other.signature, "a")
 
             assertEquals(ReserveResult.Foreign, store.reserve("b", fingerprint) { true })
         }
@@ -226,7 +226,7 @@ class CartStoreReservationTest {
             store.filled()
             store.reserve("a", fingerprint) { true }
 
-            store.clear()
+            store.clear(null, fingerprint)
             store.filled()
 
             assertNull(storedReservation())

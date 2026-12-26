@@ -69,6 +69,17 @@ enum class ContinueGate {
     Closed,
 }
 
+/**
+ * La bolsa que la persona tiene a la vista: la cuenta para la que se abrió ([viewer]; `null`, un invitado) y su huella.
+ * Cada toque la lleva hasta la escritura: lo que tocó A nunca cambia la bolsa de B, aunque B entre antes de guardarse.
+ */
+data class BagRef(
+    val viewer: String?,
+    val fingerprint: String,
+) {
+    override fun toString(): String = "BagRef(***)"
+}
+
 sealed interface CartUiState {
     /** Aún no se leyó lo guardado: no se enseña «vacía» por un instante. */
     data object Loading : CartUiState
@@ -76,6 +87,7 @@ sealed interface CartUiState {
     data object Empty : CartUiState
 
     data class Filled(
+        val bag: BagRef,
         val businessId: String,
         val businessName: String,
         val lines: List<CartLineUi>,
@@ -84,9 +96,11 @@ sealed interface CartUiState {
     ) : CartUiState
 }
 
-internal fun Cart?.toUi(): CartUiState {
+/** La bolsa para enseñársela a [viewer], la cuenta para la que se abrió (`null`, un invitado). */
+internal fun Cart?.toUi(viewer: String?): CartUiState {
     if (this == null || isEmpty()) return CartUiState.Empty
     return CartUiState.Filled(
+        bag = BagRef(viewer, fingerprint()),
         businessId = businessId,
         businessName = businessName,
         lines =
@@ -177,7 +191,9 @@ class CartViewModel
         // repetición al volver a suscribirse dentro de los 5 s.
         private val cached: StateFlow<ForAccount<CartUiState>?> =
             combine(store.cart, menu) { sealed, check ->
-                sealed.map { it.toUi().checkedAgainst(it, check, clock.instant()) }
+                sealed.mapWithViewer { viewer, cart ->
+                    cart.toUi(viewer).checkedAgainst(cart, check, clock.instant())
+                }
             }.stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
@@ -222,17 +238,20 @@ class CartViewModel
                 }
         }
 
-        /** Suma o resta una unidad a la línea; se queda dentro de 1..[MAX_QUANTITY]. */
+        /** Suma o resta una unidad a la línea de [bag], la bolsa que se ve; se queda dentro de 1..[MAX_QUANTITY]. */
         fun changeQuantity(
+            bag: BagRef,
             signature: String,
             delta: Int,
-        ) {
-            launchStore { store.changeQuantity(signature, delta) }
-        }
+        ) = launchStore { store.changeQuantity(signature, delta, bag.viewer) }
 
-        fun remove(signature: String) = launchStore { store.remove(signature) }
+        fun remove(
+            bag: BagRef,
+            signature: String,
+        ) = launchStore { store.remove(signature, bag.viewer) }
 
-        fun clear() = launchStore { store.clear() }
+        /** Vacía [bag], la que la persona aceptó vaciar; si ya es otra, no toca nada. */
+        fun clear(bag: BagRef) = launchStore { store.clear(bag.viewer, bag.fingerprint) }
 
         // Si no se puede escribir en el teléfono, la bolsa se queda como estaba y la pantalla sigue mostrándola.
         private fun launchStore(block: suspend () -> Unit) {

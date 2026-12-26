@@ -107,7 +107,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
         runTest(dispatcher) {
             val vm = ready()
 
-            cartStore.setQuantity(cart().lines.first().signature, 3)
+            cartStore.setQuantity(cart().lines.first().signature, 3, "user-1")
             advanceUntilIdle()
 
             assertEquals(2, quotes().size)
@@ -616,6 +616,30 @@ class CheckoutViewModelTest : CheckoutHarness() {
 
             assertEquals(1, orders().size)
             assertEquals(ORDER_ID, vm.state.value.createdOrderId)
+        }
+
+    @Test
+    fun `si el disco no deja olvidar el pedido anterior no se envia nada y se puede volver a tocar`() =
+        runTest(dispatcher) {
+            ledgerStore.ledger = Ledger(lost = true)
+            val vm = ready()
+            vm.confirm()
+            advanceUntilIdle()
+            vm.ordersOpened()
+            ledgerStore.failForget = true
+
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertEquals(CheckoutMessage.Generic, vm.state.value.message)
+            assertFalse(vm.state.value.sending)
+            assertTrue(orders().isEmpty())
+
+            ledgerStore.failForget = false
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+            assertEquals(1, orders().size)
         }
 
     @Test

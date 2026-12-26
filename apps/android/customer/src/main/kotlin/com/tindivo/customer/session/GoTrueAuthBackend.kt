@@ -17,6 +17,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.Clock
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -66,6 +67,19 @@ private class TokenResponse(
 private class TokenUser(
     val id: String,
 )
+
+/** De un error de Auth, solo su código. */
+@Serializable
+private class AuthError(
+    @SerialName("error_code") val errorCode: String? = null,
+)
+
+private const val USER_NOT_FOUND = "user_not_found"
+private const val HTTP_FORBIDDEN = 403
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private const val HTTP_SERVER_ERROR = 500
+private const val ASK_TIMEOUT_SECONDS = 5L
+private const val MAX_ERROR_BYTES = 4_096L
 
 private val JSON_MEDIA = "application/json".toMediaType()
 
@@ -206,6 +220,53 @@ internal class GoTrueAuthBackend(
     }
 
     override suspend fun revoke(snapshot: TokenSnapshot) = logout(snapshot.accessToken)
+
+    // Comprobado contra GoTrue v2.192: solo una cuenta borrada contesta 403 `user_not_found`. Viva, con la sesión revocada
+    // contesta `session_not_found`; con el token vencido o alterado, `bad_jwt`. Busca a la cuenta antes que a la sesión.
+    override suspend fun askAccount(snapshot: TokenSnapshot): AccountAnswer =
+        withContext(io) {
+            val request =
+                Request
+                    .Builder()
+                    .url(authUrl.newBuilder().addPathSegment("user").build())
+                    .header("apikey", publishableKey)
+                    .header("Authorization", "Bearer ${snapshot.accessToken}")
+                    .build()
+            try {
+                client
+                    .newBuilder()
+                    .callTimeout(ASK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .build()
+                    .newCall(request)
+                    .execute()
+                    .use { response ->
+                        when {
+                            response.code == HTTP_FORBIDDEN -> {
+                                val body = response.peekBody(MAX_ERROR_BYTES).string()
+                                if (errorCode(body) == USER_NOT_FOUND) AccountAnswer.Gone else AccountAnswer.NotProven
+                            }
+
+                            response.code == HTTP_TOO_MANY_REQUESTS || response.code >= HTTP_SERVER_ERROR -> {
+                                AccountAnswer.NoAnswer
+                            }
+
+                            else -> {
+                                AccountAnswer.NotProven
+                            }
+                        }
+                    }
+            } catch (_: IOException) {
+                AccountAnswer.NoAnswer
+            }
+        }
+
+    private fun errorCode(body: String): String? =
+        try {
+            json.decodeFromString<AuthError>(body).errorCode
+        } catch (_: IllegalArgumentException) {
+            // SerializationException hereda de IllegalArgumentException.
+            null
+        }
 
     private suspend fun logout(accessToken: String) {
         val url =

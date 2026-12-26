@@ -4,6 +4,7 @@ import com.tindivo.core.network.BearerAuthInterceptor
 import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.session.AccountAnswer
 import com.tindivo.customer.session.FakeBackend
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
@@ -147,6 +148,26 @@ internal class DeleteAccountUnauthorizedTest : DeleteAccountHarness() {
             assertEquals(1, backend.signOutCalls)
             assertEquals(SessionState.SignedOut, store.state.value)
             assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun `se perdio el 204, al repetir 401 y el refresco revocado - Auth dice que ya no existe y se limpia`() =
+        runTest {
+            backend.refreshResult = { error("refresh token no encontrado") }
+            server.enqueue(MockResponse(code = 503))
+            server.enqueue(unauthorized())
+            val store = realStore()
+            val vm = deleteWithLiveAccount(store)
+            assertEquals(DeletePhase.Ready, vm.state.value.phase)
+            assertEquals(mapOf(A to false), intents.entries)
+
+            backend.accountAnswer = { AccountAnswer.Gone }
+            confirmAndDelete(vm)
+            runCurrent()
+
+            assertEquals(SessionState.SignedOut, store.state.value)
+            assertEquals(setOf(B), ledgerStore.ledger.attempts.keys)
+            assertEquals(emptyMap<String, Boolean>(), intents.entries)
         }
 
     @Test

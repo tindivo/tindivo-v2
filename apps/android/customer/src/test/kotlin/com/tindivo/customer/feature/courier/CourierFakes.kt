@@ -178,9 +178,23 @@ internal class FakeCourierGateway : CourierGateway {
 internal class MemoryLedger(
     var ledger: Ledger = Ledger(),
 ) : LedgerStore {
-    override suspend fun read() = ledger
+    /** Las próximas operaciones de disco que fallan (una a una); después vuelve a funcionar. */
+    var failNext = 0
+
+    private fun touchDisk() {
+        if (failNext > 0) {
+            failNext--
+            throw IOException("el disco no responde")
+        }
+    }
+
+    override suspend fun read(): Ledger {
+        touchDisk()
+        return ledger
+    }
 
     override suspend fun write(ledger: Ledger) {
+        touchDisk()
         this.ledger = ledger
     }
 }

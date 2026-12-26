@@ -149,7 +149,7 @@ class CartValidationViewModelTest {
             assertNull(ui.lines[1].issue)
             assertEquals(ContinueGate.InvalidLines, ui.gate)
 
-            viewModel.remove(ui.lines[0].signature)
+            viewModel.remove(ui.bag, ui.lines[0].signature)
             val after = viewModel.state.first { it is CartUiState.Filled && it.lines.size == 1 } as CartUiState.Filled
             assertEquals(ContinueGate.Ready, after.gate)
         }
@@ -263,7 +263,7 @@ class CartValidationViewModelTest {
             assertEquals(ContinueGate.UnreadableAmount, ui.gate)
 
             // La línea se puede quitar y entonces el total vuelve.
-            viewModel.remove(ui.lines[0].signature)
+            viewModel.remove(ui.bag, ui.lines[0].signature)
             val after = viewModel.state.first { it is CartUiState.Filled && it.lines.size == 1 } as CartUiState.Filled
             assertEquals(ContinueGate.Ready, after.gate)
             assertEquals(requireAmountText(BigDecimal("10")), after.subtotal)
