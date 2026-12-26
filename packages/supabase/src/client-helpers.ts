@@ -1,7 +1,7 @@
 import { createBrowserClient } from '@supabase/ssr'
 import type { Database } from './database.types'
 import { createSessionGuard } from './session-guard'
-import { accountLeaving, watchSession } from './sign-out-local'
+import { accountLeaving, confirmRevokedEverywhere, watchSession } from './sign-out-local'
 
 /**
  * Clave de almacenamiento de la sesión, una por app.
@@ -55,7 +55,11 @@ export function createTindivoBrowserClient({
     throw new Error('Faltan NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY')
   }
   // Ni la salida ni un refresco tardío de una cuenta tocan la sesión de la que entró después.
-  const guard = createSessionGuard(storageKey, () => accountLeaving(client))
+  const guard = createSessionGuard(
+    storageKey,
+    () => accountLeaving(client),
+    () => confirmRevokedEverywhere(client),
+  )
   const client: TindivoBrowserClient = createBrowserClient<Database>(url, anonKey, {
     auth: { storageKey },
     global: { fetch: guard.fetch },

@@ -56,8 +56,8 @@ async function salir(
     if (primera) {
       const { session } = (await primera).data
       if (entroOtra(cuenta)) return 'stale'
-      // Se pregunta antes: auth-js se calla el 401, 403 o 404 de `/logout` y lo da por cerrado. Con el token ya leído,
-      // para no preguntar nunca por la sesión de otra cuenta.
+      // Se pregunta antes, para no quitar los avisos si ya se sabe que no hay con qué cerrar los demás. Con el token ya
+      // leído, para no preguntar nunca por la sesión de otra cuenta. Lo que manda es la respuesta del cierre.
       const vale = session && !(await getSupabaseBrowser().auth.getUser(session.access_token)).error
       if (entroOtra(cuenta)) return 'stale'
       if (!vale || vencido) return 'error'

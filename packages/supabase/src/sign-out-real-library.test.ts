@@ -259,6 +259,65 @@ it('cerrar en todos los dispositivos tampoco borra la sesión de quien entró', 
   expect(error).not.toBeNull()
 })
 
+/**
+ * CAX-D-014: auth-js se calla el 401, 403 o 404 de `/logout`, borra la sesión de aquí y contesta sin error. Aquí se
+ * salió; de que se cerraran los demás aparatos no hay ninguna prueba.
+ */
+describe('el servidor no acepta la sesión al cerrarla', () => {
+  const GLOBAL = '/auth/v1/logout?global'
+  const no = (status: number, error_code: string) =>
+    Response.json({ error_code, msg: 'x' }, { status })
+  const rechazos: Array<[number, string]> = [
+    [401, 'bad_jwt'],
+    [403, 'session_not_found'],
+    [404, 'user_not_found'],
+  ]
+
+  it.each(
+    rechazos,
+  )('en todos, con %i %s: error, aunque la de aquí ya no esté', async (status, code) => {
+    const a = await abrirPestana()
+    await a.entrar('moto-a')
+    const saliendo = a.salirDeTodos('moto-a')
+    ;(await espera(GLOBAL)).responder(no(status, code))
+    expect((await saliendo).error).toMatchObject({ code: 'global_sign_out_unconfirmed' })
+    expect(guardada()).toBeNull()
+  })
+
+  it.each(rechazos)('solo aquí, con %i %s: cuenta como salida', async (status, code) => {
+    const a = await abrirPestana()
+    await a.entrar('moto-a')
+    const saliendo = a.salir('moto-a')
+    ;(await espera(LOGOUT)).responder(no(status, code))
+    expect(await saliendo).toBe('ok')
+    expect(guardada()).toBeNull()
+  })
+
+  it('en todos, y ya no hay sesión con la que pedirlo: error', async () => {
+    const a = await abrirPestana()
+    await a.entrar('moto-a')
+    tarro.clear()
+    expect((await a.salirDeTodos('moto-a')).error).toMatchObject({
+      code: 'global_sign_out_unconfirmed',
+    })
+    expect(retenidas).toHaveLength(0)
+  })
+
+  it('en todos, y el servidor los cerró: sin error; ese sí no vale para el siguiente cierre', async () => {
+    const a = await abrirPestana()
+    await a.entrar('moto-a')
+    const primero = a.salirDeTodos('moto-a')
+    ;(await espera(GLOBAL)).responder(vacia())
+    expect((await primero).error).toBeNull()
+
+    retenidas = []
+    await a.entrar('moto-a')
+    const segundo = a.salirDeTodos('moto-a')
+    ;(await espera(GLOBAL)).responder(no(403, 'session_not_found'))
+    expect((await segundo).error).not.toBeNull()
+  })
+})
+
 it.each([
   ['lo renueva', () => Response.json(sesionDe('cajera-a'))],
   [

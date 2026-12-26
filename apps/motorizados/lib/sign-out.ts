@@ -92,7 +92,8 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
   await dropLocalPushSubscription(() => stillSameAccount(touch))
   if (!(await stillSameAccount(touch))) return staleOrLost()
   // `supabase-js` devuelve el error en vez de lanzarlo, y sin red NO cierra la sesión (H-1). Se lanza para que
-  // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada.
+  // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada. También si el
+  // servidor rechazó el cierre y aquí ya se salió (`global_sign_out_unconfirmed`, CAX-D-014).
   const { error } = await signOutEverywhere(getSupabaseBrowser(), touch.owner)
   if (error) {
     if (!(await stillSameAccount(touch)) && sessionOwner() !== null) return 'stale'

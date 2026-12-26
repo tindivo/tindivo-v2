@@ -383,6 +383,17 @@ describe.each([
   })
 })
 
+it.each([
+  401, 403, 404,
+])('todos, y el servidor reconoce la sesión pero luego rechaza el cierre (%i): no se da por hecho', async (status) => {
+  entra('cliente-a')
+  red.responde = { '/logout': () => Response.json({ error_code: 'x', msg: 'x' }, { status }) }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
+  expect(guardada()).toBeNull()
+})
+
 it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra, pero no se da por hecho', async () => {
   entra('cliente-a', -60)
   red.responde = { 'grant_type=refresh_token': () => Response.json({ msg: 'x' }, { status: 500 }) }
