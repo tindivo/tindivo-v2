@@ -7,7 +7,6 @@ import com.tindivo.core.network.AppError
 import com.tindivo.customer.feature.deleteaccount.FlakyDataStore
 import com.tindivo.customer.push.MemoryDataStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,7 +20,8 @@ import java.io.IOException
 
 /**
  * C1D-003: que no se sepa si llegó la captura sobrevive a cerrar la pantalla y a que muera la app. Cada [Env] nuevo sobre el
- * mismo [disk] es volver a abrir el pedido. Se retira solo con lo que diga el servidor.
+ * mismo [disk] es volver a abrir el pedido. Se retira solo con lo que diga el servidor. El pago opcional, en
+ * [PrepayOptionalDoubtTest]; el registro perdido, en [ProofDoubtsLostTest].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrepayDoubtOnDiskTest : PrepayHarness() {
@@ -40,6 +40,21 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         runCurrent()
         return env
     }
+
+    /** DataStore lee antes de escribir: con el disco roto fallan las dos cosas. */
+    private fun failDisk(failing: Boolean) {
+        disk.failReads = failing
+        disk.failWrites = failing
+    }
+
+    /** Ningún estado publicado enseñó los datos para pagar sin avisar de la duda. */
+    private fun assertNeverPayable(env: Env) =
+        assertTrue(
+            env.seen.none {
+                it.info is PrepayInfoState.Ready &&
+                    !it.inDoubt
+            },
+        )
 
     private fun TestScope.sendLosingTheAnswer(env: Env) {
         env.viewModel.onPhotoPicked(PHOTO_A)
@@ -178,20 +193,57 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `sin poder leer el disco no se ensena como pagar, y Reintentar lo vuelve a leer`() =
+    fun `sin poder leer el disco no se ensena como pagar, y volver a cargar lo lee otra vez`() =
         runTest(dispatcher) {
             memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
-            disk.failReads = true
+            failDisk(true)
             val env = open()
 
-            assertTrue(env.state.info is PrepayInfoState.Failed)
-            assertEquals(0, env.gateway.count("info"))
+            // Los datos sí se piden: el servidor puede aclararlo, y quien ya pagó puede subir su captura.
+            assertTrue(env.state.recordUnknown)
+            assertTrue(env.state.showsProofPicker)
+            assertNeverPayable(env)
 
-            disk.failReads = false
+            failDisk(false)
             env.viewModel.load()
             runCurrent()
             assertTrue(env.state.info is PrepayInfoState.Ready)
             assertTrue(env.state.proofUncertain)
+            assertFalse(env.state.recordUnknown)
+        }
+
+    @Test
+    fun `sin poder leer el disco, el servidor puede aclarar en que quedo el pedido`() =
+        runTest(dispatcher) {
+            failDisk(true)
+            val received = prepayInfo(status = "validando", canUploadProof = false)
+
+            val env = open { gateway.infoResult = ApiResult.Success(received) }
+
+            assertEquals(SendState.Sent, env.state.send)
+            assertFalse(env.state.recordUnknown)
+        }
+
+    @Test
+    fun `con el disco fallando, decir que no se pago no alcanza, y una duda que si consta manda`() =
+        runTest(dispatcher) {
+            memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
+            failDisk(true)
+            val env = open()
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertTrue(env.state.recordUnknown)
+            assertTrue(env.state.recordBlocked)
+            assertNeverPayable(env)
+
+            // El disco vuelve justo antes de que la persona conteste otra vez: ahí consta la captura.
+            failDisk(false)
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertTrue(env.state.proofUncertain)
+            assertFalse(env.state.recordBlocked)
+            assertNeverPayable(env)
+            assertEquals(listOf(doubt), memory.data.value.doubts)
         }
 
     @Test
@@ -200,7 +252,9 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
             var switchAccount: () -> Unit = {}
             val slow =
                 object : DataStore<ProofDoubtsSnapshot> by disk {
-                    override val data = disk.data.onEach { switchAccount() }
+                    override suspend fun updateData(
+                        transform: suspend (t: ProofDoubtsSnapshot) -> ProofDoubtsSnapshot,
+                    ) = disk.updateData(transform).also { switchAccount() }
                 }
             val env = Env(this, doubts = ProofDoubts(slow))
             runCurrent()
@@ -214,35 +268,109 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `sin poder escribir en el disco la captura se envia igual`() =
+    fun `C1D-003 si falla la escritura no se confirma, y al reabrir tampoco se manda pagar`() =
         runTest(dispatcher) {
-            disk.failWrites = true
             val env = open()
-            env.viewModel.onPhotoPicked(PHOTO_A)
-            env.viewModel.send()
-            runCurrent()
-            assertEquals(SendState.Sent, env.state.send)
-
-            val other = open()
-            sendLosingTheAnswer(other)
-            assertTrue(other.state.proofUncertain)
-        }
-
-    @Test
-    fun `el pago opcional no deja nada en disco`() =
-        runTest(dispatcher) {
-            val env = open { gateway.infoResult = ApiResult.Success(prepayInfo(proofOptional = true)) }
-
+            disk.failWrites = true
             sendLosingTheAnswer(env)
 
-            assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
-            // Termina el ViewModel: su sondeo no debe seguir avanzando el tiempo virtual.
-            env.store.signOutLocally(PREPAY_ACCOUNT)
-            runCurrent()
+            // Sin constancia no salió ninguna confirmación: no hay respuesta que perder.
+            assertEquals(emptyList<String>(), env.gateway.confirmedPaths)
+            assertEquals(SendState.Failed(SendProblem.NotSaved), env.state.send)
+            assertEquals(PHOTO_A, env.state.photo)
+            assertTrue(env.state.recordUnknown)
+            assertTrue(env.state.canSend)
+
+            // Muere el proceso y se reabre, con el plazo vigente y sin captura registrada en el servidor.
+            val reopened = open()
+            assertTrue(reopened.state.recordUnknown)
+            assertNeverPayable(reopened)
         }
 
     @Test
-    fun `un reenvio rechazado no la retira hasta que la relectura diga en que quedo`() =
+    fun `cuando el disco vuelve a guardar, el reintento confirma lo ya subido`() =
+        runTest(dispatcher) {
+            val env = open()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            disk.failWrites = true
+            env.viewModel.send()
+            runCurrent()
+
+            disk.failWrites = false
+            env.viewModel.send()
+            runCurrent()
+
+            assertEquals(SendState.Sent, env.state.send)
+            assertFalse(env.state.inDoubt)
+            assertEquals(1, env.gateway.uploaded.size)
+            assertEquals(1, env.gateway.confirmedPaths.size)
+        }
+
+    @Test
+    fun `sin poder guardar tampoco se confirma un reenvio de una captura incierta, y la duda sigue`() =
+        runTest(dispatcher) {
+            sendLosingTheAnswer(open())
+            val env = open()
+            disk.failWrites = true
+            env.viewModel.onPhotoPicked(PHOTO_B)
+            env.viewModel.send()
+            runCurrent()
+
+            assertEquals(emptyList<String>(), env.gateway.confirmedPaths)
+            assertTrue(env.state.proofUncertain)
+            assertEquals(listOf(doubt), memory.data.value.doubts)
+        }
+
+    @Test
+    fun `un 408 al confirmar no dice nada de la captura - queda la duda`() =
+        runTest(dispatcher) {
+            val env = open()
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += ApiResult.Failure(AppError.Known(ApiErrorCode.InternalError, 408, null))
+            env.viewModel.send()
+            runCurrent()
+
+            assertTrue(env.state.proofUncertain)
+            assertEquals(listOf(doubt), memory.data.value.doubts)
+        }
+
+    @Test
+    fun `un reenvio con un 409 retira la oferta, pero la duda sigue anotada hasta que se relea`() =
+        runTest(dispatcher) {
+            sendLosingTheAnswer(open())
+            val env = open()
+            env.viewModel.onPhotoPicked(PHOTO_B)
+            env.gateway.confirmResults +=
+                ApiResult.Failure(AppError.Known(ApiErrorCode.InvalidStateTransition, 409, "Ya no espera el pago"))
+            env.viewModel.send()
+            runCurrent()
+            assertEquals(PrepayInfoState.NotAwaiting, env.state.info)
+            assertEquals(listOf(doubt), memory.data.value.doubts)
+
+            // La oferta vuelve en el mismo intento: no consta qué pasó con la primera.
+            env.viewModel.load()
+            runCurrent()
+            assertTrue(env.state.info is PrepayInfoState.Ready)
+            assertTrue(env.state.proofUncertain)
+        }
+
+    @Test
+    fun `si el detalle ya sabe de otro intento, la duda se compara con ese`() =
+        runTest(dispatcher) {
+            val env = open()
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), awaiting.copy(proofAttempts = 1))
+            env.gateway.infoResult = ApiResult.Success(prepayInfo(proofAttempt = 1, paymentProofStatus = "rejected"))
+            env.viewModel.onPhotoPicked(PHOTO_A)
+            env.gateway.confirmResults += offline()
+            env.viewModel.send()
+            runCurrent()
+
+            assertTrue(env.state.proofUncertain)
+            assertEquals(listOf(doubt.copy(attempt = 1)), memory.data.value.doubts)
+        }
+
+    @Test
+    fun `un reenvio rechazado no la retira - la retira que conste otro intento`() =
         runTest(dispatcher) {
             sendLosingTheAnswer(open())
             val env = open()
@@ -254,8 +382,16 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
             runCurrent()
             assertEquals(listOf(doubt), memory.data.value.doubts)
 
+            // Relee y sigue en el mismo intento: el «no» fue a la segunda foto; de la primera no consta nada.
             env.viewModel.load()
             runCurrent()
+            assertTrue(env.state.proofUncertain)
+            assertEquals(listOf(doubt), memory.data.value.doubts)
+
+            env.gateway.infoResult = ApiResult.Success(prepayInfo(proofAttempt = 1, paymentProofStatus = "rejected"))
+            env.viewModel.load()
+            runCurrent()
+            assertFalse(env.state.proofUncertain)
             assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
         }
 
@@ -270,28 +406,32 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
             sendLosingTheAnswer(env)
             assertEquals(others + doubt, memory.data.value.doubts)
 
-            ProofDoubts(disk).forget(PREPAY_ACCOUNT, ORDER_ID)
+            ProofDoubts(disk).settle(PREPAY_ACCOUNT, ORDER_ID) { true }
             assertEquals(others, memory.data.value.doubts)
         }
 
     @Test
     fun `con la sesion ya cerrada no se anota nada`() =
         runTest(dispatcher) {
-            ProofDoubts(disk).remember(doubt) { false }
+            assertFalse(ProofDoubts(disk).remember(doubt) { false })
 
             assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
         }
 
     @Test
-    fun `en el archivo solo van la cuenta, el pedido y el intento`() =
+    fun `en el archivo solo van la cuenta, el pedido, el intento, si se perdio y si falto anotar una`() =
         runTest(dispatcher) {
             val file = ByteArrayOutputStream()
-            val snapshot = ProofDoubtsSnapshot(doubts = listOf(doubt))
+            val settled = listOf(SettledOrder(PREPAY_ACCOUNT, "otro"))
+            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero"))
+            val snapshot = ProofDoubtsSnapshot(1, listOf(doubt), lost = true, settled, checks = 2, unsaved)
 
             ProofDoubtsSerializer.writeTo(snapshot, file)
 
             assertEquals(
-                """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0}]}""",
+                """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0}],""" +
+                    """"lost":true,"settled":[{"accountId":"$PREPAY_ACCOUNT","orderId":"otro"}],"checks":2,""" +
+                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero"}]}""",
                 file.toString(Charsets.UTF_8.name()),
             )
             assertEquals(snapshot, ProofDoubtsSerializer.readFrom(file.toByteArray().inputStream()))

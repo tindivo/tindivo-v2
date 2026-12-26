@@ -79,6 +79,8 @@ abstract class PrepayHarness {
         orderId: String? = ORDER_ID.toString(),
         observe: Boolean = true,
         doubts: ProofDoubts = ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
+        /** Lo que Android guarda de la pantalla: al recrear el proceso vuelve; al quitar la app de recientes, no. */
+        val saved: SavedStateHandle = SavedStateHandle(mapOf("id" to orderId)),
     ) {
         val gates = StepGates()
         val gateway = FakePrepayGateway(gates)
@@ -87,7 +89,7 @@ abstract class PrepayHarness {
         val nanos = SchedulerNanos(scope.testScheduler)
         val viewModel =
             PrepayViewModel(
-                SavedStateHandle(mapOf("id" to orderId)),
+                saved,
                 gateway,
                 encoder,
                 store,

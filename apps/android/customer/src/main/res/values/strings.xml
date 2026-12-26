@@ -756,6 +756,10 @@
     <string name="prepay_unknown_title">Espera antes de pagar</string>
     <string name="prepay_unknown_body">No pudimos confirmar cuánto tiempo te queda. No transfieras todavía: cuando lo sepamos, aquí verás cómo pagar.</string>
     <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
+    <!-- El celular perdió el registro de capturas, o no lo puede leer ni escribir (C1D-005). Textos nuevos, sin aprobar aún por Jesús. -->
+    <string name="prepay_record_unknown_body">Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.</string>
+    <string name="prepay_not_paid_yet">Todavía no pagué</string>
+    <string name="prepay_not_paid_blocked">Tu celular no pudo guardar tu respuesta. Libera espacio e inténtalo de nuevo.</string>
     <string name="prepay_help">Escríbenos por WhatsApp</string>
     <!-- La respuesta al confirmar la captura se perdió: puede que haya llegado (C1D-003). -->
     <string name="prepay_uncertain_title">No sabemos si llegó tu captura</string>
@@ -799,6 +803,8 @@
     <string name="prepay_error_unreadable">No pudimos leer esa imagen. Elige otra captura.</string>
     <string name="prepay_error_too_large">La imagen es demasiado pesada. Elige otra captura.</string>
     <string name="prepay_error_heic">No pudimos leer esa foto. Haz una captura de pantalla del pago y súbela de nuevo.</string>
+    <!-- C1D-003. Texto nuevo, sin aprobar aún por Jesús. -->
+    <string name="prepay_error_not_saved">No pudimos enviarla: tu celular no guardó el envío. Libera espacio e inténtalo de nuevo.</string>
     <string name="prepay_error_generic">No pudimos enviar tu comprobante. Inténtalo de nuevo.</string>
     <!-- Avisos del pedido (push nativo, spec de notificaciones). El canal se ve en los ajustes de la app. -->
     <string name="push_channel_orders">Avisos de tus pedidos</string>

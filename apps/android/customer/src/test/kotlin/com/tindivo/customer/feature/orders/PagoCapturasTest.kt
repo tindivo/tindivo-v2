@@ -82,7 +82,7 @@ internal abstract class PagoCapturasBase(
         )
     }
 
-    /** El prepago normal cuando no se manda transferir (C1D-001 y C1D-003). */
+    /** El prepago normal cuando no se manda transferir (C1D-001, C1D-003 y C1D-005). */
     protected fun prepago(
         nombre: String,
         estado: PrepayUiState,
@@ -121,6 +121,14 @@ internal abstract class PagoCapturasBase(
                 send = SendState.Failed(SendProblem.Offline),
                 proofUncertain = true,
             ),
+            hasta = "Escríbenos por WhatsApp",
+        )
+
+    @Test
+    fun `C1D-005 prepago sin saber si ya se envio una captura`() =
+        prepago(
+            "prepago_sin_registro",
+            PrepayUiState(info = normal, countdown = PrepayCountdown.Remaining(8), recordUnknown = true),
             hasta = "Escríbenos por WhatsApp",
         )
 

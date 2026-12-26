@@ -134,6 +134,7 @@ private fun SendFailure(
             SendProblem.TooLarge -> stringResource(R.string.prepay_error_too_large)
             SendProblem.HeicUnsupported -> stringResource(R.string.prepay_error_heic)
             is SendProblem.Rejected -> problem.detail ?: stringResource(R.string.prepay_error_generic)
+            SendProblem.NotSaved -> stringResource(R.string.prepay_error_not_saved)
             SendProblem.Generic -> stringResource(R.string.prepay_error_generic)
         }
     Text(
@@ -143,7 +144,7 @@ private fun SendFailure(
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
     )
     when (problem) {
-        SendProblem.Offline, SendProblem.Generic -> {
+        SendProblem.Offline, SendProblem.NotSaved, SendProblem.Generic -> {
             OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(text = stringResource(R.string.prepay_retry))
             }
