@@ -6,7 +6,7 @@ textos: []
 tokens: []
 codigo:
   web: [apps/customer/components/address-*.tsx, apps/customer/components/map-picker*.tsx, apps/customer/components/location-sheet.tsx]
-  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/AddressForm*.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/AddressMap.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/UseMyLocation.kt]
+  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/AddressForm*.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/AddressMap.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/addresses/LocationRequester.kt]
   ios: []
 ---
 

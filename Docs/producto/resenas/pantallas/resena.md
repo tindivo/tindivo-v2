@@ -6,7 +6,7 @@ textos: []
 tokens: []
 codigo:
   web: [apps/customer/features/reviews/components/*.tsx]
-  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/reviews/ReviewSheets.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/reviews/ReviewHost.kt]
+  android: [apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/reviews/ReviewDialog.kt, apps/android/customer/src/main/kotlin/com/tindivo/customer/feature/reviews/ReviewHost.kt]
   ios: []
 ---
 
