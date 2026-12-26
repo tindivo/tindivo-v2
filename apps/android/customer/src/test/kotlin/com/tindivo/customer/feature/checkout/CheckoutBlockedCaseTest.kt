@@ -163,7 +163,7 @@ class CheckoutBlockedCaseTest {
     }
 
     /**
-     * La restricción pudo venir con el número o ponerse a mano: la vista no atribuye faltas ni incidentes (C2-003).
+     * La restricción pudo venir con el número: la vista no atribuye faltas ni incidentes (C2-003).
      * Las dos entradas: el perfil ya bloqueado y el rechazo del pedido.
      */
     @Test
