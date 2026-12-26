@@ -328,6 +328,11 @@ confirmar. Una versión que no las entiende las deja sin enviar o las duplica. S
 **Qué se publica.** Lo normal es una versión nueva que deshaga solo el cambio roto (`git revert` de ese commit), que conserva
 todo lo guardado. Si no se puede, la mínima es `b87e5aa1` en las dos webs:
 
+- **Cómo se publica:** desde una rama nueva creada en ese commit, con el despliegue normal de su proyecto (§3). Si nunca se
+  desplegó, en Vercel no hay un despliegue anterior al que volver.
+- **Ese commit tiene que seguir existiendo:** la rama se une con *merge*, no con *squash* ni *rebase*, o
+  se etiqueta el commit antes.
+
 | Versión | Motorizados: lo guardado sin señal | Panel: el pedido manual sin confirmar |
 |---|---|---|
 | `b87e5aa1` o posterior | Sale con su dueño, y un «soltar» viejo caduca | Lo reconoce y usa la misma clave |
