@@ -393,3 +393,19 @@ it.each([
   expect(cambios()).toHaveLength(enviados)
   expect(guardada()).toBe('cliente-a')
 })
+
+it('todos, y la pregunta por la sesión se queda colgada: a los 30 s se dice y el reintento no espera detrás', async () => {
+  entra('cliente-a')
+  red.responde = { '/auth/v1/user': () => new Promise(() => {}) }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const fin = signOutEverywhereDevice('cliente-a')
+  await vi.advanceTimersByTimeAsync(30_500)
+  expect(await fin).toBe('error')
+  vi.useRealTimers()
+
+  red.responde = {}
+  expect(await Promise.race([signOutEverywhereDevice('cliente-a'), reposar(2_000)])).toBe('ok')
+  expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
+  expect(guardada()).toBeNull()
+})
