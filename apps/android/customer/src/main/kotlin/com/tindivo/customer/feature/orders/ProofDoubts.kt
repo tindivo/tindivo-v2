@@ -107,14 +107,16 @@ class ProofDoubts(
     ): ProofRecord {
         val order = UnsavedOrder(accountId, "$orderId")
         val pending = unsaved || order in pendingUnsaved
+        var saved = false
         val record =
             store
                 .updateData { current ->
-                    val mark = pending && stillCurrent() && order !in current.unsaved
-                    val marks = if (mark) current.unsaved + order else current.unsaved
+                    saved = pending && stillCurrent()
+                    val marks = if (saved && order !in current.unsaved) current.unsaved + order else current.unsaved
                     current.copy(checks = current.checks + 1, unsaved = marks)
                 }.recordOf(accountId, "$orderId")
-        if (pending) pendingUnsaved -= order
+        // Con la sesión cerrada a mitad no se escribió: la marca sigue en memoria para cuando la cuenta vuelva a entrar.
+        if (saved) pendingUnsaved -= order
         return record
     }
 

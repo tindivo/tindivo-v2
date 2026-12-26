@@ -25,8 +25,10 @@ internal class OrderProofRecord(
         stillCurrent: () -> Boolean,
     ): ProofRecord? {
         val unsaved = saved.get<String>(UNSAVED_PROOF) == account
-        val record = orNull { doubts.open(account, orderId, unsaved, stillCurrent) }
-        if (unsaved && record != null) unmark()
+        var written = false
+        val record =
+            orNull { doubts.open(account, orderId, unsaved) { stillCurrent().also { current -> written = current } } }
+        if (unsaved && written && record != null) unmark()
         return record
     }
 

@@ -150,6 +150,36 @@ class PrepayDoubtPathsTest : PrepayHarness() {
         }
 
     @Test
+    fun `A1 si la sesion se cierra mientras la marca pasa al disco, la marca no se pierde`() =
+        runTest(dispatcher) {
+            val doubts = ProofDoubts(disk)
+            disk.failWrites = true
+            assertTrue(runCatching { doubts.remember(doubt) { true } }.exceptionOrNull() is IOException)
+            disk.failWrites = false
+
+            doubts.open(PREPAY_ACCOUNT, ORDER_ID) { false }
+
+            assertEquals(emptyList<UnsavedOrder>(), memory.data.value.unsaved)
+            assertEquals(ProofRecord.Lost, doubts.open(PREPAY_ACCOUNT, ORDER_ID) { true })
+        }
+
+    @Test
+    fun `A1 tampoco se pierde la marca guardada en la pantalla`() =
+        runTest(dispatcher) {
+            val saved = SavedStateHandle()
+
+            // Cada `ProofDoubts` nuevo es otro proceso: de antes solo queda lo que guardó la pantalla.
+            fun record() = OrderProofRecord(ProofDoubts(disk), saved)
+            disk.failWrites = true
+            assertFalse(record().remember(doubt) { true })
+            disk.failWrites = false
+
+            record().open(PREPAY_ACCOUNT, ORDER_ID) { false }
+
+            assertEquals(ProofRecord.Lost, record().open(PREPAY_ACCOUNT, ORDER_ID) { true })
+        }
+
+    @Test
     fun `A1 la quitan el servidor, un envio anotado o decir que no se pago`() =
         runTest(dispatcher) {
             val received = ApiResult.Success(prepayInfo(status = "validando", canUploadProof = false, proofAttempt = 1))
