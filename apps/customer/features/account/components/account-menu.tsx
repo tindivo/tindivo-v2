@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react'
 import { getSupportWhatsapp } from '@/lib/support'
 
 interface AccountMenuProps {
-  onDeleteAccount: () => void
+  /** Lleva apuntada la cuenta que enseña esta pantalla. */
+  deleteHref: string
   onSignOut: () => void
   onSignOutEverywhere: () => void
   signingOut: boolean
@@ -13,7 +14,7 @@ interface AccountMenuProps {
 }
 
 export function AccountMenu({
-  onDeleteAccount,
+  deleteHref,
   onSignOut,
   onSignOutEverywhere,
   signingOut,
@@ -38,12 +39,7 @@ export function AccountMenu({
         <MenuItem href="/pedidos" icon="schedule" label="Historial completo" />
         <MenuItem external href={whatsappUrl} icon="chat" label="Ayuda y soporte" />
         <MenuItem href="/terminos" icon="description" label="Términos y privacidad" />
-        <MenuItem
-          href="/borrar-cuenta"
-          icon="delete"
-          label="Borrar mi cuenta"
-          onClick={onDeleteAccount}
-        />
+        <MenuItem href={deleteHref} icon="delete" label="Borrar mi cuenta" />
         <button
           type="button"
           onClick={onSignOut}
@@ -80,10 +76,9 @@ interface MenuItemProps {
   icon: string
   label: string
   external?: boolean
-  onClick?: () => void
 }
 
-function MenuItem({ href, icon, label, external, onClick }: MenuItemProps) {
+function MenuItem({ href, icon, label, external }: MenuItemProps) {
   const content = (
     <div className="group flex items-center gap-3 px-4 py-3.5 text-[14px] font-medium text-ink transition-colors hover:bg-surface-low">
       <Icon name={icon} size={20} className="text-ink-subtle" />
@@ -103,9 +98,5 @@ function MenuItem({ href, icon, label, external, onClick }: MenuItemProps) {
       </a>
     )
   }
-  return (
-    <Link href={href} onClick={onClick}>
-      {content}
-    </Link>
-  )
+  return <Link href={href}>{content}</Link>
 }

@@ -21,7 +21,14 @@ export function sesionDe(id: string, segundos = 3600) {
     token_type: 'bearer',
     expires_in: 3600,
     expires_at: exp,
-    user: { id, aud: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '' },
+    user: {
+      id,
+      email: `${id}@correo.pe`,
+      aud: 'authenticated',
+      app_metadata: {},
+      user_metadata: {},
+      created_at: '',
+    },
   }
 }
 
@@ -83,6 +90,7 @@ function pushSubscriptions(quien: string, url: URL, init: RequestInit): Response
 export function montarNavegador() {
   localStorage.clear()
   sessionStorage.clear()
+  history.replaceState(null, '', '/')
   sinSesion()
   red.llegaron = []
   red.responde = {}

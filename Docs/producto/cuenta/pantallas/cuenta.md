@@ -60,6 +60,7 @@ puede todavía; pide escribir `BORRAR` y recién entonces habilita «Borrar mi c
 | No se pudo cerrar la sesión (web) | «No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.»; la sesión sigue abierta. En todos los dispositivos sale también si esta sesión ya no servía para cerrar las demás | CUS-AUT-013, CA-ACC-10 |
 | Sesión terminada por otra cuenta | La pantalla se cierra sin tocar la sesión nueva | CUS-AUT-013 |
 | Borrar con pedido en curso | «Si tienes un pedido en curso, o una apelación o devolución sin resolver, tienes que esperar a que termine.»; la sesión sigue abierta | CUS-AUT-017, CA-ACC-04 |
+| Borrar: de quién (web) | «Vas a borrar la cuenta de <correo>.»; si la página se abrió con otra cuenta, «No borramos nada: esta página se abrió con otra cuenta y ahora está abierta la de <correo>. Para borrar esta, entra a Cuenta y toca «Borrar mi cuenta».» y «Ir a Cuenta» (pendiente de aprobación de Jesús) | CUS-AUT-017, CA-ACC-09 |
 | Borrar: escribir | El botón está deshabilitado hasta escribir exactamente `BORRAR` | CUS-AUT-017, CA-ACC-P3 |
 | Cuenta borrada | «Tu cuenta fue borrada», en la portada y solo si la sesión que la borró sigue siendo la actual | CUS-AUT-017, CA-ACC-05 |
 

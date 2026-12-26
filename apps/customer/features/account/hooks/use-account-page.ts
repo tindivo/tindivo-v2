@@ -3,7 +3,7 @@
 import { AppealStatusSchema, RefundStatusSchema } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { rememberShownAccount, takeShownAccount } from '@/features/account/shown-account'
+import { deleteAccountHref } from '@/features/account/shown-account'
 import type {
   Address,
   AppealSummary,
@@ -75,6 +75,8 @@ function toAppealSummaries(rows: AppealRow[]): AppealSummary[] {
 export function useAccountPage() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
+  /** La cuenta que enseña esta pantalla. */
+  const [shownAccount, setShownAccount] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile>({
     name: '',
     email: '',
@@ -189,6 +191,7 @@ export function useAccountPage() {
       // antes de empezar siquiera a pedir lo demás.
       await Promise.all([reloadProfile(), loadData()])
       if (cancelled) return
+      setShownAccount(session.userId)
       setReady(true)
     })()
 
@@ -328,13 +331,7 @@ export function useAccountPage() {
     }
     // Lo que haya a medias de otra cuenta que entró no es suyo.
     if (result === 'ok') clearOnboardingResume()
-    // Si abrió «Borrar mi cuenta» aparte, esa marca no es de quien entre después en esta pestaña.
-    takeShownAccount()
     router.replace('/')
-  }
-
-  function rememberForDeletion() {
-    rememberShownAccount(sessionRef.current?.userId)
   }
 
   async function signOut() {
@@ -369,7 +366,7 @@ export function useAccountPage() {
     setDefault,
     remove,
     updateName,
-    rememberForDeletion,
+    deleteHref: deleteAccountHref(shownAccount),
     signOut,
     signOutEverywhere,
     signingOut,

@@ -4,17 +4,24 @@ import { ApiError } from '@tindivo/api-client'
 import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
 import { Button } from '@tindivo/ui'
 import Link from 'next/link'
-import { useEffect, useRef, useState } from 'react'
-import { apiFor } from '@/lib/api'
+import { useCallback, useEffect, useState } from 'react'
+import { apiFor, SessionChangedError } from '@/lib/api'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
-import { takeShownAccount } from '../shown-account'
+import { keepShownAccount, openedForAnother } from '../shown-account'
 
 /** La palabra que hay que escribir: un toque sin querer no borra una cuenta. */
 export const CONFIRM_WORD = 'BORRAR'
 
-type Phase = 'loading' | 'signed-out' | 'ready' | 'working' | 'done'
+/** `other`: la cuenta que está dentro no es la que abrió esta página. No se borra ninguna. */
+type Phase = 'loading' | 'signed-out' | 'other' | 'ready' | 'working' | 'done'
+
+interface Account {
+  id: string
+  /** Cómo se le dice a la persona cuál es: su correo. */
+  label: string
+}
 
 /**
  * El panel de /borrar-cuenta: iniciar sesión si falta, confirmar escribiendo
@@ -23,42 +30,51 @@ type Phase = 'loading' | 'signed-out' | 'ready' | 'working' | 'done'
  */
 export function DeleteAccountPanel() {
   const [phase, setPhase] = useState<Phase>('loading')
-  /**
-   * De quién es este panel: la que enseñaba Cuenta o, al entrar directo, la de la sesión al quedar listo. Si entra otra
-   * persona en otra pestaña, no se borra la suya.
-   */
-  const [cuenta, setCuenta] = useState<string | null>(null)
-  /** En un `ref`, porque React repite el efecto en desarrollo y solo se puede leer una vez. */
-  const mostrada = useRef<string | null>(null)
+  /** La que está dentro al mirar: la que se enseña y la única que este panel borra. */
+  const [account, setAccount] = useState<Account | null>(null)
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [wa, setWa] = useState(TINDIVO_SUPPORT_WHATSAPP)
 
+  const look = useCallback(async () => {
+    const { data } = await getSupabaseBrowser().auth.getSession()
+    const user = data.session?.user
+    if (!user) {
+      setPhase('signed-out')
+      return
+    }
+    setAccount({ id: user.id, label: user.email || `terminada en ${user.id.slice(-8)}` })
+    if (openedForAnother(user.id)) {
+      setPhase('other')
+      return
+    }
+    keepShownAccount(user.id)
+    setPhase('ready')
+  }, [])
+
   useEffect(() => {
     getSupportWhatsapp().then(setWa)
-    mostrada.current ??= takeShownAccount()
-    getSupabaseBrowser()
-      .auth.getSession()
-      .then(({ data }) => {
-        setCuenta(mostrada.current ?? data.session?.user.id ?? null)
-        setPhase(data.session ? 'ready' : 'signed-out')
-      })
-  }, [])
+    void look()
+  }, [look])
 
   const confirmed = typed === CONFIRM_WORD
 
   async function handleDelete() {
-    if (!confirmed) return
+    if (!confirmed || !account) return
     setPhase('working')
     setError(null)
     try {
-      // Si la sesión ya es de otra cuenta, `apiFor` falla sin enviar nada y se dice que no se pudo.
-      await apiFor(cuenta).request<void>('/customer/account', { method: 'DELETE' })
+      // Si la sesión ya es de otra cuenta que la enseñada, `apiFor` falla sin enviar nada.
+      await apiFor(account.id).request<void>('/customer/account', { method: 'DELETE' })
       // La cuenta ya no existe: solo queda soltar el aparato. Un fallo aquí no
       // importa (el token ya no vale), así que no se muestra como error.
-      await signOutDevice(cuenta).catch(() => undefined)
+      await signOutDevice(account.id).catch(() => undefined)
       setPhase('done')
     } catch (err) {
+      if (err instanceof SessionChangedError) {
+        await look()
+        return
+      }
       setError(
         err instanceof ApiError
           ? err.message
@@ -80,7 +96,7 @@ export function DeleteAccountPanel() {
             Para borrar tu cuenta primero tienes que iniciar sesión, para que sepamos que eres tú.
           </p>
           <Link
-            href="/entrar?next=/borrar-cuenta"
+            href={`/entrar?next=${encodeURIComponent(`/borrar-cuenta${window.location.hash}`)}`}
             className="mt-3 inline-flex rounded-xl bg-brand px-4 py-2.5 text-[14px] font-semibold text-white"
           >
             Iniciar sesión
@@ -88,11 +104,28 @@ export function DeleteAccountPanel() {
         </>
       )}
 
+      {phase === 'other' && (
+        <>
+          <p role="alert" className="text-[14px] leading-[1.55] text-ink/75">
+            No borramos nada: esta página se abrió con otra cuenta y ahora está abierta la de{' '}
+            <strong className="break-all text-ink">{account?.label}</strong>. Para borrar esta,
+            entra a Cuenta y toca «Borrar mi cuenta».
+          </p>
+          <Link
+            href="/cuenta"
+            className="mt-3 inline-flex rounded-xl bg-brand px-4 py-2.5 text-[14px] font-semibold text-white"
+          >
+            Ir a Cuenta
+          </Link>
+        </>
+      )}
+
       {(phase === 'ready' || phase === 'working') && (
         <>
           <p className="text-[14px] leading-[1.55] text-ink/75">
-            Esto no se puede deshacer. Para confirmar, escribe{' '}
-            <strong className="text-ink">{CONFIRM_WORD}</strong>.
+            Vas a borrar la cuenta de{' '}
+            <strong className="break-all text-ink">{account?.label}</strong>. Esto no se puede
+            deshacer. Para confirmar, escribe <strong className="text-ink">{CONFIRM_WORD}</strong>.
           </p>
           <input
             value={typed}

@@ -125,18 +125,26 @@ describe('borrar la cuenta', () => {
       return estricto ? <StrictMode>{panel}</StrictMode> : panel
     })
 
-  it('B entra en otra pestaña antes de confirmar: no se envía nada, B sigue dentro y se dice que no se borró', async () => {
+  /** Lo que ve quien está dentro cuando la página se abrió con otra cuenta: de quién es la suya, y nada que confirmar. */
+  const esDeOtra = (p: Awaited<ReturnType<typeof abrir>>, dentro: string) => {
+    expect(p.alerta()).toContain('No borramos nada: esta página se abrió con otra cuenta')
+    expect(p.alerta()).toContain(`${dentro}@correo.pe`)
+    expect(p.caja.querySelector('input')).toBeNull()
+    expect(p.caja.querySelector('a[href="/cuenta"]')).not.toBeNull()
+    expect(cambios()).toEqual([])
+    expect(guardada()).toBe(dentro)
+  }
+
+  it('B entra en otra pestaña antes de confirmar: no se envía nada, B sigue dentro y se le dice', async () => {
     entra('cliente-a')
     const p = await abrirPanel()
+    expect(p.caja.textContent).toContain('Vas a borrar la cuenta de cliente-a@correo.pe')
     await p.escribir('BORRAR')
     entra('cliente-b')
     await p.tocar(BORRAR)
-    expect(cambios()).toEqual([])
-    expect(guardada()).toBe('cliente-b')
-    expect(p.alerta()).toBe('No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.')
-    // Insistir tampoco: el panel es de quien lo abrió.
-    await p.tocar(BORRAR)
-    expect(cambios()).toEqual([])
+    esDeOtra(p, 'cliente-b')
+    // Recargar tampoco: la página sigue siendo de quien la abrió, aunque entrara directo.
+    esDeOtra(await abrirPanel(), 'cliente-b')
   })
 
   it('B entra mientras el servidor borra la de A: se borra la de A y B conserva su sesión', async () => {
@@ -166,15 +174,15 @@ describe('borrar la cuenta', () => {
   })
 
   describe('desde «Borrar mi cuenta», en Mi cuenta', () => {
-    const NO = 'No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.'
     type Pantalla = Awaited<ReturnType<typeof abrir>>
-    /** jsdom no navega: el toque hace lo suyo y el panel se abre aparte, en la misma pestaña. */
+    /** jsdom no navega: el toque deja la dirección y el panel se abre aparte, en la misma pestaña. */
     const tocarEnlace = async (p: Pantalla) => {
-      const enlace = p.caja.querySelector<HTMLElement>('a[href="/borrar-cuenta"]')
+      const enlace = p.caja.querySelector<HTMLElement>('a[href^="/borrar-cuenta"]')
       if (!enlace) throw new Error('no hay enlace a /borrar-cuenta')
-      enlace.click()
-      await reposar()
+      history.pushState(null, '', enlace.getAttribute('href'))
     }
+    /** Escribe la dirección o llega desde la ficha de Google Play. */
+    const vaDirecto = () => history.pushState(null, '', '/borrar-cuenta')
     const confirmar = async (estricto = false) => {
       const p = await abrirPanel(estricto)
       await p.escribir('BORRAR')
@@ -190,49 +198,69 @@ describe('borrar la cuenta', () => {
       if (antes) entra('cliente-b')
       await tocarEnlace(cuenta)
       if (!antes) entra('cliente-b')
-      const p = await confirmar()
-      expect(cambios()).toEqual([])
-      expect(guardada()).toBe('cliente-b')
-      expect(p.alerta()).toBe(NO)
+      esDeOtra(await abrirPanel(), 'cliente-b')
+      // React repite el efecto en desarrollo.
+      esDeOtra(await abrirPanel(true), 'cliente-b')
     })
 
-    it('tampoco cuando React repite el efecto (modo estricto)', async () => {
-      const cuenta = await abrirCuenta()
-      entra('cliente-b')
-      await tocarEnlace(cuenta)
-      await confirmar(true)
-      expect(cambios()).toEqual([])
-    })
-
-    it('sin nadie más se borra la suya, y no queda apuntada (control)', async () => {
+    it('sin nadie más se borra la suya (control)', async () => {
       await tocarEnlace(await abrirCuenta())
       await confirmar()
       expect(borrado()).toEqual(['cliente-a DELETE /customer/account'])
-      expect(sessionStorage.length).toBe(0)
     })
 
-    it('A abre el panel y lo deja; B entra y va directo o recarga en esa pestaña: borra la suya', async () => {
+    const sinAlmacenamiento = () => {
+      for (const metodo of ['getItem', 'setItem', 'removeItem'] as const) {
+        vi.spyOn(Storage.prototype, metodo).mockImplementation(() => {
+          throw new DOMException('bloqueado', 'SecurityError')
+        })
+      }
+    }
+    const adelante = async () => {
+      history.back()
+      await reposar()
+      history.forward()
+      await reposar()
+    }
+    it.each([
+      ['recarga', () => {}],
+      ['vuelve con «adelante»', adelante],
+      ['la abre en una pestaña nueva', () => sessionStorage.clear()],
+      ['recarga sin almacenamiento', sinAlmacenamiento],
+    ])('A abre el panel y lo deja; B entra y %s: no se borra ninguna, y B borra la suya desde su Cuenta', async (_n, hace) => {
       await tocarEnlace(await abrirCuenta())
       await abrirPanel()
       entra('cliente-b')
-      await confirmar()
+      await hace()
+      esDeOtra(await abrirPanel(), 'cliente-b')
+
+      await tocarEnlace(await abrirCuenta('cliente-b'))
+      const p = await confirmar()
+      expect(p.caja.textContent).toContain('Listo: tu cuenta se borró')
       expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
     })
 
-    it('A lo abrió en otra pestaña y sale en esta; B entra aquí y va directo: borra la suya', async () => {
+    it('A lo abrió antes y sale; B entra y va directo: se le enseña la suya y borra esa', async () => {
       const cuenta = await abrirCuenta()
       await tocarEnlace(cuenta)
       await cuenta.tocar('Cerrar sesión')
       entra('cliente-b')
-      await confirmar()
+      vaDirecto()
+      const p = await abrirPanel()
+      expect(p.caja.textContent).toContain('Vas a borrar la cuenta de cliente-b@correo.pe')
+      await p.escribir('BORRAR')
+      await p.tocar(BORRAR)
       expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
     })
 
-    it('quedó apuntada la de A y B llega desde su Cuenta: borra la suya', async () => {
+    it('la sesión de A se cerró: iniciar sesión desde aquí no suelta de quién era la página', async () => {
       await tocarEnlace(await abrirCuenta())
-      await tocarEnlace(await abrirCuenta('cliente-b'))
-      await confirmar()
-      expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
+      sinSesion()
+      const p = await abrirPanel()
+      const next = new URL(p.caja.querySelector('a')?.href ?? '').searchParams.get('next')
+      expect(next).toBe(location.pathname + location.hash)
+      entra('cliente-b')
+      esDeOtra(await abrirPanel(), 'cliente-b')
     })
   })
 
