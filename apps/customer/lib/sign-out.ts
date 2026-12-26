@@ -2,7 +2,7 @@ import { savedAccount, signOutEverywhere, signOutLocal } from '@tindivo/supabase
 import { dropLocalPushSubscription, holdPush, unsubscribeFromPush } from '@tindivo/ui'
 import { useActiveCourierOrdersStore } from './active-courier-orders'
 import { useActiveOrdersStore } from './active-orders'
-import { apiFor } from './api'
+import { apiFor, isOtherAccountIn as entroOtra } from './api'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -17,12 +17,6 @@ export const SIGN_OUT_ERROR =
 
 /** Lo más que se espera una salida entera. Ni auth-js ni el navegador ponen un plazo razonable a `/logout`. */
 const PLAZO_MS = 30_000
-
-/** La sesión del navegador es una sola para todas las pestañas. ¿Entró otra cuenta que la que está saliendo? */
-function entroOtra(cuenta: string | null): boolean {
-  const ahora = savedAccount(getSupabaseBrowser())
-  return ahora !== null && ahora !== cuenta
-}
 
 /**
  * El store de pedidos activos sobrevive al logout (es memoria del módulo, no del árbol de React): sin esto el badge de
