@@ -69,6 +69,8 @@ internal data class PaymentTurn(
     val proofAttempts: Int,
     /** El prepago obligatorio; `false`: el pago único con captura opcional, o un pedido que no se paga por adelantado. */
     val prepaid: Boolean = true,
+    /** El detalle ya trae el pago confirmado por el negocio. */
+    val paid: Boolean = false,
 )
 
 private const val URGENT_BELOW_MINUTES = 3
@@ -226,9 +228,16 @@ internal data class PrepayUiState(
     val isOptional: Boolean
         get() = info is PrepayInfoState.Ready && info.details.optional
 
-    /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
+    /**
+     * La tarjeta de pago opcional: con la carga fallida (para poder reintentar), con el modo opcional ya leído, o si la
+     * oferta se retiró con una captura en duda: sin datos para pagar, pero avisando de que no transfiera de nuevo (C1D-003).
+     */
     val showsOptionalCard: Boolean
-        get() = info is PrepayInfoState.Failed || isOptional
+        get() = info is PrepayInfoState.Failed || isOptional || doubtOutlivesOffer
+
+    /** El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda. */
+    val doubtOutlivesOffer: Boolean
+        get() = info is PrepayInfoState.NotAwaiting && proofUncertain
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
@@ -325,11 +334,26 @@ internal data class PrepayActions(
 internal const val AWAITING_PAYMENT = "awaiting_payment"
 private const val PROOF_IN_REVIEW = "validando"
 private const val PENDING_ACCEPTANCE = "pending_acceptance"
+
+/** Antes de que el negocio acepte no se pudo mandar ninguna captura. */
+private const val NO_ATTEMPTS = 0
 private const val PENDING = "pending"
 private const val REJECTED = "rejected"
 
 /** El pedido ya terminó: no queda nada que pagar, ni siquiera «al motorizado» (CAX-002). */
 private val FINISHED_STATUSES = setOf("cancelled", "delivered")
+
+/** En el prepago, el servidor solo pasa a estos estados cuando el negocio aprueba la captura: el pago está confirmado. */
+private val AFTER_PREPAYMENT =
+    setOf(
+        "confirmed",
+        "preparing",
+        "waiting_driver",
+        "heading_to_restaurant",
+        "waiting_at_restaurant",
+        "picked_up",
+        "ready_for_pickup",
+    )
 private const val MILLIS_PER_MINUTE = 60_000L
 
 /**
@@ -345,6 +369,10 @@ internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
         PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )
 }
+
+/** El pedido terminó, según `prepay-info`. Que solo deje de ofrecer el pago no es esto (C1D-003). */
+internal val GetPrepayInfo200ResponseData.isFinished: Boolean
+    get() = status in FINISHED_STATUSES
 
 /** El servidor tiene una captura de este pedido y el negocio todavía no la revisó. */
 internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
@@ -364,14 +392,28 @@ internal val PaymentTurn.proofInReview: Int?
 
 /** Habla de una captura anterior a la que importa: el servidor ya había dicho que llevaba [known] intentos. */
 internal fun PaymentTurn.isLate(known: Int): Boolean =
-    if (status == AWAITING_PAYMENT) proofAttempts <= known else (proofInReview ?: Int.MAX_VALUE) <= known
+    when {
+        paid -> false
+        status == AWAITING_PAYMENT -> proofAttempts <= known
+        else -> (proofInReview ?: Int.MAX_VALUE) <= known
+    }
 
 /**
- * El estado del pedido basta para saber que no queda ninguna captura incierta: terminó, el negocio todavía no lo acepta (no
- * se pudo mandar ninguna) o, en el prepago, ya no espera el pago. El pago opcional sigue su curso con la captura en duda.
+ * Hasta qué intento aclara el detalle las capturas en duda ([ProofDoubts.settle]); `null`: no dice nada de ellas. Todas, con el
+ * pago confirmado o el pedido terminado; en el prepago, también la que está en revisión. Antes de que el negocio acepte no se
+ * pudo mandar ninguna: aclara un registro perdido, pero no borra una que sí consta. Que el pedido cambie a otro estado (uno que
+ * esta versión no conoce, o el siguiente del pago opcional) no resuelve nada (C1D-003).
  */
-internal val PaymentTurn.settlesDoubt: Boolean
-    get() = status in FINISHED_STATUSES || status == PENDING_ACCEPTANCE || (prepaid && status != AWAITING_PAYMENT)
+internal val PaymentTurn.settledAttempts: Int?
+    get() =
+        when {
+            paid || status in FINISHED_STATUSES -> ALL_ATTEMPTS
+            status == PENDING_ACCEPTANCE -> NO_ATTEMPTS
+            !prepaid -> null
+            isProofInReview -> proofAttempts
+            status in AFTER_PREPAYMENT -> ALL_ATTEMPTS
+            else -> null
+        }
 
 /**
  * El pago único con captura opcional: sin plazo (no hay cancelación por falta de pago) y con lo que dice el servidor

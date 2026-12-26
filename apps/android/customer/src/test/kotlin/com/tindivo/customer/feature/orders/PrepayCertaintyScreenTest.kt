@@ -398,6 +398,31 @@ class PrepayCertaintyScreenTest {
     }
 
     @Test
+    fun `C1D-003 si el pago opcional se deja de ofrecer y vuelve, el aviso sigue y no se ensena a quien pagar`() {
+        val offered = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        gateway.infoResult = offered
+        mount(optionalProof())
+        sendWithLostAnswer()
+
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", canUploadProof = false))
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+        assertUncertain()
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("Pagaré al motorizado al llegar").assertCountEquals(0)
+
+        gateway.infoResult = offered
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+        assertUncertain()
+
+        // Terminado el pedido ya no queda nada que avisar.
+        show(optionalProof().copy(status = "delivered", offersOptionalProof = false, phase = OrderPhase.Delivered))
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
+        assertEquals(emptyList<ProofDoubt>(), doubts.data.value.doubts)
+    }
+
+    @Test
     fun `C1D-003 si la relectura dice que la captura llego queda enviada`() {
         mount(awaitingPayment(paymentWait()))
         gateway.infoResult =

@@ -159,7 +159,7 @@ internal fun PaymentWaitEffect(
     order: OrderDetailUi?,
     onPaymentWait: (CurrentWait?, PaymentTurn) -> Unit,
 ) {
-    val turn = order?.let { PaymentTurn(it.status, it.proofAttempts, it.prepaid) }
+    val turn = order?.let { PaymentTurn(it.status, it.proofAttempts, it.prepaid, it.totalPaid) }
     LaunchedEffect(order?.currentWait, turn) {
         if (order != null && turn != null) onPaymentWait(order.currentWait, turn)
     }
