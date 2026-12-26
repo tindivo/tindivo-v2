@@ -303,7 +303,8 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     await enviar(abrir())
     sinClave = ['Vecina']
     const form = abrir()
-    expect(await enviar(form, OTRO)).toContain('ya quedó registrado')
+    // El texto lo pone el panel o, desde CAX-B-006, el servidor.
+    expect(await enviar(form, OTRO)).toMatch(/ya quedó registrado|Ya hay un pedido reciente/)
     leer()
     expect(await enviar(form, OTRO)).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654002'])
