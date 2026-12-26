@@ -179,7 +179,7 @@ private fun PrepayErrorHelp() {
     val number =
         LocalSupportNumber.current ?: hiltViewModel<SupportViewModel>().number.collectAsStateWithLifecycle().value
     val uriHandler = LocalUriHandler.current
-    // La frase de CUS-SUP-005 va junto al botón: la fila de Efectivo ya dice el motivo (CUS-CHK-023).
+    // La frase de CUS-SUP-005 va junto al botón: la fila de Efectivo ya dice que no se puede (CUS-CHK-023).
     Text(
         text = stringResource(R.string.support_error_phrase),
         style = MaterialTheme.typography.bodyMedium,
@@ -193,7 +193,10 @@ private fun PrepayErrorHelp() {
     }
 }
 
-/** Por qué una opción no está disponible, con las palabras de la web (el motivo viene del servidor). */
+/**
+ * Por qué una opción no está disponible. Solo el monto se explica: `prepay_required` no dice si fue por pedidos sin
+ * recibir, un bloqueo a mano o una restricción que traía el número, así que no se atribuye nada (C2-003).
+ */
 @Composable
 private fun unavailableText(
     reason: String?,
@@ -201,7 +204,6 @@ private fun unavailableText(
 ): String =
     when (reason) {
         "exceeds_threshold" -> stringResource(R.string.checkout_pay_reason_threshold, quote.prepayThreshold.soles())
-        PREPAY_REQUIRED -> stringResource(R.string.checkout_pay_reason_required)
         else -> stringResource(R.string.checkout_pay_reason_other)
     }
 

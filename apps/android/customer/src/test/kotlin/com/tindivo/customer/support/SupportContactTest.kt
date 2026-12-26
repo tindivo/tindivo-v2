@@ -19,6 +19,7 @@ import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -209,8 +210,10 @@ class SupportContactTest {
     fun `los textos de la cuenta en pausa y del pago adelantado llevan la frase del error`() {
         val phrase = "Si crees que hubo un error, escríbenos por WhatsApp"
         assertTrue(strings.contains("""name="support_error_phrase">$phrase."""))
-        // El motivo de la fila es el de CUS-CHK-023; la frase va junto al botón de WhatsApp del checkout.
-        assertTrue(strings.contains("""name="checkout_pay_reason_required">Por pedidos anteriores sin recibir<"""))
+        // La fila lleva el texto de CUS-CHK-023, sin atribuir faltas (C2-003); la frase va junto al botón de WhatsApp.
+        val neutral = "Por ahora no puedes elegir esta opción en este pedido."
+        assertTrue(strings.contains("""name="checkout_pay_reason_other">$neutral<"""))
+        assertFalse(strings.contains("anteriores sin recibir"))
     }
 
     @Test

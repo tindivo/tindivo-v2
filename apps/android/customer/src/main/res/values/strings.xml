@@ -556,7 +556,6 @@
     <string name="checkout_pay_prepaid">Yape o Plin por adelantado</string>
     <string name="checkout_pay_prepaid_hint">Pagas apenas el local acepte</string>
     <string name="checkout_pay_reason_threshold">Pedido mayor a %1$s</string>
-    <string name="checkout_pay_reason_required">Por pedidos anteriores sin recibir</string>
     <string name="checkout_pay_reason_other">Por ahora no puedes elegir esta opción en este pedido.</string>
     <string name="checkout_prepay_how">¿Cómo funciona el pago adelantado?</string>
     <string name="checkout_prepay_step1">El local confirma tu pedido.</string>

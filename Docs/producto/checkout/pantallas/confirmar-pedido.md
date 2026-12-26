@@ -35,7 +35,7 @@ codigo:
    | Situación del cliente | Opciones habilitadas | Opciones en gris |
    |---|---|---|
    | **Confiable** (`trusted`) | «Efectivo» y «Yape o Plin» (con logos; «Ves el número cuando el negocio acepte»). Sin selector «Al recibir» / «Pagar ahora» | ninguna |
-   | **No confiable** por faltas o riesgo (`risk_blocked`) | «Yape o Plin por adelantado» y «Pagas apenas el local acepte» | «Efectivo», con candado y el motivo **una sola vez**: «Por pedidos anteriores sin recibir» |
+   | **No confiable** por faltas o riesgo (`risk_blocked`) | «Yape o Plin por adelantado» y «Pagas apenas el local acepte» | «Efectivo», con candado y el texto **una sola vez**. Android: «Por ahora no puedes elegir esta opción en este pedido.», sin atribuir faltas (Jesús, 2026-12-25). La web, congelada, no cambia: «Por ahora tus pedidos van con pago adelantado. Si crees que es un error, escríbenos.» |
    | **No confiable por monto** (total con envío sobre el umbral) | igual | motivo: «Pedido mayor a S/ [umbral]» |
    | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` (la cajera llama) | ninguna; bajo el botón: «Te llamaremos para confirmar tu pedido» y, debajo, el número verificado (CUS-CHK-027) |
    | **Sin historial y sin GPS** (permiso negado o sin señal) | prepago, o llamada (regla 6 de [`antifraude.md`](../../../negocio/antifraude.md)); **nunca se le impide pedir** | «Efectivo», con el motivo una sola vez, si le toca prepago |
