@@ -305,11 +305,12 @@ async function sendDirect({
   const owner = signer?.ownerId ?? touch.owner
   /** La sesión cambió mientras tanto: quien llama no pinta nada del pedido de quien tocó. */
   const stale = () => sessionEpoch() !== epoch
-  // Leer la sesión pudo tardar, y mientras tanto siguió con el pedido: este «soltar» aún no salió, y ya no sale.
+  // Leer la sesión pudo tardar, y mientras tanto siguió con el pedido, aunque lo que tocó esté aún en la cola: este
+  // «soltar» no salió, y ya no sale.
   if (
     action === 'release' &&
     (isFollowedInFlight({ orderId, ts }) ||
-      isOvertaken({ action, orderId, ts, touchedAt, ownerId: owner ?? undefined }))
+      isObsolete({ action, orderId, ts, touchedAt, ownerId: owner ?? undefined }))
   ) {
     throw new Error('Siguió con el pedido antes de que saliera el «soltar»')
   }

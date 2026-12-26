@@ -279,6 +279,30 @@ describe.each([
     expect(a.avisos()).toBe(0)
   })
 
+  it.each([
+    ['ya se confirmó', false, 'ok', ['arrived']],
+    ['quedó guardado sin señal', true, 'queued', []],
+  ])('seguía leyendo la sesión pasados los 20 s, y «Llegué» %s: ya no sale', async (_c, corte, resultado, antes) => {
+    const { a, b } = await pestanas()
+    let seguir: () => void = () => {}
+    alLeerSesion = new Promise((r) => {
+      seguir = r
+    })
+    const soltar = a.toca('release')
+    soltar.catch(() => {})
+    sinRed = corte
+    const llegue = b.toca('arrived')
+    await unRato()
+    pasan(20_500)
+    expect(await llegue).toBe(resultado)
+    sinRed = false
+    seguir()
+    await expect(soltar).rejects.toThrow()
+    expect(llegaron).toEqual(antes)
+    await a.vaciar()
+    expect(llegaron).toEqual(['arrived'])
+  })
+
   it('su pestaña se congeló y «Llegué» sale desde la cola: al despertar, tampoco sale', async () => {
     const { a, b } = await pestanas()
     const soltar = await a.deja('release')
