@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
- * K2: una entrega (o un «no apareció») que espera a una acción anterior no se pierde si en ese rato entra otra cuenta o
- * se cierra la app, y no se envía dos veces. Cada «pestaña» es una copia nueva de los módulos sobre el mismo
+ * K2 y CAX-D-004: una entrega (o un «no apareció») no se pierde si se cierra la app o entra otra cuenta mientras espera
+ * a una acción anterior o mientras viaja, y no se envía dos veces. Cada «pestaña» es una copia nueva de los módulos sobre el mismo
  * `localStorage`; la sesión es del teléfono, como en la realidad.
  */
 
@@ -32,10 +32,15 @@ type Viaje = { llega: () => void; cae: () => void }
 let retenidas: Record<string, Viaje | null> = {}
 const PEDIDO = { id: 'order-1', shortId: 'ABCD2345', status: 'picked_up' }
 vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+  const h = new Headers(init.headers)
   if ((init.method ?? 'GET') === 'GET') {
+    // El pedido es de A: a los demás, 404.
+    if (h.get('authorization') !== 'Bearer tok-driver-a') {
+      const problema = { type: 'about:blank', title: 'x', status: 404, code: 'not_found' }
+      return new Response(JSON.stringify(problema), { status: 404 })
+    }
     return new Response(JSON.stringify({ data: { order: PEDIDO, isPreview: false } }))
   }
-  const h = new Headers(init.headers)
   const body = JSON.parse(String(init.body)) as { action: string }
   const { action } = body
   const llega = () => {
@@ -78,13 +83,14 @@ function entra(id: string | null) {
   cuenta = id
   for (const enlaza of pestanas) enlaza(id)
 }
-async function abrirPestana() {
+/** Con `sinDueno`, la pestaña aún no sabe de quién es la sesión (acaba de arrancar). */
+async function abrirPestana({ sinDueno = false } = {}) {
   vi.resetModules()
   const { bindSessionOwner } = await import('../session-scope')
-  bindSessionOwner(cuenta)
+  if (!sinDueno) bindSessionOwner(cuenta)
   pestanas.push(bindSessionOwner)
   const { postTransition, flushQueue } = await import('../transitions')
-  const { peekAll, queueSize, getOptimistic } = await import('../offline-queue')
+  const { peekAll, queueSize, getOptimistic, legacyNeedsNotice } = await import('../offline-queue')
   const { listDiscardedDeliveries } = await import('../discarded-deliveries')
   const toca = (action: string) =>
     postTransition('order-1', action, action === 'deliver' ? PAGO : {}, { shortId: 'ABCD2345' })
@@ -105,6 +111,7 @@ async function abrirPestana() {
     pendientes: queueSize,
     pintado: () => getOptimistic()['order-1'],
     avisos: () => listDiscardedDeliveries(),
+    avisaDeLoHeredado: () => legacyNeedsNotice('driver-a'),
   }
 }
 type Pestana = Awaited<ReturnType<typeof abrirPestana>>
@@ -408,5 +415,217 @@ describe('se cierra la app, o hay otra pestaña', () => {
     await a.vaciar()
     expect(acciones()).toEqual(['pickup', 'deliver'])
     expect(b.cola()).toEqual([])
+  })
+})
+
+function sinSitio() {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('lleno', 'QuotaExceededError')
+  })
+}
+
+describe('sin nada delante: se guarda antes de enviarla (CAX-D-004)', () => {
+  it.each([
+    'deliver',
+    'no_show',
+  ])('«%s» viajando y se cierra la app: al volver sigue guardada con su dueño, su pago y su clave, y sale una vez', async (accion) => {
+    const a = await abrirPestana()
+    const viaje = await a.deja(accion)
+    pestanas.length = 0
+    const nueva = await abrirPestana()
+    expect(nueva.cola()).toEqual([
+      expect.objectContaining({
+        action: accion,
+        ownerId: 'driver-a',
+        shortId: 'ABCD2345',
+        params: accion === 'deliver' ? PAGO : {},
+      }),
+    ])
+    expect(nueva.pendientes()).toBe(1)
+    // Su apunte sigue vivo unos segundos: aún puede estar viajando.
+    await nueva.vaciar()
+    expect(llegaron).toEqual([])
+    pasan(46_000)
+    await nueva.vaciar()
+    await nueva.vaciar()
+    expect(acciones()).toEqual([accion])
+    expect(nueva.cola()).toEqual([])
+    // La clave es la del primer envío.
+    viaje.llega()
+    await viaje.fin
+    expect(llegaron[1]?.key).toBe(llegaron[0]?.key)
+  })
+
+  it('mientras viaja, ni la cola ni otra pestaña la envían, aunque el reloj salte; y no se pinta como hecha', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const viaje = await a.deja('deliver')
+    expect([a.pendientes(), a.pintado()]).toEqual([0, undefined])
+    await a.vaciar()
+    await b.vaciar()
+    pasan(60_000)
+    await a.vaciar()
+    expect(llegaron).toEqual([])
+    viaje.llega()
+    expect(await viaje.fin).toBe('ok')
+    await a.vaciar()
+    await b.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+    expect(a.cola()).toEqual([])
+  })
+
+  it.each([
+    409, 500,
+  ])('el servidor contesta %i: se dice en la hoja y no queda guardada', async (status) => {
+    const a = await abrirPestana()
+    contesta = { deliver: status }
+    await expect(a.toca('deliver')).rejects.toMatchObject({ status })
+    expect([a.cola(), a.avisos()]).toEqual([[], []])
+  })
+
+  it.each([
+    ['se cae la red', (v: Viaje) => v.cae()],
+    ['el servidor la niega porque ya está', (v: Viaje) => v.llega()],
+  ])('se congeló viajando y otra pestaña ya la registró: %s, y no se repite ni se dice que falló', async (_caso, acaba) => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const viaje = await a.deja('deliver')
+    pasan(46_000)
+    await b.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+    contesta = { deliver: 409 }
+    acaba(viaje as unknown as Viaje)
+    expect(await viaje.fin).toBe('ok')
+    expect(a.cola()).toEqual([])
+  })
+
+  it.each([
+    'pickup',
+    'arrived',
+    'release',
+  ])('«%s» no se guarda antes de enviarse (control)', async (accion) => {
+    const a = await abrirPestana()
+    await a.deja(accion)
+    expect(a.cola()).toEqual([])
+  })
+})
+
+describe('el teléfono no puede guardarla', () => {
+  const SIN_GUARDAR = expect.objectContaining({
+    orderId: 'order-1',
+    ownerId: 'driver-a',
+    unsaved: true,
+    persisted: false,
+  })
+
+  it('sale igual, avisa mientras viaja y el aviso se va al registrarse', async () => {
+    const a = await abrirPestana()
+    sinSitio()
+    const viaje = await a.deja('deliver')
+    expect(a.avisos()).toEqual([SIN_GUARDAR])
+    viaje.llega()
+    expect(await viaje.fin).toBe('ok')
+    expect(a.avisos()).toEqual([])
+    expect(acciones()).toEqual(['deliver'])
+  })
+
+  it('el servidor la niega: lo dice la hoja, y el aviso se va', async () => {
+    const a = await abrirPestana()
+    sinSitio()
+    contesta = { deliver: 409 }
+    await expect(a.toca('deliver')).rejects.toMatchObject({ status: 409 })
+    expect(a.avisos()).toEqual([])
+  })
+
+  it('se cae la red: se dice que falló y el aviso sigue, hasta que una entrega de ese pedido queda registrada', async () => {
+    const a = await abrirPestana()
+    const lleno = sinSitio()
+    sinRed = true
+    await expect(a.toca('deliver')).rejects.toBeInstanceOf(TypeError)
+    expect(a.avisos()).toEqual([SIN_GUARDAR])
+    sinRed = false
+    lleno.mockRestore()
+    expect(await a.toca('deliver')).toBe('ok')
+    expect(a.avisos()).toEqual([])
+  })
+
+  it('se cae la red cuando ya hay sitio: queda guardada, sin aviso', async () => {
+    const a = await abrirPestana()
+    const lleno = sinSitio()
+    const viaje = await a.deja('deliver')
+    lleno.mockRestore()
+    viaje.cae()
+    expect(await viaje.fin).toBe('queued')
+    expect([a.pendientes(), a.avisos()]).toEqual([1, []])
+  })
+})
+
+describe('se toca antes de saber de quién es la sesión', () => {
+  /** La lectura de la sesión se queda colgada, y se toca «Entregar». */
+  async function tocaSinDueno() {
+    const a = await abrirPestana({ sinDueno: true })
+    let seguir: () => void = () => {}
+    alLeerSesion = new Promise((r) => {
+      seguir = r
+    })
+    const entrega = a.toca('deliver')
+    entrega.catch(() => {})
+    return { a, entrega, seguir }
+  }
+
+  it('se cierra la app: queda guardada sin dueño; otra cuenta no la envía, y sale cuando el servidor dice que es de A', async () => {
+    const { a, entrega, seguir } = await tocaSinDueno()
+    expect(a.cola()).toEqual([expect.objectContaining({ action: 'deliver', params: PAGO })])
+    expect(a.cola()[0]?.ownerId).toBeUndefined()
+    // Es de ahora, no de una versión anterior: mientras viaja no se avisa.
+    expect(a.avisaDeLoHeredado()).toBe(false)
+    // La página de antes murió sin llegar a enviar.
+    alLeerSesion = null
+    pestanas.length = 0
+    pasan(46_000)
+    cuenta = 'driver-b'
+    const b = await abrirPestana()
+    await b.vaciar()
+    expect(llegaron).toEqual([])
+    expect(b.cola()).toHaveLength(1)
+    cuenta = 'driver-a'
+    const nueva = await abrirPestana()
+    await nueva.vaciar()
+    await nueva.vaciar()
+    expect(llegaron).toEqual([ENTREGA])
+    expect(nueva.cola()).toEqual([])
+    // En la prueba la página vieja sigue viva: se deja acabar.
+    seguir()
+    await entrega.catch(() => {})
+  })
+
+  it('la sesión se resuelve durante la lectura: no sale firmada a ciegas, pero queda guardada y sale una vez', async () => {
+    const { a, entrega, seguir } = await tocaSinDueno()
+    entra('driver-a')
+    seguir()
+    expect(await entrega).toBe('stale')
+    alLeerSesion = null
+    await a.vaciar()
+    await a.vaciar()
+    expect(llegaron).toEqual([ENTREGA])
+    expect(a.cola()).toEqual([])
+  })
+
+  it('al leer la sesión se le pone dueño antes de enviarla', async () => {
+    const a = await abrirPestana({ sinDueno: true })
+    const viaje = await a.deja('deliver')
+    expect(a.cola()).toEqual([expect.objectContaining({ ownerId: 'driver-a', params: PAGO })])
+    viaje.llega()
+    expect(await viaje.fin).toBe('ok')
+    expect(a.cola()).toEqual([])
+  })
+
+  it('no hay sesión: el fallo se dice y no queda nada guardado', async () => {
+    cuenta = null
+    sinRed = true
+    const a = await abrirPestana()
+    await expect(a.toca('deliver')).rejects.toBeInstanceOf(TypeError)
+    expect(a.cola()).toEqual([])
   })
 })

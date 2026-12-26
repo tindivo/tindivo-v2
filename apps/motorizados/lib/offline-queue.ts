@@ -33,7 +33,10 @@ export interface QueuedTransition {
   touchedAt?: number
   /** Número visible del pedido, para el aviso si el servidor lo niega. Opcional: los items viejos no lo traen. */
   shortId?: string
-  /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
+  /**
+   * El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. No lo traen los items viejos, ni una
+   * entrega tocada antes de saber de quién es la sesión: a los dos se lo pone el servidor (`adoptLegacy`).
+   */
   ownerId?: string
   /** Cuántas veces el servidor contestó con un fallo pasajero (5xx, 401, 429…) al reenviarla. */
   fails?: number
@@ -94,16 +97,16 @@ export function enqueue(item: QueuedTransition): boolean {
 }
 
 /**
- * Lo que esta pestaña guardó ANTES de enviarlo, porque espera a una acción anterior (K2). Mientras lo lleve ella, la
+ * Lo que esta pestaña guardó ANTES de enviarlo: toda entrega o «no apareció» (K2, CAX-D-004). Mientras lo lleve ella, la
  * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más. Por lo
- * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera.
+ * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera o viaja.
  *
  * La copia se retira cuando el servidor contesta. Con la misma cuenta dentro, también con un 500 o un 401 de la API: el
  * error sale en la hoja y quien tocó decide. Sin respuesta, o si ya entró otra cuenta y el fallo es pasajero, se queda.
  */
 const held = new Set<string>()
 
-/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en esta espera. */
+/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en este envío. */
 export function hold(item: QueuedTransition): boolean {
   held.add(item.key)
   if (enqueue(item)) return true
@@ -165,13 +168,15 @@ export function legacyToCheck(ownerId: string): QueuedTransition[] {
 
 /**
  * ¿Toca avisar a esta cuenta de algo heredado (D-006)? Solo mientras falte preguntarle al servidor por alguno, o haya
- * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa.
+ * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa, ni lo que esta pestaña está
+ * enviando ahora.
  */
 export function legacyNeedsNotice(ownerId: string): boolean {
   return peekAll().some(
     (i) =>
-      (i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
-      (i.ownerId === ownerId && i.legacy === true),
+      !held.has(i.key) &&
+      ((i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
+        (i.ownerId === ownerId && i.legacy === true)),
   )
 }
 
