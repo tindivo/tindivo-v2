@@ -331,8 +331,13 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el primero sí había entrado: el servidor lo dice y no se crea nada con su clave', async () => {
     corte = 'vuelta'
     await enviar(abrir())
-    expect(await enviar(abrir(), OTRO)).toContain('ya quedó registrado')
+    const form = abrir()
+    expect(await enviar(form, OTRO)).toContain('ya quedó registrado')
     expect(creados.map((c) => c.celular)).toEqual(['987654001'])
+    // Ese 409, sin `previousShortId`, sí dice qué pasó con el primero: no queda nada pendiente.
+    leer()
+    expect(await enviar(form, OTRO)).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
   })
 
   it('el mismo pedido, celular incluido, desde otro formulario de la pestaña: se crea sin dejar avisos (control)', async () => {
