@@ -37,11 +37,10 @@ sembrado y ninguna función lo lee.
 **Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
 tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.
 Una entrega o un «no apareció» se guarda siempre antes de enviarse (2026-12-26): si mientras tanto entra otra cuenta o se
-cierra la app, sale después a nombre de quien la tocó. Si el teléfono no puede guardarla, sale igual y se avisa.
-Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
+cierra la app, sale después a nombre de quien la tocó. Si el teléfono no puede guardarla, sale igual y se avisa. Un «soltar»
+lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si después marcó «Llegué» o si lo soltó y lo volvió a tomar
+(`0306`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
-- Si el teléfono da por fallido un «soltar» que el servidor aún está procesando, puede aplicarse después de «Llegué», y el
-  pedido cambia de manos. Puede pasar al segundo de enviarlo, si se corta la red.
 - Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.
 - Con el almacenamiento lleno, dos pestañas no ven lo que la otra está enviando.
 

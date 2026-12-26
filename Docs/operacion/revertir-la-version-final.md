@@ -144,6 +144,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 - Dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`).
 - Una sesión de admin vuelve a poder escribir tablas del servidor (`0307`).
 - El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
+- Un «soltar» que llega tarde vuelve a poder quitarle el pedido al motorizado que siguió con él (`0306`).
 - Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
 - `validationMinutes` vuelve al valor que tenía antes de la `0305`, si nadie lo cambió después: el negocio puede quedarse con
   menos de 8 minutos para validar.

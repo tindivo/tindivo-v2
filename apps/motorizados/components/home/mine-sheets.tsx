@@ -149,6 +149,8 @@ export function MineSheets({
       await onChanged()
       return true
     } catch (err) {
+      // Lo que se veía ya no vale: al volver a abrir la hoja se pide de nuevo.
+      invalidateOrderDetail(orderId)
       setError(
         err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
       )

@@ -12,9 +12,11 @@
  * esperan salen en el orden en que se tocaron: cada una espera a todas las anteriores. Solo se espera hacia atrás, así
  * que nunca se esperan entre sí. Un «soltar» no espera a nadie.
  *
+ * SI EL TELÉFONO DA POR FALLIDO UN «SOLTAR» QUE EL SERVIDOR AÚN ESTÁ PROCESANDO, lo para el servidor: cada «soltar» lleva
+ * lo que el motorizado veía al tocarlo (`orders/release-seen.ts`) y se rechaza si después llegó, o lo soltó y lo volvió a
+ * tomar.
+ *
  * LO QUE NO SE PUEDE EVITAR DESDE EL TELÉFONO:
- * - Si el teléfono da por fallido un «soltar» que el servidor aún está procesando, puede aplicarse después de «Llegué».
- *   No hace falta que pase el plazo: basta un corte de red al segundo de enviarlo.
  * - Si el reloj del teléfono salta más de 45 s, lo que viaja deja de contar y no se espera.
  * - Con el almacenamiento lleno, el apunte vale solo en su pestaña: otra no lo ve.
  */
@@ -129,6 +131,11 @@ function inFlight(orderId: string): Stored[] {
 /** ¿Viaja ahora algo de ese pedido? `except` es la marca de quien pregunta. */
 export function isDirectInFlight(orderId: string, except?: string): boolean {
   return inFlight(orderId).some((e) => e.key !== except)
+}
+
+/** ¿Viaja, o espera para salir, una acción de este tipo con ese pedido? */
+export function isActionInFlight(orderId: string, action: string): boolean {
+  return inFlight(orderId).some((e) => e.action === action)
 }
 
 /** ¿Viaja, o espera para salir, esta misma acción? */

@@ -246,6 +246,8 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       setActionError(
         err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
       )
+      // El servidor la negó: lo que se ve ya no es lo que hay.
+      if (err instanceof ApiError) void load()
       return false
     } finally {
       setBusy(false)

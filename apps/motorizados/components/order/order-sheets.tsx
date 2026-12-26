@@ -3,6 +3,7 @@
 import { ApiError } from '@tindivo/api-client'
 import { useState } from 'react'
 import { api } from '@/lib/api'
+import { seenOnRelease } from '@/lib/orders/release-seen'
 import type { OrderDetailResponse } from '@/lib/types'
 import { AddressCaptureSheet } from './address-capture-sheet'
 import { DeliverSheet } from './deliver-sheet'
@@ -138,7 +139,7 @@ export function OrderSheets({
       <ReleaseSheet
         busy={busy}
         onConfirm={async (reason, note) => {
-          await onAct('release', { reason, note })
+          await onAct('release', { reason, note, ...seenOnRelease(order) })
           onSheet(null)
         }}
         onClose={() => onSheet(null)}
