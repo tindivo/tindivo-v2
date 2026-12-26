@@ -192,6 +192,59 @@ it('entregar tampoco espera más de 20 s al «soltar», y lo que tocó queda gua
   expect(a.cola()).toEqual(['deliver'])
 })
 
+it.each([
+  0, 30, 60, 90, 120,
+])('«Llegué» y «Ya recogí» esperan al mismo «soltar», que se cae: salen como se tocaron (%i ms)', async (ms) => {
+  const a = await abrirPestana()
+  const b = await abrirPestana()
+  const soltar = await a.deja('release')
+  const llegue = a.toca('arrived')
+  await new Promise((r) => setTimeout(r, 160))
+  const recogi = b.toca('pickup')
+  await new Promise((r) => setTimeout(r, ms))
+  soltar.cae()
+  expect(await Promise.all([llegue, recogi])).toEqual(['ok', 'ok'])
+  expect(llegaron).toEqual(['arrived', 'pickup'])
+})
+
+it('detrás de un «soltar» que no contesta, cada acción espera 20 s desde su propio toque: ni en cadena ni entre sí', async () => {
+  const a = await abrirPestana()
+  await a.deja('release')
+  const hora = Date.now()
+  const reloj = performance.now()
+  const alSegundo = (seg: number) => {
+    vi.spyOn(Date, 'now').mockImplementation(() => hora + seg * 1000)
+    vi.spyOn(performance, 'now').mockImplementation(() => reloj + seg * 1000)
+  }
+  const llegue = a.toca('arrived')
+  await unRato()
+  alSegundo(12)
+  const recogi = a.toca('pickup')
+  await unRato()
+  expect(llegaron).toEqual([])
+  alSegundo(20.5)
+  expect(await llegue).toBe('ok')
+  await unRato()
+  expect(llegaron).toEqual(['arrived'])
+  alSegundo(32.5)
+  expect(await recogi).toBe('ok')
+  expect(llegaron).toEqual(['arrived', 'pickup'])
+})
+
+it('la cola cede el turno a «Llegué» sin dejar apuntado su «soltar»: lo siguiente no espera a nadie', async () => {
+  const a = await abrirPestana()
+  sinRed = true
+  await a.toca('release')
+  sinRed = false
+  const llegue = await a.deja('arrived')
+  await a.vaciar()
+  llegue.llega(422)
+  await expect(llegue.fin).rejects.toThrow()
+  const inicio = performance.now()
+  expect(await a.toca('arrived')).toBe('ok')
+  expect(performance.now() - inicio).toBeLessThan(1_000)
+})
+
 it('un «soltar» en viaje de otro pedido no hace esperar (control)', async () => {
   const a = await abrirPestana()
   await a.deja('release')
@@ -302,7 +355,11 @@ it('recojo colgado y entrega ya guardada: la entrega no sale antes que su recojo
   const a = await abrirPestana()
   const recojo = await a.deja('pickup')
   sinRed = true
-  expect(await a.toca('deliver')).toBe('queued')
+  // La entrega espera sus 20 s, tampoco sale y se guarda.
+  const entrega = a.toca('deliver')
+  await unRato()
+  pasan(20_500)
+  expect(await entrega).toBe('queued')
   sinRed = false
   await a.vaciar()
   expect(llegaron).toEqual([])
@@ -323,7 +380,13 @@ it.each([
     await llegue.fin
   }
   expect(await a.toca('release')).toBe('ok')
-  expect(await a.toca('take')).toBe('ok')
+  // «Tomar» espera sus 20 s a lo colgado.
+  const tomar = a.toca('take')
+  if (colgado) {
+    await unRato()
+    pasan(20_500)
+  }
+  expect(await tomar).toBe('ok')
   if (colgado) {
     llegue.cae()
     await expect(llegue.fin).rejects.toThrow()

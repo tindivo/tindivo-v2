@@ -5,11 +5,11 @@ import { apiWithToken } from './api'
 import {
   directDone,
   doneAfter,
+  earlierSettled,
   endDirect,
   isDirectInFlight,
+  isEarlierInFlight,
   isFollowedInFlight,
-  isReleaseInFlight,
-  releaseSettled,
   startDirect,
 } from './direct-actions'
 import {
@@ -244,7 +244,8 @@ function leaveNotice(
  * `meta.touch` es la identidad del gesto (`captureTouch`), fijada al tocar. Quien espere algo antes de llamar (el GPS
  * de la llegada) la captura ANTES de esa espera y la pasa aquí. Sin ella, se fija al entrar.
  *
- * Si un «soltar» de ese pedido ya va de camino, espera a saber qué pasó con él, 20 s como mucho (`releaseSettled`).
+ * Si algo tocado antes de ese pedido aún va de camino, espera a saber qué pasó, 20 s como mucho (`earlierSettled`). Un
+ * «soltar» no espera.
  */
 export async function postTransition(
   orderId: string,
@@ -260,8 +261,8 @@ export async function postTransition(
   const place = { key, orderId, action, ts }
   startDirect(place)
   try {
-    if (action !== 'release' && isReleaseInFlight(orderId, ts)) {
-      await releaseSettled(orderId, ts)
+    if (action !== 'release' && isEarlierInFlight(orderId, ts)) {
+      await earlierSettled(orderId, ts)
       // Empieza a viajar ahora.
       startDirect(place)
     }

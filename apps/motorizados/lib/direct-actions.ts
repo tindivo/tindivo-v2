@@ -8,20 +8,29 @@
  * (`entry-store.ts`): dos pestañas no se pisan, y ninguna lee antes de escribir.
  *
  * AL REVÉS TAMBIÉN: un «soltar» que ya salió, directo o desde la cola, no se puede retirar. Lo que se toque después de
- * ese pedido lo espera (`releaseSettled`); si no, entraría detrás y el pedido cambiaría de manos ya confirmado.
+ * ese pedido lo espera (`earlierSettled`); si no, entraría detrás y el pedido cambiaría de manos ya confirmado. Y las que
+ * esperan salen en el orden en que se tocaron: cada una espera a todas las anteriores. Solo se espera hacia atrás, así
+ * que nunca se esperan entre sí. Un «soltar» no espera a nadie.
+ *
+ * LO QUE NO SE PUEDE EVITAR DESDE EL TELÉFONO:
+ * - Si el teléfono da por fallido un «soltar» que el servidor aún está procesando, puede aplicarse después de «Llegué».
+ *   No hace falta que pase el plazo: basta un corte de red al segundo de enviarlo.
+ * - Si el reloj del teléfono salta más de 45 s, lo que viaja deja de contar y no se espera.
+ * - Con el almacenamiento lleno, el apunte vale solo en su pestaña: otra no lo ve.
  */
 const PREFIX = 'tindivo.drv.direct.v1:'
 
 /** Leer la sesión (hasta 25 s sin red) más el plazo de la petición (15 s). Pasado esto, la pestaña murió o se congeló. */
 const IN_FLIGHT_MS = 45_000
 /**
- * Lo más que una acción espera a un «soltar» en viaje. Más que el plazo de su petición (15 s): pasado esto, la pestaña que
- * lo enviaba murió o se congeló, y no se sabe si entró. Entonces se envía: una entrega o un cobro no se retienen más, y si
- * el «soltar» entró, el servidor niega la acción y se dice.
+ * Lo más que una acción espera a las anteriores de ese pedido, desde su propio toque: no se suma en cadena. Más que el
+ * plazo de una petición (15 s): pasado esto, lo normal es que la pestaña que enviaba muriera o se congelara, y no se sabe
+ * si entró. Entonces se envía: una entrega o un cobro no se retienen más, y si un «soltar» entró, el servidor niega la
+ * acción y se dice.
  */
-const RELEASE_WAIT_MS = 20_000
+const EARLIER_WAIT_MS = 20_000
 /** Cada cuánto se mira. Lo puede estar enviando otra pestaña. */
-const RELEASE_POLL_MS = 100
+const EARLIER_POLL_MS = 100
 /** Una pestaña congelada puede despertar horas después y guardar lo que tenía colgado. */
 const KEPT_MS = 24 * 60 * 60_000
 
@@ -127,17 +136,17 @@ export function isFollowedInFlight(release: { orderId: string; ts: number }): bo
   return inFlight(release.orderId).some((e) => e.action !== 'release' && e.ts > release.ts)
 }
 
-/** ¿Viaja un «soltar» de ese pedido, tocado antes de `ts`? */
-export function isReleaseInFlight(orderId: string, ts: number): boolean {
-  return inFlight(orderId).some((e) => e.action === 'release' && e.ts < ts)
+/** ¿Viaja, o espera para salir, algo de ese pedido tocado antes de `ts`? */
+export function isEarlierInFlight(orderId: string, ts: number): boolean {
+  return inFlight(orderId).some((e) => e.ts < ts)
 }
 
-/** Espera a que ese «soltar» termine, bien o mal, o a que pase el plazo. */
-export async function releaseSettled(orderId: string, ts: number): Promise<void> {
+/** Espera a que todo eso termine, bien o mal, o a que pase el plazo. */
+export async function earlierSettled(orderId: string, ts: number): Promise<void> {
   // No con `Date`: el reloj del teléfono puede moverse mientras tanto.
   const start = performance.now()
-  while (isReleaseInFlight(orderId, ts) && performance.now() - start < RELEASE_WAIT_MS) {
-    await new Promise((r) => setTimeout(r, RELEASE_POLL_MS))
+  while (isEarlierInFlight(orderId, ts) && performance.now() - start < EARLIER_WAIT_MS) {
+    await new Promise((r) => setTimeout(r, EARLIER_POLL_MS))
   }
 }
 
