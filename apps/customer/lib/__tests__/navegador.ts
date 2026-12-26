@@ -82,6 +82,7 @@ function pushSubscriptions(quien: string, url: URL, init: RequestInit): Response
 
 export function montarNavegador() {
   localStorage.clear()
+  sessionStorage.clear()
   sinSesion()
   red.llegaron = []
   red.responde = {}

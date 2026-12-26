@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cambios,
@@ -27,8 +27,16 @@ vi.mock('@supabase/ssr', async (importOriginal) => {
 const ir = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => ir, usePathname: () => '/cuenta' }))
 vi.mock('next/link', () => ({
-  default: ({ children, href }: { children: unknown; href: string }) => (
-    <a href={href}>{children as string}</a>
+  default: (p: { children: ReactNode; href: string; onClick?: () => void }) => (
+    <a
+      href={p.href}
+      onClick={(e) => {
+        e.preventDefault()
+        p.onClick?.()
+      }}
+    >
+      {p.children}
+    </a>
   ),
 }))
 vi.mock('@/components/address-sheet', () => ({ AddressSheet: () => null }))
@@ -79,6 +87,15 @@ async function abrir(pantalla: () => Promise<ReactElement>) {
   }
 }
 
+async function abrirCuenta(cuenta = 'cliente-a') {
+  entra(cuenta)
+  vi.stubGlobal('confirm', () => true)
+  return abrir(async () => {
+    const { default: CuentaPage } = await import('@/app/cuenta/page')
+    return <CuentaPage />
+  })
+}
+
 beforeEach(() => {
   montarNavegador()
   ir.replace.mockClear()
@@ -98,12 +115,14 @@ afterEach(async () => {
 describe('borrar la cuenta', () => {
   const BORRAR = 'Borrar mi cuenta definitivamente'
   const borrado = () => cambios().filter((l) => l.includes('/customer/account'))
-  const abrirPanel = () =>
+  const abrirPanel = (estricto = false) =>
     abrir(async () => {
+      const { StrictMode } = await import('react')
       const { DeleteAccountPanel } = await import(
         '@/features/account/components/delete-account-panel'
       )
-      return <DeleteAccountPanel />
+      const panel = <DeleteAccountPanel />
+      return estricto ? <StrictMode>{panel}</StrictMode> : panel
     })
 
   it('B entra en otra pestaña antes de confirmar: no se envía nada, B sigue dentro y se dice que no se borró', async () => {
@@ -146,6 +165,77 @@ describe('borrar la cuenta', () => {
     expect(p.caja.textContent).toContain('Listo: tu cuenta se borró')
   })
 
+  describe('desde «Borrar mi cuenta», en Mi cuenta', () => {
+    const NO = 'No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.'
+    type Pantalla = Awaited<ReturnType<typeof abrir>>
+    /** jsdom no navega: el toque hace lo suyo y el panel se abre aparte, en la misma pestaña. */
+    const tocarEnlace = async (p: Pantalla) => {
+      const enlace = p.caja.querySelector<HTMLElement>('a[href="/borrar-cuenta"]')
+      if (!enlace) throw new Error('no hay enlace a /borrar-cuenta')
+      enlace.click()
+      await reposar()
+    }
+    const confirmar = async (estricto = false) => {
+      const p = await abrirPanel(estricto)
+      await p.escribir('BORRAR')
+      await p.tocar(BORRAR)
+      return p
+    }
+
+    it.each([
+      ['antes de tocarlo', true],
+      ['antes de abrirse el panel', false],
+    ])('B entra %s: no se envía nada y B sigue dentro', async (_n, antes) => {
+      const cuenta = await abrirCuenta()
+      if (antes) entra('cliente-b')
+      await tocarEnlace(cuenta)
+      if (!antes) entra('cliente-b')
+      const p = await confirmar()
+      expect(cambios()).toEqual([])
+      expect(guardada()).toBe('cliente-b')
+      expect(p.alerta()).toBe(NO)
+    })
+
+    it('tampoco cuando React repite el efecto (modo estricto)', async () => {
+      const cuenta = await abrirCuenta()
+      entra('cliente-b')
+      await tocarEnlace(cuenta)
+      await confirmar(true)
+      expect(cambios()).toEqual([])
+    })
+
+    it('sin nadie más se borra la suya, y no queda apuntada (control)', async () => {
+      await tocarEnlace(await abrirCuenta())
+      await confirmar()
+      expect(borrado()).toEqual(['cliente-a DELETE /customer/account'])
+      expect(sessionStorage.length).toBe(0)
+    })
+
+    it('A abre el panel y lo deja; B entra y va directo o recarga en esa pestaña: borra la suya', async () => {
+      await tocarEnlace(await abrirCuenta())
+      await abrirPanel()
+      entra('cliente-b')
+      await confirmar()
+      expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
+    })
+
+    it('A lo abrió en otra pestaña y sale en esta; B entra aquí y va directo: borra la suya', async () => {
+      const cuenta = await abrirCuenta()
+      await tocarEnlace(cuenta)
+      await cuenta.tocar('Cerrar sesión')
+      entra('cliente-b')
+      await confirmar()
+      expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
+    })
+
+    it('quedó apuntada la de A y B llega desde su Cuenta: borra la suya', async () => {
+      await tocarEnlace(await abrirCuenta())
+      await tocarEnlace(await abrirCuenta('cliente-b'))
+      await confirmar()
+      expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
+    })
+  })
+
   it('sin sesión al abrir: pide iniciarla (control)', async () => {
     sinSesion()
     const p = await abrirPanel()
@@ -159,14 +249,6 @@ describe.each([
 ])('«%s» en Mi cuenta', (boton, scope) => {
   const FALLO = 'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.'
   const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
-  const abrirCuenta = async () => {
-    entra('cliente-a')
-    vi.stubGlobal('confirm', () => true)
-    return abrir(async () => {
-      const { default: CuentaPage } = await import('@/app/cuenta/page')
-      return <CuentaPage />
-    })
-  }
   type Pantalla = Awaited<ReturnType<typeof abrirCuenta>>
   const sigueDentro = (p: Pantalla) => {
     expect(p.alerta()).toBe(FALLO)
@@ -210,13 +292,56 @@ describe.each([
     expect(guardada()).toBe('cliente-a')
   })
 
-  it.each([401, 403, 404])('el servidor ya la daba por cerrada (%i): sale', async (status) => {
-    const p = await abrirCuenta()
-    red.responde = { '/logout': () => Response.json({ msg: 'no existe' }, { status }) }
-    await p.tocar(boton)
+  /** Sin una sesión que valga, aquí ya se salió; de los demás aparatos, no. */
+  const segunCuales = (p: Pantalla) => {
+    if (scope === 'global') return sigueDentro(p)
     expect(ir.replace).toHaveBeenCalledWith('/')
     expect(p.alerta()).toBeNull()
     expect(guardada()).toBeNull()
+  }
+
+  it.each([
+    [401, 'bad_jwt'],
+    [403, 'session_not_found'],
+    [404, 'user_not_found'],
+  ])('el servidor ya no la acepta (%i %s): solo vale en este', async (status, error_code) => {
+    const p = await abrirCuenta()
+    const no = () => Response.json({ error_code, msg: 'x' }, { status })
+    red.responde = { '/auth/v1/user': no, '/logout': no }
+    await p.tocar(boton)
+    segunCuales(p)
+  })
+
+  it('ya se cerró en otra pestaña: solo vale en este', async () => {
+    const p = await abrirCuenta()
+    sinSesion()
+    await p.tocar(boton)
+    segunCuales(p)
+    expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
+  })
+
+  it('venció y la renovación contesta 400: solo vale en este', async () => {
+    const p = await abrirCuenta()
+    entra('cliente-a', -60)
+    red.responde = {
+      'grant_type=refresh_token': () =>
+        Response.json({ error_code: 'refresh_token_not_found', msg: 'x' }, { status: 400 }),
+    }
+    await p.tocar(boton)
+    segunCuales(p)
+  })
+
+  it('lo que quedó a medias al entrar se olvida al salir, pero no si entró otra cuenta', async () => {
+    const { saveOnboardingResume, readOnboardingResume } = await import('../onboarding-store')
+    saveOnboardingResume('/pedir')
+    const p = await abrirCuenta()
+    entra('cliente-b')
+    await p.tocar(boton)
+    expect(ir.replace).toHaveBeenCalledWith('/')
+    expect(readOnboardingResume()?.next).toBe('/pedir')
+    entra('cliente-a')
+    await p.tocar(boton)
+    expect(readOnboardingResume()).toBeNull()
   })
 
   it('entró otra cuenta: como siempre, va al inicio sin aviso y la otra sigue dentro', async () => {
@@ -236,4 +361,35 @@ it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra
   const { signOutEverywhereDevice } = await import('../sign-out')
   expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
   expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
+})
+
+it('todos, y la sesión se cierra en otra pestaña durante la baja de avisos: no se da por hecho', async () => {
+  entra('cliente-a')
+  const baja = pausa<Response>()
+  red.responde = { '/push/subscriptions': () => baja.espera }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  const fin = signOutEverywhereDevice('cliente-a')
+  await vi.waitFor(() => expect(cambios()).toHaveLength(1))
+  sinSesion()
+  baja.soltar(new Response(null, { status: 204 }))
+  expect(await fin).toBe('error')
+})
+
+it.each([
+  ['la baja de avisos', '/push/subscriptions', 1],
+  ['la pregunta por la sesión', '/auth/v1/user', 0],
+])('ya se dijo que no se pudo y %s contesta después: no se cierra ni se quita nada más', async (_n, ruta, enviados) => {
+  entra('cliente-a')
+  const tarde = pausa<Response>()
+  red.responde = { [ruta]: () => tarde.espera }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const fin = signOutEverywhereDevice('cliente-a')
+  await vi.advanceTimersByTimeAsync(30_500)
+  expect(await fin).toBe('error')
+  vi.useRealTimers()
+  tarde.soltar(Response.json({ id: 'cliente-a' }))
+  await reposar(60)
+  expect(cambios()).toHaveLength(enviados)
+  expect(guardada()).toBe('cliente-a')
 })
