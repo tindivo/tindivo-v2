@@ -35,6 +35,12 @@ puede confirmar el pago desde aquí», sea cual sea su versión.
 la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escribe si la reversión sigue sin recuperar, ni sin
 `--motorizados-renovados`, ni sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
 
+**La `0313` no se revierte.** Ata los avisos de cada navegador a su sesión (`push_subscriptions.session_id`), no toca nada
+de la `0302` a la `0311` y la API de esta entrega la necesita para activar los avisos. El script ya la da por revisada, con
+la huella del archivo: si alguien lo cambia, la vuelve a pedir. Para quitarla sola, primero va la API anterior y después
+`supabase/rollbacks/0313_a_web_push_subscription_ends_with_its_session.rollback.sql`, copiado a una migración nueva: no
+borra ninguna suscripción. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
+
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
 que solo cambian un ajuste o un permiso, y dice qué nombra cada una de lo que el archivo repone. Míralas: si no cambian una
@@ -58,7 +64,7 @@ pedido se cobra al entregar.
 1. **Ensaya** (sección de abajo) y deja lista la primera migración, en una rama nueva, con el número siguiente al último:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar apagar 0312
+   node scripts/version-final-recuperacion.mjs armar apagar 0314
    ```
 
    Pásala por Codex. **Antes del push, resuelve los pagos únicos vivos** (sección «Quien ya transfirió»): mientras se pueda
@@ -76,7 +82,7 @@ pedido se cobra al entregar.
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0313
+   node scripts/version-final-recuperacion.mjs armar revertir 0315
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.
@@ -136,6 +142,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 | `handle_prepaid_refund_on_cancel` (`0306`), `resolve_fraud_claim`, `resolve_appeal` y `register_appeal_refund` (`0310`) | Impiden cargar dos devoluciones del mismo pedido al negocio, o registran la que ya se envió. Un error en ellas se corrige con una migración nueva |
 | El motivo de cancelación por rol, dentro de `advance_order` (`0306`) | Sin él, un negocio cancelaría un prepago verificado con un motivo que no devuelve el dinero (CAX-A2-006) |
 | `create_manual_order_idempotently` y sus claves (`0311`) | La API la necesita para crear pedidos manuales, y un reintento devuelve el mismo pedido |
+| `push_subscriptions.session_id` (`0313`) | Sin ella, la API de esta entrega no puede activar los avisos de la web |
 | Los cargos, las capturas y los pedidos cerrados | Son hechos de dinero |
 | `payment_block_window_hours`, `validationMinutes` o un permiso de tabla, si alguien los cambió después | La reversión no pisa un cambio posterior: lo dice con un NOTICE |
 
@@ -155,7 +162,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 2. En una rama nueva, con el número siguiente. Pásala por Codex y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar recuperar 0314
+   node scripts/version-final-recuperacion.mjs armar recuperar 0316
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
@@ -168,21 +175,21 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 6. Solo entonces:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados --recuperada 0314
+   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
    ```
 
-   Antes, `supabase migration list` tiene que enseñar la `0314` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
+   Antes, `supabase migration list` tiene que enseñar la `0316` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
 
 **Si falla en cualquier punto**, la base queda como antes de ese push, con la confirmación apagada: no hay estado intermedio.
 
 ## Ensayo local
 
-Va antes de `armar`, con la base local en la `0311` (`pnpm db:cycle` sin migraciones posteriores). No cubre ninguna
-migración posterior a la `0311`: si las hay en producción, esa combinación se ensaya aparte.
+Va antes de `armar`, con la base local en la última migración del repo (`pnpm db:cycle`). Usa todas las del repo, también las
+posteriores a la `0311`, y se niega si alguna no está revisada. No cubre las que estén en producción y no en el repo.
 
 ```bash
 node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ../ensayo-version-final.log
-pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (queda en la 0315)
+pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0313, queda en la 0317)
 ```
 
 El log es la evidencia que se adjunta a Codex: trae el commit, si había cambios sin confirmar, la versión de Postgres y de la

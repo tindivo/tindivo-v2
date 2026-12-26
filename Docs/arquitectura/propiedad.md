@@ -59,7 +59,7 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `promo_redemptions` | tabla | promotions |  |
 | `push_delivery_log` | tabla | notifications | 0270 añade `device_id` (FK a `push_devices`) y `channel` (`web`, `apns`, `fcm`) |
 | `push_devices` | tabla | notifications | Tokens de APNs/FCM de las apps nativas (MV7a, 0268); solo servidor, nunca se devuelven |
-| `push_subscriptions` | tabla | notifications |  |
+| `push_subscriptions` | tabla | notifications | 0313 añade `session_id` (FK a `auth.sessions`, borrado en cascada): al cerrar la sesión se va la suscripción |
 | `reports` | tabla | sin asignar |  |
 | `restaurant_payments` | tabla | sin asignar |  |
 | `store_categories` | tabla | store |  |

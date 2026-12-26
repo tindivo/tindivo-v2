@@ -5,6 +5,7 @@ import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
+import { sessionIdOf, throwIfSessionEnded } from './session-id'
 
 const log = createLogger({ module: 'push-subscriptions' })
 
@@ -42,7 +43,7 @@ export function OPTIONS(req: Request): Response {
 export async function POST(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
-    const { user } = await requireUser(req)
+    const { user, token } = await requireUser(req)
     const body = PushSubscriptionRequestSchema.parse(await req.json())
     const service = createServiceClient()
 
@@ -105,11 +106,14 @@ export async function POST(req: Request): Promise<Response> {
         // "Android"), no para decidir qué fila borrar.
         user_agent: body.userAgent ?? null,
         install_id: body.installId ?? null,
+        // Al cerrar esta sesión, la fila se va con ella aunque la web no logre darla de baja.
+        session_id: sessionIdOf(token),
         failure_count: 0,
         last_failed_at: null,
       },
       { onConflict: 'user_id,endpoint' },
     )
+    throwIfSessionEnded(error)
     if (error) throw new Error(error.message)
 
     log.info('subscribe_ok', { requestId })

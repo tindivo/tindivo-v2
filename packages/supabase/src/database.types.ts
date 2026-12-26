@@ -3068,6 +3068,7 @@ export type Database = {
           last_failed_at: string | null
           last_successful_at: string | null
           p256dh: string
+          session_id: string | null
           updated_at: string
           user_agent: string | null
           user_id: string
@@ -3082,6 +3083,7 @@ export type Database = {
           last_failed_at?: string | null
           last_successful_at?: string | null
           p256dh: string
+          session_id?: string | null
           updated_at?: string
           user_agent?: string | null
           user_id: string
@@ -3096,6 +3098,7 @@ export type Database = {
           last_failed_at?: string | null
           last_successful_at?: string | null
           p256dh?: string
+          session_id?: string | null
           updated_at?: string
           user_agent?: string | null
           user_id?: string
