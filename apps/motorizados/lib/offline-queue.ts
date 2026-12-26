@@ -95,7 +95,11 @@ export function enqueue(item: QueuedTransition): boolean {
 
 /**
  * Lo que esta pestaña guardó ANTES de enviarlo, porque espera a una acción anterior (K2). Mientras lo lleve ella, la
- * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más.
+ * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más. Por lo
+ * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera.
+ *
+ * La copia se retira cuando el servidor contesta. Con la misma cuenta dentro, también con un 500 o un 401 de la API: el
+ * error sale en la hoja y quien tocó decide. Sin respuesta, o si ya entró otra cuenta y el fallo es pasajero, se queda.
  */
 const held = new Set<string>()
 

@@ -339,6 +339,8 @@ todo lo guardado. Si no se puede, la mínima es `b87e5aa1` en las dos webs:
 | `c9479390` (motorizados), `a6aae8d4` (panel) | La entrega sale, pero **también un «soltar» de hace horas**: el pedido cambia de manos | No lo reconoce: avisa una vez y el siguiente toque lo crea con otra clave |
 | `66658c34` (la de producción hasta esta entrega) | No lo ve: no sale nada, tampoco los avisos de «no se registró» | No lo ve ni avisa: **lo duplica** |
 
+`b87e5aa1` puede enviar una entrega antes que su recojo; el servidor la niega y se avisa.
+
 Comprobado el 2026-12-25 ejecutando el código de cada versión con datos guardados por la actual; no en teléfonos.
 
 **Por debajo de `b87e5aa1` no se publica.** Si Jesús lo autoriza igual, para motorizados:
