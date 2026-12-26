@@ -1,12 +1,14 @@
 'use client'
 
+import { savedAccount } from '@tindivo/supabase'
 import {
   getInstallId,
+  isPushHeld,
   type PushSubscriptionPayload,
   pushSupported,
   subscribeToPush,
 } from '@tindivo/ui'
-import { api } from '@/lib/api'
+import { api, apiFor } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? ''
@@ -100,10 +102,15 @@ function olvidarEndpointEnviado(): void {
   }
 }
 
-/** Registra el token y recuerda el endpoint para `reengancharSiConcedido`. */
-async function postSubscription(sub: PushSubscriptionPayload): Promise<void> {
-  await api.post<void>('/push/subscriptions', sub)
-  recordarEndpointEnviado(sub.endpoint)
+/**
+ * Registra el token a nombre de `cuenta` y recuerda el endpoint para `reengancharSiConcedido`. Si esa cuenta está
+ * cerrando sesión, en esta pestaña o en otra, no se envía (D-R2-5). Sin cuenta (un invitado), como siempre.
+ */
+function registrarPara(cuenta: string | null) {
+  return async (sub: PushSubscriptionPayload): Promise<void> => {
+    await (cuenta ? apiFor(cuenta, isPushHeld) : api).post<void>('/push/subscriptions', sub)
+    recordarEndpointEnviado(sub.endpoint)
+  }
 }
 
 /** El estado del permiso en ESTE navegador. `'no-soportado'` en SSR. */
@@ -152,7 +159,9 @@ export function descartar(shortId: string): void {
  */
 export async function pedirPermiso(): Promise<'subscribed' | 'denied' | 'unsupported'> {
   if (!VAPID) return 'unsupported'
-  return subscribeToPush(VAPID, postSubscription).catch(() => 'denied' as const)
+  // Sin `await`: la cuenta es la de quien toca, y el gesto no se pierde.
+  const cuenta = savedAccount(getSupabaseBrowser())
+  return subscribeToPush(VAPID, registrarPara(cuenta)).catch(() => 'denied' as const)
 }
 
 /**
@@ -183,6 +192,9 @@ export async function pedirPermiso(): Promise<'subscribed' | 'denied' | 'unsuppo
  * la suscripción del navegador se crearía para no colgarse de nadie y el alta
  * moriría en un 401 que nadie mira.
  *
+ * TAMPOCO HACE NADA MIENTRAS SE CIERRA ESA SESIÓN (D-R2-5): los avisos se acaban de dar de baja a propósito. Se vuelve a
+ * mirar antes de tocar la suscripción, porque preguntar al backend tarda.
+ *
  * Nunca lanza hacia fuera: es trabajo de fondo, no una acción que el cliente
  * esté esperando. Se llama al montar, al volver a la pestaña y cada 60s — ver
  * `PushManager`.
@@ -190,7 +202,14 @@ export async function pedirPermiso(): Promise<'subscribed' | 'denied' | 'unsuppo
 export async function reengancharSiConcedido(): Promise<void> {
   if (estadoPush() !== 'concedido') return
   const { data } = await getSupabaseBrowser().auth.getSession()
-  if (!data.session) return
+  if (!data.session || isPushHeld(data.session)) return
+  const cuenta = data.session.user.id
+  const registrar = registrarPara(cuenta)
+  /** ¿Sigue dentro la misma cuenta, y sin estar saliendo? */
+  const sigue = async () => {
+    const { data: ahora } = await getSupabaseBrowser().auth.getSession()
+    return ahora.session?.user.id === cuenta && !isPushHeld(ahora.session)
+  }
 
   let sub: PushSubscription | null = null
   try {
@@ -202,27 +221,28 @@ export async function reengancharSiConcedido(): Promise<void> {
 
   if (!sub) {
     // Permiso concedido pero nada suscrito en este navegador: rehacerlo entero.
-    await subscribeToPush(VAPID, postSubscription).catch(() => {})
+    if (await sigue()) await subscribeToPush(VAPID, registrar).catch(() => {})
     return
   }
 
-  const me = await api
+  const me = await apiFor(cuenta)
     .get<{ data: { owned: boolean; exists: boolean } }>(
       `/push/subscriptions/me?endpoint=${encodeURIComponent(sub.endpoint)}`,
     )
     .catch(() => ({ data: { owned: true, exists: true } }))
 
   if (!me.data.owned) {
+    if (!(await sigue())) return
     await sub.unsubscribe().catch(() => null)
     olvidarEndpointEnviado()
-    await subscribeToPush(VAPID, postSubscription).catch(() => {})
+    await subscribeToPush(VAPID, registrar).catch(() => {})
     return
   }
 
   if (endpointYaEnviado() !== sub.endpoint) {
     const json = sub.toJSON() as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
     if (json.endpoint && json.keys?.p256dh && json.keys.auth) {
-      await postSubscription({
+      await registrar({
         endpoint: json.endpoint,
         keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
         userAgent: navigator.userAgent,

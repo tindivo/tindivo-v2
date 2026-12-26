@@ -1,5 +1,5 @@
 import { savedAccount, signOutEverywhere, signOutLocal } from '@tindivo/supabase'
-import { dropLocalPushSubscription, unsubscribeFromPush } from '@tindivo/ui'
+import { dropLocalPushSubscription, holdPush, unsubscribeFromPush } from '@tindivo/ui'
 import { useActiveCourierOrdersStore } from './active-courier-orders'
 import { useActiveOrdersStore } from './active-orders'
 import { apiFor } from './api'
@@ -39,6 +39,8 @@ function soltarPedidos(): void {
  * Con un error, manda si la sesión sigue guardada: auth-js la conserva sin red o con un 5xx, y la borra si el servidor
  * ya no la conocía (eso es haber salido). `todas`: además tuvo que contestar el servidor, porque sin su respuesta los
  * otros aparatos siguen dentro aunque la de este se haya borrado.
+ *
+ * Mientras dura, ninguna pestaña repone los avisos de quien se va; si no sale, los recupera `PushManager` (D-R2-5).
  */
 async function salir(
   cuenta: string | null,
@@ -46,15 +48,23 @@ async function salir(
   cierre: () => Promise<{ error: unknown }>,
   todas = false,
 ): Promise<SignOutResult> {
+  // La primera lectura, antes que la del freno: una renovación con un 500 borra la sesión de aquí sin haber cerrado
+  // ninguna, y quien lea después solo ve que no hay.
+  const primera = todas ? getSupabaseBrowser().auth.getSession() : null
+  // Antes de la baja y de la primera espera.
+  const freno = holdPush(
+    cuenta,
+    async () => (await getSupabaseBrowser().auth.getSession()).data.session,
+    () => !entroOtra(cuenta),
+  )
   let vencido = false
   const contesto = (error: unknown) => {
     const estado = (error as { status?: number } | null)?.status ?? 0
     return estado > 0 && estado < 500
   }
   const intentar = async (): Promise<SignOutResult> => {
-    if (todas) {
-      // Una renovación con un 500 borra la sesión de aquí sin haber cerrado ninguna: después parecería que no había.
-      const { data, error } = await getSupabaseBrowser().auth.getSession()
+    if (primera) {
+      const { data, error } = await primera
       if (error && !data.session && !contesto(error)) return entroOtra(cuenta) ? 'stale' : 'error'
     }
     await baja()
@@ -82,6 +92,11 @@ async function salir(
   })
   const resultado = await Promise.race([intento, plazo])
   clearTimeout(reloj)
+  // Con `stale` no se hace nada: el freno era de la sesión que se fue.
+  if (resultado === 'ok') freno.signedOut()
+  if (resultado === 'error') freno.release()
+  // El servidor contestó pasado el plazo y la cerró: los avisos que se recuperaron se sueltan.
+  if (vencido) void intento.then((tarde) => tarde === 'ok' && freno.signedOut())
   return resultado
 }
 

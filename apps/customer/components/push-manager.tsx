@@ -1,6 +1,6 @@
 'use client'
 
-import { registerServiceWorker } from '@tindivo/ui'
+import { registerServiceWorker, subscribePushHold } from '@tindivo/ui'
 import { useEffect } from 'react'
 import { reengancharSiConcedido } from '@/lib/push'
 
@@ -39,6 +39,9 @@ const POLL_INTERVAL_MS = 60_000
  * enterarse por el service worker de una rotación (`pushsubscriptionchange`
  * en `public/sw.js`, que casi nunca dispara) y cada 60s por si ninguna de las
  * dos anteriores pasa. Mismo patrón que `apps/negocios`.
+ *
+ * Y cuando un cierre de sesión falla y suelta su freno: esos avisos ya se habían
+ * dado de baja y la persona sigue dentro (D-R2-5).
  */
 export function PushManager() {
   useEffect(() => {
@@ -59,6 +62,7 @@ export function PushManager() {
       navigator.serviceWorker.addEventListener('message', alMensajeDelSw)
     }
 
+    const soltarFreno = subscribePushHold(() => void reengancharSiConcedido())
     const interval = window.setInterval(() => void reengancharSiConcedido(), POLL_INTERVAL_MS)
 
     return () => {
@@ -66,6 +70,7 @@ export function PushManager() {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', alMensajeDelSw)
       }
+      soltarFreno()
       window.clearInterval(interval)
     }
   }, [])

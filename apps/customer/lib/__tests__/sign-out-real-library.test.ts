@@ -115,6 +115,7 @@ beforeEach(() => {
     location: { href: 'http://localhost/' },
     addEventListener: () => {},
     removeEventListener: () => {},
+    dispatchEvent: () => true,
     PushManager: class {},
     Notification: class {},
   })
