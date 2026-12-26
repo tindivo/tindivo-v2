@@ -70,6 +70,21 @@ describe('CollectCard', () => {
     expect(screen.getByText('El cliente paga al Yape del restaurante')).toBeTruthy()
   })
 
+  it.each([
+    'pending',
+    'verified',
+    null,
+  ] as const)('captura %s: dice que llame antes de cobrar solo si el cliente la envió', async (paymentProofStatus) => {
+    const pedido = detalle(orden({ paymentProofStatus, hasPaymentProof: !!paymentProofStatus }))
+    fetchMock.mockResolvedValue(pedido)
+    await act(async () => {
+      render(<CollectCard detail={pedido} />)
+    })
+    const texto =
+      'Antes de cobrar, llama al restaurante: quizá ya le llegó. Si no lo ve, cobra con el QR.'
+    expect(screen.queryAllByText(texto)).toHaveLength(paymentProofStatus ? 1 : 0)
+  })
+
   it('QR desactualizado: con pollMs, la relectura trae la confirmación y la tarjeta deja de mostrar el QR', async () => {
     const lecturas: ReturnType<typeof diferido<OrderDetailResponse>>[] = []
     fetchMock.mockImplementation(() => {
