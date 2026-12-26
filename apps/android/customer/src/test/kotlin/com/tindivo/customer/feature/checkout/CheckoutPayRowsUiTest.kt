@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
@@ -102,6 +103,22 @@ class CheckoutPayRowsUiTest {
 
     private fun count(text: String) = composeRule.onAllNodesWithText(text)
 
+    /** Efectivo y Yape apagados por [reason], como los manda la cotización; queda pagar por adelantado. */
+    private fun showQuoted(reason: String) {
+        val cash = PayOption(PayMethod.Cash, false, reason)
+        val yape = PayOption(PayMethod.Yape, false, reason)
+        show(state(null, cash, yape, PayOption(PayMethod.Prepaid, true, null)))
+    }
+
+    /** Ni el texto pintado ni lo que lee TalkBack habla de pedidos anteriores, sin recibir, faltas o incidentes. */
+    private fun assertNothingBlamed() {
+        BLAME.forEach { word ->
+            composeRule.onAllNodesWithText(word, substring = true, ignoreCase = true).assertCountEquals(0)
+            composeRule.onAllNodesWithContentDescription(word, substring = true, ignoreCase = true).assertCountEquals(0)
+        }
+    }
+
+    private val contraentregaBlocked = "prepay_required"
     private val cashOk = PayOption(PayMethod.Cash, true, null)
     private val yapeOk = PayOption(PayMethod.Yape, true, null)
 
@@ -116,22 +133,45 @@ class CheckoutPayRowsUiTest {
     }
 
     @Test
-    fun `CA-CHK-P2 el no confiable ve el motivo una vez y Yape o Plin por adelantado`() {
-        val cash = PayOption(PayMethod.Cash, false, "prepay_required")
-        val yape = PayOption(PayMethod.Yape, false, "prepay_required")
-        show(state(null, cash, yape, PayOption(PayMethod.Prepaid, true, null)))
-        count("Por pedidos anteriores sin recibir").assertCountEquals(1)
+    fun `CA-CHK-P2 el no confiable ve el aviso una vez y Yape o Plin por adelantado`() {
+        showQuoted(contraentregaBlocked)
+        count(NEUTRAL).assertCountEquals(1)
         composeRule.onNodeWithText("Efectivo").assertIsNotEnabled()
         count("Yape o Plin por adelantado").assertCountEquals(1)
     }
 
+    // El servidor manda lo mismo (`prepay_required`) por faltas, por un bloqueo a mano y por la restricción que un número
+    // trae de otra cuenta: la app no sabe cuál es y no nombra ninguna.
+    @Test
+    fun `C2-003 con un numero de restriccion heredada o un bloqueo a mano no se atribuye ninguna falta`() {
+        showQuoted(contraentregaBlocked)
+        count(NEUTRAL).assertCountEquals(1)
+        assertNothingBlamed()
+        // Sigue la salida de quien cree que es un error (CUS-SUP-005).
+        count("Si crees que hubo un error, escríbenos por WhatsApp.").assertCountEquals(1)
+        count("Escribir por WhatsApp").assertCountEquals(1)
+    }
+
+    @Test
+    fun `C2-003 un motivo que la app no conoce tampoco atribuye ninguna falta`() {
+        showQuoted("risk_blocked")
+        count(NEUTRAL).assertCountEquals(1)
+        assertNothingBlamed()
+    }
+
+    @Test
+    fun `C2-003 el monto si se explica, porque consta`() {
+        showQuoted("exceeds_threshold")
+        count("Pedido mayor a ${BigDecimal("80.00").soles()}").assertCountEquals(1)
+        count(NEUTRAL).assertCountEquals(0)
+        assertNothingBlamed()
+    }
+
     @Test
     fun `C2-003 si el servidor no pudo comprobar, no se habla de pedidos anteriores`() {
-        val cash = PayOption(PayMethod.Cash, false, "unverified")
-        val yape = PayOption(PayMethod.Yape, false, "unverified")
-        show(state(null, cash, yape, PayOption(PayMethod.Prepaid, true, null)))
-        count("Por pedidos anteriores sin recibir").assertCountEquals(0)
-        count("Por ahora no puedes elegir esta opción en este pedido.").assertCountEquals(1)
+        showQuoted("unverified")
+        assertNothingBlamed()
+        count(NEUTRAL).assertCountEquals(1)
         count("Yape o Plin por adelantado").assertCountEquals(1)
     }
 
@@ -145,5 +185,10 @@ class CheckoutPayRowsUiTest {
     fun `CA-CHK-P3 con Yape elegido la fila lleva su subtitulo`() {
         show(state(PayMethod.Yape, cashOk, yapeOk))
         count("Ves el número cuando el negocio acepte").assertCountEquals(1)
+    }
+
+    private companion object {
+        const val NEUTRAL = "Por ahora no puedes elegir esta opción en este pedido."
+        val BLAME = listOf("pedidos anteriores", "sin recibir", "faltas", "incidente", "primer pedido")
     }
 }
