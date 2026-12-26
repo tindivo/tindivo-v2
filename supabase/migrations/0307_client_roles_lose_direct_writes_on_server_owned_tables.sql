@@ -29,6 +29,9 @@
 --       la preimagen; uno que llegue después espera y, si esto confirma, falla él («tuple concurrently
 --       updated»): nadie pisa a nadie en silencio. Cada espera tiene 10 s como mucho; si no entra,
 --       falla sin cambiar nada y se repite el push.
+--       Cada tabla se guarda en cuanto se toma, y solo esas (CAX-A-005). Si mientras tanto otra sesión crea, borra o
+--       renombra una tabla o una vista de `public`, esto falla entero: su permiso se habría cambiado sin guardarlo, o
+--       habría quedado abierta. Ya tomada, ninguna cambia de nombre, de dueño ni de permisos hasta el final.
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -63,27 +66,32 @@
 do $tomar$
 declare
   r record;
+  v_tomadas oid[] := '{}';
 begin
   -- Hasta el final de la transacción: los REVOKE y GRANT de abajo también esperan con límite.
   perform set_config('lock_timeout', '10s', true);
-  for r in select format('%I.%I', n.nspname, c.relname) as rel, c.relowner::regrole as dueno
+  for r in select format('%I.%I', n.nspname, c.relname) as rel, c.relowner::regrole as dueno, c.oid
              from pg_class c
              join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
             order by 1 loop
     execute format('grant select on table %s to %s', r.rel, r.dueno);
+    -- La lista se leyó antes: lo que se tomó tiene que seguir siendo esa misma tabla.
+    perform 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where c.oid = r.oid and format('%I.%I', n.nspname, c.relname) = r.rel and c.relowner = r.dueno;
+    if not found then
+      raise exception '0307: % cambió mientras se aplicaba esta migración. Repite el push.', r.rel;
+    end if;
+    v_tomadas := v_tomadas || r.oid;
+    insert into public.migration_preimages (migration, item, existed, value)
+    select '0307', 'relacl:' || r.rel, true, to_jsonb(c.relacl::text[]) from pg_class c where c.oid = r.oid
+    on conflict (migration, item) do nothing;
   end loop;
+  -- Para el control del final. Solo vive en esta transacción.
+  perform set_config('tindivo.tomadas_0307', v_tomadas::text, true);
   alter default privileges for role postgres in schema public grant select on tables to postgres;
 end
 $tomar$;
-
-insert into public.migration_preimages (migration, item, existed, value)
-select '0307', 'relacl:' || format('%I.%I', n.nspname, c.relname), true, to_jsonb(c.relacl::text[])
-  from pg_class c
-  join pg_namespace n on n.oid = c.relnamespace
- where n.nspname = 'public'
-   and c.relkind in ('r', 'p', 'v', 'm', 'f')
-on conflict (migration, item) do nothing;
 
 insert into public.migration_preimages (migration, item, existed, value)
 select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_jsonb(d.defaclacl::text[])
@@ -132,17 +140,25 @@ select '0307', 'default_acl_after:postgres:public:r', d.defaclacl is not null, t
                    and da.defaclobjtype = 'r') as defaclacl) d
 on conflict (migration, item) do nothing;
 
--- 5 · Una tabla creada entre la captura y el REVOKE perdería permisos que nadie guardó: se repite.
+-- 5 · Nada en `public` que no se haya tomado: habría perdido permisos que nadie guardó, o seguiría abierto.
 do $check$
 declare
   v_sin text;
 begin
-  select string_agg(substr(d.item, length('relacl_after:') + 1), ', ') into v_sin
-    from public.migration_preimages d
-   where d.migration = '0307' and d.item like 'relacl_after:%'
-     and not exists (select 1 from public.migration_preimages a
-                      where a.migration = '0307'
-                        and a.item = 'relacl:' || substr(d.item, length('relacl_after:') + 1));
+  -- Primero, lo que otra sesión está creando sin confirmar: no se ve, pero quien crea en un esquema lo tiene bloqueado
+  -- hasta que termina. Lo que haya confirmado antes de esta mirada lo ve la siguiente.
+  if exists (select 1 from pg_locks l
+              where l.locktype = 'object' and l.classid = 'pg_namespace'::regclass
+                and l.objid = 'public'::regnamespace and l.pid <> pg_backend_pid()
+                and l.database = (select d.oid from pg_database d where d.datname = current_database())) then
+    raise exception '0307: otra sesión está creando algo en `public` mientras se aplica esta migración. Espera a que termine y repite el push.';
+  end if;
+
+  select string_agg(format('%I.%I', n.nspname, c.relname), ', ' order by c.relname) into v_sin
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+     and c.oid <> all (current_setting('tindivo.tomadas_0307')::oid[]);
   if v_sin is not null then
     raise exception '0307: % se creó mientras se aplicaba esta migración y no se guardó qué permisos tenía. Repite el push.', v_sin;
   end if;

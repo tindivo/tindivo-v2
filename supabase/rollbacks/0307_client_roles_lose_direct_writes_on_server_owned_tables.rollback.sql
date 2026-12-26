@@ -61,6 +61,10 @@ BEGIN
     -- Se toma el permiso antes de leerlo. La lectura de abajo es otra sentencia: ya ve lo último confirmado.
     EXECUTE format('GRANT SELECT ON TABLE %s TO %s', v_rel,
                    (SELECT c.relowner::regrole FROM pg_catalog.pg_class c WHERE c.oid = v_rel));
+    -- El GRANT va por nombre: si la renombraron justo antes, se tomó otra (CAX-A-005).
+    IF to_regclass(substr(r.item, length('relacl:') + 1)) IS DISTINCT FROM v_rel THEN
+      RAISE EXCEPTION 'Rollback 0307: % cambió mientras se revertía. No se cambió nada: repítelo.', substr(r.item, length('relacl:') + 1);
+    END IF;
 
     -- NULL en relacl = el ACL por defecto del dueño: ni anon ni authenticated tenían nada.
     SELECT array_agg(x)::aclitem[] INTO v_acl FROM jsonb_array_elements_text(r.value) x;
