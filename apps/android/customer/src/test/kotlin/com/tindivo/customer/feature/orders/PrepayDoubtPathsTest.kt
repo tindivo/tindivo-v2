@@ -520,4 +520,20 @@ class PrepayDoubtPathsTest : PrepayHarness() {
                 assertEquals(label, null, env.state.photo)
             }
         }
+
+    @Test
+    fun `M4 la captura que ya estaba en revision se olvida si el detalle dice que la rechazaron`() =
+        runTest(dispatcher) {
+            memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
+            val inReview = prepayInfo(status = "validando", canUploadProof = false, proofAttempt = 1)
+            val env = open { gateway.infoResult = ApiResult.Success(inReview) }
+            assertEquals(SendState.Sent, env.state.send)
+
+            env.detail(PaymentTurn("validando", 1))
+            assertEquals(SendState.Sent, env.state.send)
+            env.detail(awaiting.copy(proofAttempts = 1))
+            runCurrent()
+
+            assertEquals(SendState.Idle, env.state.send)
+        }
 }
