@@ -77,6 +77,14 @@ const ProblemForClientsSchema = ProblemDetailsSchema.extend({
         'GET /customer/orders/{id}. Solo va si ese pedido es de la cuenta de la sesión; puede faltar',
     )
     .optional(),
+  previousShortId: z
+    .string()
+    .describe(
+      'Solo en el 409 `conflict` de POST /business/orders que avisa de un posible repetido: el `short_id` del pedido ' +
+        'manual reciente del mismo negocio que este envío podría repetir. No se creó nada; con otra `Idempotency-Key` ' +
+        'sí se crea. Sin este campo, el 409 es de una clave que ya se usó',
+    )
+    .optional(),
 })
 
 function successContent(res: SuccessResponse): JsonSchema | undefined {

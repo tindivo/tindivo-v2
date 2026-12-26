@@ -86,5 +86,10 @@ export const ProblemDetailsSchema = z.object({
   blockingShortId: z.string().optional(),
   /** El UUID de ese mismo pedido, para abrirlo. Solo si es de la cuenta que pide; puede faltar. */
   blockingOrderId: z.string().uuid().optional(),
+  /**
+   * Solo en el 409 de `POST /business/orders` que avisa de un pedido anterior sin clave (CAX-B-006): su `short_id`. Ese
+   * envío no creó nada. El 409 de una clave que ya creó un pedido no lo lleva.
+   */
+  previousShortId: z.string().optional(),
 })
 export type ProblemDetails = z.infer<typeof ProblemDetailsSchema>

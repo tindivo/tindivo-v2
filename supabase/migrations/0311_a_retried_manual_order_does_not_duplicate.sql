@@ -112,9 +112,17 @@ begin
           where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key
             and expires_at < now();
       else
-        -- Sin respuesta guardada: esta clave ya avisó de un pedido anterior (abajo) y no creó ninguno.
-        if v_existing.request_hash <> p_request_hash or v_existing.response = '{}'::jsonb then
+        if v_existing.request_hash <> p_request_hash then
           raise exception 'idempotency_conflict' using errcode = 'IK409';
+        end if;
+        -- Sin respuesta guardada: esta clave ya avisó de un pedido anterior (abajo) y no creó ninguno. Si se perdió
+        -- ese aviso, se repite igual: decir que la clave ya creó un pedido sería falso.
+        if v_existing.response = '{}'::jsonb then
+          select short_id into v_previous_short_id from public.orders where id = v_existing.resource_id;
+          if v_previous_short_id is null then
+            raise exception 'idempotency_conflict' using errcode = 'IK409';
+          end if;
+          return jsonb_build_object('replayed', false, 'data', null, 'previousShortId', v_previous_short_id);
         end if;
         -- FOR SHARE (CAX-A-002): si alguien está cancelando ese pedido, espera y decide con lo que quedó.
         select status into v_status from public.orders

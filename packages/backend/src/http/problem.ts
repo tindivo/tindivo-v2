@@ -28,6 +28,8 @@ interface ProblemOptions {
   blockingShortId?: string | undefined
   /** Su UUID, solo si el pedido es de la cuenta que pide. */
   blockingOrderId?: string | undefined
+  /** Solo en `POST /business/orders`: el pedido manual anterior que este envío podría repetir (CAX-B-006). */
+  previousShortId?: string | undefined
 }
 
 /** Respuesta de error canónica (RFC 9457 Problem Details). */
@@ -45,6 +47,7 @@ export function problem(code: ApiErrorCode, opts: ProblemOptions = {}): Response
     ...(opts.transfer === undefined ? {} : { transfer: opts.transfer }),
     ...(opts.blockingShortId === undefined ? {} : { blockingShortId: opts.blockingShortId }),
     ...(opts.blockingOrderId === undefined ? {} : { blockingOrderId: opts.blockingOrderId }),
+    ...(opts.previousShortId === undefined ? {} : { previousShortId: opts.previousShortId }),
   }
   return Response.json(body, {
     status,

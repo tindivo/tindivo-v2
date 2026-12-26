@@ -136,11 +136,14 @@ export async function POST(req: Request): Promise<Response> {
       throw new Error(error.message)
     }
     if (data?.previousShortId) {
-      // CAX-B-006: tampoco lleva la palabra «idempotency», por lo mismo de arriba.
-      throw new DomainError(
-        `Ya hay un pedido reciente de este cliente (#${data.previousShortId}). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.`,
-        'conflict',
-      )
+      // CAX-B-006: tampoco lleva la palabra «idempotency», por lo mismo de arriba. `previousShortId` lo distingue del
+      // otro 409: este envío no creó ningún pedido.
+      return problem('conflict', {
+        detail: `Ya hay un pedido reciente de este cliente (#${data.previousShortId}). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.`,
+        previousShortId: data.previousShortId,
+        requestId,
+        headers: corsHeaders(req),
+      })
     }
     // `replayed` va también en el cuerpo: CORS no expone la cabecera y el panel la necesita.
     const replayed = data?.replayed === true

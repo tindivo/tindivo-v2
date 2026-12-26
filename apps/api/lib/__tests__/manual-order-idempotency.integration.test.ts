@@ -88,6 +88,7 @@ async function enviar(body: unknown, key: string | null, token = tokens.a) {
     data?: { id: string; shortId: string; replayed: boolean }
     code?: string
     detail?: string
+    previousShortId?: string
   }
   return { ...json, status: res.status, replayed: res.headers.get('idempotency-replayed') }
 }
@@ -341,18 +342,47 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(reintento.code).toBe('conflict')
     expect(reintento.detail).toMatch(AVISO)
     expect(reintento.detail).toContain(viejo.shortId)
+    expect(reintento.previousShortId).toBe(viejo.shortId)
     // El panel de 66658c34 reenvía solo si lee esa palabra (CAX-B-004).
     expect(JSON.stringify(reintento).toLowerCase()).not.toContain('idempotency')
 
     // La misma clave otra vez (otro corte): tampoco crea.
     const otraVez = await enviar(body, key)
-    expect(otraVez.status).toBe(409)
+    expect(otraVez).toMatchObject({ status: 409, code: 'conflict', previousShortId: viejo.shortId })
+    expect(otraVez.detail).toMatch(AVISO)
     expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
 
     // Era de verdad otro pedido: clave nueva, se crea y no vuelve a avisar.
     expect((await enviar(body, clave())).status).toBe(201)
     expect((await enviar(body, clave())).status).toBe(201)
     expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
+  })
+
+  it('el 409 de una clave ya usada no lleva `previousShortId`', async () => {
+    const body = conNombre('Vecina Clave Usada')
+    const key = clave()
+    expect((await enviar(body, key)).status).toBe(201)
+    const otroCuerpo = await enviar({ ...body, totalAmount: 45 }, key)
+    expect([otroCuerpo.status, otroCuerpo.code]).toEqual([409, 'conflict'])
+    expect(otroCuerpo).not.toHaveProperty('previousShortId')
+
+    // Tampoco si el pedido que creó ya está cancelado, ni si la clave avisó y ahora trae otro cuerpo.
+    const { error } = await db
+      .from('orders')
+      .update({ status: 'cancelled' })
+      .eq('customer_phone', body.customerPhone)
+    expect(error, error?.message).toBeNull()
+    const cancelado = await enviar(body, key)
+    expect(cancelado.status).toBe(409)
+    expect(cancelado).not.toHaveProperty('previousShortId')
+
+    const repetido = conNombre('Vecina Clave Que Avisó')
+    await crearConApiVieja(repetido)
+    const avisada = clave()
+    expect(await enviar(repetido, avisada)).toHaveProperty('previousShortId')
+    const cambiado = await enviar({ ...repetido, totalAmount: 45 }, avisada)
+    expect(cambiado.status).toBe(409)
+    expect(cambiado).not.toHaveProperty('previousShortId')
   })
 
   it.each([

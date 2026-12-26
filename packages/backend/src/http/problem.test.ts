@@ -139,5 +139,6 @@ describe('PB-1 · pedido bloqueado por un pago rechazado sin resolver', () => {
       unknown
     >
     expect('blockingShortId' in body).toBe(false)
+    expect('previousShortId' in body).toBe(false)
   })
 })
