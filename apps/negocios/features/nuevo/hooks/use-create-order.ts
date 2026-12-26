@@ -207,6 +207,10 @@ export function useCreateOrder() {
         // único 409 de esta ruta.
         // Esta clave ya creó un pedido y los datos no coinciden (o aquel se canceló). Antes se
         // reenviaba solo con otra clave: eso era el duplicado.
+        // Si con ella viajó antes otro pedido, el que entró es uno solo: de los demás sigue sin saberse (D-R2-2).
+        if (attempt.wasMixed && !('previousShortId' in err.problem)) {
+          toldRef.current = settleAttempt(account, attempt, 'replayed')
+        }
         avisarYaRegistrado()
         return
       }

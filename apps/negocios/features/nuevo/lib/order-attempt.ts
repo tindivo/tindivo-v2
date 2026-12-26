@@ -279,7 +279,8 @@ export function releaseAttempt(account: string | null, key: string): void {
  *
  * - `new`: ningún envío anterior con la clave había entrado. Este se creó ahora, o no se creó ninguno porque hay uno
  *   reciente del mismo cliente (`previousShortId`).
- * - `replayed`: el que entró es este mismo, en un envío anterior. Hay duda solo si ya entonces había viajado otro.
+ * - `replayed`: el que entró es uno de los anteriores: este mismo o, con un 409 sin `previousShortId`, uno con otros datos.
+ *   Hay duda solo si ya entonces habían viajado dos.
  */
 export function settleAttempt(
   account: string | null,

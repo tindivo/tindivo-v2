@@ -152,9 +152,12 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     guardar()
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
     await recargar()
-    await enviar(abrir())
+    const error = await enviar(abrir())
     expect(post.mock.lastCall?.[2]).toBe(VIEJA)
     expect(creados).toHaveLength(1)
+    // El de producción no guardaba la hora: cuenta como de hace rato, y puede ser otro igual. Se dice, no se da por creado.
+    if (_f === 'el de producción') expect(error).toContain('Un pedido igual ya quedó registrado')
+    else expect(error).toBeNull()
   })
 
   it('había entrado y el de ahora es otro: lo avisa sin crearlo, y el siguiente toque sí lo crea', async () => {
@@ -280,6 +283,21 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
   })
 
+  it('el primero nunca entró; el segundo sí, con la respuesta perdida, y se corrige: el 409 no borra el recordatorio del primero', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    const form = abrir()
+    corte = 'vuelta'
+    await enviar(form, OTRO)
+    const corregido = { ...OTRO, amount: '35' }
+    expect(await enviar(form, corregido)).toContain('ya quedó registrado')
+    expect(creados.map((c) => c.celular)).toEqual(['987654002'])
+    // Ya se le pidió mirar Pedidos: con los mismos datos no se pregunta otra vez.
+    leer()
+    expect(await enviar(form, corregido)).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
   it('el segundo se cortó y se vuelve al primero, que se crea: el recordatorio del segundo sigue', async () => {
     corte = 'ida'
     await enviar(abrir())
@@ -309,6 +327,19 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(await enviar(form, OTRO)).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654002'])
     expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('el mismo 409, y en ese formulario se escribe otro pedido: ese sí pregunta', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    sinClave = ['Vecina']
+    const form = abrir()
+    await enviar(form, OTRO)
+    leer()
+    expect(await enviar(form, { name: 'Un tercero', phone: '911111111' })).toContain(
+      'no sabemos si entró',
+    )
+    expect(creados).toEqual([])
   })
 
   it('el mismo 409, y la cajera se va sin tocar otra vez: el primero sigue pendiente', async () => {
