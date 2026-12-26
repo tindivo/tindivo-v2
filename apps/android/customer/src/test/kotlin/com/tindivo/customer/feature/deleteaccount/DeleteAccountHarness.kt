@@ -8,6 +8,7 @@ import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartSerializer
@@ -78,6 +79,9 @@ internal abstract class DeleteAccountHarness {
 
     /** Los borrados pedidos: también «en disco». */
     protected val intents = MemoryDeletionIntents()
+
+    /** Lo que otras features guardan de la cuenta, además de Entregas y las capturas: la prueba lo añade. */
+    protected val moreAccountData = mutableSetOf<AccountScopedData>()
 
     /** La marca de «ya respondí la reseña»: también está «en disco», la comparten todas las limpiezas. */
     protected val reviewPrompt =
@@ -167,7 +171,7 @@ internal abstract class DeleteAccountHarness {
             cartStore,
             OrderAttemptLedger(flakyLedger, FakeAttemptLookup()),
             reviewPrompt,
-            setOf(courier, ProofDoubts(flakyProofDoubts)),
+            setOf(courier, ProofDoubts(flakyProofDoubts)) + moreAccountData,
             store,
             journal,
             intents,

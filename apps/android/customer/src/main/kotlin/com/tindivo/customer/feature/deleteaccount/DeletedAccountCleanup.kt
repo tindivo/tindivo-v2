@@ -66,7 +66,8 @@ enum class DeletionNote {
  * - la marca de la pregunta de reseña ([ReviewPromptStore.forgetAccount]): también solo suya;
  * - lo que otras features guardan a nombre de esa cuenta ([AccountScopedData]): hoy, el intento de Tindivo Entregas
  *   (`tindivo_courier_ledger.json`), solo suyo y después de que termine un envío suyo en curso; y las capturas de pago
- *   que no se sabe si llegaron (`tindivo_proof_doubts.json`), que con la sesión cerrada ya no se vuelven a anotar;
+ *   que no se sabe si llegaron (`tindivo_proof_doubts.json`), que con la sesión cerrada ya no se vuelven a anotar; y la
+ *   identidad de avisos (`tindivo_push_installation.json`), que deja de nombrarla;
  * - la bolsa, en dos pasos. Primero [CartStore.purgeOwnedBy]: la bolsa repuesta con «Volver a pedir», y la que esa cuenta
  *   intentó enviar (su reserva lleva el identificador), son de la cuenta y se borran siempre, también al retomar en otro
  *   proceso y aunque entretanto haya entrado otra persona. Después

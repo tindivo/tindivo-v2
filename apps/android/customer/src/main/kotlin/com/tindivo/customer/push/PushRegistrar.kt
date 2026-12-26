@@ -149,7 +149,13 @@ class PushRegistrar(
             // Con la cuenta atada, no `null`: una escritura tardía solo puede soltar ESA cuenta (H3).
             val bound = installations.current()?.accountId
             // Sin cuenta atada no hay nada que soltar, pero la bandeja se vacía igual (RV-1).
-            if (bound == null) presenter.clearTray() else closeAccount(accountId = bound, hasSession = false)
+            if (bound == null) {
+                presenter.clearTray()
+                // La cuenta borrada pudo soltarse antes de llegar aquí ([forgetAccount]): falta su token.
+                finishClose(pending = null, hasSession = false)
+            } else {
+                closeAccount(accountId = bound, hasSession = false)
+            }
             releasePending = false
         } catch (ignored: IOException) {
             // No se sabe si queda una cuenta atada: falla cerrada. Ningún aviso se pinta hasta que una entrada suelte lo
@@ -277,6 +283,21 @@ class PushRegistrar(
         withContext(NonCancellable) { closeAccount(accountId, hasSession = true) }
     }
 
+    /**
+     * [accountId] se borró en el servidor: su identificador sale de lo guardado. Con el [mutex], y con su sesión ya
+     * cerrada por quien llama: un registro suyo en vuelo termina antes y ninguno posterior vuelve a atarla. El token de FCM
+     * que falte borrar queda pendiente, sin la cuenta. Si el registro en vuelo no termina a tiempo, lanza: se reintenta.
+     */
+    suspend fun forgetAccount(accountId: String) {
+        withTimeoutOrNull(registrationWaitMs) { mutex.lock() }
+            ?: throw IOException("Hay un registro de avisos en curso")
+        try {
+            installations.forgetAccount(accountId)
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     private suspend fun closeAccount(
         accountId: String?,
         hasSession: Boolean,
@@ -312,12 +333,24 @@ class PushRegistrar(
                 // Un aviso que esperaba el candado pudo pintarse entre el `finally` y `revoke`: se vacía otra vez.
                 presenter.clearTray()
                 deleteTokenAfterFailure(accountId)
-                null
-            } ?: return
+                return
+            }
+        if (pending == null) ifDiskAllows { finishClose(null, hasSession) } else finishClose(pending, hasSession)
+    }
+
+    /**
+     * La baja de [pending] y el borrado del token. Sin [pending] no había nada atado, o la cuenta se borró y ya se soltó
+     * ([forgetAccount]): solo puede faltar el token.
+     */
+    private suspend fun finishClose(
+        pending: PendingCleanup?,
+        hasSession: Boolean,
+    ) {
+        if (pending == null && tokenPending().isEmpty()) return
         val locked = withTimeoutOrNull(registrationWaitMs) { mutex.lock() } != null
         try {
             if (locked) {
-                if (hasSession) withTimeoutOrNull(unregisterTimeoutMs) { unregisterServer(pending) }
+                if (hasSession && pending != null) withTimeoutOrNull(unregisterTimeoutMs) { unregisterServer(pending) }
                 withTimeoutOrNull(unregisterTimeoutMs) { cleanTokenLocked() }
             }
         } finally {
@@ -361,16 +394,17 @@ class PushRegistrar(
     /** La baja de [pending] en el servidor, con la sesión de su cuenta: un 409 o un fallo de red se reintentan. */
     private suspend fun unregisterServer(pending: PendingCleanup) {
         val installId = pending.installId.toUuidOrNull()
-        if (installId == null) {
+        val account = pending.accountId
+        if (installId == null || account == null) {
             installations.serverDone(pending.installId)
             return
         }
-        var result = devices.unregister(installId, pending.accountId)
+        var result = devices.unregister(installId, account)
         var retries = 0
         while (result is ApiResult.Failure && retries < UNREGISTER_RETRIES && result.retryable()) {
             retries++
             delay(RETRY_DELAY_MS * retries)
-            result = devices.unregister(installId, pending.accountId)
+            result = devices.unregister(installId, account)
         }
         if (result is ApiResult.Success) installations.serverDone(pending.installId)
     }

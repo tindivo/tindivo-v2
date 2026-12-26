@@ -40,11 +40,13 @@ fun PushInstallation.belongsTo(session: SessionState.SignedIn): Boolean =
  * sesión de esa cuenta, así que solo se puede reintentar si vuelve a entrar) y el borrado del token de FCM (no necesita
  * sesión: se reintenta al arrancar y en cada registro). Sobrevive al proceso. Puede haber varias a la vez (un segundo
  * cierre de sesión no borra la obligación del primero): cada una se identifica por su [installId].
+ *
+ * [accountId] es `null` si esa cuenta se borró: su fila en el servidor se fue con ella y solo puede faltar el token.
  */
 @Serializable
 data class PendingCleanup(
     val installId: String,
-    val accountId: String,
+    val accountId: String?,
     val serverDone: Boolean = false,
     val tokenDone: Boolean = false,
 ) {
@@ -108,6 +110,13 @@ interface PushInstallationStore {
      * ningún aviso del `installId` anterior es de esta instalación.
      */
     suspend fun beginSignOut(accountId: String?): PendingCleanup?
+
+    /**
+     * [accountId] ya no existe: en UN paso, su identificador deja de estar en el aparato. Si la instalación aún es suya, se
+     * cambia por una nueva sin cuenta; de sus limpiezas solo queda, sin la cuenta, la que tenga el token por borrar.
+     * Repetirlo no hace daño, y un [beginSignOut] de esa cuenta que llegue después no encuentra nada atado.
+     */
+    suspend fun forgetAccount(accountId: String)
 
     /** Las limpiezas que faltan (de la más vieja a la más nueva). */
     suspend fun pending(): List<PendingCleanup>
@@ -198,6 +207,29 @@ class DataStorePushInstallationStore(
             }
         }
         return result
+    }
+
+    override suspend fun forgetAccount(accountId: String) {
+        store.updateData { snapshot ->
+            val bound = snapshot.installation?.takeIf { it.accountId == accountId }
+            val all =
+                if (bound == null) {
+                    snapshot.pending
+                } else {
+                    snapshot.pending.withCleanup(PendingCleanup(bound.installId, accountId))
+                }
+            snapshot.copy(
+                installation = if (bound == null) snapshot.installation else PushInstallation(newId().toString()),
+                pending =
+                    all.mapNotNull {
+                        if (it.accountId == accountId) {
+                            it.copy(accountId = null, serverDone = true).takeUnless { left -> left.done }
+                        } else {
+                            it
+                        }
+                    },
+            )
+        }
     }
 
     override suspend fun pending(): List<PendingCleanup> = store.data.first().pending
