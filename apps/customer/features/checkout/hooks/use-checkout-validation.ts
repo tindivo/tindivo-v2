@@ -55,8 +55,8 @@ export function useCheckoutValidation(checkout: CheckoutViewModel): UseCheckoutV
   const [attempted, setAttempted] = useState(false)
 
   const cashAmount = useMemo(
-    () => payingAmount(cashChoice, cashCustom, total),
-    [cashChoice, cashCustom, total],
+    () => payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange }),
+    [cashChoice, cashCustom, total, maxCashBill, maxChange],
   )
   const cashChange = useMemo(() => changeFor(cashAmount, total), [cashAmount, total])
 

@@ -83,6 +83,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     setBlocked,
     setShowOtpSheet,
     maxCashBill,
+    maxChange,
     refreshMaxChange,
     customerNote,
     hasDeliveryHistory,
@@ -183,8 +184,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
   }
 
-  // Un solo intento de pedido a la vez: entre el toque y `setLoading(true)` hay
-  // esperas (el techo del efectivo) y un segundo toque no debe abrir otro flujo.
+  // Un solo intento de pedido a la vez: un segundo toque no debe abrir otro flujo.
   const placingRef = useRef(false)
 
   async function placeOrder(options?: PlaceOrderOptions) {
@@ -194,7 +194,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   async function placeOrderOnce(options?: PlaceOrderOptions) {
     const triggerSubmittedSound = createAudioTrigger('orderSubmitted')
     const selectedPayment = options?.paymentIntent ?? payment
-    const paying = payingAmount(cashChoice, cashCustom, total)
+    const paying = payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange })
     setError(null)
 
     // Validar cambio de teléfono.
@@ -212,6 +212,10 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       return
     }
 
+    // Ocupado desde aquí, antes de cualquier espera: `loading` apaga las opciones de la pantalla. Sin eso, quien tocaba
+    // Yape mientras se consultaba el vuelto o el GPS veía Yape marcado y el pedido salía en efectivo.
+    setLoading(true)
+
     // `deliveryMethod !== 'pickup'`: en recojo no se pregunta el billete ni se
     // manda, así que este techo —que es el del sencillo del motorizado— no
     // tiene nada contra qué comparar. Ver el `cashPayingWith` de más abajo.
@@ -224,13 +228,13 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       const mal = cashError(paying, { total, maxCashBill, maxChange: freshMaxChange })
       if (mal) {
         setError(mal)
+        setLoading(false)
         return
       }
     }
 
-    // El botón queda ocupado desde aquí: la bolsa se revisa contra el menú de
-    // este momento (el negocio pudo cambiar un plato desde que se validó).
-    setLoading(true)
+    // La bolsa se revisa contra el menú de este momento (el negocio pudo
+    // cambiar un plato desde que se validó).
     const cartValidation = await refreshCartValidation(
       (businessId) => api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
       useCart.getState,

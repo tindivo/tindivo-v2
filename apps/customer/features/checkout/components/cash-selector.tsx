@@ -1,7 +1,8 @@
 'use client'
 
 import { cn, Icon } from '@tindivo/ui'
-import { cashError, changeFor, roundCustomCash } from '@/features/checkout/lib/cash'
+import { useState } from 'react'
+import { cashError, changeFor } from '@/features/checkout/lib/cash'
 import { soles } from '@/features/checkout/lib/format'
 import { CASH_CHIPS, type CashChoice } from '@/features/checkout/types'
 
@@ -76,11 +77,10 @@ export function CashSelector({
   const error = cashError(cashAmount, { total, maxCashBill, maxChange })
   const otro = cashChoice === 'custom'
 
-  function handleBlur() {
-    if (!otro) return
-    const n = Number.parseFloat(cashCustom)
-    if (!Number.isNaN(n) && n > 0) setCashCustom(roundCustomCash(n, total).toFixed(2))
-  }
+  // Mientras se escribe se ve lo tecleado; al salir, lo que se va a declarar. Se calcula y no se guarda: si el total
+  // cambia después, el campo no se queda enseñando un monto distinto del que se envía.
+  const [escribiendo, setEscribiendo] = useState(false)
+  const montoVisible = escribiendo || cashAmount <= 0 ? cashCustom : cashAmount.toFixed(2)
 
   const tono = error ? 'danger' : cashChange > 0 ? 'success' : 'muted'
 
@@ -163,10 +163,11 @@ export function CashSelector({
             inputMode="decimal"
             aria-label="Monto con el que vas a pagar"
             placeholder={total.toFixed(2)}
-            value={cashCustom}
+            value={montoVisible}
             maxLength={String(maxDeclarable.toFixed(2)).length}
             onChange={(e) => setCashCustom(e.target.value.replace(/[^\d.]/g, ''))}
-            onBlur={handleBlur}
+            onFocus={() => setEscribiendo(true)}
+            onBlur={() => setEscribiendo(false)}
           />
         </div>
       )}

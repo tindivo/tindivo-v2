@@ -87,30 +87,41 @@ describe('cashError', () => {
 })
 
 describe('payingAmount · lo que se declara es lo que se ve', () => {
+  const con = (total: number) => ({ ...BASE, total })
+
   it('«Exacto» es el total al céntimo', () => {
     // Se enviaba redondeado a S/48.00 y `create_customer_order` lo rechazaba por no cubrir el total.
     for (const total of [48.2, 48.1, 48.7, 50]) {
-      expect(payingAmount('exact', '', total)).toBe(total)
-      expect(cashError(payingAmount('exact', '', total), { ...BASE, total })).toBeNull()
+      expect(payingAmount('exact', '', con(total))).toBe(total)
+      expect(cashError(payingAmount('exact', '', con(total)), con(total))).toBeNull()
     }
   })
 
   it('un billete es su valor', () => {
-    expect(payingAmount('50', '', 48.2)).toBe(50)
-    expect(changeFor(payingAmount('50', '', 48.2), 48.2)).toBe(1.8)
+    expect(payingAmount('50', '', con(48.2))).toBe(50)
+    expect(changeFor(payingAmount('50', '', con(48.2)), 48.2)).toBe(1.8)
   })
 
   it('el monto escrito sube a S/0.50 y nunca baja del total', () => {
-    expect(payingAmount('custom', '48.20', 48.2)).toBe(48.2)
-    expect(payingAmount('custom', '48.30', 48.2)).toBe(48.5)
-    expect(payingAmount('custom', '60', 48.2)).toBe(60)
-    expect(roundCustomCash(60.5, 48.2)).toBe(60.5)
+    expect(payingAmount('custom', '48.20', con(48.2))).toBe(48.2)
+    expect(payingAmount('custom', '48.21', con(48.2))).toBe(48.5)
+    expect(payingAmount('custom', '60', con(48.2))).toBe(60)
+    expect(roundCustomCash(60.5, con(48.2))).toBe(60.5)
   })
 
-  it('un monto que no alcanza sigue sin alcanzar', () => {
-    expect(cashError(payingAmount('custom', '40', 48.2), { ...BASE, total: 48.2 })).toMatch(
-      /cubrir/,
-    )
-    expect(payingAmount('custom', '', 48.2)).toBe(0)
+  it('el máximo que la pantalla anuncia siempre se acepta', () => {
+    for (const total of [20, 38, 45.2, 48.2, 49.9, 60.3]) {
+      for (const maxChange of [0, 0.3, 10, 50]) {
+        const limits = { total, maxCashBill: 100, maxChange }
+        const paga = payingAmount('custom', maxDeclarable(limits).toFixed(2), limits)
+        expect(cashError(paga, limits), `total ${total}, vuelto ${maxChange}`).toBeNull()
+      }
+    }
+  })
+
+  it('un monto que no alcanza, o que se pasa, sigue sin valer', () => {
+    expect(cashError(payingAmount('custom', '40', con(48.2)), con(48.2))).toMatch(/cubrir/)
+    expect(cashError(payingAmount('custom', '98.30', con(48.2)), con(48.2))).toMatch(/vuelto sería/)
+    expect(payingAmount('custom', '', con(48.2))).toBe(0)
   })
 })

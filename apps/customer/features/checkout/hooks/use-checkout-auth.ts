@@ -30,13 +30,16 @@ export function useCheckoutAuth(state: CheckoutState) {
   const sheetOpen = useOnboarding((s) => s.open)
   const openedSheetRef = useRef(false)
   const profilePromptedRef = useRef(false)
+  // Solo si la bolsa está vacía, no la bolsa entera: esta carga repone la dirección predeterminada y el nombre, así que
+  // no puede repetirse cada vez que el cliente toca el pago o el método de entrega.
+  const bolsaVacia = cart.count() === 0
 
   useEffect(() => {
     // Espera a que la bolsa se rehidrate desde localStorage antes de decidir: en una
     // carga directa/refresh de /checkout el store arranca vacío (skipHydration) y sin
     // este guard redirigiría al home aunque la bolsa exista.
     if (!cartHydrated) return
-    if (cart.count() === 0 && !confirmed) {
+    if (bolsaVacia && !confirmed) {
       router.replace('/')
       return
     }
@@ -167,5 +170,5 @@ export function useCheckoutAuth(state: CheckoutState) {
       setAddressId(pickDefaultAddress(addrs ?? [])?.id ?? null)
       setAuthReady(true)
     })
-  }, [cart, cartHydrated, confirmed, router, sheetOpen])
+  }, [bolsaVacia, cartHydrated, confirmed, router, sheetOpen])
 }

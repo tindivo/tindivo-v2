@@ -238,7 +238,12 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-5 px-4 pt-3.5 pb-4">
+      {/* `fieldset` para apagar de una vez todo lo que se elige mientras el pedido se envía: lo que se ve marcado tiene
+          que ser lo que sale. Ver `placeOrder`. */}
+      <fieldset
+        disabled={loading || locating}
+        className="m-0 flex min-w-0 flex-1 flex-col gap-5 border-0 px-4 pt-3.5 pb-4"
+      >
         <CartValidationBanner />
 
         {/* ── 1 · TU PEDIDO ──
@@ -522,7 +527,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
             <span className="tabular-nums">{soles(total)}</span>
           </div>
         </section>
-      </div>
+      </fieldset>
 
       {/* ── CTA ──
           `env(safe-area-inset-bottom)` en línea, como el `BottomActionBar` del

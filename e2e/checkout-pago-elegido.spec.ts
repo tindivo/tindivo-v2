@@ -41,6 +41,11 @@ test('Yape y el billete elegidos siguen ahí al volver, y eso es lo que se enví
     return enviados[antes]
   }
 
+  let cargasDeDirecciones = 0
+  page.on('request', (r) => {
+    if (r.url().includes('/rest/v1/customer_addresses')) cargasDeDirecciones += 1
+  })
+
   await page.goto('/entrar')
   await page.getByRole('button', { name: 'Iniciar sesión' }).click()
   const form = page.locator('form').filter({ hasText: 'Hola de nuevo' })
@@ -61,8 +66,13 @@ test('Yape y el billete elegidos siguen ahí al volver, y eso es lo que se enví
 
   // Yape al recibir: salir a la carta, volver y recargar.
   const yape = page.getByRole('radio', { name: /Yape o Plin\s*, al recibir/ })
+  await page.waitForLoadState('networkidle')
+  const cargasAntes = cargasDeDirecciones
   await page.locator('label').filter({ has: yape }).click()
   await expect(yape).toBeChecked()
+  // Tocar el pago no vuelve a cargar la cuenta: esa carga repone la dirección predeterminada sobre la elegida.
+  await page.waitForTimeout(1_000)
+  expect(cargasDeDirecciones).toBe(cargasAntes)
   await page.getByRole('button', { name: 'Volver' }).click()
   await page.waitForURL(/negocio/)
   await irAPagar(page)
@@ -80,4 +90,20 @@ test('Yape y el billete elegidos siguen ahí al volver, y eso es lo que se enví
   await irAPagar(page)
   await expect(page.getByText(/El motorizado sale con tu vuelto/)).toBeVisible()
   expect(await confirmar()).toMatchObject({ paymentIntent: 'pending_cash', cashPayingWith: 50 })
+
+  // Mientras se envía no se puede marcar otro pago: se veía Yape y salía el efectivo que ya iba en camino.
+  let soltar = () => {}
+  const espera = new Promise<void>((r) => {
+    soltar = r
+  })
+  await page.route('**/rpc/effective_max_change', async (route) => {
+    await espera
+    await route.continue()
+  })
+  const enviado = confirmar()
+  await expect(yape).toBeDisabled()
+  await expect(efectivo).toBeChecked()
+  soltar()
+  expect(await enviado).toMatchObject({ paymentIntent: 'pending_cash', cashPayingWith: 50 })
+  await expect(yape).toBeEnabled()
 })

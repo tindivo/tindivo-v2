@@ -43,23 +43,28 @@ export const CASH_STEP = 0.5
 
 /**
  * Sube al múltiplo de S/0.50. Hacia ARRIBA: al más cercano, S/48.20 bajaba a S/48.00 y ya no cubría el total. El monto
- * justo no se toca, es el mismo «Exacto» escrito a mano.
+ * justo no se toca, es el mismo «Exacto» escrito a mano. Si al subir se pasa del máximo que la pantalla anuncia, baja al
+ * múltiplo anterior: lo que se le dice que puede pagar tiene que valer.
  */
-export function roundCustomCash(amount: number, total: number): number {
+export function roundCustomCash(amount: number, limits: CashLimits): number {
   const cents = Math.round(amount * 100)
-  if (cents === Math.round(total * 100)) return total
+  const total = Math.round(limits.total * 100)
+  if (cents === total) return limits.total
   const step = CASH_STEP * 100
-  return (Math.ceil(cents / step) * step) / 100
+  const max = Math.round(maxDeclarable(limits) * 100)
+  const up = Math.ceil(cents / step) * step
+  const down = Math.floor(cents / step) * step
+  return (cents <= max && up > max && down >= total ? down : up) / 100
 }
 
 /**
  * Con cuánto paga, en soles. Es lo que se valida, lo que se pinta y lo que se envía: el envío lo redondeaba por su
  * cuenta y un «Exacto» de S/48.20 llegaba al servidor como S/48.00, que lo rechazaba.
  */
-export function payingAmount(choice: CashChoice, custom: string, total: number): number {
-  if (choice === 'exact') return total
+export function payingAmount(choice: CashChoice, custom: string, limits: CashLimits): number {
+  if (choice === 'exact') return limits.total
   if (choice !== 'custom') return Number(choice)
-  return roundCustomCash(Number.parseFloat(custom) || 0, total)
+  return roundCustomCash(Number.parseFloat(custom) || 0, limits)
 }
 
 /** El vuelto que saldría de pagar con `paying`. Nunca negativo. */

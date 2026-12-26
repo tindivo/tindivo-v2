@@ -253,7 +253,6 @@ export function useCheckoutState(): CheckoutState {
   )
   const cashChoice = paymentChoice?.cash ?? 'exact'
   const cashCustom = paymentChoice?.cashCustom ?? ''
-  const [prepayWasForced, setPrepayWasForced] = useState(false)
   const [customerNote, setCustomerNote] = useState('')
   const [geoBlock, setGeoBlock] = useState<GeoBlockKind | null>(null)
   const [prepayThreshold, setPrepayThreshold] = useState(DEFAULT_PREPAY_THRESHOLD)
@@ -437,11 +436,7 @@ export function useCheckoutState(): CheckoutState {
 
   // Se calcula en cada render y no con un efecto que corrige después: así no hay un instante en que se vea o se pueda
   // enviar un pago que este pedido no admite, ni se pierde lo que el cliente eligió.
-  const payment = effectivePayment({
-    choice: paymentChoice,
-    mustPrepay,
-    wasForced: prepayWasForced,
-  })
+  const payment = effectivePayment(paymentChoice, mustPrepay)
 
   // Máximo declarable = mín(billete máximo, total + vuelto máximo). La fórmula
   // vive en `lib/cash.ts` con el resto de la regla del vuelto.
@@ -596,14 +591,15 @@ export function useCheckoutState(): CheckoutState {
     }
   }, [cartHydrated, cart.businessId])
 
-  // Solo cuenta lo que el cliente llegó a ver: `checkout/page.tsx` no monta la pantalla hasta `authReady`, que llega
-  // después de saber si la cuenta obliga a prepagar.
+  // A quien no eligió nada y vio «antes de recibir» marcado se le guarda como su elección: si la obligación se levanta,
+  // pasarlo solo a efectivo sería cambiarle el pago sin avisar. Lo que ya eligió no se pisa. Con `authReady`, porque
+  // antes de eso `checkout/page.tsx` no enseña la pantalla.
   //
   // `isNewUser`/`hasDeliveryHistory` NO alimentan `mustPrepay` (0211): un cliente sin historial puede elegir «al
   // recibir» y el servidor decide al confirmar, con el GPS que recién ahí se captura (`use-checkout-actions.ts`).
   useEffect(() => {
-    if (authReady && mustPrepay) setPrepayWasForced(true)
-  }, [authReady, mustPrepay])
+    if (authReady && mustPrepay && !paymentChoice) setPaymentChoice({ intent: 'prepaid' })
+  }, [authReady, mustPrepay, paymentChoice, setPaymentChoice])
 
   const reference =
     deliveryMethod === 'delivery' ? (selectedAddress?.reference ?? manualAddr.reference) : ''
