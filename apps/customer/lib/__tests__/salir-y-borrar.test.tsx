@@ -86,6 +86,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(async () => {
+  vi.useRealTimers()
   for (const c of cerrar) c()
   cerrar = []
   await reposar()
@@ -150,4 +151,89 @@ describe('borrar la cuenta', () => {
     const p = await abrirPanel()
     expect(p.caja.textContent).toContain('primero tienes que iniciar sesión')
   })
+})
+
+describe.each([
+  ['Cerrar sesión', 'local'],
+  ['Perdí mi teléfono', 'global'],
+])('«%s» en Mi cuenta', (boton, scope) => {
+  const FALLO = 'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.'
+  const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
+  const abrirCuenta = async () => {
+    entra('cliente-a')
+    vi.stubGlobal('confirm', () => true)
+    return abrir(async () => {
+      const { default: CuentaPage } = await import('@/app/cuenta/page')
+      return <CuentaPage />
+    })
+  }
+  type Pantalla = Awaited<ReturnType<typeof abrirCuenta>>
+  const sigueDentro = (p: Pantalla) => {
+    expect(p.alerta()).toBe(FALLO)
+    expect(ir.replace).not.toHaveBeenCalled()
+    expect(p.boton(boton).disabled).toBe(false)
+  }
+
+  it.each([
+    ['sin red', sinRed],
+    ['un 500', () => Response.json({ msg: 'x' }, { status: 500 })],
+    ['un 503', () => new Response('caído', { status: 503 })],
+  ])('%s: sigue en la pantalla con su sesión, se le dice, y al reintentar sale', async (_n, falla) => {
+    const p = await abrirCuenta()
+    red.responde = { '/logout': falla }
+    await p.tocar(boton)
+    sigueDentro(p)
+    expect(guardada()).toBe('cliente-a')
+
+    red.responde = {}
+    await p.tocar(boton)
+    expect(ir.replace).toHaveBeenCalledWith('/')
+    expect(p.alerta()).toBeNull()
+    expect(guardada()).toBeNull()
+    expect(cambios().at(-1)).toBe(`cliente-a POST /auth/v1/logout?scope=${scope}`)
+  })
+
+  it('el servidor no contesta: a los 30 s se le dice y el botón se puede volver a tocar', async () => {
+    const p = await abrirCuenta()
+    red.responde = { '/logout': () => new Promise(() => {}) }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { act } = await import('react')
+    await act(async () => {
+      p.boton(boton).click()
+      await vi.advanceTimersByTimeAsync(29_000)
+    })
+    expect(p.boton(boton).disabled).toBe(true)
+    expect(p.alerta()).toBeNull()
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)))
+    vi.useRealTimers()
+    sigueDentro(p)
+    expect(guardada()).toBe('cliente-a')
+  })
+
+  it.each([401, 403, 404])('el servidor ya la daba por cerrada (%i): sale', async (status) => {
+    const p = await abrirCuenta()
+    red.responde = { '/logout': () => Response.json({ msg: 'no existe' }, { status }) }
+    await p.tocar(boton)
+    expect(ir.replace).toHaveBeenCalledWith('/')
+    expect(p.alerta()).toBeNull()
+    expect(guardada()).toBeNull()
+  })
+
+  it('entró otra cuenta: como siempre, va al inicio sin aviso y la otra sigue dentro', async () => {
+    const p = await abrirCuenta()
+    entra('cliente-b')
+    await p.tocar(boton)
+    expect(ir.replace).toHaveBeenCalledWith('/')
+    expect(p.alerta()).toBeNull()
+    expect(guardada()).toBe('cliente-b')
+    expect(cambios()).toEqual([])
+  })
+})
+
+it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra, pero no se da por hecho', async () => {
+  entra('cliente-a', -60)
+  red.responde = { 'grant_type=refresh_token': () => Response.json({ msg: 'x' }, { status: 500 }) }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
 })

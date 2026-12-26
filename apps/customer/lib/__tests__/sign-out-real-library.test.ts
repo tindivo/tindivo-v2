@@ -175,7 +175,7 @@ describe.each([
     expect(bajaLocal).toHaveBeenCalledOnce()
     expect(guardada()).toBeNull()
     expect(pedidos()).toBe(0)
-    expect(cerro).toBe(true)
+    expect(cerro).toBe('ok')
   })
 
   it('B entra durante la baja del push: conserva sesión, avisos y pedidos', async () => {
@@ -192,7 +192,7 @@ describe.each([
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('A sale con el token vencido y B entra al renovar: ninguna llamada sale firmada por B', async () => {
@@ -211,7 +211,7 @@ describe.each([
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('B entra mientras responde el cierre de A: conserva sesión y pedidos', async () => {
@@ -229,7 +229,7 @@ describe.each([
     expect(guardada()).toBe('cliente-b')
     nadaDeB()
     expect(pedidos()).toBe(1)
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 
   it('la pantalla enseña a A y la sesión ya es de B: no se cierra la de B', async () => {
@@ -240,7 +240,7 @@ describe.each([
     expect(guardada()).toBe('cliente-b')
     nadaDeB()
     expect(bajaLocal).not.toHaveBeenCalled()
-    expect(cerro).toBe(false)
+    expect(cerro).toBe('stale')
   })
 })
 

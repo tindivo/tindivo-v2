@@ -35,6 +35,8 @@ export default function CuentaPage() {
     updateName,
     signOut,
     signOutEverywhere,
+    signingOut,
+    signOutError,
   } = useAccountPage()
   const [editing, setEditing] = useState<Address | 'new' | null>(null)
   const [editingProfile, setEditingProfile] = useState(false)
@@ -89,7 +91,12 @@ export default function CuentaPage() {
 
           <RecentOrdersPreview orders={orders} />
 
-          <AccountMenu onSignOut={signOut} onSignOutEverywhere={signOutEverywhere} />
+          <AccountMenu
+            onSignOut={signOut}
+            onSignOutEverywhere={signOutEverywhere}
+            signingOut={signingOut}
+            signOutError={signOutError}
+          />
         </div>
       )}
 

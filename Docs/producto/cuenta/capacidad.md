@@ -68,6 +68,7 @@ reglas: [UpdateCustomerProfileRequestSchema, app_settings:support_whatsapp]
 | CA-ACC-07 | Dado una cuenta con reseñas, cuando se borra, entonces cada reseña conserva nota y etiquetas, sin autor y sin comentario, y la pantalla de borrado dice que el comentario se elimina. | CUS-ACC-008 |
 | CA-ACC-08 | Dado la web con la cuenta A abierta, cuando A cierra sesión (en este dispositivo o en todos) y otra cuenta B entra en ese navegador antes de que termine, entonces B conserva su sesión, sus avisos y sus pedidos en pantalla. Prueba: `apps/customer/lib/__tests__/sign-out-real-library.test.ts`. | CUS-AUT-013 |
 | CA-ACC-09 | Dado la web con «Borrar mi cuenta» abierta por la cuenta A, cuando otra cuenta B entra en ese navegador antes de confirmar, entonces no se borra ninguna cuenta, B conserva su sesión y se ve «No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.». Prueba: `apps/customer/lib/__tests__/salir-y-borrar.test.tsx`. | CUS-AUT-017 |
+| CA-ACC-10 | Dado la web en Cuenta, cuando la persona cierra sesión (en este dispositivo o en todos) y no hay red, el servidor falla o no contesta en 30 segundos, entonces sigue en la pantalla con su sesión y ve «No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.»; una sesión que el servidor ya daba por cerrada cuenta como cerrada. Prueba: `apps/customer/lib/__tests__/salir-y-borrar.test.tsx`. | CUS-AUT-013 |
 
 ## Reglas
 

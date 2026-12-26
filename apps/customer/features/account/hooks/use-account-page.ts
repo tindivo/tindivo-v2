@@ -14,7 +14,12 @@ import { useActiveOrders } from '@/lib/active-orders'
 import { heirAfterRemoving, pickDefaultAddress, SAVED_ADDRESS_COLUMNS } from '@/lib/address-record'
 import { api } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
-import { signOutDevice, signOutEverywhereDevice } from '@/lib/sign-out'
+import {
+  SIGN_OUT_ERROR,
+  type SignOutResult,
+  signOutDevice,
+  signOutEverywhereDevice,
+} from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export interface AccountStats {
@@ -78,6 +83,8 @@ export function useAccountPage() {
   const [addresses, setAddresses] = useState<Address[]>([])
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [appeals, setAppeals] = useState<AppealSummary[]>([])
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState<string | null>(null)
 
   /**
    * Los pedidos en curso salen del store compartido con la BottomNav, que ya
@@ -307,10 +314,25 @@ export function useAccountPage() {
     setProfile((p) => ({ ...p, name }))
   }
 
-  async function signOut() {
-    // Sale la cuenta que enseña esta pantalla. Lo que haya a medias de otra que entró no es suyo.
-    if (await signOutDevice(sessionRef.current?.userId)) clearOnboardingResume()
+  /** Si no se pudo cerrar, la persona sigue dentro: se queda aquí y se le dice. */
+  async function leave(close: () => Promise<SignOutResult>) {
+    if (signingOut) return
+    setSigningOut(true)
+    setSignOutError(null)
+    const result = await close()
+    setSigningOut(false)
+    if (result === 'error') {
+      setSignOutError(SIGN_OUT_ERROR)
+      return
+    }
+    // Lo que haya a medias de otra cuenta que entró no es suyo.
+    if (result === 'ok') clearOnboardingResume()
     router.replace('/')
+  }
+
+  async function signOut() {
+    // Sale la cuenta que enseña esta pantalla.
+    await leave(() => signOutDevice(sessionRef.current?.userId))
   }
 
   /**
@@ -324,8 +346,7 @@ export function useAccountPage() {
         'y esos equipos dejarán de recibir avisos de tus pedidos.',
     )
     if (!ok) return
-    if (await signOutEverywhereDevice(sessionRef.current?.userId)) clearOnboardingResume()
-    router.replace('/')
+    await leave(() => signOutEverywhereDevice(sessionRef.current?.userId))
   }
 
   return {
@@ -343,5 +364,7 @@ export function useAccountPage() {
     updateName,
     signOut,
     signOutEverywhere,
+    signingOut,
+    signOutError,
   }
 }

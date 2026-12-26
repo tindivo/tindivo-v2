@@ -114,6 +114,7 @@ export function montarNavegador() {
     const especial = Object.keys(red.responde).find((r) => url.href.includes(r))
     if (especial) return red.responde[especial]?.()
     if (url.pathname.startsWith('/push/subscriptions')) return pushSubscriptions(quien, url, init)
+    if (url.pathname.endsWith('/security-notices')) return Response.json({ data: [] })
     if (url.pathname.startsWith('/rest/')) return Response.json([])
     if (url.pathname.endsWith('/user')) return Response.json(sesionDe(quien).user)
     return new Response(null, { status: 204 })
