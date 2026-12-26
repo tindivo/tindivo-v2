@@ -309,6 +309,18 @@ internal class SupabaseSessionStore(
             }
         }
 
+    // Sin [mutex]: no espera a un refresco en curso ni lo retrasa. `current` solo cambia dentro de `publishLock`.
+    override fun accountQuestion(accountId: String): AccountQuestion? {
+        val snapshot = publishLock.withLock { current }?.takeIf { it.userId == accountId } ?: return null
+        val question =
+            object : AccountQuestion {
+                override val expired: Boolean get() = snapshot.secondsLeft() <= 0
+
+                override suspend fun ask(): AccountAnswer = backend.askAccount(snapshot)
+            }
+        return question.takeUnless { it.expired }
+    }
+
     // Lo que leyó la restauración: la sesión guardada y si quedó un cierre pendiente. No toca el estado del almacén.
     private class RestoreOutcome(
         val snapshot: TokenSnapshot?,

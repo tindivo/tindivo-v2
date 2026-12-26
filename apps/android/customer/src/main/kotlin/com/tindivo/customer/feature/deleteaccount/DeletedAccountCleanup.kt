@@ -6,9 +6,9 @@ import com.tindivo.customer.feature.AccountScopedData
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.fingerprint
 import com.tindivo.customer.feature.checkout.OrderAttemptLedger
+import com.tindivo.customer.session.AccountAnswer
 import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
-import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.GrowingWait
 import com.tindivo.customer.support.ReviewPromptStore
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +81,9 @@ enum class DeletionNote {
  * - El servidor dijo que no la borró ([refused]): la nota se quita.
  * - No se supo (se perdió la respuesta, un 401, murió el proceso): queda como duda. Una duda NUNCA limpia nada: la cuenta
  *   puede seguir viva. Se quita si esa misma cuenta vuelve a entrar, que prueba que vive (a quien se borró y vuelve, Auth
- *   le da otro identificador), y se limpia si un borrado posterior la confirma.
+ *   le da otro identificador), y se limpia si un borrado posterior la confirma o si Auth dice que la cuenta ya no existe
+ *   ([askAboutDoubts]): se le pregunta al no saberse, al cerrarse la sesión, al arrancar y al volver a primer plano,
+ *   mientras valga el token de esa cuenta. Con el token vencido ya no hay a quién preguntar y la duda queda.
  *
  * Si una etapa falla, las demás se intentan igual, nada sale como excepción y la cuenta queda pendiente. Se retoma sola,
  * con esperas crecientes que no se agotan mientras quede algo (hasta media hora entre una y otra), y también al arrancar
@@ -113,8 +115,11 @@ class DeletedAccountCleanup
         private var journalLoaded = false
         private var intentsLoaded = false
 
-        // Borrados pedidos cuya respuesta no se sabe → la generación con la que se pidieron. Solo se toca con [mutex].
-        private val doubts = mutableMapOf<String, Long>()
+        // Borrados pedidos cuya respuesta no se sabe. Solo se toca con [mutex].
+        private val doubts = DeletionDoubts(sessionStore)
+
+        // De una en una: dos preguntas a la vez por lo mismo no aportan nada.
+        private val asking = Mutex()
         private val firstGeneration = sessionStore.signInGeneration.value
 
         // Cuentas borradas a las que les falta alguna de sus dos anotaciones. Solo se toca con [mutex].
@@ -138,7 +143,7 @@ class DeletedAccountCleanup
             withContext(NonCancellable) {
                 mutex.withLock {
                     val opened = attempt { intents.open(accountId) }
-                    if (opened.isSuccess) doubts[accountId] = generation
+                    if (opened.isSuccess) doubts.add(accountId, generation)
                     when (opened.getOrNull()) {
                         true -> DeletionNote.New
                         false -> DeletionNote.Repeated
@@ -170,10 +175,7 @@ class DeletedAccountCleanup
                     // Una bolsa que no se pudo leer no se apunta: sin su huella, un reintento tardío vaciaría la que un
                     // invitado armó después. La que tiene dueño se borra igual ([CartStore.purgeOwnedBy]).
                     val bag = attempt { cartStore.current()?.fingerprint() }.getOrNull()
-                    pending[accountId] = bag?.let { CartTarget(it, generation) }
-                    doubts.remove(accountId)
-                    if (!record(accountId)) unsaved += accountId
-                    val done = runStages(accountId)
+                    val done = cleanNow(accountId, bag?.let { CartTarget(it, generation) })
                     retryWhilePending()
                     when {
                         !isDeviceOf(accountId, generation) -> CleanupOutcome.NotMine
@@ -183,11 +185,53 @@ class DeletedAccountCleanup
                 }
             }
 
+        // La cuenta ya no existe: queda apuntada y se suelta lo suyo. Con [mutex].
+        private suspend fun cleanNow(
+            accountId: String,
+            target: CartTarget?,
+        ): Boolean {
+            pending[accountId] = target
+            doubts.remove(accountId)
+            if (!record(accountId)) unsaved += accountId
+            return runStages(accountId)
+        }
+
+        /** No se supo si se borró: se le pregunta a Auth sin hacer esperar a nadie. */
+        fun unanswered() {
+            scope.launch { resolveDoubts() }
+        }
+
+        private suspend fun resolveDoubts() {
+            withContext(NonCancellable) {
+                askAboutDoubts()
+                mutex.withLock { retryWhilePending() }
+            }
+        }
+
+        // La pregunta va SIN [mutex] (es red, con plazo corto): nadie espera por ella. Solo [AccountAnswer.Gone] limpia, y
+        // sin la bolsa sin dueño: desde que se pidió el borrado pudo armarla un invitado.
+        private suspend fun askAboutDoubts() =
+            asking.withLock {
+                mutex.withLock { doubts.questions() }.forEach { (accountId, question) ->
+                    val answer = attempt { question.ask() }.getOrDefault(AccountAnswer.NoAnswer)
+                    mutex.withLock {
+                        doubts.answered(accountId, answer)
+                        if (answer == AccountAnswer.Gone && accountId in doubts) cleanNow(accountId, target = null)
+                    }
+                }
+            }
+
         /**
          * Retoma lo pendiente al arrancar (cuando ya se leyó la sesión guardada) y cada vez que alguien entra. Una bolsa
          * apuntada en este proceso no se vacía tras una entrada: su condición ([isDeviceOf]) ya no se cumple.
          */
         fun start() {
+            // La sesión se cerró con una duda pendiente (por un 401 o a mano): el cierre no espera a esta pregunta.
+            scope.launch {
+                sessionStore.state.collect { state ->
+                    if (state == SessionState.SignedOut && mutex.withLock { !doubts.isEmpty() }) resolveDoubts()
+                }
+            }
             scope.launch {
                 var seen = sessionStore.signInGeneration.value
                 sessionStore.state.first { it != SessionState.Unknown }
@@ -205,39 +249,29 @@ class DeletedAccountCleanup
         fun onForeground() {
             scope.launch {
                 sessionStore.state.first { it != SessionState.Unknown }
-                if (mutex.withLock { somethingLeft() }) resume()
+                if (mutex.withLock { somethingLeft() || !doubts.isEmpty() }) resume()
             }
         }
 
         /** Una pasada entera (se repite sin riesgo): lee lo apuntado, quita las dudas resueltas y retoma lo pendiente. */
         internal suspend fun resume() {
             withContext(NonCancellable) {
-                mutex.withLock {
-                    pass()
-                    retryWhilePending()
-                }
+                mutex.withLock { pass() }
+                resolveDoubts()
             }
         }
 
         // Con [mutex].
         private suspend fun pass() {
             loadRecords()
-            forgetDoubtOfWhoEntered()
+            doubts.enteredSince()?.let { forgetDoubt(it) }
             // Lo guardado de la sesión que no se pudo borrar solo lo vuelve a intentar quien lo pide.
             if (pending.isNotEmpty() && sessionStore.closePending.value) attempt { sessionStore.retryClose() }
             pending.keys.toList().forEach { runStages(it) }
         }
 
-        private fun somethingLeft(): Boolean = pending.isNotEmpty() || !journalLoaded || !intentsLoaded
-
-        // Que la misma cuenta entre DESPUÉS de pedir su borrado prueba que no se borró. La generación se lee antes que el
-        // estado (ver SessionStore.signInGeneration).
-        private suspend fun forgetDoubtOfWhoEntered() {
-            val generation = sessionStore.signInGeneration.value
-            val entered = sessionStore.signedInAccount() ?: return
-            val askedAt = doubts[entered] ?: return
-            if (generation > askedAt) forgetDoubt(entered)
-        }
+        private fun somethingLeft(): Boolean =
+            pending.isNotEmpty() || !journalLoaded || !intentsLoaded || doubts.waiting()
 
         /**
          * Apunta que [accountId] ya no existe. Las dos anotaciones, cada una por su lado, sin la bolsa (no se retoma en
@@ -274,6 +308,7 @@ class DeletedAccountCleanup
                         delay(waits.next())
                         val left =
                             withContext(NonCancellable) {
+                                askAboutDoubts()
                                 mutex.withLock {
                                     pass()
                                     somethingLeft().also { if (!it) retry = null }
@@ -298,7 +333,7 @@ class DeletedAccountCleanup
                     stored.forEach { intent ->
                         when {
                             intent.confirmed -> resumeLater(intent.accountId)
-                            intent.accountId !in doubts -> doubts[intent.accountId] = firstGeneration
+                            intent.accountId !in doubts -> doubts.add(intent.accountId, firstGeneration)
                         }
                     }
                 }

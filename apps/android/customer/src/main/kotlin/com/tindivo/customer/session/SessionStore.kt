@@ -83,6 +83,12 @@ interface SessionStore : AccessTokenSource {
      */
     val closePending: StateFlow<Boolean> get() = NEVER_PENDING
 
+    /**
+     * La pregunta a Auth por [accountId], con el token vigente y sin refrescarlo; `null` si la sesión no es la de esa cuenta
+     * o su token ya venció. No espera a nadie ni cambia la sesión.
+     */
+    fun accountQuestion(accountId: String): AccountQuestion? = null
+
     /** Vuelve a borrar lo guardado de un cierre pendiente. Devuelve `true` si ya no queda nada pendiente. */
     suspend fun retryClose(): Boolean = true
 

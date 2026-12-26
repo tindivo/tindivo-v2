@@ -185,10 +185,10 @@ internal class DeleteAccountViewModel
             val result = deleter.delete(confirmation.account)
             val error = (result as? ApiResult.Failure)?.error
             // Un «no» a este pedido no dice nada de uno anterior sin respuesta, salvo que pruebe que la cuenta vive.
-            if (error != null && (error.provesAlive() || (note == DeletionNote.New && error.provesNotDone()))) {
-                cleanup.refused(confirmation.account)
-            }
+            val refused = error != null && (error.provesAlive() || (note == DeletionNote.New && error.provesNotDone()))
+            if (refused) cleanup.refused(confirmation.account)
             settle(confirmation, result)
+            if (error != null && !refused) cleanup.unanswered()
         }
 
         // La cuenta sigue (o eso se sabe): el aviso es solo para quien confirmó; si ya no está, la pantalla se cierra.

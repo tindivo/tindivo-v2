@@ -50,6 +50,9 @@ internal interface AuthBackend {
      */
     suspend fun revoke(snapshot: TokenSnapshot)
 
+    /** Le pregunta a Auth, con el token de [snapshot], si su cuenta sigue existiendo. Con plazo corto; no lanza por la red. */
+    suspend fun askAccount(snapshot: TokenSnapshot): AccountAnswer
+
     /** Borra la sesión del aparato. */
     suspend fun clear()
 
