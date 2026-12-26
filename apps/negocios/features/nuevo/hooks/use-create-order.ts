@@ -68,6 +68,8 @@ export function useCreateOrder() {
   const attemptRef = useRef<Attempt | null>(null)
   /** El recordatorio de otro envío que este formulario acaba de dejar: su propio aviso ya pidió mirar Pedidos. */
   const toldRef = useRef<Reminder | null>(null)
+  /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
+  const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
   const askedAtRef = useRef(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -161,7 +163,8 @@ export function useCreateOrder() {
     try {
       const res = await api.post<{ data?: { replayed?: boolean } }>(
         '/business/orders',
-        orderPayload,
+        // Va siempre, también en null: sin él, el servidor cree que es un panel que no sabe confirmar (CAX-A-006).
+        { ...orderPayload, previousNotice: noticeRef.current },
         attempt.key,
       )
       const replayed = res?.data?.replayed === true
@@ -199,7 +202,8 @@ export function useCreateOrder() {
     } catch (err) {
       // Un 409 con `previousShortId` no es de esta clave: hay un pedido reciente del mismo cliente y no se creó nada
       // (CAX-B-006). Lo que antes viajó con ella sigue sin confirmarse.
-      if (err instanceof ApiError && 'previousShortId' in err.problem) {
+      if (err instanceof ApiError && err.problem.previousShortId) {
+        noticeRef.current = { key: attempt.key, shortId: err.problem.previousShortId }
         toldRef.current = settleAttempt(account, attempt, 'new')
       } else if (err instanceof ApiError && err.status === 409 && attempt.wasMixed) {
         // Con esta clave viajaron dos pedidos y entró uno solo: del otro sigue sin saberse (D-R2-2).

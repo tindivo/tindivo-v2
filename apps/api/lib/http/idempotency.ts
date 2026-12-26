@@ -164,7 +164,8 @@ export async function createIdempotently(
  * Igual que `createIdempotently`, para el pedido manual de la cajera
  * (`create_manual_order_idempotently`, 0311). El dueño es siempre el usuario de la sesión.
  * Con `previousShortId` NO se creó nada: ese pedido reciente del mismo cliente lo hizo la API anterior,
- * sin guardar su clave, y este envío puede ser su reintento (CAX-B-006).
+ * sin guardar su clave, y este envío puede ser su reintento (CAX-B-006). En `args` van también `p_session_id` y
+ * `p_previous_notice`, con los que la base decide si este envío confirma ese aviso (CAX-A-006).
  */
 export async function createManualOrderIdempotently(
   supabase: TypedSupabaseClient,

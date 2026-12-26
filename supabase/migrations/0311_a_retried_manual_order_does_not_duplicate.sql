@@ -20,11 +20,14 @@
 -- PEDIDOS DE LA API ANTERIOR (CAX-B-006, Codex, versión final). Esa API creaba el pedido sin guardar la clave: si
 -- se perdió la respuesta, el reintento llega aquí con una clave que parece nueva. Por eso, antes de crear, se busca un
 -- pedido manual del mismo negocio, de las últimas 24 h, para el mismo celular o el mismo nombre, que NO tenga clave:
--- solo la API anterior los deja así. Si lo hay, no se crea nada: la clave (y las de los demás así) quedan apuntadas a
--- esos pedidos y se devuelve `previousShortId`; la API responde 409 y la cajera mira el tablero.
---   · Avisa UNA vez por envío: el aviso queda apuntado con el contenido que lo recibió. Si de verdad era otro pedido, el
---     siguiente toque con los mismos datos lo crea. Otra venta con el mismo nombre no gasta el aviso de esta; si la cajera
---     corrige algo entre los dos toques, se le avisa otra vez.
+-- solo la API anterior los deja así. Si lo hay, no se crea nada: en la fila de la clave queda el aviso, con los pedidos
+-- que cubre, y se devuelve `previousShortId`; la API responde 409 y la cajera mira el tablero.
+--   · El aviso es del envío que lo recibió y confirma UNO solo (CAX-A-006): otra caja con los mismos datos recibe el
+--     suyo. Para crear, el envío siguiente trae otra clave, los mismos datos y `p_previous_notice` (la clave que avisó y el
+--     pedido que vio). Si la cajera corrige algo entre los dos toques, o aparece otro pedido así, se le avisa otra vez.
+--   · El panel anterior no manda `p_previous_notice` (falta la clave del JSON; el actual manda null si no vio ninguno).
+--     A ese se le reconoce por la sesión de quien envía: su siguiente toque con los mismos datos, en 10 minutos, crea. Dos
+--     pestañas suyas en el mismo navegador comparten sesión: ahí una sí puede gastar el aviso de la otra (DA-34).
 --   · Un pedido cancelado no avisa: ya no hay un pedido vivo que duplicar.
 --   · Se apaga sola: todo pedido creado por esta función tiene clave, así que dos iguales seguidos no avisan nunca.
 --   · No compara el total ni la dirección: la cajera pudo corregirlos antes de reintentar.
@@ -82,6 +85,9 @@ declare
   v_name text;
   v_previous uuid[];
   v_previous_short_id text;
+  v_confirms boolean := p_args ? 'p_previous_notice';
+  v_notice_key uuid;
+  v_seen jsonb;
 begin
   if p_business_user_id is null or p_key is null or p_request_hash is null or p_args is null then
     raise exception 'idempotency_invalid_request' using errcode = 'P0001';
@@ -115,14 +121,11 @@ begin
         if v_existing.request_hash <> p_request_hash then
           raise exception 'idempotency_conflict' using errcode = 'IK409';
         end if;
-        -- Sin respuesta guardada: esta clave ya avisó de un pedido anterior (abajo) y no creó ninguno. Si se perdió
-        -- ese aviso, se repite igual: decir que la clave ya creó un pedido sería falso.
-        if v_existing.response = '{}'::jsonb then
-          select short_id into v_previous_short_id from public.orders where id = v_existing.resource_id;
-          if v_previous_short_id is null then
-            raise exception 'idempotency_conflict' using errcode = 'IK409';
-          end if;
-          return jsonb_build_object('replayed', false, 'data', null, 'previousShortId', v_previous_short_id);
+        -- Esta clave ya avisó de un pedido anterior (abajo) y no creó ninguno. Si se perdió ese aviso, se repite
+        -- igual: decir que la clave ya creó un pedido sería falso.
+        if v_existing.response ? 'notice' then
+          return jsonb_build_object('replayed', false, 'data', null,
+                                    'previousShortId', v_existing.response #>> '{notice,shortId}');
         end if;
         -- FOR SHARE (CAX-A-002): si alguien está cancelando ese pedido, espera y decide con lo que quedó.
         select status into v_status from public.orders
@@ -147,8 +150,7 @@ begin
   end;
   v_phone := nullif(right(regexp_replace(p_args ->> 'p_customer_phone', '\D', '', 'g'), 9), '');
   v_name := nullif(lower(btrim(p_args ->> 'p_customer_name')), '');
-  select array_agg(o.id order by o.created_at desc), (array_agg(o.short_id order by o.created_at desc))[1]
-    into v_previous, v_previous_short_id
+  select array_agg(o.id order by o.created_at desc) into v_previous
     from public.orders o
     join public.businesses b on b.id = o.business_id
    where b.user_id = p_business_user_id
@@ -157,19 +159,49 @@ begin
      and (right(regexp_replace(o.customer_phone, '\D', '', 'g'), 9) = v_phone
           or lower(btrim(o.customer_name)) = v_name)
      and o.status <> 'cancelled'
-     -- Con respuesta guardada lo creó esta función; sin ella es un aviso, y solo vale para el envío que avisó.
+     -- Un aviso solo menciona el pedido; cualquier otra fila lo creó esta función.
      and not exists (select 1 from public.creation_idempotency c
                       where c.user_id = p_business_user_id and c.scope = 'create_manual_order'
-                        and c.resource_id = o.id
-                        and (c.response <> '{}'::jsonb or c.request_hash = p_request_hash));
+                        and c.resource_id = o.id and not c.response ? 'notice');
   if v_previous is not null then
-    update public.creation_idempotency set resource_id = v_previous[1]
-     where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key;
-    insert into public.creation_idempotency (user_id, scope, key, request_hash, resource_id)
-    select p_business_user_id, 'create_manual_order', gen_random_uuid(), p_request_hash, x.id
-      from unnest(v_previous[2:]) as x(id);
-    -- Se devuelve y no se lanza: un error desharía lo que se acaba de apuntar y avisaría siempre.
-    return jsonb_build_object('replayed', false, 'data', null, 'previousShortId', v_previous_short_id);
+    -- CAX-A-006: ¿este envío responde a un aviso suyo, sin gastar? FOR UPDATE: de dos a la vez con el mismo, uno.
+    select c.key, c.response #> '{notice,orders}' into v_notice_key, v_seen
+      from public.creation_idempotency c
+     where c.user_id = p_business_user_id and c.scope = 'create_manual_order'
+       and c.request_hash = p_request_hash
+       and c.response ? 'notice' and not (c.response -> 'notice') ? 'usedBy'
+       and case when v_confirms
+             then c.key = (p_args #>> '{p_previous_notice,key}')::uuid
+                  and c.response #>> '{notice,shortId}' = p_args #>> '{p_previous_notice,shortId}'
+             else not (c.response #>> '{notice,confirms}')::boolean
+                  and c.response #>> '{notice,session}' is not distinct from p_args ->> 'p_session_id'
+                  and c.created_at > now() - interval '10 minutes'
+           end
+     order by c.created_at desc
+     limit 1
+     for update;
+
+    -- El más reciente de los que ese aviso no cubría; sin aviso, el más reciente.
+    select o.short_id into v_previous_short_id
+      from unnest(v_previous) with ordinality as x(id, n)
+      join public.orders o on o.id = x.id
+     where not coalesce(v_seen, '[]'::jsonb) ? x.id::text
+     order by x.n
+     limit 1;
+    if v_previous_short_id is not null then
+      update public.creation_idempotency
+         set resource_id = v_previous[1],
+             response = jsonb_build_object('notice', jsonb_build_object(
+               'shortId', v_previous_short_id, 'orders', to_jsonb(v_previous),
+               'confirms', v_confirms, 'session', p_args ->> 'p_session_id'))
+       where user_id = p_business_user_id and scope = 'create_manual_order' and key = p_key;
+      -- Se devuelve y no se lanza: un error desharía lo que se acaba de apuntar y avisaría siempre.
+      return jsonb_build_object('replayed', false, 'data', null, 'previousShortId', v_previous_short_id);
+    end if;
+
+    -- Gastado. Si la creación de abajo se rechaza, también esto se deshace.
+    update public.creation_idempotency set response = jsonb_set(response, '{notice,usedBy}', to_jsonb(p_key))
+     where user_id = p_business_user_id and scope = 'create_manual_order' and key = v_notice_key;
   end if;
 
   -- El dueño sale de `p_business_user_id`, nunca de `p_args`. `p_prep_time_minutes` ausente
@@ -200,7 +232,7 @@ end;
 $$;
 
 comment on function public.create_manual_order_idempotently(uuid, uuid, text, jsonb) is
-  'Crea un pedido manual de la cajera y registra su clave de idempotencia (user_id, create_manual_order, key) en la misma transaccion. Reintento con la misma clave = misma respuesta, sin segundo pedido. IK409 = misma clave con otro payload, o de un pedido ya cancelado. previousShortId = no creo nada: hay un pedido reciente del mismo cliente creado por la API anterior, sin clave (CAX-B-006). Solo service_role.';
+  'Crea un pedido manual de la cajera y registra su clave de idempotencia (user_id, create_manual_order, key) en la misma transaccion. Reintento con la misma clave = misma respuesta, sin segundo pedido. IK409 = misma clave con otro payload, o de un pedido ya cancelado. previousShortId = no creo nada: hay un pedido reciente del mismo cliente creado por la API anterior, sin clave (CAX-B-006); para crear de todas formas, otra clave y p_args.p_previous_notice con ese aviso (CAX-A-006). Solo service_role.';
 
 -- Los default privileges de Supabase dejan EXECUTE a anon y authenticated.
 revoke all on function public.create_manual_order_idempotently(uuid, uuid, text, jsonb)
