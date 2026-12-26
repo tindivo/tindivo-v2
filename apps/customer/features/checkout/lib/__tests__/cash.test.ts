@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { cashError, changeFor, maxDeclarable } from '@/features/checkout/lib/cash'
+import {
+  cashError,
+  changeFor,
+  maxDeclarable,
+  payingAmount,
+  roundCustomCash,
+} from '@/features/checkout/lib/cash'
 
 /**
  * La regla del vuelto la leen tres sitios —el selector, el CTA y el envío— y
@@ -77,5 +83,34 @@ describe('cashError', () => {
   it('un monto vacío o cero pide escribirlo, no acusa de nada', () => {
     expect(cashError(Number.NaN, BASE)).toMatch(/Escribe con cuánto/)
     expect(cashError(0, BASE)).toMatch(/Escribe con cuánto/)
+  })
+})
+
+describe('payingAmount · lo que se declara es lo que se ve', () => {
+  it('«Exacto» es el total al céntimo', () => {
+    // Se enviaba redondeado a S/48.00 y `create_customer_order` lo rechazaba por no cubrir el total.
+    for (const total of [48.2, 48.1, 48.7, 50]) {
+      expect(payingAmount('exact', '', total)).toBe(total)
+      expect(cashError(payingAmount('exact', '', total), { ...BASE, total })).toBeNull()
+    }
+  })
+
+  it('un billete es su valor', () => {
+    expect(payingAmount('50', '', 48.2)).toBe(50)
+    expect(changeFor(payingAmount('50', '', 48.2), 48.2)).toBe(1.8)
+  })
+
+  it('el monto escrito sube a S/0.50 y nunca baja del total', () => {
+    expect(payingAmount('custom', '48.20', 48.2)).toBe(48.2)
+    expect(payingAmount('custom', '48.30', 48.2)).toBe(48.5)
+    expect(payingAmount('custom', '60', 48.2)).toBe(60)
+    expect(roundCustomCash(60.5, 48.2)).toBe(60.5)
+  })
+
+  it('un monto que no alcanza sigue sin alcanzar', () => {
+    expect(cashError(payingAmount('custom', '40', 48.2), { ...BASE, total: 48.2 })).toMatch(
+      /cubrir/,
+    )
+    expect(payingAmount('custom', '', 48.2)).toBe(0)
   })
 })

@@ -1,9 +1,9 @@
 'use client'
 
 import { cn, Icon } from '@tindivo/ui'
-import { cashError, changeFor } from '@/features/checkout/lib/cash'
+import { cashError, changeFor, roundCustomCash } from '@/features/checkout/lib/cash'
 import { soles } from '@/features/checkout/lib/format'
-import { CASH_CHIPS, CASH_STEP, type CashChoice } from '@/features/checkout/types'
+import { CASH_CHIPS, type CashChoice } from '@/features/checkout/types'
 
 interface CashSelectorProps {
   total: number
@@ -16,10 +16,6 @@ interface CashSelectorProps {
   maxCashBill: number
   maxChange: number
   maxDeclarable: number
-}
-
-function roundToStep(n: number, step: number): number {
-  return Math.round(n / step) * step
 }
 
 /** `col-span-N` no puede construirse a mano: Tailwind escanea clases literales. */
@@ -83,7 +79,7 @@ export function CashSelector({
   function handleBlur() {
     if (!otro) return
     const n = Number.parseFloat(cashCustom)
-    if (!Number.isNaN(n) && n > 0) setCashCustom(roundToStep(n, CASH_STEP).toFixed(2))
+    if (!Number.isNaN(n) && n > 0) setCashCustom(roundCustomCash(n, total).toFixed(2))
   }
 
   const tono = error ? 'danger' : cashChange > 0 ? 'success' : 'muted'

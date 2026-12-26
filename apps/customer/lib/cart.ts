@@ -1,6 +1,6 @@
 'use client'
 
-import { DELIVERY_METHODS, type DeliveryMethod } from '@tindivo/contracts'
+import { DELIVERY_METHODS, type DeliveryMethod, type PaymentIntent } from '@tindivo/contracts'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
@@ -40,6 +40,21 @@ export interface CartLine {
   imageUrl: string | null
 }
 
+/** Con cuánto paga en efectivo: el total justo, un billete o un monto escrito. */
+export const CASH_CHOICES = ['exact', '20', '50', '100', 'custom'] as const
+export type CashChoice = (typeof CASH_CHOICES)[number]
+
+/** Las tres formas de pago que el checkout deja elegir (`pending_mixed` es solo de la caja). */
+const PAYMENT_CHOICES = ['pending_cash', 'pending_yape', 'prepaid'] as const
+
+/** Lo que el cliente TOCÓ en «¿Cómo pagas?». Lo que la pantalla fuerza por su cuenta no se guarda aquí. */
+export interface PaymentChoice {
+  intent: PaymentIntent
+  cash: CashChoice
+  /** Monto escrito en «Otro», tal cual. */
+  cashCustom: string
+}
+
 export interface CartState {
   businessId: string | null
   businessName: string | null
@@ -64,6 +79,14 @@ export interface CartState {
    */
   deliveryMethod: DeliveryMethod
   setDeliveryMethod: (method: DeliveryMethod) => void
+  /**
+   * Cómo eligió pagar ESTE pedido, o `null` si todavía no tocó nada.
+   *
+   * Vive en la bolsa por lo mismo que `deliveryMethod`: era estado de la pantalla de pago, así que salir a añadir un
+   * plato o recargar la borraba, el checkout volvía a «Efectivo» y el pedido salía con un pago que nadie eligió.
+   */
+  paymentChoice: PaymentChoice | null
+  setPaymentChoice: (change: Partial<PaymentChoice>) => void
   /** Agrega una línea configurada; si es de otro negocio, reinicia el carrito. */
   addLine: (
     businessId: string,
@@ -135,13 +158,29 @@ const memoryStorage = {
  * recojo es de cada negocio (`accepts_web_pickup`), así que arrastrarlo al
  * siguiente es exactamente cómo se llega al 409 que este trabajo viene a cerrar.
  */
-const EMPTY_CART: Pick<CartState, 'businessId' | 'businessName' | 'validation' | 'deliveryMethod'> =
-  {
-    businessId: null,
-    businessName: null,
-    validation: null,
-    deliveryMethod: DEFAULT_DELIVERY_METHOD,
-  }
+const EMPTY_CART: Pick<
+  CartState,
+  'businessId' | 'businessName' | 'validation' | 'deliveryMethod' | 'paymentChoice'
+> = {
+  businessId: null,
+  businessName: null,
+  validation: null,
+  deliveryMethod: DEFAULT_DELIVERY_METHOD,
+  paymentChoice: null,
+}
+
+/**
+ * Lo guardado en el teléfono se comprueba entero, como `deliveryMethod`: sobrevive a los despliegues y se puede editar
+ * a mano. Si algo no cuadra se descarta y el cliente vuelve a elegir.
+ */
+function readPaymentChoice(value: unknown): PaymentChoice | null {
+  const c = value as Partial<PaymentChoice> | null | undefined
+  if (!c || typeof c !== 'object') return null
+  if (!(PAYMENT_CHOICES as readonly unknown[]).includes(c.intent)) return null
+  if (!(CASH_CHOICES as readonly unknown[]).includes(c.cash)) return null
+  if (typeof c.cashCustom !== 'string') return null
+  return { intent: c.intent as PaymentIntent, cash: c.cash as CashChoice, cashCustom: c.cashCustom }
+}
 
 export const useCart = create<CartState>()(
   persist(
@@ -150,6 +189,14 @@ export const useCart = create<CartState>()(
       lines: [],
 
       setDeliveryMethod: (method) => set({ deliveryMethod: method }),
+
+      setPaymentChoice: (change) =>
+        set((state) => ({
+          paymentChoice: {
+            ...(state.paymentChoice ?? { intent: 'pending_cash', cash: 'exact', cashCustom: '' }),
+            ...change,
+          },
+        })),
 
       addLine: (businessId, businessName, line) =>
         set((state) => {
@@ -165,6 +212,8 @@ export const useCart = create<CartState>()(
           // tiene capacidades con las que chocar.
           const cambioDeNegocio = state.businessId !== null && state.businessId !== businessId
           const deliveryMethod = cambioDeNegocio ? DEFAULT_DELIVERY_METHOD : state.deliveryMethod
+          const paymentChoice = cambioDeNegocio ? null : state.paymentChoice
+          const cabecera = { businessId, businessName, validation, deliveryMethod, paymentChoice }
           // Fusiona con una línea idéntica (mismo ítem + opciones + nota): suma cantidad.
           const sig = lineSignature(line)
           const idx = lines.findIndex((l) => lineSignature(l) === sig)
@@ -172,11 +221,11 @@ export const useCart = create<CartState>()(
             const existing = lines[idx]
             if (existing) {
               lines[idx] = { ...existing, quantity: existing.quantity + line.quantity }
-              return { businessId, businessName, lines, validation, deliveryMethod }
+              return { ...cabecera, lines }
             }
           }
           lines.push({ ...line, key: line.key ?? nextKey(line.itemId) })
-          return { businessId, businessName, lines, validation, deliveryMethod }
+          return { ...cabecera, lines }
         }),
 
       replace: (businessId, businessName, lines) =>
@@ -188,6 +237,7 @@ export const useCart = create<CartState>()(
           // Puede venir de otro negocio, y el pedido repetido no arrastra el
           // metodo del anterior: se vuelve a elegir.
           deliveryMethod: DEFAULT_DELIVERY_METHOD,
+          paymentChoice: null,
         })),
 
       setQty: (key, qty) =>
@@ -244,13 +294,17 @@ export const useCart = create<CartState>()(
         businessName: s.businessName,
         lines: s.lines,
         deliveryMethod: s.deliveryMethod,
+        paymentChoice: s.paymentChoice,
       }),
       // Al rehidratar, re-asigna claves únicas: sana carritos previos que pudieran tener
       // claves duplicadas y garantiza unicidad para React (keys estables por sesión).
       // La validación nunca se persiste: se recalcula al cargar el catálogo.
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<
-          Pick<CartState, 'businessId' | 'businessName' | 'lines' | 'deliveryMethod'>
+          Pick<
+            CartState,
+            'businessId' | 'businessName' | 'lines' | 'deliveryMethod' | 'paymentChoice'
+          >
         >
         return {
           ...(current as CartState),
@@ -266,6 +320,7 @@ export const useCart = create<CartState>()(
           deliveryMethod: DELIVERY_METHODS.includes(p.deliveryMethod as DeliveryMethod)
             ? (p.deliveryMethod as DeliveryMethod)
             : DEFAULT_DELIVERY_METHOD,
+          paymentChoice: readPaymentChoice(p.paymentChoice),
         }
       },
       // Hidratamos manualmente tras montar (CartHydrator) para evitar mismatch SSR.

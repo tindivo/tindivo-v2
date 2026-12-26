@@ -6,7 +6,7 @@ import { useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
-import { cashError } from '@/features/checkout/lib/cash'
+import { cashError, payingAmount } from '@/features/checkout/lib/cash'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
@@ -183,14 +183,6 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
   }
 
-  function payingWithCash(): number {
-    return cashChoice === 'exact'
-      ? total
-      : cashChoice === 'custom'
-        ? Number.parseFloat(cashCustom) || 0
-        : Number(cashChoice)
-  }
-
   // Un solo intento de pedido a la vez: entre el toque y `setLoading(true)` hay
   // esperas (el techo del efectivo) y un segundo toque no debe abrir otro flujo.
   const placingRef = useRef(false)
@@ -202,6 +194,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   async function placeOrderOnce(options?: PlaceOrderOptions) {
     const triggerSubmittedSound = createAudioTrigger('orderSubmitted')
     const selectedPayment = options?.paymentIntent ?? payment
+    const paying = payingAmount(cashChoice, cashCustom, total)
     setError(null)
 
     // Validar cambio de teléfono.
@@ -228,7 +221,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       // confirmar, la cajera pudo declarar otro sencillo. Y la regla es la
       // misma función que pinta el selector — ver `lib/cash.ts`.
       const freshMaxChange = await refreshMaxChange()
-      const mal = cashError(payingWithCash(), { total, maxCashBill, maxChange: freshMaxChange })
+      const mal = cashError(paying, { total, maxCashBill, maxChange: freshMaxChange })
       if (mal) {
         setError(mal)
         return
@@ -305,9 +298,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       // Mandarlo dispararia los topes R2/R3 de `create_customer_order` contra un
       // vuelto que la propia caja tiene.
       cashPayingWith:
-        selectedPayment === 'pending_cash' && deliveryMethod !== 'pickup'
-          ? Math.round(Math.round(payingWithCash() / 0.5) * 0.5 * 100) / 100
-          : undefined,
+        selectedPayment === 'pending_cash' && deliveryMethod !== 'pickup' ? paying : undefined,
       /*
         EL ÚNICO CAMPO DE LOGÍSTICA QUE SE ESCAPABA.
         Sus cinco vecinos —`deliveryReference`, `customerNotes`,

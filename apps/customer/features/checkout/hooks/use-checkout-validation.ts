@@ -4,7 +4,7 @@ import { ADDRESS_LINE_MIN, ADDRESS_REFERENCE_API_MIN } from '@tindivo/contracts'
 import { useCallback, useMemo, useState } from 'react'
 import { getLineError, isLineOk } from '@/components/address-fields'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
-import { cashError, changeFor } from '@/features/checkout/lib/cash'
+import { cashError, changeFor, payingAmount } from '@/features/checkout/lib/cash'
 import type { CheckoutField, CheckoutIssue } from '@/features/checkout/types'
 
 export interface UseCheckoutValidationReturn {
@@ -55,12 +55,7 @@ export function useCheckoutValidation(checkout: CheckoutViewModel): UseCheckoutV
   const [attempted, setAttempted] = useState(false)
 
   const cashAmount = useMemo(
-    () =>
-      cashChoice === 'exact'
-        ? total
-        : cashChoice === 'custom'
-          ? Number.parseFloat(cashCustom) || 0
-          : Number(cashChoice),
+    () => payingAmount(cashChoice, cashCustom, total),
     [cashChoice, cashCustom, total],
   )
   const cashChange = useMemo(() => changeFor(cashAmount, total), [cashAmount, total])

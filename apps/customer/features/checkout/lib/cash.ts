@@ -1,3 +1,4 @@
+import type { CashChoice } from '@/lib/cart'
 import { soles } from '@/lib/format'
 
 /**
@@ -35,6 +36,30 @@ export interface CashLimits {
  */
 export function maxDeclarable({ total, maxCashBill, maxChange }: CashLimits): number {
   return Math.min(maxCashBill, total + maxChange)
+}
+
+/** El monto escrito a mano se declara en múltiplos de S/0.50. */
+export const CASH_STEP = 0.5
+
+/**
+ * Sube al múltiplo de S/0.50. Hacia ARRIBA: al más cercano, S/48.20 bajaba a S/48.00 y ya no cubría el total. El monto
+ * justo no se toca, es el mismo «Exacto» escrito a mano.
+ */
+export function roundCustomCash(amount: number, total: number): number {
+  const cents = Math.round(amount * 100)
+  if (cents === Math.round(total * 100)) return total
+  const step = CASH_STEP * 100
+  return (Math.ceil(cents / step) * step) / 100
+}
+
+/**
+ * Con cuánto paga, en soles. Es lo que se valida, lo que se pinta y lo que se envía: el envío lo redondeaba por su
+ * cuenta y un «Exacto» de S/48.20 llegaba al servidor como S/48.00, que lo rechazaba.
+ */
+export function payingAmount(choice: CashChoice, custom: string, total: number): number {
+  if (choice === 'exact') return total
+  if (choice !== 'custom') return Number(choice)
+  return roundCustomCash(Number.parseFloat(custom) || 0, total)
 }
 
 /** El vuelto que saldría de pagar con `paying`. Nunca negativo. */

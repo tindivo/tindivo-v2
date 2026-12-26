@@ -2,7 +2,6 @@
 
 import {
   type DeliveryMethod,
-  isCustomerPaymentAllowed,
   type PaymentIntent,
   type PickupTiming,
   pickupForcesPrepay,
@@ -12,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AddressValue } from '@/components/address-fields'
 import { EMPTY_ADDRESS } from '@/components/address-fields'
 import { maxDeclarable as maxDeclarableCash } from '@/features/checkout/lib/cash'
+import { effectivePayment } from '@/features/checkout/lib/payment-choice'
 import {
   type Address,
   type CashChoice,
@@ -237,9 +237,23 @@ export function useCheckoutState(): CheckoutState {
   const deliveryMethod = cart.deliveryMethod
   const setDeliveryMethod = cart.setDeliveryMethod
   const [pickupTiming, setPickupTiming] = useState<PickupTiming | null>(null)
-  const [payment, setPayment] = useState<PaymentIntent>('pending_cash')
-  const [cashChoice, setCashChoice] = useState<CashChoice>('exact')
-  const [cashCustom, setCashCustom] = useState('')
+  /** CÓMO PAGA TAMBIÉN ES DE LA BOLSA, por lo mismo que el método: aquí se perdía al salir y volver. */
+  const { paymentChoice, setPaymentChoice } = cart
+  const setPayment = useCallback(
+    (intent: PaymentIntent) => setPaymentChoice({ intent }),
+    [setPaymentChoice],
+  )
+  const setCashChoice = useCallback(
+    (cash: CashChoice) => setPaymentChoice({ cash }),
+    [setPaymentChoice],
+  )
+  const setCashCustom = useCallback(
+    (cashCustom: string) => setPaymentChoice({ cashCustom }),
+    [setPaymentChoice],
+  )
+  const cashChoice = paymentChoice?.cash ?? 'exact'
+  const cashCustom = paymentChoice?.cashCustom ?? ''
+  const [prepayWasForced, setPrepayWasForced] = useState(false)
   const [customerNote, setCustomerNote] = useState('')
   const [geoBlock, setGeoBlock] = useState<GeoBlockKind | null>(null)
   const [prepayThreshold, setPrepayThreshold] = useState(DEFAULT_PREPAY_THRESHOLD)
@@ -368,30 +382,6 @@ export function useCheckoutState(): CheckoutState {
     if (deliveryMethod !== 'pickup') setPickupTiming(null)
   }, [deliveryMethod])
 
-  /**
-   * EL PAGO ELEGIDO NO PUEDE SOBREVIVIR A UN CAMBIO QUE LO PROHÍBE.
-   *
-   * El cliente elige «Yape al recibir» pensando en un delivery, cambia a
-   * Recojo, y sin esto el pedido sale con un método que no existe en el
-   * mostrador — un 422 del contrato en el último toque, sobre algo que él ya
-   * había contestado bien. Igual al pasar a «más tarde» con la caja marcada.
-   *
-   * SIN `authReady`, a diferencia del efecto de `mustPrepay` de más abajo: ese
-   * espera porque `isBlocked` llega por red y arrancar en `false` lo haría
-   * saltar tarde. Esta regla es local y síncrona —sale del método y del timing,
-   * los dos en esta pantalla—, así que esperar solo dejaría una ventana en la
-   * que la elección inválida es visible y pulsable.
-   *
-   * El destino no es siempre el mismo: con «más tarde» solo queda el prepago;
-   * con «ahora» la caja sigue estando, y mandar a prepagar a quien tiene la
-   * caja delante sería empujarlo a yapear y subir una captura de pie en el
-   * mostrador.
-   */
-  useEffect(() => {
-    if (isCustomerPaymentAllowed(payment, deliveryMethod, pickupTiming)) return
-    setPayment(pickupForcesPrepay(deliveryMethod, pickupTiming) ? 'prepaid' : 'pending_cash')
-  }, [payment, deliveryMethod, pickupTiming])
-
   const selectedAddress = addresses.find((a) => a.id === addressId)
 
   const distanceBand = useMemo((): DistanceBand => {
@@ -444,6 +434,14 @@ export function useCheckoutState(): CheckoutState {
   const forzadoPorRecojo = pickupForcesPrepay(deliveryMethod, pickupTiming)
 
   const mustPrepay = exceedsCashCap || isBlocked || forzadoPorRecojo
+
+  // Se calcula en cada render y no con un efecto que corrige después: así no hay un instante en que se vea o se pueda
+  // enviar un pago que este pedido no admite, ni se pierde lo que el cliente eligió.
+  const payment = effectivePayment({
+    choice: paymentChoice,
+    mustPrepay,
+    wasForced: prepayWasForced,
+  })
 
   // Máximo declarable = mín(billete máximo, total + vuelto máximo). La fórmula
   // vive en `lib/cash.ts` con el resto de la regla del vuelto.
@@ -598,27 +596,14 @@ export function useCheckoutState(): CheckoutState {
     }
   }, [cartHydrated, cart.businessId])
 
-  // NO forzar nada antes de saber quién es el cliente. `isBlocked` (de
-  // `contraentrega_blocked`) arranca en `false` y lo resuelve un fetch, así que
-  // sin este guard la secuencia es: monta → `mustPrepay` false → llega la
-  // respuesta → `mustPrepay` pasa a true → pero si el cliente ya había elegido
-  // "al recibir" mientras tanto, este efecto lo empuja recién ENTONCES a
-  // `prepaid` — y si la respuesta hubiera llegado antes, ni se habría notado.
-  // El efecto corre aunque la página muestre el esqueleto: `checkout/page.tsx`
-  // no monta `UnifiedCheckout` hasta `authReady`, pero los hooks ya corrieron.
+  // Solo cuenta lo que el cliente llegó a ver: `checkout/page.tsx` no monta la pantalla hasta `authReady`, que llega
+  // después de saber si la cuenta obliga a prepagar.
   //
-  // `isNewUser`/`hasDeliveryHistory` YA NO alimentan `mustPrepay` (0211): un
-  // cliente sin historial puede elegir "al recibir" sin que este efecto lo
-  // revierta; el servidor decide al confirmar, con el GPS que recién ahí se
-  // captura (`use-checkout-actions.ts`).
-  //
-  // Todo camino que llega a la pantalla de pago resuelve `isBlocked` ANTES de
-  // `setAuthReady(true)`; el único que no lo hace es el del cliente bloqueado
-  // por `blocked_until`, que va a `BlockedView` y no tiene pantalla de pago.
+  // `isNewUser`/`hasDeliveryHistory` NO alimentan `mustPrepay` (0211): un cliente sin historial puede elegir «al
+  // recibir» y el servidor decide al confirmar, con el GPS que recién ahí se captura (`use-checkout-actions.ts`).
   useEffect(() => {
-    if (!authReady) return
-    if (mustPrepay && payment !== 'prepaid') setPayment('prepaid')
-  }, [authReady, mustPrepay, payment])
+    if (authReady && mustPrepay) setPrepayWasForced(true)
+  }, [authReady, mustPrepay])
 
   const reference =
     deliveryMethod === 'delivery' ? (selectedAddress?.reference ?? manualAddr.reference) : ''
