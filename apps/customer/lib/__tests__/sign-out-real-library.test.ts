@@ -133,7 +133,9 @@ beforeEach(() => {
       `${quien} ${init.method} ${ruta}${url.host === 'api.test' ? ` ${init.body}` : ''}`,
     )
     const retenida = Object.keys(retener).find((r) => ruta.includes(r))
-    return retenida ? retener[retenida] : new Response(null, { status: 204 })
+    if (retenida) return retener[retenida]
+    if (ruta.endsWith('/user')) return Response.json(sesionDe(quien).user)
+    return new Response(null, { status: 204 })
   })
 })
 
@@ -170,6 +172,8 @@ describe.each([
     const cerro = await salidas[salida]()
     const cuerpo = scope === 'local' ? { endpoint: 'https://push/aparato' } : { all: true }
     expect(llegaron).toEqual([
+      // Antes de cerrar todas se pregunta si el servidor aún acepta esta sesión.
+      ...(scope === 'global' ? ['cliente-a GET /auth/v1/user'] : []),
       `cliente-a DELETE /push/subscriptions ${JSON.stringify(cuerpo)}`,
       `cliente-a POST /auth/v1/logout?scope=${scope}`,
     ])

@@ -37,8 +37,8 @@ function soltarPedidos(): void {
  * La baja de los avisos y después el cierre, con un plazo para todo. Nunca lanza.
  *
  * Con un error, manda si la sesión sigue guardada: auth-js la conserva sin red o con un 5xx, y la borra si el servidor
- * ya no la conocía (eso es haber salido). `todas`: además tuvo que contestar el servidor, porque sin su respuesta los
- * otros aparatos siguen dentro aunque la de este se haya borrado.
+ * ya no la conocía (eso es haber salido de ESTE aparato). `todas`: los demás solo se cierran con una sesión que el
+ * servidor acepte. Sin ella es `error`, aunque la de aquí ya no esté.
  *
  * Mientras dura, ninguna pestaña repone los avisos de quien se va; si no sale, los recupera `PushManager` (D-R2-5).
  */
@@ -58,24 +58,27 @@ async function salir(
     () => !entroOtra(cuenta),
   )
   let vencido = false
-  const contesto = (error: unknown) => {
-    const estado = (error as { status?: number } | null)?.status ?? 0
-    return estado > 0 && estado < 500
-  }
   const intentar = async (): Promise<SignOutResult> => {
     if (primera) {
-      const { data, error } = await primera
-      if (error && !data.session && !contesto(error)) return entroOtra(cuenta) ? 'stale' : 'error'
+      const { session } = (await primera).data
+      if (entroOtra(cuenta)) return 'stale'
+      // Se pregunta antes: auth-js se calla el 401, 403 o 404 de `/logout` y lo da por cerrado. Con el token ya leído,
+      // para no preguntar nunca por la sesión de otra cuenta.
+      const vale = session && !(await getSupabaseBrowser().auth.getUser(session.access_token)).error
+      if (entroOtra(cuenta)) return 'stale'
+      if (!vale || vencido) return 'error'
     }
     await baja()
     if (entroOtra(cuenta)) return 'stale'
     // Ya se dijo que no se pudo: cerrarla ahora la sacaría sin avisar.
     if (vencido) return 'error'
+    // Se cerró en otra pestaña durante la baja: ya no hay con qué cerrar las demás.
+    if (todas && savedAccount(getSupabaseBrowser()) === null) return 'error'
     const { error } = await cierre().catch((e: unknown) => ({
       error: e ?? new Error('sin motivo'),
     }))
     if (entroOtra(cuenta)) return 'stale'
-    if (error && (savedAccount(getSupabaseBrowser()) !== null || (todas && !contesto(error)))) {
+    if (error && (todas || savedAccount(getSupabaseBrowser()) !== null)) {
       console.error('[auth] no se pudo cerrar la sesión', error)
       return 'error'
     }
