@@ -2,11 +2,10 @@
 
 import { ApiError } from '@tindivo/api-client'
 import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
-import { savedAccount } from '@tindivo/supabase'
 import { Button } from '@tindivo/ui'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { api } from '@/lib/api'
+import { apiFor } from '@/lib/api'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
@@ -23,6 +22,8 @@ type Phase = 'loading' | 'signed-out' | 'ready' | 'working' | 'done'
  */
 export function DeleteAccountPanel() {
   const [phase, setPhase] = useState<Phase>('loading')
+  /** De quién es este panel. Se fija al quedar listo: si luego entra otra persona en otra pestaña, no se borra la suya. */
+  const [cuenta, setCuenta] = useState<string | null>(null)
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [wa, setWa] = useState(TINDIVO_SUPPORT_WHATSAPP)
@@ -31,7 +32,10 @@ export function DeleteAccountPanel() {
     getSupportWhatsapp().then(setWa)
     getSupabaseBrowser()
       .auth.getSession()
-      .then(({ data }) => setPhase(data.session ? 'ready' : 'signed-out'))
+      .then(({ data }) => {
+        setCuenta(data.session?.user.id ?? null)
+        setPhase(data.session ? 'ready' : 'signed-out')
+      })
   }, [])
 
   const confirmed = typed === CONFIRM_WORD
@@ -40,9 +44,9 @@ export function DeleteAccountPanel() {
     if (!confirmed) return
     setPhase('working')
     setError(null)
-    const cuenta = savedAccount(getSupabaseBrowser())
     try {
-      await api.request<void>('/customer/account', { method: 'DELETE' })
+      // Si la sesión ya es de otra cuenta, `apiFor` falla sin enviar nada y se dice que no se pudo.
+      await apiFor(cuenta).request<void>('/customer/account', { method: 'DELETE' })
       // La cuenta ya no existe: solo queda soltar el aparato. Un fallo aquí no
       // importa (el token ya no vale), así que no se muestra como error.
       await signOutDevice(cuenta).catch(() => undefined)
