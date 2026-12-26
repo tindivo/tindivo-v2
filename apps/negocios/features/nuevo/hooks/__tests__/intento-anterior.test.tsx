@@ -11,13 +11,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * versión. `otraPestana`, además, empieza sin `sessionStorage`.
  */
 
-const { post, cuenta } = vi.hoisted(() => ({
+const { post, cuenta, avisos } = vi.hoisted(() => ({
+  avisos: [] as string[],
   post: vi.fn<(path: string, body: unknown, key: string) => Promise<unknown>>(),
   cuenta: { id: 'cajera-a' },
 }))
 vi.mock('@/lib/api', () => ({ api: { post } }))
 vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => () => {} }))
-vi.mock('@/lib/payment-change-bus', () => ({ notifyPaymentChanged: () => {} }))
+vi.mock('@/lib/payment-change-bus', () => ({
+  notifyPaymentChanged: (texto: string) => {
+    avisos.push(texto)
+  },
+}))
 vi.mock('@/lib/session-scope', () => ({
   sessionOwner: () => cuenta.id,
   StaleSessionError: class extends Error {},
@@ -57,10 +62,21 @@ let creados: { cuenta: string; celular: string; nombre: string }[] = []
 /** La próxima petición no llega al servidor, o llega y se pierde su respuesta. */
 let corte: 'ida' | 'vuelta' | null = null
 
+/** Pedidos que creó la API anterior, sin clave (CAX-B-006): el 409 trae `previousShortId`, una vez por contenido. */
+let sinClave: string[] = []
+const avisados = new Set<string>()
+
 function servidor(quien: string, cuerpo: ReturnType<typeof cuerpoDe>, clave: string) {
   const id = `${quien}:${clave}`
   const texto = JSON.stringify(cuerpo)
   const antes = claves.get(id)
+  if (antes === undefined && sinClave.includes(cuerpo.customerName) && !avisados.has(texto)) {
+    avisados.add(texto)
+    claves.set(id, 'aviso')
+    const detail = 'Ya hay un pedido reciente de este cliente (#ABCD2345).'
+    const extra = { previousShortId: 'ABCD2345' }
+    throw new ApiError({ title: detail, status: 409, code: 'conflict', detail, ...extra } as never)
+  }
   if (antes === texto) return { data: { replayed: true } }
   if (antes !== undefined) {
     const detail = 'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir.'
@@ -99,6 +115,9 @@ beforeEach(async () => {
   sessionStorage.clear()
   claves.clear()
   creados = []
+  sinClave = []
+  avisados.clear()
+  avisos.length = 0
   corte = null
   cuenta.id = 'cajera-a'
   post.mockReset().mockImplementation(async (_path, cuerpo, clave) => {
@@ -177,6 +196,19 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     expect(creados).toHaveLength(1)
   })
 
+  it('entró, se perdió la respuesta y se reintenta en el mismo formulario: va al tablero, sin botón que lo duplique', async () => {
+    formatos[0]?.[1]()
+    await recargar()
+    const form = abrir()
+    corte = 'vuelta'
+    await enviar(form)
+    expect(await enviar(form)).toBeNull()
+    expect(avisos).toHaveLength(1)
+    expect(creados).toHaveLength(1)
+    // Con esa clave pudo viajar otro pedido desde la versión anterior, y nadie lo había dicho.
+    expect(await enviar(abrir(), { name: 'Otro vecino' })).toContain('no sabemos si entró')
+  })
+
   it('en esa pestaña entra antes otra cajera: su pedido se crea, y a la primera no se le pierde la clave', async () => {
     formatos[0]?.[1]()
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
@@ -221,6 +253,79 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     await enviar(form, OTRO)
     expect(await enviar(form, OTRO)).toBeNull()
     expect(await enviar(abrir(), { name: 'Otro vecino' })).toContain('no sabemos si entró')
+  })
+
+  it.each([
+    ['el mismo formulario', 'mismo', 0],
+    ['otro formulario', 'otro', 0],
+    ['otra pestaña', 'pestana', 0],
+    ['otro formulario, pasados 10 minutos', 'otro', 11 * 60_000],
+  ])('el primero nunca entró; el segundo sí, con la respuesta perdida, y se reintenta en %s: el recordatorio sigue', async (_c, donde, espera) => {
+    corte = 'ida'
+    await enviar(abrir())
+    const form = abrir()
+    corte = 'vuelta'
+    await enviar(form, OTRO)
+    vi.setSystemTime(Date.now() + espera)
+    if (donde === 'pestana') await otraPestana()
+    const reintento = donde === 'mismo' ? form : abrir()
+    const error = await enviar(reintento, OTRO)
+    expect(error ?? '').toContain(espera ? 'Un pedido igual ya quedó registrado' : '')
+    if (espera) {
+      // Era otro igual, y ya se le pidió mirar Pedidos: se crea sin preguntar de nuevo.
+      leer()
+      expect(await enviar(reintento, OTRO)).toBeNull()
+    }
+    expect(creados).toHaveLength(espera ? 2 : 1)
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('el segundo se cortó y se vuelve al primero, que se crea: el recordatorio del segundo sigue', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    corte = 'ida'
+    await enviar(abrir(), OTRO)
+    expect(await enviar(abrir())).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654001'])
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('un solo pedido, reintentado desde otra pestaña cuando ya había entrado: sin avisos después (control)', async () => {
+    corte = 'vuelta'
+    await enviar(abrir())
+    await otraPestana()
+    expect(await enviar(abrir())).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
+  })
+
+  it('el segundo recibe el 409 de un pedido sin clave: se avisa una vez, se crea al tocar otra, y el primero sigue pendiente', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    sinClave = ['Vecina']
+    const form = abrir()
+    expect(await enviar(form, OTRO)).toContain('ya quedó registrado')
+    leer()
+    expect(await enviar(form, OTRO)).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654002'])
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('el mismo 409, y la cajera se va sin tocar otra vez: el primero sigue pendiente', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    sinClave = ['Vecina']
+    await enviar(abrir(), OTRO)
+    await otraPestana()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+  })
+
+  it('el mismo 409 sin otro pedido de por medio: sin avisos después (control)', async () => {
+    sinClave = ['Vecina']
+    const form = abrir()
+    await enviar(form)
+    leer()
+    expect(await enviar(form)).toBeNull()
+    expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
   })
 
   it('el primero sí había entrado: el servidor lo dice y no se crea nada con su clave', async () => {

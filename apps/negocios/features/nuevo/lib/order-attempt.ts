@@ -30,6 +30,8 @@ interface Stored {
   /** Huellas de los datos que han viajado con esta clave: la cajera puede corregir y reenviar. */
   sums: string[]
   state: State
+  /** Con esta clave viajaron pedidos que quizá eran distintos: que uno entre no dice nada de los demás. */
+  mixed?: true
 }
 
 export interface Attempt {
@@ -44,6 +46,17 @@ export interface Attempt {
   isOld: boolean
   /** La clave salió antes con un pedido que quizá era otro: si con ella se crea este, de aquel sigue sin saberse. */
   mayBeOther: boolean
+  /** Ya antes de este envío la clave había llevado pedidos quizá distintos, o no se sabe qué llevó (la versión anterior). */
+  wasMixed: boolean
+  body: Body
+  /** Desde cuándo este formulario envía estos mismos datos. */
+  bodyAt: number
+}
+
+/** Un recordatorio que nació de este formulario, y los datos con que nació (`settleAttempt`). */
+export interface Reminder {
+  key: string
+  body: Body
 }
 
 const nameOf = (account: string | null, key: string) => `${PREFIX}:${account}:${key}`
@@ -147,11 +160,15 @@ function parse(raw: string | null): Stored | null {
  *
  * Devuelve `null` si hay OTRO envío sin confirmar con otros datos: puede ser este mismo pedido escrito distinto, así que
  * no se envía y lo decide la cajera. Solo se pregunta una vez; ese envío conserva su clave.
+ *
+ * `told` es el recordatorio que acaba de dejar este formulario junto con un aviso que ya pide mirar Pedidos: con los
+ * mismos datos no se pregunta otra vez. Queda para el siguiente pedido.
  */
 export function beginAttempt(
   account: string | null,
   body: Body,
   previous: Attempt | null,
+  told: Reminder | null = null,
 ): Attempt | null {
   const pending = pendingOf(account)
   let key =
@@ -162,6 +179,7 @@ export function beginAttempt(
     const doubtful = [...pending].filter(
       ([k, s]) =>
         !askedInMemory.has(k) &&
+        !(told?.key === k && isSame(told.body, body)) &&
         (s.state === 'unsure' || (s.state === 'sending' && Date.now() - s.at >= IN_FLIGHT_MS)),
     )
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
@@ -185,6 +203,9 @@ export function beginAttempt(
       isFromOtherForm: false,
       isOld: false,
       mayBeOther: false,
+      wasMixed: false,
+      body,
+      bodyAt: at,
     }
   }
 
@@ -200,14 +221,26 @@ export function beginAttempt(
   const stored = pending.get(key)
   const at = stored?.at ?? previous?.at ?? oldAt ?? Date.now()
   const sums = new Set(stored?.sums).add(fingerprint(key, body))
-  save(account, key, { at, sums: [...sums], state: stored?.state ?? 'unsure' })
+  const wasMixed =
+    oldAt !== undefined || stored?.mixed === true || previous?.wasMixed || previous?.mayBeOther
+  save(account, key, {
+    at,
+    sums: [...sums],
+    state: stored?.state ?? 'unsure',
+    ...(wasMixed || mayBeOther ? { mixed: true } : {}),
+  })
+  // Este formulario acaba de enviar estos mismos datos: es su reintento, por antigua que sea la clave.
+  const sentAt = previous && isSame(previous.body, body) ? previous.bodyAt : undefined
   return {
     key,
     at,
     isRetry: true,
     isFromOtherForm: previous?.isFromOtherForm ?? true,
-    isOld: Date.now() - at >= RETRY_WINDOW_MS,
+    isOld: Date.now() - (sentAt ?? at) >= RETRY_WINDOW_MS,
     mayBeOther,
+    wasMixed: wasMixed === true,
+    body,
+    bodyAt: sentAt ?? Date.now(),
   }
 }
 
@@ -240,12 +273,22 @@ export function releaseAttempt(account: string | null, key: string): void {
 }
 
 /**
- * El servidor creó ESTE pedido con la clave: ningún envío anterior con ella había entrado. Si aquel pudo ser otro pedido
- * (D-R2-2), se conserva su recordatorio, con una clave propia porque la suya ya es de este. Va sin huella, que sería la
- * misma que la del que se acaba de crear: el panel lo dirá una vez, antes del siguiente pedido.
+ * Respuesta definitiva que no dice nada de los OTROS pedidos que quizá viajaron con la clave (D-R2-2): se suelta y, si los
+ * hubo, se conserva su recordatorio con una clave propia, porque la suya ya no sirve. Va sin huella, que sería la misma
+ * que la de este: el panel lo dirá una vez, antes del siguiente pedido.
+ *
+ * - `new`: ningún envío anterior con la clave había entrado. Este se creó ahora, o no se creó ninguno porque hay uno
+ *   reciente del mismo cliente (`previousShortId`).
+ * - `replayed`: el que entró es este mismo, en un envío anterior. Hay duda solo si ya entonces había viajado otro.
  */
-export function attemptCreated(account: string | null, attempt: Attempt): void {
+export function settleAttempt(
+  account: string | null,
+  attempt: Attempt,
+  answer: 'new' | 'replayed',
+): Reminder | null {
   releaseAttempt(account, attempt.key)
-  if (!attempt.mayBeOther) return
-  save(account, crypto.randomUUID(), { at: attempt.at, sums: [], state: 'unsure' })
+  if (!(attempt.wasMixed || (answer === 'new' && attempt.mayBeOther))) return null
+  const key = crypto.randomUUID()
+  save(account, key, { at: attempt.at, sums: [], state: 'unsure' })
+  return { key, body: attempt.body }
 }
