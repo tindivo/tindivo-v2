@@ -1,0 +1,381 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * K2: una entrega (o un «no apareció») que espera a una acción anterior no se pierde si en ese rato entra otra cuenta o
+ * se cierra la app, y no se envía dos veces. Cada «pestaña» es una copia nueva de los módulos sobre el mismo
+ * `localStorage`; la sesión es del teléfono, como en la realidad.
+ */
+
+let cuenta: string | null = 'driver-a'
+let alLeerSesion: Promise<void> | null = null
+vi.mock('../supabase/client', () => ({
+  getSupabaseBrowser: () => ({
+    auth: {
+      getSession: async () => {
+        await alLeerSesion
+        const session = cuenta && { user: { id: cuenta }, access_token: `tok-${cuenta}` }
+        return { data: { session: session || null } }
+      },
+    },
+  }),
+}))
+
+type Envio = { action: string; auth: string | null; key: string | null; body: unknown }
+/** Lo que llegó al servidor, en orden. */
+const llegaron: Envio[] = []
+const acciones = () => llegaron.map((e) => e.action)
+let sinRed = false
+/** El estado con que contesta a cada acción; sin nada, 200. */
+let contesta: Record<string, number> = {}
+type Viaje = { llega: () => void; cae: () => void }
+let retenidas: Record<string, Viaje | null> = {}
+const PEDIDO = { id: 'order-1', shortId: 'ABCD2345', status: 'picked_up' }
+vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+  if ((init.method ?? 'GET') === 'GET') {
+    return new Response(JSON.stringify({ data: { order: PEDIDO, isPreview: false } }))
+  }
+  const h = new Headers(init.headers)
+  const body = JSON.parse(String(init.body)) as { action: string }
+  const { action } = body
+  const llega = () => {
+    llegaron.push({ action, auth: h.get('authorization'), key: h.get('idempotency-key'), body })
+    const status = contesta[action] ?? 200
+    if (status === 200) return new Response('{"data":{}}')
+    const problema = { type: 'about:blank', title: 'x', status, code: 'x', detail: 'No se puede' }
+    return new Response(JSON.stringify(problema), { status })
+  }
+  if (action in retenidas) {
+    return new Promise<Response>((resolve, reject) => {
+      retenidas[action] = {
+        llega: () => resolve(llega()),
+        cae: () => reject(new TypeError('Failed to fetch')),
+      }
+    })
+  }
+  if (sinRed) throw new TypeError('Failed to fetch')
+  return llega()
+})
+
+const PAGO = { paymentReal: 'paid_cash', cashAmount: 43.5 }
+const ENTREGA = expect.objectContaining({
+  action: 'deliver',
+  auth: 'Bearer tok-driver-a',
+  body: { action: 'deliver', ...PAGO },
+})
+const unRato = () => new Promise((r) => setTimeout(r, 250))
+/** Salta `Date` y, si `plazos`, también el reloj que mide las esperas. */
+function pasan(ms: number, plazos = true) {
+  const ahora = Date.now()
+  const reloj = performance.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => ahora + ms)
+  if (plazos) vi.spyOn(performance, 'now').mockImplementation(() => reloj + ms)
+}
+
+const pestanas: Array<(id: string | null) => void> = []
+/** La cuenta cambia en el teléfono: lo ven todas las pestañas abiertas. */
+function entra(id: string | null) {
+  cuenta = id
+  for (const enlaza of pestanas) enlaza(id)
+}
+async function abrirPestana() {
+  vi.resetModules()
+  const { bindSessionOwner } = await import('../session-scope')
+  bindSessionOwner(cuenta)
+  pestanas.push(bindSessionOwner)
+  const { postTransition, flushQueue } = await import('../transitions')
+  const { peekAll, queueSize, getOptimistic } = await import('../offline-queue')
+  const { listDiscardedDeliveries } = await import('../discarded-deliveries')
+  const toca = (action: string) =>
+    postTransition('order-1', action, action === 'deliver' ? PAGO : {}, { shortId: 'ABCD2345' })
+  return {
+    toca,
+    /** Toca y deja la petición en el aire. */
+    async deja(action: string) {
+      retenidas[action] = null
+      const fin = toca(action)
+      fin.catch(() => {})
+      await vi.waitFor(() => expect(retenidas[action]).not.toBeNull())
+      const viaje = retenidas[action] as Viaje | null
+      delete retenidas[action]
+      return { fin, llega: () => viaje?.llega(), cae: () => viaje?.cae() }
+    },
+    vaciar: flushQueue,
+    cola: () => peekAll(),
+    pendientes: queueSize,
+    pintado: () => getOptimistic()['order-1'],
+    avisos: () => listDiscardedDeliveries(),
+  }
+}
+type Pestana = Awaited<ReturnType<typeof abrirPestana>>
+
+/** «Ya recogí» en el aire y la entrega tocada detrás, esperándolo. */
+async function enEspera(a: Pestana, accion = 'deliver') {
+  const recojo = await a.deja('pickup')
+  const entrega = a.toca(accion)
+  entrega.catch(() => {})
+  await unRato()
+  expect(llegaron).toEqual([])
+  return { recojo, entrega }
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  pestanas.length = 0
+  llegaron.length = 0
+  retenidas = {}
+  contesta = {}
+  sinRed = false
+  cuenta = 'driver-a'
+  alLeerSesion = null
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('entra otra cuenta mientras espera', () => {
+  it.each([
+    ['deliver', 'driver-b'],
+    ['no_show', 'driver-b'],
+    ['deliver', null],
+  ])('«%s», y entra %s: queda guardada de quien la tocó, la otra no la envía ni la ve, y sale una vez al volver', async (accion, otra) => {
+    const a = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a, accion)
+    const guardada = a.cola().find((i) => i.action === accion)
+    expect(guardada).toMatchObject({ ownerId: 'driver-a', shortId: 'ABCD2345' })
+    entra(otra)
+    recojo.llega()
+    expect(await entrega).toBe('stale')
+
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup'])
+    expect([a.pendientes(), a.pintado(), a.avisos()]).toEqual([0, undefined, []])
+    // La misma clave, el mismo sitio y la misma hora de cuando se tocó.
+    expect(a.cola()).toEqual([guardada])
+
+    entra('driver-a')
+    expect(a.pendientes()).toBe(1)
+    await a.vaciar()
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', accion])
+    expect(llegaron[1]).toMatchObject({ auth: 'Bearer tok-driver-a', key: guardada?.key })
+    expect(a.cola()).toEqual([])
+  })
+
+  it('A → B → A antes de que acabe la espera: no se pierde ni sale dos veces', async () => {
+    const a = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    entra('driver-b')
+    entra('driver-a')
+    // Aún la lleva la espera: la cola no se adelanta.
+    await a.vaciar()
+    expect(llegaron).toEqual([])
+    recojo.llega()
+    expect(await entrega).toBe('stale')
+    await a.vaciar()
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect(llegaron[1]).toEqual(ENTREGA)
+    expect(a.cola()).toEqual([])
+  })
+
+  it('sin nada delante, la cuenta cambia mientras se lee la sesión: también queda guardada', async () => {
+    const a = await abrirPestana()
+    let seguir: () => void = () => {}
+    alLeerSesion = new Promise((r) => {
+      seguir = r
+    })
+    const entrega = a.toca('deliver')
+    entra('driver-b')
+    seguir()
+    expect(await entrega).toBe('stale')
+    expect(llegaron).toEqual([])
+    expect(a.cola()).toEqual([
+      expect.objectContaining({ action: 'deliver', ownerId: 'driver-a', params: PAGO }),
+    ])
+  })
+
+  it('el teléfono no puede guardarla: queda el aviso, de quien la tocó, y la otra cuenta no lo ve', async () => {
+    const a = await abrirPestana()
+    const recojo = await a.deja('pickup')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('lleno', 'QuotaExceededError')
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const entrega = a.toca('deliver')
+    await unRato()
+    entra('driver-b')
+    recojo.llega()
+    expect(await entrega).toBe('stale')
+    expect(a.avisos()).toEqual([])
+    entra('driver-a')
+    expect(a.avisos()).toEqual([
+      expect.objectContaining({ orderId: 'order-1', ownerId: 'driver-a', unsaved: true }),
+    ])
+    expect(acciones()).toEqual(['pickup'])
+  })
+
+  it.each([
+    'arrived',
+    'pickup',
+  ])('«%s» sigue como antes: no se guarda (control)', async (accion) => {
+    const a = await abrirPestana()
+    const soltar = await a.deja('release')
+    const toque = a.toca(accion)
+    await unRato()
+    entra('driver-b')
+    soltar.llega()
+    expect(await toque).toBe('stale')
+    expect(a.cola()).toEqual([])
+    expect(acciones()).toEqual(['release'])
+  })
+})
+
+describe('la cuenta no cambia', () => {
+  it('la espera acaba bien: sale una sola vez, y mientras tanto no se pinta como entregada ni cuenta como pendiente', async () => {
+    const a = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    expect([a.pendientes(), a.pintado()]).toEqual([0, undefined])
+    recojo.llega()
+    expect(await entrega).toBe('ok')
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect(a.cola()).toEqual([])
+  })
+
+  it('el servidor la niega: se dice en la hoja, y no queda guardada para reenviarse', async () => {
+    const a = await abrirPestana()
+    contesta = { deliver: 409 }
+    const { recojo, entrega } = await enEspera(a)
+    recojo.llega()
+    await expect(entrega).rejects.toMatchObject({ status: 409 })
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect([a.cola(), a.avisos()]).toEqual([[], []])
+  })
+
+  it('entra otra cuenta cuando ya había salido, y el servidor la niega: el aviso de siempre, sin reenviarse', async () => {
+    const a = await abrirPestana()
+    contesta = { deliver: 409 }
+    const recojo = await a.deja('pickup')
+    retenidas.deliver = null
+    const entrega = a.toca('deliver')
+    recojo.llega()
+    await vi.waitFor(() => expect(retenidas.deliver).not.toBeNull())
+    entra('driver-b')
+    ;(retenidas.deliver as Viaje | null)?.llega()
+    delete retenidas.deliver
+    expect(await entrega).toBe('stale')
+    entra('driver-a')
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect(a.cola()).toEqual([])
+    expect(a.avisos()).toEqual([expect.objectContaining({ detail: 'No se puede' })])
+  })
+
+  it('no hay red al salir: queda guardada una vez', async () => {
+    const a = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    sinRed = true
+    recojo.cae()
+    expect(await entrega).toBe('queued')
+    expect(a.cola().map((i) => i.action)).toEqual(['pickup', 'deliver'])
+    expect(a.pintado()).toBe('delivered')
+  })
+
+  it('el reloj salta un minuto en plena espera: la cola no la envía por su cuenta', async () => {
+    const a = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    retenidas.deliver = null
+    pasan(60_000, false)
+    await a.vaciar()
+    await vi.waitFor(() => expect(retenidas.deliver).not.toBeNull())
+    ;(retenidas.deliver as Viaje | null)?.llega()
+    delete retenidas.deliver
+    expect(await entrega).toBe('ok')
+    recojo.cae()
+    await recojo.fin.catch(() => {})
+    expect(acciones()).toEqual(['deliver'])
+  })
+
+  it('un «soltar» guardado de antes no se retira por una entrega que aún espera: el servidor la puede negar', async () => {
+    const a = await abrirPestana()
+    sinRed = true
+    await a.toca('release')
+    sinRed = false
+    contesta = { deliver: 409 }
+    const { recojo, entrega } = await enEspera(a)
+    await a.vaciar()
+    expect(a.cola().map((i) => i.action)).toEqual(['release', 'deliver'])
+    recojo.cae()
+    await expect(entrega).rejects.toMatchObject({ status: 409 })
+  })
+})
+
+describe('se cierra la app, o hay otra pestaña', () => {
+  it('se recarga mientras espera: al volver sigue guardada, se pinta entregada y sale una vez', async () => {
+    const a = await abrirPestana()
+    const { entrega } = await enEspera(a)
+    // La página de antes murió: nadie contesta a sus peticiones ni sigue su espera.
+    pestanas.length = 0
+    const nueva = await abrirPestana()
+    expect([nueva.pendientes(), nueva.pintado()]).toEqual([1, 'delivered'])
+    // Su apunte sigue vivo unos segundos: la cola aún no sabe que murió.
+    await nueva.vaciar()
+    expect(llegaron).toEqual([])
+    vi.spyOn(performance, 'now').mockImplementation(() => 0)
+    pasan(46_000, false)
+    await nueva.vaciar()
+    await nueva.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+    expect(llegaron[0]).toEqual(ENTREGA)
+    expect(nueva.cola()).toEqual([])
+    // En la prueba la página vieja sigue viva: se deja acabar para que no envíe en la siguiente.
+    pasan(46_000)
+    await entrega
+    expect(acciones()).toEqual(['deliver'])
+  })
+
+  it('otra pestaña abierta no se adelanta a la espera, y sale una sola vez', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    await b.vaciar()
+    expect(llegaron).toEqual([])
+    recojo.llega()
+    expect(await entrega).toBe('ok')
+    await b.vaciar()
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect([...a.cola(), ...b.cola()]).toEqual([])
+  })
+
+  it('la que esperaba se congeló y la otra ya la envió: al despertar no la repite', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const { entrega } = await enEspera(a)
+    pasan(46_000)
+    await b.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+    expect(await entrega).toBe('ok')
+    await a.vaciar()
+    expect(acciones()).toEqual(['deliver'])
+    expect(a.cola()).toEqual([])
+  })
+
+  it('con dos pestañas, entra otra cuenta y vuelve la primera: la envía una sola', async () => {
+    const a = await abrirPestana()
+    const b = await abrirPestana()
+    const { recojo, entrega } = await enEspera(a)
+    entra('driver-b')
+    recojo.llega()
+    expect(await entrega).toBe('stale')
+    await Promise.all([a.vaciar(), b.vaciar()])
+    expect(acciones()).toEqual(['pickup'])
+    entra('driver-a')
+    await Promise.all([a.vaciar(), b.vaciar()])
+    await a.vaciar()
+    expect(acciones()).toEqual(['pickup', 'deliver'])
+    expect(b.cola()).toEqual([])
+  })
+})

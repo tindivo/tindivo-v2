@@ -93,6 +93,29 @@ export function enqueue(item: QueuedTransition): boolean {
   return saved
 }
 
+/**
+ * Lo que esta pestaña guardó ANTES de enviarlo, porque espera a una acción anterior (K2). Mientras lo lleve ella, la
+ * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más.
+ */
+const held = new Set<string>()
+
+/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en esta espera. */
+export function hold(item: QueuedTransition): boolean {
+  held.add(item.key)
+  if (enqueue(item)) return true
+  held.delete(item.key)
+  return false
+}
+
+export function isHeld(key: string): boolean {
+  return held.has(key)
+}
+
+/** Esta pestaña ya no la lleva: lo que siga guardado es de la cola. */
+export function unhold(key: string): void {
+  if (held.delete(key)) notify()
+}
+
 /** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
 export function updateQueued(
   key: string,
@@ -182,7 +205,7 @@ export function resetLegacyChecksForTests(): void {
 export function queueSize(): number {
   const owner = sessionOwner()
   if (owner == null) return 0
-  return peekAll().filter((i) => i.ownerId === owner).length
+  return peekAll().filter((i) => i.ownerId === owner && !held.has(i.key)).length
 }
 
 /**
@@ -198,7 +221,7 @@ export function getOptimistic(): Record<string, string> {
   const map: Record<string, string> = {}
   for (const item of peekAll()) {
     const next = NEXT_STATUS[item.action]
-    if (item.ownerId === owner && next) map[item.orderId] = next
+    if (item.ownerId === owner && next && !held.has(item.key)) map[item.orderId] = next
   }
   return map
 }

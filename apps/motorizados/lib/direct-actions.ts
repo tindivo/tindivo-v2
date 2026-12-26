@@ -131,6 +131,16 @@ export function isDirectInFlight(orderId: string, except?: string): boolean {
   return inFlight(orderId).some((e) => e.key !== except)
 }
 
+/** ¿Viaja, o espera para salir, esta misma acción? */
+export function isTravelling({ key, orderId }: { key: string; orderId: string }): boolean {
+  return inFlight(orderId).some((e) => e.key === key)
+}
+
+/** ¿La registró ya el servidor? Otra pestaña pudo enviar la copia guardada (`hold`) mientras esta estaba congelada. */
+export function isDirectDone(key: string): boolean {
+  return all().some((e) => e.key === key && e.done)
+}
+
 /** ¿Viaja, o espera para salir, algo de ese pedido tocado después de este «soltar»? Siguió con él. */
 export function isFollowedInFlight(release: { orderId: string; ts: number }): boolean {
   return inFlight(release.orderId).some((e) => e.action !== 'release' && e.ts > release.ts)
