@@ -2,7 +2,16 @@
 
 import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
-import { directDone, doneAfter, endDirect, isDirectInFlight, startDirect } from './direct-actions'
+import {
+  directDone,
+  doneAfter,
+  endDirect,
+  isDirectInFlight,
+  isFollowedInFlight,
+  isReleaseInFlight,
+  releaseSettled,
+  startDirect,
+} from './direct-actions'
 import {
   dismissDiscardedDelivery,
   listDiscardedDeliveries,
@@ -234,6 +243,8 @@ function leaveNotice(
  *
  * `meta.touch` es la identidad del gesto (`captureTouch`), fijada al tocar. Quien espere algo antes de llamar (el GPS
  * de la llegada) la captura ANTES de esa espera y la pasa aquí. Sin ella, se fija al entrar.
+ *
+ * Si un «soltar» de ese pedido ya va de camino, espera a saber qué pasó con él, 20 s como mucho (`releaseSettled`).
  */
 export async function postTransition(
   orderId: string,
@@ -242,11 +253,19 @@ export async function postTransition(
   meta: { shortId?: string; touch?: Touch } = {},
 ): Promise<TransitionResult> {
   const key = crypto.randomUUID()
-  // El sitio y el apunte van antes de la primera espera: desde aquí, lo guardado de este pedido espera a esta acción.
+  // Quién, cuándo y en qué sitio: antes de la primera espera. Desde aquí, lo guardado de este pedido espera a esta acción.
+  const touch = meta.touch ?? captureTouch()
+  const touchedAt = Date.now()
   const ts = takePlace()
-  startDirect({ key, orderId, action, ts })
+  const place = { key, orderId, action, ts }
+  startDirect(place)
   try {
-    return await sendDirect({ key, orderId, action, params, meta, ts, touchedAt: Date.now() })
+    if (action !== 'release' && isReleaseInFlight(orderId, ts)) {
+      await releaseSettled(orderId, ts)
+      // Empieza a viajar ahora.
+      startDirect(place)
+    }
+    return await sendDirect({ ...place, params, shortId: meta.shortId, touch, touchedAt })
   } finally {
     endDirect(key)
   }
@@ -257,7 +276,8 @@ async function sendDirect({
   orderId,
   action,
   params,
-  meta,
+  shortId,
+  touch,
   ts,
   touchedAt,
 }: {
@@ -265,7 +285,8 @@ async function sendDirect({
   orderId: string
   action: string
   params: Record<string, unknown>
-  meta: { shortId?: string; touch?: Touch }
+  shortId?: string
+  touch: Touch
   ts: number
   touchedAt: number
 }): Promise<TransitionResult> {
@@ -273,7 +294,6 @@ async function sendDirect({
   // dueño, no el vigente: si A toca, entra B mientras la petición espera y falla por red, el elemento sigue siendo de
   // A. Este envío firma con el token de la misma lectura de sesión que dio el dueño; el reenvío desde la cola vuelve a
   // leer la sesión y solo envía si es la de ese dueño (`flushQueue`).
-  const touch = meta.touch ?? captureTouch()
   const { epoch } = touch
   const signer = await signerForTouch(touch)
   // La sesión ya no es la del toque: no se firma a nombre de otra cuenta lo que tocó la anterior, ni se encola, ni se
@@ -284,6 +304,14 @@ async function sendDirect({
   const owner = signer?.ownerId ?? touch.owner
   /** La sesión cambió mientras tanto: quien llama no pinta nada del pedido de quien tocó. */
   const stale = () => sessionEpoch() !== epoch
+  // Leer la sesión pudo tardar, y mientras tanto siguió con el pedido: este «soltar» aún no salió, y ya no sale.
+  if (
+    action === 'release' &&
+    (isFollowedInFlight({ orderId, ts }) ||
+      isOvertaken({ action, orderId, ts, touchedAt, ownerId: owner ?? undefined }))
+  ) {
+    throw new Error('Siguió con el pedido antes de que saliera el «soltar»')
+  }
   try {
     await apiWithToken(signer?.token ?? null).post(
       `/driver/orders/${orderId}/transition`,
@@ -302,7 +330,7 @@ async function sendDirect({
       // Un «soltar» no: no se sabe si el pedido sigue a su cargo, y al volver lo ve como está.
       if (action !== 'release') {
         leaveNotice(
-          { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
+          { key, orderId, action, shortId, ownerId: owner ?? undefined },
           rejectionText(err),
         )
       }
@@ -313,7 +341,7 @@ async function sendDirect({
       // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
       throw err
     }
-    const item = { key, orderId, action, shortId: meta.shortId, ownerId: owner }
+    const item = { key, orderId, action, shortId, ownerId: owner }
     // Mientras esto fallaba, siguió con el pedido (o lo soltó): guardarla la enviaría tarde. Falló, y así se dice.
     if (isOvertaken({ ...item, ts, touchedAt })) {
       if (stale()) return 'stale'
@@ -466,7 +494,12 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
       continue
     }
     // Algo de este pedido viaja directo en este momento: si se registra, quizá esto ya no valga, o tenga que ir después.
-    if (isDirectInFlight(item.orderId)) {
+    // Un «soltar» se apunta ANTES de mirar: si a la vez se toca otra cosa en otra pestaña, uno de los dos ve al otro.
+    const expired = isExpiredRelease(item)
+    const mark = item.action === 'release' && !expired ? `${item.key}:cola` : undefined
+    if (mark) startDirect({ key: mark, orderId: item.orderId, action: item.action, ts: item.ts })
+    if (isDirectInFlight(item.orderId, mark)) {
+      if (mark) endDirect(mark)
       waiting.add(item.orderId)
       continue
     }
@@ -474,7 +507,7 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
     let reason = ''
     let sent = false
     try {
-      if (isExpiredRelease(item)) after = await afterRejection(item, signer.token, epoch, turn)
+      if (expired) after = await afterRejection(item, signer.token, epoch, turn)
       else {
         await apiWithToken(signer.token).post(
           `/driver/orders/${item.orderId}/transition`,
@@ -491,6 +524,8 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
         ? { outcome: 'retry' }
         : await afterRejection(item, signer.token, epoch, turn)
       reason = rejectionText(err)
+    } finally {
+      if (mark) endDirect(mark)
     }
     if (after.outcome === 'stop') break
     if (after.outcome === 'retry') {

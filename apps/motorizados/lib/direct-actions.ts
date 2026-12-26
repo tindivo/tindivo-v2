@@ -6,11 +6,22 @@
  * Cada acción se apunta AL TOCARLA con su sitio (`takePlace`) y, si el servidor la registra, queda como hecha. Mientras
  * una viaja, lo guardado de ese pedido espera: aún no se sabe si vale. Una clave por acción, como la cola
  * (`entry-store.ts`): dos pestañas no se pisan, y ninguna lee antes de escribir.
+ *
+ * AL REVÉS TAMBIÉN: un «soltar» que ya salió, directo o desde la cola, no se puede retirar. Lo que se toque después de
+ * ese pedido lo espera (`releaseSettled`); si no, entraría detrás y el pedido cambiaría de manos ya confirmado.
  */
 const PREFIX = 'tindivo.drv.direct.v1:'
 
 /** Leer la sesión (hasta 25 s sin red) más el plazo de la petición (15 s). Pasado esto, la pestaña murió o se congeló. */
 const IN_FLIGHT_MS = 45_000
+/**
+ * Lo más que una acción espera a un «soltar» en viaje. Más que el plazo de su petición (15 s): pasado esto, la pestaña que
+ * lo enviaba murió o se congeló, y no se sabe si entró. Entonces se envía: una entrega o un cobro no se retienen más, y si
+ * el «soltar» entró, el servidor niega la acción y se dice.
+ */
+const RELEASE_WAIT_MS = 20_000
+/** Cada cuánto se mira. Lo puede estar enviando otra pestaña. */
+const RELEASE_POLL_MS = 100
 /** Una pestaña congelada puede despertar horas después y guardar lo que tenía colgado. */
 const KEPT_MS = 24 * 60 * 60_000
 
@@ -30,7 +41,9 @@ type Stored = DirectAction & { at: number }
 /** Lo que `localStorage` no aceptó: vale en esta pestaña. */
 const memory = new Map<string, Stored>()
 
-function put(entry: DirectAction): void {
+/** Solo lo que hace falta para ordenar: el pago, el importe o la ubicación no se quedan aquí tras cerrar sesión. */
+function put({ key, orderId, action, ts, ownerId, done }: DirectAction): void {
+  const entry = { key, orderId, action, ts, ownerId, done }
   const stored = { ...entry, at: Date.now() }
   try {
     localStorage.setItem(PREFIX + entry.key, JSON.stringify(stored))
@@ -49,16 +62,32 @@ function drop(key: string): void {
   }
 }
 
+/** Una entrada ilegible no puede tapar las demás, ni dar un sitio que no es un número. */
+function parse(name: string): Stored | null {
+  try {
+    const entry = JSON.parse(localStorage.getItem(name) ?? 'null') as Stored | null
+    const valid =
+      entry?.key === name.slice(PREFIX.length) &&
+      Number.isFinite(entry.ts) &&
+      Number.isFinite(entry.at)
+    return valid ? entry : null
+  } catch {
+    return null
+  }
+}
+
 function all(): Stored[] {
   const found = new Map<string, Stored>()
+  let names: string[] = []
   try {
-    for (const name of Object.keys(localStorage)) {
-      if (!name.startsWith(PREFIX)) continue
-      const entry = JSON.parse(localStorage.getItem(name) ?? 'null') as Stored | null
-      if (entry) found.set(entry.key, entry)
-    }
+    names = Object.keys(localStorage).filter((name) => name.startsWith(PREFIX))
   } catch {
     // Bloqueado: queda lo de esta pestaña.
+  }
+  for (const name of names) {
+    const entry = parse(name)
+    if (entry) found.set(entry.key, entry)
+    else drop(name.slice(PREFIX.length))
   }
   for (const entry of memory.values()) found.set(entry.key, entry)
   return [...found.values()]
@@ -83,9 +112,33 @@ export function endDirect(key: string): void {
   if (!all().find((e) => e.key === key)?.done) drop(key)
 }
 
-/** ¿Viaja ahora algo de ese pedido, desde cualquier pestaña? */
-export function isDirectInFlight(orderId: string): boolean {
-  return all().some((e) => !e.done && e.orderId === orderId && age(e) < IN_FLIGHT_MS)
+/** Lo que viaja ahora de ese pedido, desde cualquier pestaña. */
+function inFlight(orderId: string): Stored[] {
+  return all().filter((e) => !e.done && e.orderId === orderId && age(e) < IN_FLIGHT_MS)
+}
+
+/** ¿Viaja ahora algo de ese pedido? `except` es la marca de quien pregunta. */
+export function isDirectInFlight(orderId: string, except?: string): boolean {
+  return inFlight(orderId).some((e) => e.key !== except)
+}
+
+/** ¿Viaja, o espera para salir, algo de ese pedido tocado después de este «soltar»? Siguió con él. */
+export function isFollowedInFlight(release: { orderId: string; ts: number }): boolean {
+  return inFlight(release.orderId).some((e) => e.action !== 'release' && e.ts > release.ts)
+}
+
+/** ¿Viaja un «soltar» de ese pedido, tocado antes de `ts`? */
+export function isReleaseInFlight(orderId: string, ts: number): boolean {
+  return inFlight(orderId).some((e) => e.action === 'release' && e.ts < ts)
+}
+
+/** Espera a que ese «soltar» termine, bien o mal, o a que pase el plazo. */
+export async function releaseSettled(orderId: string, ts: number): Promise<void> {
+  // No con `Date`: el reloj del teléfono puede moverse mientras tanto.
+  const start = performance.now()
+  while (isReleaseInFlight(orderId, ts) && performance.now() - start < RELEASE_WAIT_MS) {
+    await new Promise((r) => setTimeout(r, RELEASE_POLL_MS))
+  }
 }
 
 /** Lo que esa cuenta hizo con ese pedido después de `ts`. */
