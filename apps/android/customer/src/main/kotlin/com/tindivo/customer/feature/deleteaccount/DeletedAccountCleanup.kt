@@ -83,7 +83,10 @@ enum class DeletionNote {
  *   puede seguir viva. Se quita si esa misma cuenta vuelve a entrar, que prueba que vive (a quien se borró y vuelve, Auth
  *   le da otro identificador), y se limpia si un borrado posterior la confirma o si Auth dice que la cuenta ya no existe
  *   ([askAboutDoubts]): se le pregunta al no saberse, al cerrarse la sesión, al arrancar y al volver a primer plano,
- *   mientras valga el token de esa cuenta. Con el token vencido ya no hay a quién preguntar y la duda queda.
+ *   mientras valga el token de esa cuenta. LÍMITE: la duda se queda si (a) el token vence antes de que Auth conteste (por
+ *   ejemplo, la app se abre al día siguiente) o (b) el proceso muere con la sesión ya cerrada antes de esa respuesta.
+ *   Entonces quedan en el teléfono, fuera de copias, el identificador de la cuenta, sus claves e identificadores de
+ *   pedidos, su marca de reseña y su bolsa con dueño, si la había.
  *
  * Si una etapa falla, las demás se intentan igual, nada sale como excepción y la cuenta queda pendiente. Se retoma sola,
  * con esperas crecientes que no se agotan mientras quede algo (hasta media hora entre una y otra), y también al arrancar
