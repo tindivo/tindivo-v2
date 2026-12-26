@@ -14,6 +14,8 @@ import com.tindivo.customer.session.SessionState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -32,7 +34,10 @@ internal class DeletedAccountPushIdentityTest : DeleteAccountHarness() {
     private val devices = FakePushDevices()
 
     /** Los avisos de verdad, con la cuenta A ya entrada; los que siguen la sesión, si [follows]. */
-    private fun TestScope.registrar(follows: Boolean = true): PushRegistrar {
+    private fun TestScope.registrar(
+        follows: Boolean = true,
+        dispatcher: TestDispatcher = UnconfinedTestDispatcher(testScheduler),
+    ): PushRegistrar {
         session.switchTo(A, "e0")
         val rig = PresenterRig(session, DataStorePushInstallationStore(identity))
         val registrar =
@@ -44,7 +49,7 @@ internal class DeletedAccountPushIdentityTest : DeleteAccountHarness() {
                 devices = devices,
                 description = TestDevice,
                 presenter = rig.presenter,
-                scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+                scope = CoroutineScope(backgroundScope.coroutineContext + dispatcher),
             )
         moreAccountData += AccountScopedData(registrar::forgetAccount)
         if (follows) registrar.start()
@@ -132,6 +137,25 @@ internal class DeletedAccountPushIdentityTest : DeleteAccountHarness() {
             runCurrent()
 
             assertForgotten()
+            assertEquals(1, tokens.deletes)
+            assertEquals(emptyList<Any>(), identity.data.value.pending)
+        }
+
+    @Test
+    fun `con los avisos ya arrancados, si la limpieza llega antes que su cierre, el cierre borra el token`() =
+        runTest {
+            // En pausa: ve el cierre de la sesión solo cuando la prueba lo deja correr.
+            val registrar = registrar(dispatcher = StandardTestDispatcher(testScheduler))
+            val installation = identity.data.value.installation
+            assertEquals(A, installation?.accountId)
+            assertEquals(0, tokens.deletes)
+
+            session.switchToSignedOut()
+            registrar.forgetAccount(A)
+            assertForgotten()
+            assertEquals(0, tokens.deletes)
+            runCurrent()
+
             assertEquals(1, tokens.deletes)
             assertEquals(emptyList<Any>(), identity.data.value.pending)
         }
