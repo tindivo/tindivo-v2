@@ -44,7 +44,7 @@ export const CASH_STEP = 0.5
 /**
  * Sube al múltiplo de S/0.50. Hacia ARRIBA: al más cercano, S/48.20 bajaba a S/48.00 y ya no cubría el total. El monto
  * justo no se toca, es el mismo «Exacto» escrito a mano. Si al subir se pasa del máximo que la pantalla anuncia, baja al
- * múltiplo anterior: lo que se le dice que puede pagar tiene que valer.
+ * múltiplo anterior, y si ese ya no cubre el total se queda en lo escrito: lo que se le dice que puede pagar tiene que valer.
  */
 export function roundCustomCash(amount: number, limits: CashLimits): number {
   const cents = Math.round(amount * 100)
@@ -53,8 +53,9 @@ export function roundCustomCash(amount: number, limits: CashLimits): number {
   const step = CASH_STEP * 100
   const max = Math.round(maxDeclarable(limits) * 100)
   const up = Math.ceil(cents / step) * step
+  if (cents > max || up <= max || cents < total) return up / 100
   const down = Math.floor(cents / step) * step
-  return (cents <= max && up > max && down >= total ? down : up) / 100
+  return (down >= total ? down : cents) / 100
 }
 
 /**

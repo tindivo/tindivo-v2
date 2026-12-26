@@ -593,13 +593,17 @@ export function useCheckoutState(): CheckoutState {
 
   // A quien no eligió nada y vio «antes de recibir» marcado se le guarda como su elección: si la obligación se levanta,
   // pasarlo solo a efectivo sería cambiarle el pago sin avisar. Lo que ya eligió no se pisa. Con `authReady`, porque
-  // antes de eso `checkout/page.tsx` no enseña la pantalla.
+  // antes de eso `checkout/page.tsx` no enseña la pantalla, y con la bolsa llena, porque al vaciarla tras el pedido se
+  // le quedaría al siguiente.
   //
   // `isNewUser`/`hasDeliveryHistory` NO alimentan `mustPrepay` (0211): un cliente sin historial puede elegir «al
   // recibir» y el servidor decide al confirmar, con el GPS que recién ahí se captura (`use-checkout-actions.ts`).
+  const bolsaVacia = cart.count() === 0
   useEffect(() => {
-    if (authReady && mustPrepay && !paymentChoice) setPaymentChoice({ intent: 'prepaid' })
-  }, [authReady, mustPrepay, paymentChoice, setPaymentChoice])
+    if (authReady && mustPrepay && !bolsaVacia && !paymentChoice) {
+      setPaymentChoice({ intent: 'prepaid' })
+    }
+  }, [authReady, mustPrepay, bolsaVacia, paymentChoice, setPaymentChoice])
 
   const reference =
     deliveryMethod === 'delivery' ? (selectedAddress?.reference ?? manualAddr.reference) : ''

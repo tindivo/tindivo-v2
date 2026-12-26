@@ -111,7 +111,7 @@ describe('payingAmount · lo que se declara es lo que se ve', () => {
 
   it('el máximo que la pantalla anuncia siempre se acepta', () => {
     for (const total of [20, 38, 45.2, 48.2, 49.9, 60.3]) {
-      for (const maxChange of [0, 0.3, 10, 50]) {
+      for (const maxChange of [0, 0.2, 0.3, 10, 50]) {
         const limits = { total, maxCashBill: 100, maxChange }
         const paga = payingAmount('custom', maxDeclarable(limits).toFixed(2), limits)
         expect(cashError(paga, limits), `total ${total}, vuelto ${maxChange}`).toBeNull()

@@ -106,4 +106,26 @@ test('Yape y el billete elegidos siguen ahí al volver, y eso es lo que se enví
   soltar()
   expect(await enviado).toMatchObject({ paymentIntent: 'pending_cash', cashPayingWith: 50 })
   await expect(yape).toBeEnabled()
+
+  // Salir antes de que se envíe lo deja sin enviar: al volver podía marcarse Yape y salir el efectivo de antes.
+  let soltarOtra = () => {}
+  const otraEspera = new Promise<void>((r) => {
+    soltarOtra = r
+  })
+  await page.unroute('**/rpc/effective_max_change')
+  await page.route('**/rpc/effective_max_change', async (route) => {
+    await otraEspera
+    await route.continue()
+  })
+  let salieron = 0
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/customer/orders')) salieron += 1
+  })
+  await page.getByRole('button', { name: /Confirmar pedido/ }).click()
+  await expect(yape).toBeDisabled()
+  await page.getByRole('button', { name: 'Volver' }).click()
+  await page.waitForURL(/negocio/)
+  soltarOtra()
+  await page.waitForTimeout(3_000)
+  expect(salieron).toBe(0)
 })

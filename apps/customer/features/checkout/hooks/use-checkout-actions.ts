@@ -2,7 +2,7 @@
 
 import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
 import type { PaymentIntent } from '@tindivo/contracts'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
@@ -184,6 +184,16 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
   }
 
+  // Quien sale con «Volver» antes de que el pedido se envíe, lo deja sin enviar: puede regresar, marcar otro pago y ver
+  // Yape mientras el intento anterior sale en efectivo.
+  const enPantalla = useRef(false)
+  useEffect(() => {
+    enPantalla.current = true
+    return () => {
+      enPantalla.current = false
+    }
+  }, [])
+
   // Un solo intento de pedido a la vez: un segundo toque no debe abrir otro flujo.
   const placingRef = useRef(false)
 
@@ -361,6 +371,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       setLoading(false)
       return
     }
+
+    if (!enPantalla.current) return
 
     const currentKey = getIdempotencyKey()
 
