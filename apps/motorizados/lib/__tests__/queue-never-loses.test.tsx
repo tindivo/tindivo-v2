@@ -284,7 +284,8 @@ describe('«soltar» caduca; lo que ya pasó, no', () => {
   })
 
   it('«soltar» se tocó antes pero se guardó después: siguió con el pedido, solo sale «Llegué»', async () => {
-    await seGuardanAlReves('release', 'arrived')
+    // La del «soltar» se congeló: «Llegué» ya no la espera (`releaseSettled`).
+    await seGuardanAlReves('release', 'arrived', 46_000)
     await flushQueue()
     expect(acciones).toEqual(['arrived'])
     expect(peekAll()).toEqual([])

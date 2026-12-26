@@ -49,7 +49,7 @@ const REGLAS = [
     mensaje:
       'llama a `auth.signOut()` directamente. Sin argumentos usa scope GLOBAL y\n' +
       '    revoca la sesión del usuario en TODOS sus dispositivos.\n' +
-      '    Usa `signOutLocal(client)` de @tindivo/supabase.',
+      '    Usa `signOutLocal(client, cuenta)` de @tindivo/supabase.',
   },
   {
     id: 'scope-global',
@@ -57,7 +57,7 @@ const REGLAS = [
     mensaje:
       'fija `scope: "global"` a mano. Cerrar todas las sesiones es una decisión\n' +
       '    deliberada del usuario, no un efecto secundario de cerrar sesión aquí.\n' +
-      '    Usa `signOutEverywhere(client)` de @tindivo/supabase.',
+      '    Usa `signOutEverywhere(client, cuenta)` de @tindivo/supabase.',
   },
   {
     id: 'cliente-browser-suelto',

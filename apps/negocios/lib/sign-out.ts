@@ -1,5 +1,5 @@
 import { closeLocalSession } from '@tindivo/supabase'
-import { unsubscribeFromPush } from '@tindivo/ui'
+import { holdPush, unsubscribeFromPush } from '@tindivo/ui'
 import { olvidarApagado } from '@/hooks/use-push-status'
 import { apiFor } from './api'
 import { endSession, sessionOwner } from './session-scope'
@@ -33,6 +33,24 @@ function entroOtra(cuenta: string | null): boolean {
  */
 export async function signOutDevice(): Promise<SignOutResult> {
   const cuenta = sessionOwner()
+  // Antes de la baja: hasta que se sepa si salió, ninguna pestaña vuelve a dar de alta sus avisos (D-R2-5).
+  const freno = holdPush(
+    cuenta,
+    async () => (await getSupabaseBrowser().auth.getSession()).data.session,
+    () => !entroOtra(cuenta),
+  )
+  let cierre: SignOutResult = 'error'
+  try {
+    cierre = await cerrarComo(cuenta)
+    return cierre
+  } finally {
+    // Con `stale` no se hace nada: ya hay otra cuenta, y el freno era de la sesión que se fue.
+    if (cierre === 'ok') freno.signedOut()
+    if (cierre === 'error') freno.release()
+  }
+}
+
+async function cerrarComo(cuenta: string | null): Promise<SignOutResult> {
   const baja = await unsubscribeFromPush(
     (endpoint) =>
       apiFor(cuenta).request<void>('/push/subscriptions', {
@@ -50,7 +68,7 @@ export async function signOutDevice(): Promise<SignOutResult> {
   // La sesión del navegador es una sola: si ya es de otra cuenta, cerrarla la echaría a ella.
   if (entroOtra(cuenta)) return 'stale'
   // Se dice quién pulsó: si otra cuenta entra mientras responde el servidor, su sesión no se borra (CAX-D-008).
-  const cierre = await closeLocalSession(getSupabaseBrowser(), cuenta ?? undefined)
+  const cierre = await closeLocalSession(getSupabaseBrowser(), cuenta)
   if (cierre === 'stale') return 'stale'
   if (cierre === 'error') {
     console.error('[auth] no se pudo cerrar la sesión')

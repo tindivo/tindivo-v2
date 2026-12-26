@@ -361,7 +361,7 @@ describe('0171/0182 · el historial del teléfono y el directorio abren la contr
     // `signOutLocal`, no `auth.signOut()`: a secas usa scope GLOBAL, y
     // `pnpm check:auth` lo rechaza en todo el repo — tambien en los tests, para
     // que nadie copie de aqui el patron que la regla existe para impedir.
-    await signOutLocal(navegador)
+    await signOutLocal(navegador, cliente.id)
   })
 
   it('`contraentrega_blocked` gana al historial', async () => {
@@ -573,7 +573,7 @@ describe('0171/0182 · el historial del teléfono y el directorio abren la contr
       })
       expect(prohibido?.message ?? '').toMatch(/permission denied|does not exist/i)
 
-      await signOutLocal(navegador)
+      await signOutLocal(navegador, cliente.id)
     })
   })
 })

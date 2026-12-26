@@ -3,6 +3,18 @@
 import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import { apiWithToken } from './api'
 import {
+  directDone,
+  doneAfter,
+  earlierSettled,
+  endDirect,
+  isDirectDone,
+  isDirectInFlight,
+  isEarlierInFlight,
+  isFollowedInFlight,
+  isTravelling,
+  startDirect,
+} from './direct-actions'
+import {
   dismissDiscardedDelivery,
   listDiscardedDeliveries,
   recordDiscardedDelivery,
@@ -11,12 +23,15 @@ import { type Turn, withFlushTurn } from './flush-turn'
 import {
   adoptLegacy,
   enqueue,
+  hold,
+  isHeld,
   legacyToCheck,
   markLegacyChecked,
   peekAll,
   type QueuedTransition,
   remove,
   takePlace,
+  unhold,
   updateQueued,
 } from './offline-queue'
 import { reconcileWithOrder } from './reconcile'
@@ -78,7 +93,8 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
  *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
  *   - la sesión ya no era la del toque al ir a enviar (otra época, o la lectura devuelve otra cuenta): no se envió
- *     nada, ni se encoló;
+ *     nada. Una entrega o un «no apareció» queda en la cola a nombre de quien tocó, que la envía al volver, o con su
+ *     aviso si no cupo (K2). Lo demás no se encola;
  *   - la sesión cambió (otra época) y el servidor la registró: hecha, a nombre de quien tocó;
  *   - la sesión cambió y no se sabe si quedó (sin red, o un fallo pasajero del servidor: `isUndecided`): encolada a
  *     nombre de quien tocó, que al volver la reenvía o descubre que ya estaba (CAX-D-004);
@@ -132,14 +148,73 @@ function isExpiredRelease(item: QueuedTransition): boolean {
   return item.touchedAt == null || Math.abs(Date.now() - item.touchedAt) > RELEASE_TTL_MS
 }
 
-/** Después de soltarlo tocó algo más de ese pedido (`ts`): siguió con él, y no hay nada que avisar. */
-function isSupersededRelease(item: QueuedTransition): boolean {
+type Placed = Pick<QueuedTransition, 'action' | 'ownerId' | 'orderId' | 'ts' | 'touchedAt'>
+
+/**
+ * Lo que el servidor ya registró de ese pedido, tocado después (`ts`), dejó sin sentido esta acción (D-R2-3), y no hay
+ * nada que avisar:
+ *
+ * - un «soltar»: siguió con él;
+ * - una llegada o un recojo: después lo soltó, y si lo volvió a tomar es otro viaje. Lo que cierra el pedido nunca se
+ *   retira así: es dinero. Sin `touchedAt` la guardó la versión anterior, que ponía la hora del reloj y no su sitio: con
+ *   el reloj atrasado parecería de antes, y sin su recojo la entrega se negaría.
+ */
+function isOvertaken(item: Placed): boolean {
+  if (CLOSES_ORDER.has(item.action)) return false
+  const later = doneAfter(item)
+  if (item.action === 'release') return later.length > 0
+  return item.touchedAt != null && later.some((d) => d.action === 'release' || d.action === 'take')
+}
+
+/**
+ * Lo anterior, o un «soltar» con algo posterior de ese pedido aún en la cola: también siguió con él. Lo guardado que
+ * todavía espera para salir (`hold`) no cuenta aún: el servidor puede negarlo.
+ */
+function isObsolete(item: Placed): boolean {
   return (
-    item.action === 'release' &&
-    peekAll().some(
-      (i) => i.ownerId === item.ownerId && i.orderId === item.orderId && i.ts > item.ts,
-    )
+    isOvertaken(item) ||
+    (item.action === 'release' &&
+      peekAll().some(
+        (i) =>
+          i.ownerId === item.ownerId &&
+          i.orderId === item.orderId &&
+          i.ts > item.ts &&
+          !isTravelling(i),
+      ))
   )
+}
+
+function retire(key: string): void {
+  remove(key)
+  dismissDiscardedDelivery(key)
+}
+
+/** Queda en la cola, o ya lo estaba. */
+function keep(item: QueuedTransition): boolean {
+  return peekAll().some((i) => i.key === item.key) || enqueue(item)
+}
+
+/**
+ * El servidor registró esta acción: se apunta, y se retira lo que deja sin sentido. Se mira la cola AHORA, no al tocar:
+ * un «soltar» tocado antes pudo guardarse mientras esta viajaba.
+ */
+function settle(done: {
+  key: string
+  orderId: string
+  action: string
+  ts: number
+  ownerId?: string | null
+}): void {
+  const { ownerId } = done
+  if (ownerId) {
+    directDone({ ...done, ownerId })
+    for (const i of peekAll()) {
+      if (i.ownerId === ownerId && i.orderId === done.orderId && i.ts < done.ts && isOvertaken(i)) {
+        retire(i.key)
+      }
+    }
+  }
+  dismissReleaseNotices(done.orderId)
 }
 
 /** Quita los «no se soltó» de ese pedido: acaba de soltarlo, o de seguir con él. */
@@ -186,6 +261,10 @@ function leaveNotice(
  *
  * `meta.touch` es la identidad del gesto (`captureTouch`), fijada al tocar. Quien espere algo antes de llamar (el GPS
  * de la llegada) la captura ANTES de esa espera y la pasa aquí. Sin ella, se fija al entrar.
+ *
+ * Si algo tocado antes de ese pedido aún va de camino, espera a saber qué pasó, 20 s como mucho (`earlierSettled`). Un
+ * «soltar» no espera. Lo que cierra el pedido se guarda ANTES de esperar: en ese rato puede entrar otra cuenta o
+ * cerrarse la app, y es dinero cobrado (K2). Lo guardado sale con su misma clave, y solo si esta espera ya no lo lleva.
  */
 export async function postTransition(
   orderId: string,
@@ -194,53 +273,105 @@ export async function postTransition(
   meta: { shortId?: string; touch?: Touch } = {},
 ): Promise<TransitionResult> {
   const key = crypto.randomUUID()
+  // Quién, cuándo y en qué sitio: antes de la primera espera. Desde aquí, lo guardado de este pedido espera a esta acción.
+  const touch = meta.touch ?? captureTouch()
   const touchedAt = Date.now()
   const ts = takePlace()
-  // Los «soltar» de este pedido que ya estaban en la cola: si esto sale bien, siguió con él y ya no valen. Se apuntan al
-  // tocar: uno guardado mientras esto viaja es posterior y sigue en pie.
-  const releases = peekAll().filter((i) => i.action === 'release' && i.orderId === orderId)
+  const place = { key, orderId, action, ts }
+  startDirect(place)
+  try {
+    if (action !== 'release' && isEarlierInFlight(orderId, ts)) {
+      if (CLOSES_ORDER.has(action) && touch.owner) {
+        const { shortId } = meta
+        hold({ key, orderId, action, shortId, ownerId: touch.owner, params, ts, touchedAt })
+      }
+      await earlierSettled(orderId, ts)
+      if (isDirectDone(key)) return sessionEpoch() === touch.epoch ? 'ok' : 'stale'
+      // Empieza a viajar ahora.
+      startDirect(place)
+    }
+    return await sendDirect({ ...place, params, shortId: meta.shortId, touch, touchedAt })
+  } finally {
+    endDirect(key)
+    unhold(key)
+  }
+}
+
+async function sendDirect({
+  key,
+  orderId,
+  action,
+  params,
+  shortId,
+  touch,
+  ts,
+  touchedAt,
+}: {
+  key: string
+  orderId: string
+  action: string
+  params: Record<string, unknown>
+  shortId?: string
+  touch: Touch
+  ts: number
+  touchedAt: number
+}): Promise<TransitionResult> {
   // LO QUE SE FIJA AL TOCAR ES EL DUEÑO (D-005), y la época con que se tocó. El encolado y la resolución usan ese
   // dueño, no el vigente: si A toca, entra B mientras la petición espera y falla por red, el elemento sigue siendo de
   // A. Este envío firma con el token de la misma lectura de sesión que dio el dueño; el reenvío desde la cola vuelve a
   // leer la sesión y solo envía si es la de ese dueño (`flushQueue`).
-  const touch = meta.touch ?? captureTouch()
   const { epoch } = touch
   const signer = await signerForTouch(touch)
-  // La sesión ya no es la del toque: no se firma a nombre de otra cuenta lo que tocó la anterior, ni se encola, ni se
-  // le enseña nada.
-  if (signer === 'stale') return 'stale'
+  // La sesión ya no es la del toque: no se firma a nombre de otra cuenta lo que tocó la anterior, ni se le enseña nada.
+  // Solo lo que cierra el pedido se queda, a nombre de quien tocó: sale cuando vuelva (K2).
+  if (signer === 'stale') {
+    if (CLOSES_ORDER.has(action) && touch.owner) {
+      const item = { key, orderId, action, shortId, ownerId: touch.owner }
+      if (!keep({ ...item, params, ts, touchedAt })) leaveNotice(item, '', 'unsaved')
+    }
+    return 'stale'
+  }
   // Sin lectura (sin señal y con el token vencido, p. ej.), el dueño es quien tocó: el que ya estaba resuelto. Sin
   // ninguno de los dos no hay a nombre de quién encolar.
   const owner = signer?.ownerId ?? touch.owner
   /** La sesión cambió mientras tanto: quien llama no pinta nada del pedido de quien tocó. */
   const stale = () => sessionEpoch() !== epoch
+  // Leer la sesión pudo tardar, y mientras tanto siguió con el pedido, aunque lo que tocó esté aún en la cola: este
+  // «soltar» no salió, y ya no sale.
+  if (
+    action === 'release' &&
+    (isFollowedInFlight({ orderId, ts }) ||
+      isObsolete({ action, orderId, ts, touchedAt, ownerId: owner ?? undefined }))
+  ) {
+    throw new Error('Siguió con el pedido antes de que saliera el «soltar»')
+  }
   try {
     await apiWithToken(signer?.token ?? null).post(
       `/driver/orders/${orderId}/transition`,
       requestBody(action, params),
       key,
     )
-    for (const release of releases) {
-      if (release.ownerId !== owner) continue
-      remove(release.key)
-      dismissDiscardedDelivery(release.key)
-    }
-    dismissReleaseNotices(orderId)
+    settle({ key, orderId, action, ts, ownerId: owner })
+    if (isHeld(key)) retire(key)
     return stale() ? 'stale' : 'ok'
   } catch (err) {
     // Tampoco el error: su texto puede llevar importes del pedido de quien tocó. Un fallo pasajero con la sesión
     // cambiada no es un rechazo: nadie va a ver ese error, así que sigue abajo y se encola como un corte de red.
     if (err instanceof ApiError && !(stale() && isUndecided(err))) {
-      if (!stale()) throw err
+      if (!stale()) {
+        if (isHeld(key)) retire(key)
+        throw err
+      }
       // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
       // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
       // Un «soltar» no: no se sabe si el pedido sigue a su cargo, y al volver lo ve como está.
       if (action !== 'release') {
         leaveNotice(
-          { key, orderId, action, shortId: meta.shortId, ownerId: owner ?? undefined },
+          { key, orderId, action, shortId, ownerId: owner ?? undefined },
           rejectionText(err),
         )
       }
+      if (isHeld(key)) remove(key)
       return 'stale'
     }
     if (NEVER_QUEUED.has(action) || !owner) {
@@ -248,8 +379,13 @@ export async function postTransition(
       // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
       throw err
     }
-    const item = { key, orderId, action, shortId: meta.shortId, ownerId: owner }
-    if (!enqueue({ ...item, params, ts, touchedAt })) {
+    const item = { key, orderId, action, shortId, ownerId: owner }
+    // Mientras esto fallaba, siguió con el pedido (o lo soltó): guardarla la enviaría tarde. Falló, y así se dice.
+    if (isOvertaken({ ...item, ts, touchedAt })) {
+      if (stale()) return 'stale'
+      throw err
+    }
+    if (!keep({ ...item, params, ts, touchedAt })) {
       if (!stale()) throw err
       leaveNotice(item, '', 'unsaved')
       return 'stale'
@@ -386,27 +522,42 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
   const waiting = new Set(legacyToCheck(owner).map((i) => i.orderId))
   for (const item of peekAll()) {
     if (item.ownerId !== owner || waiting.has(item.orderId)) continue
+    // La lleva una espera de esta pestaña, aunque el reloj haya saltado y su apunte parezca vencido.
+    if (isHeld(item.key)) {
+      waiting.add(item.orderId)
+      continue
+    }
     if (sessionEpoch() !== epoch) break
     const signer = await readSigner()
     if (signer?.ownerId !== item.ownerId || sessionEpoch() !== epoch || !turn.keep()) break
     // La lista se leyó al empezar: quizá otra pestaña ya la resolvió.
     if (!peekAll().some((i) => i.key === item.key)) continue
-    if (isSupersededRelease(item)) {
-      remove(item.key)
-      dismissDiscardedDelivery(item.key)
+    if (isObsolete(item)) {
+      retire(item.key)
+      continue
+    }
+    // Algo de este pedido viaja directo en este momento: si se registra, quizá esto ya no valga, o tenga que ir después.
+    // Un «soltar» se apunta ANTES de mirar: si a la vez se toca otra cosa en otra pestaña, uno de los dos ve al otro.
+    const expired = isExpiredRelease(item)
+    const mark = item.action === 'release' && !expired ? `${item.key}:cola` : undefined
+    if (mark) startDirect({ key: mark, orderId: item.orderId, action: item.action, ts: item.ts })
+    if (isDirectInFlight(item.orderId, mark)) {
+      if (mark) endDirect(mark)
+      waiting.add(item.orderId)
       continue
     }
     let after: AfterRejection
     let reason = ''
+    let sent = false
     try {
-      if (isExpiredRelease(item)) after = await afterRejection(item, signer.token, epoch, turn)
+      if (expired) after = await afterRejection(item, signer.token, epoch, turn)
       else {
         await apiWithToken(signer.token).post(
           `/driver/orders/${item.orderId}/transition`,
           requestBody(item.action, item.params),
           item.key,
         )
-        dismissReleaseNotices(item.orderId)
+        sent = true
         after = { outcome: 'done' }
       }
     } catch (err) {
@@ -416,6 +567,8 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
         ? { outcome: 'retry' }
         : await afterRejection(item, signer.token, epoch, turn)
       reason = rejectionText(err)
+    } finally {
+      if (mark) endDirect(mark)
     }
     if (after.outcome === 'stop') break
     if (after.outcome === 'retry') {
@@ -423,11 +576,21 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
       waiting.add(item.orderId)
       continue
     }
+    // Siguió con el pedido mientras se preguntaba por este «soltar».
+    if (!sent && isObsolete(item)) {
+      retire(item.key)
+      continue
+    }
     // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de quien la
     // encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
-    if (after.outcome === 'discard') leaveNotice(item, after.detail ?? reason)
-    else dismissDiscardedDelivery(item.key)
-    remove(item.key)
+    if (after.outcome === 'discard') {
+      leaveNotice(item, after.detail ?? reason)
+      remove(item.key)
+      continue
+    }
+    // Si ya estaba registrada, también cuenta como hecha. Un «soltar» que no se envió, no.
+    if (sent || item.action !== 'release') settle(item)
+    retire(item.key)
   }
 }
 

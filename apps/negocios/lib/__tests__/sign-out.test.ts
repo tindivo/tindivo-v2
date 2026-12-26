@@ -18,7 +18,9 @@ vi.mock('@tindivo/supabase', () => ({
     return resultado
   },
 }))
+const freno = { release: vi.fn(), signedOut: vi.fn() }
 vi.mock('@tindivo/ui', () => ({
+  holdPush: () => freno,
   unsubscribeFromPush: async (_del: unknown, seguir?: () => Promise<boolean>) => {
     alDarDeBaja()
     sigue = await seguir?.()

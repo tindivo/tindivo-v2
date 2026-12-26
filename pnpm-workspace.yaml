@@ -30,8 +30,10 @@ catalog:
   zod: ^4.4.3
 
   # --- Data layer ---
-  '@supabase/supabase-js': ^2.106.2
-  '@supabase/ssr': ^0.10.3
+  # Versión exacta: `packages/supabase/src/session-guard.ts` usa métodos internos de auth-js. Al subirla, manda
+  # `sign-out-real-library.test.ts`.
+  '@supabase/supabase-js': 2.106.2
+  '@supabase/ssr': 0.10.3
   '@tanstack/react-query': ^5.100.14
   '@tanstack/react-query-persist-client': ^5.100.14
   zustand: ^5.0.14

@@ -34,6 +34,16 @@ Cola de pedidos por tomar, su pedido en curso, **Entregas**, rendición de **efe
 cumplir el tope al traspasar un pedido (`assignment_rules.maxOccupancySlotsPerDriver`, migración `0130`); `maxOrdersPerDriver` está
 sembrado y ninguna función lo lee.
 
+**Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
+tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.
+Una entrega o un «no apareció» que espera a la acción anterior se guarda antes de esperar: si en ese rato entra otra cuenta o se
+cierra la app, sale después a nombre de quien la tocó. Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
+
+- Si el teléfono da por fallido un «soltar» que el servidor aún está procesando, puede aplicarse después de «Llegué», y el
+  pedido cambia de manos. Puede pasar al segundo de enviarlo, si se corta la red.
+- Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.
+- Con el almacenamiento lleno, dos pestañas no ven lo que la otra está enviando.
+
 ## Admin, para Jesús
 
 Monitoreo y pedidos, negocios y motorizados (alta y configuración), **cobros** a los negocios, efectivo, deuda de

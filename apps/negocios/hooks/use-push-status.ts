@@ -2,7 +2,9 @@
 
 import {
   getInstallId,
+  isPushHeld,
   type PushSubscriptionPayload,
+  subscribePushHold,
   subscribeToPush,
   unsubscribeFromPush,
 } from '@tindivo/ui'
@@ -212,10 +214,13 @@ async function comoAlta<T>(alta: () => Promise<T>): Promise<T> {
 /** Los registros van de uno en uno: el servidor se queda con el último, que tiene que ser el de la última cuenta. */
 let ultimoRegistro: Promise<unknown> = Promise.resolve()
 
-/** Registra el token a nombre de `cuenta` y recuerda el endpoint para el chequeo de arriba. */
+/**
+ * Registra el token a nombre de `cuenta` y recuerda el endpoint para el chequeo de arriba. Si esa cuenta está cerrando
+ * sesión, en esta pestaña o en otra, no se envía (D-R2-5).
+ */
 function postSubscription(cuenta: string, sub: PushSubscriptionPayload): Promise<void> {
   const registro = ultimoRegistro.then(async () => {
-    await apiFor(cuenta).post<void>('/push/subscriptions', sub)
+    await apiFor(cuenta, isPushHeld).post<void>('/push/subscriptions', sub)
     recordarEndpointEnviado(sub.endpoint)
   })
   ultimoRegistro = registro.catch(() => {})
@@ -260,6 +265,12 @@ async function cuentaActual(): Promise<string | null> {
   return data.session?.user.id ?? null
 }
 
+/** ¿Se está cerrando la sesión que hay? Entonces no se repara nada: los avisos se acaban de dar de baja a propósito. */
+async function estaSaliendo(): Promise<boolean> {
+  const { data } = await getSupabaseBrowser().auth.getSession()
+  return data.session !== null && isPushHeld(data.session)
+}
+
 export function usePushStatus(): {
   status: PushStatus
   busy: boolean
@@ -295,6 +306,8 @@ export function usePushStatus(): {
     // `subscribed`, y es exactamente donde se colaba el fallo original.
     const altasAlEmpezar = altas
     try {
+      // El estado se queda como estaba. Si la salida falla, el freno se suelta y se vuelve a mirar.
+      if (await estaSaliendo()) return
       const reg = await navigator.serviceWorker.ready
       const sub = await reg.pushManager.getSubscription()
       if (sub) {
@@ -395,6 +408,7 @@ export function usePushStatus(): {
       await refresh()
       return false
     }
+    if (await estaSaliendo()) return false
 
     setBusy(true)
     try {
@@ -476,6 +490,7 @@ export function usePushStatus(): {
     void refresh()
     // La suscripción sigue siendo de la cuenta anterior hasta que alguien mire: no se espera al sondeo.
     const soltarCuenta = subscribeSessionScope(() => void refresh())
+    const soltarFreno = subscribePushHold(() => void refresh())
     // El permiso se puede conceder desde los ajustes del navegador, sin pasar
     // por la app. Al volver a la pestaña se vuelve a mirar.
     const alVolver = () => {
@@ -503,6 +518,7 @@ export function usePushStatus(): {
 
     return () => {
       soltarCuenta()
+      soltarFreno()
       document.removeEventListener('visibilitychange', alVolver)
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', alMensajeDelSw)

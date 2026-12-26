@@ -66,6 +66,7 @@ reglas: [UpdateCustomerProfileRequestSchema, app_settings:support_whatsapp]
 | CA-ACC-05 | Dado una cuenta sin pedidos en curso, cuando se borra, entonces los pedidos quedan sin la persona, el ledger no se toca y repetir la petición con el mismo token da 401. Prueba: `apps/api/lib/__tests__/account-deletion.integration.test.ts` («borra lo personal…» y «repetirla…»). | CUS-AUT-017 |
 | CA-ACC-06 | Dado una cuenta que borró sus datos, entonces ninguna otra cuenta cambia. Prueba: `apps/api/lib/__tests__/account-deletion.integration.test.ts` («no toca a las demás cuentas»). | CUS-AUT-017 |
 | CA-ACC-07 | Dado una cuenta con reseñas, cuando se borra, entonces cada reseña conserva nota y etiquetas, sin autor y sin comentario, y la pantalla de borrado dice que el comentario se elimina. | CUS-ACC-008 |
+| CA-ACC-08 | Dado la web con la cuenta A abierta, cuando A cierra sesión (en este dispositivo o en todos) y otra cuenta B entra en ese navegador antes de que termine, entonces B conserva su sesión, sus avisos y sus pedidos en pantalla. Prueba: `apps/customer/lib/__tests__/sign-out-real-library.test.ts`. | CUS-AUT-013 |
 
 ## Reglas
 

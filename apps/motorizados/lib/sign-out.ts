@@ -37,7 +37,7 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
   }
   if (!(await stillSameAccount(touch))) return 'stale'
   // Se dice quién pulsó: si otra cuenta entra mientras responde el servidor, su sesión no se borra (CAX-D-008).
-  const { error } = await signOutLocal(getSupabaseBrowser(), touch.owner ?? undefined)
+  const { error } = await signOutLocal(getSupabaseBrowser(), touch.owner)
   // Si entró otra cuenta mientras respondía, el aviso saldría en su pantalla: es `stale`.
   if (error) return (await stillSameAccount(touch)) ? 'error' : 'stale'
   return 'ok'
@@ -93,7 +93,7 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
   if (!(await stillSameAccount(touch))) return staleOrLost()
   // `supabase-js` devuelve el error en vez de lanzarlo, y sin red NO cierra la sesión (H-1). Se lanza para que
   // `/perfil` avise y no navegue: quien pidió «perdí el teléfono» tiene que saber que no se revocó nada.
-  const { error } = await signOutEverywhere(getSupabaseBrowser(), touch.owner ?? undefined)
+  const { error } = await signOutEverywhere(getSupabaseBrowser(), touch.owner)
   if (error) {
     if (!(await stillSameAccount(touch)) && sessionOwner() !== null) return 'stale'
     throw error

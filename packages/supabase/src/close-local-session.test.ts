@@ -18,17 +18,17 @@ function cliente(opts: { signOut: () => Promise<unknown>; session?: unknown; lec
 describe('closeLocalSession', () => {
   it('sin error, la sesión quedó cerrada', async () => {
     const { client } = cliente({ signOut: async () => ({ error: null }) })
-    expect(await closeLocalSession(client)).toBe('ok')
+    expect(await closeLocalSession(client, null)).toBe('ok')
   })
 
   it('con un refresh inválido auth-js borra la sesión: quedó cerrada', async () => {
     const { client } = cliente({ signOut: async () => ({ error: refreshInvalido }) })
-    expect(await closeLocalSession(client)).toBe('ok')
+    expect(await closeLocalSession(client, null)).toBe('ok')
   })
 
   it('con otro error y la sesión todavía ahí, no se cerró', async () => {
     const { client } = cliente({ signOut: async () => ({ error: refreshInvalido }), session: {} })
-    expect(await closeLocalSession(client)).toBe('error')
+    expect(await closeLocalSession(client, null)).toBe('error')
   })
 
   it('si no se puede leer la sesión, no se da por cerrada', async () => {
@@ -36,12 +36,12 @@ describe('closeLocalSession', () => {
       signOut: async () => ({ error: refreshInvalido }),
       lectura: new Error('storage'),
     })
-    expect(await closeLocalSession(client)).toBe('error')
+    expect(await closeLocalSession(client, null)).toBe('error')
   })
 
   it('sin red no se relee la sesión: serían otros 25 s de espera', async () => {
     const { client, getSession } = cliente({ signOut: async () => ({ error: sinRed }) })
-    expect(await closeLocalSession(client)).toBe('error')
+    expect(await closeLocalSession(client, null)).toBe('error')
     expect(getSession).not.toHaveBeenCalled()
   })
 
@@ -52,6 +52,6 @@ describe('closeLocalSession', () => {
       },
       session: {},
     })
-    expect(await closeLocalSession(client)).toBe('error')
+    expect(await closeLocalSession(client, null)).toBe('error')
   })
 })

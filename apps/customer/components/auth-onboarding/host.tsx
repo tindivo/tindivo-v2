@@ -1,6 +1,6 @@
 'use client'
 
-import { shouldClearStaleSession, signOutLocal } from '@tindivo/supabase'
+import { savedAccount, shouldClearStaleSession, signOutLocal } from '@tindivo/supabase'
 import { useEffect } from 'react'
 import { clearOnboardingResume, readOnboardingResume, useOnboarding } from '@/lib/onboarding-store'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
@@ -17,6 +17,8 @@ export async function resumeOnboardingIfPending(): Promise<boolean> {
   // getUser() valida contra el servidor: una sesión obsoleta de un usuario borrado
   // no debe reabrir el onboarding (escribiría con un user_id inexistente → FK).
   const supabase = getSupabaseBrowser()
+  // De quién es la sesión que se pregunta: mientras responde puede entrar otra cuenta, y esa no se limpia.
+  const cuenta = savedAccount(supabase)
   const { data, error } = await supabase.auth.getUser()
   const user = data.user
   if (!user) {
@@ -28,8 +30,8 @@ export async function resumeOnboardingIfPending(): Promise<boolean> {
     // Local y no global: es una limpieza de esta pestaña, no un logout. Con
     // scope global, un resume caducado aquí cerraría la sesión del cliente en
     // sus otros dispositivos.
-    if (shouldClearStaleSession({ data, error })) {
-      await signOutLocal(supabase).catch(() => {})
+    if (cuenta && shouldClearStaleSession({ data, error })) {
+      await signOutLocal(supabase, cuenta).catch(() => {})
     }
     return false
   }

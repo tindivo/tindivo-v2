@@ -16,6 +16,7 @@
  * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
+import { lastDirectPlace } from './direct-actions'
 import { createEntryStore } from './entry-store'
 import { NEXT_STATUS, statusRank } from './reconcile'
 import { sessionOwner } from './session-scope'
@@ -67,7 +68,7 @@ export function subscribeQueue(listener: () => void): () => void {
   }
 }
 
-/** El último sitio dado en esta pestaña: el de algo que aún viaja no está en la cola. */
+/** El último sitio dado en esta pestaña. Lo que tocó otra y aún viaja, o ya se hizo, está en `direct-actions.ts`. */
 let lastPlace = 0
 
 /**
@@ -76,7 +77,12 @@ let lastPlace = 0
  * de ella, y la entrega no puede salir antes que su recojo.
  */
 export function takePlace(): number {
-  lastPlace = Math.max(Date.now(), lastPlace + 1, ...peekAll().map((i) => i.ts + 1))
+  lastPlace = Math.max(
+    Date.now(),
+    lastPlace + 1,
+    lastDirectPlace() + 1,
+    ...peekAll().map((i) => i.ts + 1),
+  )
   return lastPlace
 }
 
@@ -85,6 +91,29 @@ export function enqueue(item: QueuedTransition): boolean {
   const saved = store.put(item)
   notify()
   return saved
+}
+
+/**
+ * Lo que esta pestaña guardó ANTES de enviarlo, porque espera a una acción anterior (K2). Mientras lo lleve ella, la
+ * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más.
+ */
+const held = new Set<string>()
+
+/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en esta espera. */
+export function hold(item: QueuedTransition): boolean {
+  held.add(item.key)
+  if (enqueue(item)) return true
+  held.delete(item.key)
+  return false
+}
+
+export function isHeld(key: string): boolean {
+  return held.has(key)
+}
+
+/** Esta pestaña ya no la lleva: lo que siga guardado es de la cola. */
+export function unhold(key: string): void {
+  if (held.delete(key)) notify()
 }
 
 /** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
@@ -176,7 +205,7 @@ export function resetLegacyChecksForTests(): void {
 export function queueSize(): number {
   const owner = sessionOwner()
   if (owner == null) return 0
-  return peekAll().filter((i) => i.ownerId === owner).length
+  return peekAll().filter((i) => i.ownerId === owner && !held.has(i.key)).length
 }
 
 /**
@@ -192,7 +221,7 @@ export function getOptimistic(): Record<string, string> {
   const map: Record<string, string> = {}
   for (const item of peekAll()) {
     const next = NEXT_STATUS[item.action]
-    if (item.ownerId === owner && next) map[item.orderId] = next
+    if (item.ownerId === owner && next && !held.has(item.key)) map[item.orderId] = next
   }
   return map
 }

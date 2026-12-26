@@ -9,7 +9,14 @@ import { notifyPaymentChanged } from '@/lib/payment-change-bus'
 import { StaleSessionError, sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import { mapFormError, num } from '../lib/format'
-import { type Attempt, beginAttempt, keepAttempt, releaseAttempt } from '../lib/order-attempt'
+import {
+  type Attempt,
+  beginAttempt,
+  keepAttempt,
+  type Reminder,
+  releaseAttempt,
+  settleAttempt,
+} from '../lib/order-attempt'
 import type { Payment } from '../types'
 
 /** Banda de distancia. `null` = la cajera todavía no eligió. */
@@ -59,6 +66,8 @@ export function useCreateOrder() {
   const submittingRef = useRef(false)
   /** El envío sin confirmar de ESTE formulario: corregir los datos y reenviar es la misma intención. */
   const attemptRef = useRef<Attempt | null>(null)
+  /** El recordatorio de otro envío que este formulario acaba de dejar: su propio aviso ya pidió mirar Pedidos. */
+  const toldRef = useRef<Reminder | null>(null)
   const askedAtRef = useRef(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -128,7 +137,7 @@ export function useCreateOrder() {
       if (sessionOwner() === account) void refetchOrders({ force: true })
     }
 
-    const attempt = beginAttempt(account, orderPayload, attemptRef.current)
+    const attempt = beginAttempt(account, orderPayload, attemptRef.current, toldRef.current)
     if (!attempt) {
       avisar(
         'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
@@ -155,9 +164,12 @@ export function useCreateOrder() {
         orderPayload,
         attempt.key,
       )
+      const replayed = res?.data?.replayed === true
+      // Si con esta clave pudo viajar otro pedido, de aquel sigue sin saberse, también cuando la respuesta es repetida.
+      toldRef.current = settleAttempt(account, attempt, replayed ? 'replayed' : 'new')
       // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
       // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
-      if (attempt.isOld && res?.data?.replayed) {
+      if (attempt.isOld && replayed) {
         avisarYaRegistrado(
           'Un pedido igual ya quedó registrado antes; ahora no se creó otro. Revísalo en Pedidos o en Historial. Si este es otro pedido, vuelve a tocar el botón.',
         )
@@ -166,7 +178,7 @@ export function useCreateOrder() {
       // El servidor devolvió el pedido que otro formulario acaba de enviar con los mismos datos. Puede ser su
       // reintento o un segundo pedido igual: va al tablero con un aviso, no con el sonido de creado. Quedarse aquí con el botón
       // activo haría que un toque de más creara el doble.
-      const yaEstaba = attempt.isFromOtherForm && res?.data?.replayed === true
+      const yaEstaba = attempt.isFromOtherForm && replayed
       soltar()
       // Entró otra cuenta mientras respondía: su pantalla no suena ni se mueve por un pedido ajeno (CAX-D-002).
       if (sessionOwner() !== account) return
@@ -185,6 +197,14 @@ export function useCreateOrder() {
       }
       router.replace('/')
     } catch (err) {
+      // Un 409 con `previousShortId` no es de esta clave: hay un pedido reciente del mismo cliente y no se creó nada
+      // (CAX-B-006). Lo que antes viajó con ella sigue sin confirmarse.
+      if (err instanceof ApiError && 'previousShortId' in err.problem) {
+        toldRef.current = settleAttempt(account, attempt, 'new')
+      } else if (err instanceof ApiError && err.status === 409 && attempt.wasMixed) {
+        // Con esta clave viajaron dos pedidos y entró uno solo: del otro sigue sin saberse (D-R2-2).
+        toldRef.current = settleAttempt(account, attempt, 'replayed')
+      }
       if (err instanceof ApiError && err.status === 409) {
         // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: todos los
         // 409 de esta ruta quieren decir que no se creó nada y que hay un pedido que mirar.
