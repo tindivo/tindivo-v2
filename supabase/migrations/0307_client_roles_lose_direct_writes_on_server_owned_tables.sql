@@ -29,9 +29,17 @@
 --       la preimagen; uno que llegue después espera y, si esto confirma, falla él («tuple concurrently
 --       updated»): nadie pisa a nadie en silencio. Cada espera tiene 10 s como mucho; si no entra,
 --       falla sin cambiar nada y se repite el push.
---       Cada tabla se guarda en cuanto se toma, y solo esas (CAX-A-005). Si mientras tanto otra sesión crea, borra o
---       renombra una tabla o una vista de `public`, esto falla entero: su permiso se habría cambiado sin guardarlo, o
---       habría quedado abierta. Ya tomada, ninguna cambia de nombre, de dueño ni de permisos hasta el final.
+--       Cada tabla se guarda en cuanto se toma, y solo esas (CAX-A-005). Ya tomada, no cambia de nombre, de dueño ni de
+--       permisos de tabla hasta el final. Falla entera, y se repite, si al llegar al control del final ve en `public` una
+--       tabla o vista que no tomó, o a otra sesión creando algo.
+--       También se niega, y ahí no basta con repetir:
+--         · si `anon` o `authenticated` tienen INSERT o UPDATE sobre columnas sueltas: el REVOKE de tabla los borra y la
+--           preimagen no los guarda;
+--         · si al terminar siguen pudiendo escribir en algo que no es una de las diez tablas del punto 2: una tabla de
+--           otro dueño, donde el REVOKE solo da un WARNING, o un permiso dado a PUBLIC.
+--       LO QUE NO CUBRE: lo que otra sesión haga entre ese control y el COMMIT, y un permiso por columna dado entre su
+--       control y el REVOKE. Son instantes, pero nada los bloquea: las consultas de antes y después del push están en
+--       `Docs/operacion/deploy.md` §0.2.
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -102,6 +110,22 @@ select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_json
 on conflict (migration, item) do nothing;
 
 -- 1 · Fuera la escritura directa.
+do $columnas$
+declare
+  v_columnas text;
+begin
+  select string_agg(distinct format('public.%I.%I', c.relname, a.attname), ', ') into v_columnas
+    from pg_attribute a
+    join pg_class c on c.oid = a.attrelid
+    cross join lateral aclexplode(a.attacl) x
+   where c.relnamespace = 'public'::regnamespace and not a.attisdropped
+     and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
+  if v_columnas is not null then
+    raise exception '0307: hay permisos de escritura por columna de anon o authenticated, y esta migración los borraría sin guardarlos: %. No basta con repetir el push: decide cada uno y quítalo antes (Docs/operacion/deploy.md §0.2).', v_columnas;
+  end if;
+end
+$columnas$;
+
 revoke insert, update, delete, truncate on all tables in schema public from anon;
 revoke insert, update, delete, truncate on all tables in schema public from authenticated;
 
@@ -140,10 +164,12 @@ select '0307', 'default_acl_after:postgres:public:r', d.defaclacl is not null, t
                    and da.defaclobjtype = 'r') as defaclacl) d
 on conflict (migration, item) do nothing;
 
--- 5 · Nada en `public` que no se haya tomado: habría perdido permisos que nadie guardó, o seguiría abierto.
+-- 5 · Nada en `public` que no se haya tomado: habría perdido permisos que nadie guardó, o seguiría abierto. Y nada
+--     abierto fuera de las diez del punto 2.
 do $check$
 declare
   v_sin text;
+  v_abiertas text;
 begin
   -- Primero, lo que otra sesión está creando sin confirmar: no se ve, pero quien crea en un esquema lo tiene bloqueado
   -- hasta que termina. Lo que haya confirmado antes de esta mirada lo ve la siguiente.
@@ -161,6 +187,24 @@ begin
      and c.oid <> all (current_setting('tindivo.tomadas_0307')::oid[]);
   if v_sin is not null then
     raise exception '0307: % se creó mientras se aplicaba esta migración y no se guardó qué permisos tenía. Repite el push.', v_sin;
+  end if;
+
+  -- El permiso efectivo, venga de donde venga; por columna solo existen INSERT y UPDATE.
+  select string_agg(distinct format('public.%I (dueño %s)', c.relname, c.relowner::regrole), ', ') into v_abiertas
+    from pg_class c
+    cross join unnest(array['anon', 'authenticated']) as r(rol)
+    cross join unnest(array['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) as p(permiso)
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+     and case when p.permiso in ('INSERT', 'UPDATE')
+           then has_any_column_privilege(r.rol, c.oid, p.permiso)
+           else has_table_privilege(r.rol, c.oid, p.permiso)
+         end
+     and not (r.rol = 'authenticated' and p.permiso <> 'TRUNCATE' and c.relname in (
+           'address_directory', 'business_schedule', 'business_service_days', 'customer_addresses', 'menu_categories',
+           'menu_item_modifier_groups', 'menu_items', 'menu_modifier_groups', 'menu_modifier_options'))
+     and not (r.rol = 'authenticated' and p.permiso = 'INSERT' and c.relname = 'order_review_dismissals');
+  if v_abiertas is not null then
+    raise exception '0307: %: anon o authenticated siguen con escritura directa después del REVOKE. O la tabla es de otro dueño, o el permiso viene de PUBLIC. No basta con repetir el push: ciérralo antes (Docs/operacion/deploy.md §0.2).', v_abiertas;
   end if;
 end
 $check$;

@@ -83,13 +83,14 @@ export async function sesionRetenida(
  */
 export function psql(
   sql: string,
+  usuario = 'postgres',
 ): Promise<{ code: number | null; lineas: string[]; stderr: string; ms: number }> {
   return new Promise((resolve, reject) => {
     const inicio = Date.now()
     const proc = spawn(
       'docker',
       [
-        ...['exec', '-i', DB_CONTAINER, 'psql', '-U', 'postgres', '-d', 'postgres'],
+        ...['exec', '-i', DB_CONTAINER, 'psql', '-U', usuario, '-d', 'postgres'],
         ...['-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1'],
       ],
       { stdio: ['pipe', 'pipe', 'pipe'] },

@@ -27,6 +27,8 @@
  *   K11 · la 0307 no captura una preimagen que otro cambie antes de su REVOKE.
  *   K12 · la 0307 solo guarda lo que tomó: si mientras corre otra sesión crea, borra o renombra una tabla o una vista,
  *        aunque no haya confirmado, aborta entera; al repetirla entra todo.
+ *   K13 · la 0307 se niega si hay permisos de escritura por columna, que no guarda, o si al terminar `anon` o
+ *        `authenticated` siguen escribiendo en algo que no es una de las diez excepciones.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -643,6 +645,52 @@ describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', (
     )
     expect(r.code).not.toBe(0)
     expect(r.stderr).toMatch(/0307: public\.k11_nueva se creó mientras se aplicaba/)
+  })
+
+  describe('K13. escritura que el REVOKE borraría sin guardar, o no podría quitar', () => {
+    const TABLA_NUEVA = 'CREATE TABLE public.k13_nueva (id int, nota text);'
+    it.each([
+      'INSERT',
+      'UPDATE',
+    ])('K13a. un permiso de %s por columna: no está en la preimagen', async (privilegio) => {
+      const r = await ensayo(
+        `${TABLA_NUEVA} GRANT ${privilegio} (nota) ON public.k13_nueva TO authenticated;`,
+        migracion('0307'),
+      )
+      expect(r.code, 'debió negarse').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: .*por columna.*public\.k13_nueva\.nota/)
+    })
+
+    it('K13b. un permiso de LECTURA por columna no estorba, y sigue', async () => {
+      const r = await ensayo(
+        `${TABLA_NUEVA} REVOKE ALL ON public.k13_nueva FROM anon; GRANT SELECT (nota) ON public.k13_nueva TO anon;`,
+        migracion('0307'),
+        `SELECT 'LEE|' || has_column_privilege('anon', 'public.k13_nueva', 'nota', 'SELECT');`,
+      )
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual(['LEE|true'])
+    })
+
+    it.each([
+      ['para PUBLIC', 'GRANT INSERT ON public.k13_nueva TO PUBLIC;'],
+      ['por columna para PUBLIC', 'GRANT UPDATE (nota) ON public.k13_nueva TO PUBLIC;'],
+    ])('K13c. un permiso %s, que el REVOKE no quita: se niega', async (_caso, permiso) => {
+      const r = await ensayo(`${TABLA_NUEVA} ${permiso}`, migracion('0307'))
+      expect(r.code, 'debió negarse').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: .*public\.k13_nueva.*siguen/)
+    })
+
+    it('K13d. una tabla de otro dueño, donde el REVOKE solo avisa: se niega', async () => {
+      const crear = `CREATE TABLE public.k13_ajena (id int); GRANT ALL ON public.k13_ajena TO anon, authenticated, postgres;`
+      expect((await psql(crear, 'supabase_admin')).code).toBe(0)
+      try {
+        const r = await ensayo(migracion('0307'))
+        expect(r.code, 'debió negarse').not.toBe(0)
+        expect(r.stderr).toMatch(/0307: .*public\.k13_ajena \(dueño supabase_admin\).*siguen/)
+      } finally {
+        expect((await psql('DROP TABLE public.k13_ajena;', 'supabase_admin')).code).toBe(0)
+      }
+    })
   })
 
   describe('K12. tablas y vistas que aparecen, desaparecen o cambian de nombre mientras corre la 0307', () => {
