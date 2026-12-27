@@ -134,7 +134,9 @@ nadie confirma ninguno más:** díselo a los negocios lo primero.
 
 **Lista 1 · Ya confirmados y sin terminar.** `apagar` no los toca. Un motorizado con la app vieja, o con un fallo, puede cobrarlos otra vez.
 **Tindivo llama a cada motorizado: «no cobres»**; al entregar registra «Yape» sin enseñar el QR (la base no admite otro método). Si
-todavía no hay motorizado, se avisa al negocio y se llama en cuanto lo tome alguien. De solo lectura:
+todavía no hay motorizado, se avisa al negocio y se llama en cuanto lo tome alguien. **Si no contesta, llama al cliente:** «Ya está pagado,
+no pagues otra vez». **Si cambió el motorizado, llama también al nuevo.** Las dos reglas valen igual en la lista 2 para quien ya pagó. De
+solo lectura:
 
 ```sql
 select o.short_id, o.status, o.payment_verified_at,

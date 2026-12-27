@@ -845,8 +845,10 @@ ya le pagaron. Repítela cada 5 minutos hasta que salga vacía dos veces, y lueg
 cobrar otra vez: hay que llamar. En este orden:
 
 1. **Llama a los negocios:** «No confirmes ningún pago hasta que te avise».
-2. **Pagos ya confirmados y sin entregar.** Corre esto y **llama a cada motorizado**: «Ese pedido ya está pagado. **No cobres.** Al entregar,
-   registra Yape, sin enseñar el QR». Si todavía no tiene motorizado, díselo al negocio y llama en cuanto alguien lo tome:
+2. **Pagos ya confirmados y sin entregar.** Con la lista de abajo, **llama a cada motorizado**: «Ese pedido ya está pagado. **No cobres.** Al entregar,
+   registra Yape, sin enseñar el QR». Si todavía no tiene motorizado, díselo al negocio y llama en cuanto alguien lo tome.
+   **Si no contesta, llama al cliente:** «Ya está pagado, no pagues otra vez». **Si cambió el motorizado, llama también al nuevo.**
+   Apunta a quién llamaste en cada pedido. Corre esto:
 
 ```sql
 -- ventana:ya-confirmados
@@ -872,7 +874,7 @@ supabase db push --linked
 ```
 
    **Si la lista trae otra cosa que la `0314`:** no la apliques. **Debes ver:** `Finished`.
-5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban: alguien pudo confirmar mientras llamabas. Repítelas cada
+5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban **y por los que cambiaron de motorizado**: alguien pudo confirmar o traspasar mientras llamabas. Repítelas cada
    5 minutos hasta que no quede ninguno de los pedidos creados antes de apagar.
 
 Al día siguiente, la rama `ventana/apagar` se une a `main`.
