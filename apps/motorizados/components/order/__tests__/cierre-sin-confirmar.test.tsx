@@ -276,7 +276,7 @@ describe('mientras una viaja o está pendiente, no se ofrece cerrar otra vez', (
     })
     expect(vista.container.querySelector('[data-swipe-card]')).toBeNull()
     expect(screen.getByRole('status').textContent).toMatch(/Enviando/)
-    // La niega: se puede volver a cobrar.
+    // La niega: se puede volver a registrar la entrega.
     await waitFor(() => expect(envios).toHaveLength(1))
     fin.catch(() => {})
     await responde(409)

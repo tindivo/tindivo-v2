@@ -51,10 +51,11 @@ de la pantalla que la envió: si el servidor falla (5xx, 401, sin red) queda pen
 un aviso con el motivo. Mientras una viaja o está pendiente, ninguna pantalla ofrece cobrar ni cerrar otra vez. Si se cerró el pedido
 sin señal y el inicio no está en el teléfono (la ficha se abrió con una recarga o desde un aviso), la ficha se queda en «Falta
 confirmar» con el aviso, y va al inicio cuando vuelve la señal (2026-12-27); si el servidor la niega, se queda en la ficha para
-volver a cobrar. Un «soltar»
+volver a registrar la entrega. Un «soltar»
 lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si después marcó «Llegué» o si lo soltó y lo volvió a tomar
 (`0306`), o si el pedido pasó a otro motorizado y volvió (`0313`). En Entregas los pasos no se guardan en el teléfono: sin señal
-se dice y se toca otra vez. Cada uno lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a
+se dice y se toca otra vez. Si se entregó, soltó o reportó y la señal se va antes de salir, la ficha muestra cómo quedó y va al
+inicio cuando vuelve (2026-12-27). Cada uno lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a
 aceptar (`0313`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
 - Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.

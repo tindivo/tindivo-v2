@@ -220,7 +220,7 @@ describe('la ficha abierta directa, sin señal', () => {
   }, 10_000)
 })
 
-describe('si el servidor la niega, la ficha se queda para volver a cobrar', () => {
+describe('si el servidor la niega, la ficha se queda para volver a registrar la entrega', () => {
   it('no salta al inicio al contestar la web, tampoco con la hoja de cobro abierta', async () => {
     await abre()
     // La comprobación de la web tarda; mientras, llega la negativa.

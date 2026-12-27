@@ -8,7 +8,6 @@ import type {
   DriverCourierStepRequest,
 } from '@tindivo/contracts'
 import { BottomActionBar, Button, Card, cn, Icon, ScreenHeader } from '@tindivo/ui'
-import { useRouter } from 'next/navigation'
 import { use, useCallback, useEffect, useState } from 'react'
 import { notifyDriverSuccess } from '@/components/driver-toast'
 import { CourierWhatsAppSheet } from '@/components/entrega/courier-whatsapp-sheet'
@@ -28,7 +27,7 @@ import {
 } from '@/components/home/courier-steps'
 import { MapSheet } from '@/components/order/map-sheet'
 import { WhatsAppGlyph } from '@/components/whatsapp-glyph'
-import { useLeaveHome } from '@/hooks/use-leave-home'
+import { useAutoHome, useLeaveHome } from '@/hooks/use-leave-home'
 import { api } from '@/lib/api'
 import { courierCategory } from '@/lib/courier-category'
 import { isValidPePhone, telLink } from '@/lib/deeplinks'
@@ -55,8 +54,13 @@ type Sheet =
 
 export default function EntregaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const router = useRouter()
-  const [detail, setDetail] = useState<DriverCourierDetail | null>(null)
+  const [fetched, setDetail] = useState<DriverCourierDetail | null>(null)
+  /**
+   * Cómo quedó tras entregarla, soltarla o reportarla desde aquí. Manda sobre lo leído: sin señal para salir, el detalle
+   * viejo volvería a ofrecer cobrar y entregar.
+   */
+  const [finished, setFinished] = useState<DriverCourierDetail | null>(null)
+  const detail = finished ?? fetched
   const [gone, setGone] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -98,7 +102,8 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   }, [load])
 
   const leave = useLeaveHome(id)
-  const back = () => (window.history.length > 1 ? router.back() : router.push('/'))
+  const back = useLeaveHome(id, { previous: true })
+  useAutoHome(id, finished != null && !busy)
 
   if (gone || (detail && detail.order.status === 'cancelled')) {
     return (
@@ -140,11 +145,37 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       sound?.()
       if (body.step === 'deliver') {
         notifyDriverSuccess('Entrega completada')
-        router.replace('/')
-      } else if (body.step === 'release' || body.step === 'fail') {
-        router.replace('/')
+        setSheet(null)
+        setFinished({
+          mine,
+          order: {
+            ...order,
+            status: 'delivered',
+            deliveredAt: new Date().toISOString(),
+            transportCollected: true,
+            paymentMethod: body.paymentMethod ?? order.paymentMethod,
+          },
+        })
+      } else if (body.step === 'fail') {
+        setSheet(null)
+        setFinished({ mine, order: { ...order, status: 'cancelled' } })
+      } else if (body.step === 'release') {
+        // Vuelve a la bandeja: como la vería cualquiera, sin celulares.
+        setSheet(null)
+        setFinished({
+          mine: false,
+          order: {
+            ...order,
+            status: 'requested',
+            acceptedAt: null,
+            origin: { ...order.origin, phone: null },
+            destination: { ...order.destination, phone: null },
+          },
+        })
       } else {
         await load()
+        // La soltó y la volvió a aceptar: es suya de nuevo.
+        setFinished(null)
       }
       return true
     } catch (err) {

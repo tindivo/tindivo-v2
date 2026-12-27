@@ -20,13 +20,12 @@ import { StatusHero } from '@/components/order/status-hero'
 import { WaitTimer } from '@/components/order/wait-timer'
 import { useDriverOrders } from '@/hooks/use-driver-orders'
 import { useIsClosing } from '@/hooks/use-is-closing'
-import { useLeaveHome } from '@/hooks/use-leave-home'
+import { useAutoHome, useLeaveHome } from '@/hooks/use-leave-home'
 import { useNow } from '@/hooks/use-now'
 import { api } from '@/lib/api'
 import { isValidPePhone, waLink } from '@/lib/deeplinks'
 import { listDiscardedDeliveries } from '@/lib/discarded-deliveries'
 import { quickPosition } from '@/lib/geo'
-import { goHome } from '@/lib/go-home'
 import { getOptimistic, isClosing, paintedStatus } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
@@ -49,7 +48,7 @@ type Mode =
   | 'waiting'
   | 'picked_up'
 
-/** Cada cuánto se reintenta volver al inicio, o leer el pedido, mientras no haya señal. */
+/** Cada cuánto se reintenta leer el pedido mientras no haya señal. */
 const RETRY_MS = 5000
 
 /** ¿El servidor negó la última entrega o reporte de este pedido? Lo dice un aviso que no se va solo. */
@@ -193,26 +192,18 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
 
   /**
    * Cerró el pedido: va al inicio en cuanto se pueda, y si no se puede (M-1) espera aquí. Solo mientras siga pendiente o
-   * ya conste cerrado: si el servidor lo niega, se queda, que hay que volver a cobrarlo.
+   * ya conste cerrado: si el servidor lo niega, se queda, que hay que volver a registrar la entrega.
    */
   const [exiting, setExiting] = useState(false)
+  // Se sabe que no quedó: la ficha vuelve a decir lo que hay.
   useEffect(() => {
-    if (!exiting) return
-    // Se sabe que no quedó: la ficha vuelve a decir lo que hay.
-    if (!closing && (!closed || wasRejected(id))) return setExiting(false)
-    if (!sending && !closed) return
-    let current = true
-    const retry = () =>
-      void goHome(router, id, () => current && (isClosing(id) || (closed && !wasRejected(id))))
-    retry()
-    window.addEventListener('online', retry)
-    const timer = window.setInterval(retry, RETRY_MS)
-    return () => {
-      current = false
-      window.removeEventListener('online', retry)
-      window.clearInterval(timer)
-    }
-  }, [exiting, closing, sending, closed, router, id])
+    if (exiting && !closing && (!closed || wasRejected(id))) setExiting(false)
+  }, [exiting, closing, closed, id])
+  useAutoHome(
+    id,
+    exiting && (sending || closed),
+    () => isClosing(id) || (closed && !wasRejected(id)),
+  )
 
   const mode: Mode = gone
     ? 'lost'

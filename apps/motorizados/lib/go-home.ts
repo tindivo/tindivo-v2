@@ -6,15 +6,15 @@
  * memoria: se vuelve a él sin red. Si no, primero se comprueba que la web contesta.
  */
 
-/** Las fichas abiertas desde el inicio en esta carga de la app. Una recarga o un aviso push empiezan de cero. */
-const opened = new Set<string>()
+/** De dónde se abrió cada ficha en esta carga de la app. Una recarga o un aviso push empiezan de cero. */
+const opened = new Map<string, 'home' | 'history'>()
 
 /** Ya se está saliendo: un segundo toque no vuelve atrás otra vez. */
 let leavingUntil = 0
 const LEAVING_MS = 2000
 
-export function rememberOpened(orderId: string): void {
-  opened.add(orderId)
+export function rememberOpened(orderId: string, from: 'home' | 'history' = 'home'): void {
+  opened.set(orderId, from)
   leavingUntil = 0
 }
 
@@ -67,15 +67,17 @@ type HomeRouter = { replace: (href: string) => void; back: () => void }
 
 /**
  * Va al inicio si se puede. `mayLeave` se mira justo antes de moverse: la pantalla sigue ahí y aún toca salir.
- * `tapped`: lo pidió la persona, así que si no se puede se le dice.
+ * `tapped`: lo pidió la persona, así que si no se puede se le dice. `previous`: es la flecha, que desde el historial
+ * vuelve al historial.
  */
 export async function goHome(
   router: HomeRouter,
   orderId: string,
   mayLeave: () => boolean,
-  tapped = false,
+  { tapped = false, previous = false }: { tapped?: boolean; previous?: boolean } = {},
 ): Promise<void> {
-  const inMemory = opened.has(orderId)
+  const from = opened.get(orderId)
+  const inMemory = from === 'home' || (previous && from != null)
   const possible = inMemory || (await isHomeReachable())
   if (!mayLeave() || Date.now() < leavingUntil) return
   if (!possible) {
