@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchOrderDetail } from '@/lib/orders/detail-cache'
 import { resetDoorConfirmationsForTests } from '@/lib/orders/door-confirmations'
@@ -273,7 +273,9 @@ describe('DeliverSheet (el cliente no apareció)', () => {
     await flush()
     armar()
     expect(document.body.textContent).not.toMatch(/strike|no-show/i)
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, el cliente no salió' }))
+    const si = screen.getByRole('button', { name: 'Sí, el cliente no salió' }) as HTMLButtonElement
+    await waitFor(() => expect(si.disabled).toBe(false))
+    fireEvent.click(si)
     expect(onNoShow).toHaveBeenCalledTimes(1)
   })
 })

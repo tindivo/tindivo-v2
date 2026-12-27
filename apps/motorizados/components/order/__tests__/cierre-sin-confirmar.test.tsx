@@ -161,7 +161,9 @@ async function cierra(accion: string) {
     fireEvent.click(screen.getByRole('button', { name: /Confirmar entrega/ }))
   } else {
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Sí, el cliente no salió' }))
+    const si = screen.getByRole('button', { name: 'Sí, el cliente no salió' }) as HTMLButtonElement
+    await waitFor(() => expect(si.disabled).toBe(false))
+    fireEvent.click(si)
   }
   await waitFor(() => expect(envios).toHaveLength(1))
 }
