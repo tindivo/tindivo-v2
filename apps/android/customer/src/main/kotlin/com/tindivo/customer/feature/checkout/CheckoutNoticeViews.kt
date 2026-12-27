@@ -9,6 +9,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -22,6 +27,10 @@ import com.tindivo.customer.support.SupportViewModel
 import com.tindivo.customer.support.accountErrorHelpLink
 import com.tindivo.customer.support.openSafely
 import com.tindivo.customer.support.orderHelpLink
+import kotlinx.coroutines.delay
+
+/** Más que un doble toque lento; menos que lo que se tarda en leer la pregunta. */
+private const val DOUBLE_TAP_GUARD_MS = 700L
 
 @Composable
 internal fun LoadFailedView(
@@ -125,9 +134,11 @@ internal fun BlockedView(
 
 /**
  * No consta si el pedido anterior llegó, o consta que sí y sigue en curso ([CheckoutUiState.earlierOrderArrived])
- * pero no es el de esta bolsa: entonces se dice y se pregunta si quiere otro (Jesús, 2026-12-27). «Ya revisé» solo se
- * habilita después de abrir «Mis pedidos»: el libro exige que la persona lo vea antes de poder enviar con una clave
- * nueva.
+ * pero no es el de esta bolsa: entonces se dice y se pregunta si quiere otro (Jesús, 2026-12-27). Si consta, «Ya revisé»
+ * va activo desde el principio; si no, solo después de abrir «Mis pedidos», para no repetir un pedido sin saberlo.
+ *
+ * Esta vista aparece sola tras «Confirmar pedido»: con «Ya revisé» activo de entrada, los toques de los primeros
+ * [DOUBLE_TAP_GUARD_MS] no cuentan, para que un doble toque no haga otro pedido. El botón no se ve apagado.
  */
 @Composable
 internal fun ReconcileView(
@@ -135,6 +146,12 @@ internal fun ReconcileView(
     actions: CheckoutActions,
     form: CheckoutFormActions,
 ) {
+    // Quien vuelve de «Mis pedidos» no viene de tocar «Confirmar pedido»: su primer toque cuenta.
+    var takesTaps by remember { mutableStateOf(state.reconcileSeen) }
+    LaunchedEffect(Unit) {
+        delay(DOUBLE_TAP_GUARD_MS)
+        takesTaps = true
+    }
     CheckoutFrame(actions.onBack) {
         if (state.earlierOrderArrived) {
             Text(stringResource(R.string.checkout_reconcile_arrived), style = MaterialTheme.typography.titleLarge)
@@ -153,8 +170,8 @@ internal fun ReconcileView(
             Text(stringResource(R.string.checkout_reconcile_orders))
         }
         Button(
-            onClick = form.onAcknowledge,
-            enabled = state.reconcileSeen && !state.sending,
+            onClick = { if (takesTaps) form.onAcknowledge() },
+            enabled = state.canOrderAnother,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text(stringResource(R.string.checkout_reconcile_continue))

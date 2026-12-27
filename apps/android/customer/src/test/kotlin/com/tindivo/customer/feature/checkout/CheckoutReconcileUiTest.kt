@@ -17,7 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 
-/** El pedido anterior: si consta que llegó se dice, y si no se sabe también (Jesús, 2026-12-27). Los botones no cambian. */
+/**
+ * El pedido anterior (Jesús, 2026-12-27): si consta que llegó se dice, y hacer otro se puede desde el principio; si no se
+ * sabe también se dice, y hay que abrir «Mis pedidos» antes.
+ */
 @RunWith(RobolectricTestRunner::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(qualifiers = "w360dp-h800dp-xhdpi")
@@ -73,14 +76,32 @@ class CheckoutReconcileUiTest {
         composeRule.onNodeWithText(ARRIVED).assertIsDisplayed()
         composeRule.onAllNodesWithText(UNKNOWN).assertCountEquals(0)
         composeRule.onAllNodesWithText("Se cortó la conexión", substring = true).assertCountEquals(0)
-        composeRule.onNodeWithText(AGAIN).assertIsNotEnabled()
+        composeRule.onNodeWithText(AGAIN).assertIsEnabled()
         composeRule.onNodeWithText("Ver mis pedidos").performClick()
         assertEquals(listOf("vistos", "pedidos"), calls)
     }
 
     @Test
-    fun `despues de ver Mis pedidos puede hacer este`() {
-        show(arrived = true, seen = true)
+    fun `si consta que llego, el segundo toque de un doble toque en Confirmar no hace otro pedido`() {
+        composeRule.mainClock.autoAdvance = false
+        show(arrived = true)
+        composeRule.mainClock.advanceTimeByFrame()
+
+        composeRule.onNodeWithText(AGAIN).assertIsEnabled().performClick()
+        composeRule.mainClock.advanceTimeBy(SLOW_DOUBLE_TAP_MS)
+        composeRule.onNodeWithText(AGAIN).performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(emptyList<String>(), calls)
+
+        composeRule.mainClock.advanceTimeBy(ONE_SECOND_MS)
+        composeRule.onNodeWithText(AGAIN).performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(listOf("otro"), calls)
+    }
+
+    @Test
+    fun `si no se sabe, despues de ver Mis pedidos puede hacer este al primer toque`() {
+        show(arrived = false, seen = true)
 
         composeRule.onNodeWithText(AGAIN).assertIsEnabled().performClick()
         assertEquals(listOf("otro"), calls)
@@ -100,5 +121,7 @@ class CheckoutReconcileUiTest {
         const val ARRIVED = "Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?"
         const val UNKNOWN = "No sabemos si tu pedido anterior llegó"
         const val AGAIN = "Ya revisé, hacer este pedido"
+        const val SLOW_DOUBLE_TAP_MS = 400L
+        const val ONE_SECOND_MS = 1_000L
     }
 }

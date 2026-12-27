@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.checkout
 
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.cart.fingerprint
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -20,6 +21,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CheckoutViewModelTest : CheckoutHarness() {
@@ -338,6 +342,26 @@ class CheckoutViewModelTest : CheckoutHarness() {
                         }.bufferedReader().readText(),
                     ).jsonObject
             assertEquals(vector.getValue("cuerpo").jsonObject, json(orders().single()))
+        }
+
+    @Test
+    fun `la hora de cierre del recojo sale con la hora del servidor, no con la del celular`() =
+        runTest(dispatcher) {
+            // El servidor dice lunes 26-10-2026 a las 12:00 de Lima; el celular cree que es domingo, que no abre.
+            val phone = Clock.fixed(Instant.parse("2026-10-25T17:00:00Z"), ZoneOffset.UTC)
+            serverClock = ServerClock(phone, nanos = { 0L }).apply { sync("2026-10-26T17:00:00Z") }
+            handlers["GET /public/businesses/$BUSINESS_ID"] = {
+                reply(
+                    200,
+                    businessJson(
+                        schedule =
+                            """[{"day_of_week":0,"is_open":true,"shift1_start":"11:00","shift1_end":"22:00",
+                            "shift2_start":null,"shift2_end":null}]""",
+                    ),
+                )
+            }
+
+            assertEquals("22:00", ready().state.value.closesAt)
         }
 
     @Test
@@ -719,6 +743,24 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `si consta que el pedido anterior llego, se puede hacer otro sin abrir antes Mis pedidos`() =
+        runTest(dispatcher) {
+            uncertainSinceYesterday("otra-bolsa")
+            val oldKey = ledgerStore.ledger.attempts["user-1"]?.key
+            lookup.next = LookupResult.Created(liveOrder())
+            val vm = ready()
+            vm.confirm()
+            advanceUntilIdle()
+
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+
+            assertEquals(1, orders().size)
+            assertTrue(oldKey != orders().single().headers["Idempotency-Key"])
+            assertEquals(ORDER_ID, vm.state.value.createdOrderId)
+        }
+
+    @Test
     fun `si no se puede saber como esta el pedido de ayer, no se dice que llego`() =
         runTest(dispatcher) {
             uncertainSinceYesterday("otra-bolsa")
@@ -731,6 +773,12 @@ class CheckoutViewModelTest : CheckoutHarness() {
             assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
             assertFalse(vm.state.value.earlierOrderArrived)
             assertNotNull(cartStore.current())
+
+            // No consta: sin abrir «Mis pedidos» no se puede seguir.
+            vm.acknowledgeAndRetry()
+            advanceUntilIdle()
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertTrue(orders().isEmpty())
         }
 
     private fun deliveredOrder() = AttemptOrder(OLD_ORDER, "ABCD2345", OrderLife.Closed)

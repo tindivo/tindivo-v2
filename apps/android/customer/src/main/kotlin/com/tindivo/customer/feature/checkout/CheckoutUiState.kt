@@ -130,6 +130,13 @@ data class CheckoutUiState(
 ) {
     val selectedAddress: AddressUi? get() = addresses.firstOrNull { it.id == selectedAddressId }
     val isPickup: Boolean get() = method == DeliveryChoice.Pickup
+
+    /**
+     * En `Reconcile`, ya se puede «Ya revisé, hacer este pedido»: desde el principio si consta que el anterior llegó
+     * (Jesús, 2026-12-27) y, si no se sabe, solo después de abrir «Mis pedidos».
+     */
+    val canOrderAnother: Boolean
+        get() = phase == CheckoutPhase.Reconcile && !sending && (earlierOrderArrived || reconcileSeen)
     val cta: Cta get() = ctaOf(this)
 
     /**

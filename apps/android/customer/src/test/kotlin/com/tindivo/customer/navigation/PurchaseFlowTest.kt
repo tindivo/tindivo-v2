@@ -498,6 +498,7 @@ class PurchaseFlowTest {
             configService = configService,
             // El pago adelantado no lee ubicación; sin lectura, el pedido no la manda.
             gps = CheckoutGps { null },
+            clock = ServerClock(Clock.systemUTC()),
         )
 
     private companion object {

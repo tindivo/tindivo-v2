@@ -9,6 +9,7 @@ import com.tindivo.core.network.generated.model.CreateOrder201ResponseData
 import com.tindivo.core.network.generated.model.CreateOrderRequest
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.ReserveResult
@@ -51,6 +52,7 @@ class CheckoutViewModel
         private val debounce: QuoteDebounce,
         private val configService: ConfigService,
         private val gps: CheckoutGps,
+        private val clock: ServerClock,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(CheckoutUiState())
         val state: StateFlow<CheckoutUiState> = mutableState.asStateFlow()
@@ -396,7 +398,8 @@ class CheckoutViewModel
 
                         is LoadOutcome.Loaded -> {
                             lastIntent = outcome.data.lastIntent
-                            mutableState.update { it.withLoaded(outcome.data, current).preferring(prefer) }
+                            val now = clock.instant()
+                            mutableState.update { it.withLoaded(outcome.data, current, now).preferring(prefer) }
                             if (mutableState.value.phase == CheckoutPhase.Form) {
                                 // Como la web: la ubicación se lee al abrir el checkout, no al confirmar.
                                 gps.prefetch(viewModelScope)
@@ -851,7 +854,7 @@ class CheckoutViewModel
             // La bolsa tambien se captura UNA vez: es la que se cotiza, la que se compara y la que se envia.
             val bag = cart
             val started = generation
-            if (account == null || !mutableState.value.reconcileSeen || mutableState.value.sending) return
+            if (account == null || !mutableState.value.canOrderAnother) return
             mutableState.update { it.copy(phase = CheckoutPhase.Form, sending = true, message = null) }
             viewModelScope.launch {
                 val forgotten =

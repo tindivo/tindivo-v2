@@ -209,7 +209,7 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
 internal fun CheckoutUiState.withLoaded(
     data: CheckoutData,
     cart: Cart,
-    now: Instant = Instant.now(),
+    now: Instant,
 ): CheckoutUiState {
     val business = data.business
     val acceptsDelivery = business?.acceptsWebDelivery ?: true
