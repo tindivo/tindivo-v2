@@ -66,13 +66,16 @@ describe('cancelledCopy · qué se dice sobre el dinero', () => {
     })
   })
 
-  describe('contraentrega: el dinero nunca salió antes de la entrega', () => {
-    it('no se le atribuye ningún pago aunque haya verificación', () => {
+  describe('recojo en efectivo ya cobrado en caja', () => {
+    it('ni «No se te cobró nada» ni «ya habías enviado tu pago»: el texto neutro', () => {
       const c = cancelledCopy('business_cancelled', {
         paymentIntent: 'pending_cash',
         paymentVerifiedAt: '2026-08-20T22:00:00Z',
+        deliveryMethod: 'pickup',
       })
-      expect(c.body).toContain('No se te cobró nada')
+      expect(c.body).toBe(
+        'Lamentablemente el restaurante no pudo tomar tu pedido. Puedes pedir en otro momento.',
+      )
     })
   })
 })
@@ -117,6 +120,16 @@ describe('cancelledCopy · la tabla entera', () => {
       expect(copia(fila).body).not.toMatch(/tu pago|comprobante/i)
     }
     expect(copia(fila).title).not.toBe('')
+    // «Sin costo» y «No se te cobró nada», solo si la caja no lo cobró (0224).
+    const afirma = [
+      'customer_cancelled',
+      'validation_timeout',
+      'pending_acceptance_timeout',
+      'business_cancelled',
+    ].includes(fila.motivo ?? '')
+    expect(/no se te cobró|sin costo/i.test(copia(fila).body)).toBe(
+      afirma && fila.paymentVerifiedAt === null,
+    )
   })
 
   // El Yape va directo al negocio: sin captura ni confirmación, aquí no se sabe si pagó.
@@ -172,6 +185,9 @@ describe('cancelledCopy · la tabla entera', () => {
     for (const paymentIntent of ['prepaid', 'pending_yape', 'uno_nuevo']) {
       expect(cancelledCopy(motivo, { paymentIntent }).body).toBe(body)
     }
+    // El efectivo que ya cobró la caja: el mismo texto.
+    const cobrado = { paymentIntent: 'pending_cash', paymentVerifiedAt: DESPUES }
+    expect(cancelledCopy(motivo, cobrado).body).toBe(body)
   })
 
   it('en efectivo, donde sí consta, se sigue diciendo', () => {
