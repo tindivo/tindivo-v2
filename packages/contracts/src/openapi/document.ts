@@ -81,7 +81,7 @@ const ProblemForClientsSchema = ProblemDetailsSchema.extend({
     .string()
     .describe(
       'Solo en el 409 `conflict` de POST /business/orders que avisa de un posible repetido: el `short_id` del pedido ' +
-        'manual reciente del mismo negocio que este envío podría repetir. No se creó nada. Para crear de todas formas, ' +
+        'manual reciente del mismo negocio que más se parece a este envío; `detail` nombra hasta cinco. No se creó nada. Para crear de todas formas, ' +
         'el envío siguiente lleva los mismos datos, otra `Idempotency-Key` y `previousNotice: { key, shortId }`, con la ' +
         'clave que recibió este aviso y este código. Sin este campo, el 409 es de una clave que ya se usó',
     )

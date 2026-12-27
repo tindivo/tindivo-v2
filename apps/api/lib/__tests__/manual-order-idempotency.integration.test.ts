@@ -332,7 +332,7 @@ async function crearConApiVieja(body: ReturnType<typeof pedido>) {
 }
 const conNombre = (customerName: string, extra: Record<string, unknown> = {}) =>
   pedido({ customerName, ...extra })
-const AVISO = /Ya hay un pedido reciente de este cliente \(#\w+\).*vuelve a tocar el botón/
+const AVISO = /Quizá ya registraste este pedido\. .*#\w{8} \(S\/ [\d.]+\).*vuelve a tocar el botón/
 
 describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
   it('se perdió la respuesta: el reintento avisa y no crea; el siguiente toque sí crea', async () => {
@@ -573,6 +573,65 @@ describe('el aviso es del envío que lo recibió (CAX-A-006)', () => {
     const segundo = await crearConApiVieja(body)
     const res = await actual(body, clave(), aviso)
     expect(res).toMatchObject({ status: 409, previousShortId: segundo.shortId })
+  })
+
+  it('otra venta posterior del mismo nombre no tapa el pedido perdido: el aviso nombra los dos, el más parecido primero', async () => {
+    const perdido = conNombre('Cliente Tapado', { totalAmount: 30 })
+    const viejo = await crearConApiVieja(perdido)
+    const otraVenta = conNombre('Cliente Tapado', { totalAmount: 55.5 })
+    const despues = await crearConApiVieja(otraVenta)
+
+    const key = clave()
+    const res = await actual(perdido, key)
+    expect(res.status).toBe(409)
+    expect(res.detail, 'el pedido perdido no sale en el aviso').toContain(
+      `#${viejo.shortId} (S/ 30)`,
+    )
+    expect(res.detail).toContain(`#${viejo.shortId} (S/ 30), #${despues.shortId} (S/ 55.50)`)
+    expect(res.previousShortId).toBe(viejo.shortId)
+    // El aviso repetido dice lo mismo.
+    expect((await actual(perdido, key)).detail).toBe(res.detail)
+    expect((await actual(perdido, clave(), { key, shortId: viejo.shortId })).status).toBe(201)
+  })
+
+  it.each([
+    ['actual', true],
+    ['anterior', false],
+  ])('con más de cinco parecidos, el panel %s confirma solo los que se nombraron y recibe otro aviso con el resto', async (_p, confirma) => {
+    const body = conNombre('Cliente De Siempre', { totalAmount: 30 })
+    const { customerPhone: _sin, ...sinCelular } = body
+    // El perdido es el más antiguo, sin celular: solo el total lo distingue de los demás.
+    const perdido = await crearConApiVieja(body)
+    const demas: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const otro = conNombre('Cliente De Siempre', { totalAmount: 40 + i })
+      demas.unshift((await crearConApiVieja(otro)).shortId)
+    }
+    const enviarlo = (key: string, aviso: Aviso) =>
+      confirma ? enviar({ ...sinCelular, previousNotice: aviso }, key) : enviar(sinCelular, key)
+    const codigos = (detail = '') => [...detail.matchAll(/#(\w{8})/g)].map((m) => m[1])
+
+    const k1 = clave()
+    const uno = await enviarlo(k1, null)
+    expect(codigos(uno.detail)).toEqual([perdido.shortId, ...demas.slice(0, 4)])
+    const k2 = clave()
+    const dos = await enviarlo(k2, { key: k1, shortId: uno.previousShortId as string })
+    expect(dos.status, 'creó con pedidos sin nombrar').toBe(409)
+    expect(codigos(dos.detail)).toEqual(demas.slice(4))
+    const tres = await enviarlo(clave(), { key: k2, shortId: dos.previousShortId as string })
+    expect(tres.status, tres.detail).toBe(201)
+    await db
+      .from('domain_events')
+      .delete()
+      .eq('aggregate_id', tres.data?.id as string)
+    await db
+      .from('order_event_log')
+      .delete()
+      .eq('order_id', tres.data?.id as string)
+    await db
+      .from('orders')
+      .delete()
+      .eq('id', tres.data?.id as string)
   })
 
   it('un rechazo no gasta la confirmación', async () => {

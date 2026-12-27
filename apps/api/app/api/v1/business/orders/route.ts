@@ -77,13 +77,24 @@ const Schema = z.object({
   // otro cliente se ignora en vez de mandar al motorizado al GPS de otra casa.
   addressDirectoryId: z.string().uuid().optional(),
   // CAX-A-006 · El aviso de «ya hay un pedido reciente» (409 con `previousShortId`) que recibió ESTE formulario: la
-  // `Idempotency-Key` de aquel envío y el pedido que vio. Sin él no se crea. `null` = no vio ninguno. Si falta, es el
+  // `Idempotency-Key` de aquel envío y su `previousShortId`. Sin él no se crea. `null` = no vio ninguno. Si falta, es el
   // panel anterior, que no sabe confirmar: la base lo reconoce por su sesión.
   previousNotice: z
     .object({ key: z.string().uuid(), shortId: z.string().min(1).max(20) })
     .nullable()
     .optional(),
 })
+
+/**
+ * El aviso de CAX-B-006, para leer con prisa: qué pedidos mirar y qué tocar. Los nombra todos aquí porque el panel anterior
+ * solo enseña este texto. Sin datos del cliente: aquel panel busca palabras en él y lo cambiaría por otro mensaje.
+ */
+function noticeText(previous: { shortId: string; total: string }[]): string {
+  const orders = previous
+    .map((o) => `#${o.shortId} (S/ ${o.total.replace(/\.00$/, '')})`)
+    .join(', ')
+  return `Quizá ya registraste este pedido. Mira en Pedidos o en Historial: ${orders}. Si este es otro pedido, vuelve a tocar el botón.`
+}
 
 /** El `session_id` de un token que `requireRole` ya validó: el mismo hasta que se vuelva a entrar en ese navegador. */
 function sessionIdOf(token: string): string | undefined {
@@ -156,12 +167,12 @@ export async function POST(req: Request): Promise<Response> {
       if (error.code === 'P0001') throw new DomainError(error.message, 'forbidden')
       throw new Error(error.message)
     }
-    if (data?.previousShortId) {
+    if (data?.previous?.[0]) {
       // CAX-B-006: tampoco lleva la palabra «idempotency», por lo mismo de arriba. `previousShortId` lo distingue del
       // otro 409: este envío no creó ningún pedido.
       return problem('conflict', {
-        detail: `Ya hay un pedido reciente de este cliente (#${data.previousShortId}). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.`,
-        previousShortId: data.previousShortId,
+        detail: noticeText(data.previous),
+        previousShortId: data.previous[0].shortId,
         requestId,
         headers: corsHeaders(req),
       })
