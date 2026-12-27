@@ -11,14 +11,15 @@ import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
 import { api, apiFor, isOtherAccountIn, SessionChangedError } from '@/lib/api'
-import { useCart } from '@/lib/cart'
+import { clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
 
-const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
-const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
+/** Entró otra cuenta en este navegador. Los dos van con «Cambiar de cuenta» (`switch-account.tsx`). */
+export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -204,29 +205,24 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     await runExclusive(placingRef, () => placeOrderOnce(options))
   }
 
-  /** El pedido que ya existe y no se abrió porque había entrado otra cuenta: el siguiente toque lo abre, no lo repite. */
-  const unopenedRef = useRef<OrderResult | null>(null)
-
-  /** El pedido ya existe. Si ahora hay otra cuenta en el navegador, ni la bolsa ni la pantalla son de quien lo hizo. */
+  /**
+   * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
+   * salió se vacía igual: llena, se podía volver a enviar con otra clave.
+   */
   function openOrder(order: OrderResult) {
+    setConfirmed(order)
     if (isOtherAccountIn(userId)) {
-      unopenedRef.current = order
       setError(SENT_BY_OTHER)
       setLoading(false)
+      clearSentCart({ businessId: cart.businessId, lines: cart.lines })
       return
     }
-    unopenedRef.current = null
-    setConfirmed(order)
     cart.clear()
     regenerateIdempotencyKey()
     router.replace(`/pedido/${order.shortId}`)
   }
 
   async function placeOrderOnce(options?: PlaceOrderOptions) {
-    if (unopenedRef.current) {
-      openOrder(unopenedRef.current)
-      return
-    }
     // El pedido es de la cuenta que enseña esta pantalla: si al firmarlo la sesión ya es de otra, no sale (CAX-D-013).
     const ownApi = apiFor(userId)
     const triggerSubmittedSound = createAudioTrigger('orderSubmitted')

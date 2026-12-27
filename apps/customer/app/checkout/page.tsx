@@ -1,8 +1,10 @@
 'use client'
 
 import { BlockedView } from '@/features/checkout/components/blocked-view'
+import { SwitchAccount } from '@/features/checkout/components/switch-account'
 import { UnifiedCheckout } from '@/features/checkout/components/unified-checkout'
 import { useCheckout } from '@/features/checkout/hooks/use-checkout'
+import { SENT_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
 import { useCheckoutValidation } from '@/features/checkout/hooks/use-checkout-validation'
 
 /**
@@ -23,9 +25,23 @@ import { useCheckoutValidation } from '@/features/checkout/hooks/use-checkout-va
 export default function CheckoutPage() {
   const checkout = useCheckout()
   const validation = useCheckoutValidation(checkout)
-  const { blocked, confirmed, authReady } = checkout
+  const { blocked, confirmed, authReady, error, userId } = checkout
 
   if (blocked) return <BlockedView />
+
+  // El pedido ya existe, pero en el navegador hay otra cuenta: no se abre hasta que entre quien lo hizo.
+  if (confirmed && error === SENT_BY_OTHER) {
+    return (
+      <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center gap-6 px-6 text-center">
+        <p role="alert" className="font-semibold text-[17px] text-ink leading-snug">
+          {error}
+        </p>
+        <div className="w-full">
+          <SwitchAccount owner={userId} next={`/pedido/${confirmed.shortId}`} />
+        </div>
+      </main>
+    )
+  }
 
   // El pedido ya existe y `placeOrder` lanzó la navegación al tracking, que es
   // donde el cliente ve el estado en vivo y puede cancelar. Esto es solo el
