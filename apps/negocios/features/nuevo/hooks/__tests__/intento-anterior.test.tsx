@@ -62,16 +62,29 @@ let creados: { cuenta: string; celular: string; nombre: string }[] = []
 /** La próxima petición no llega al servidor, o llega y se pierde su respuesta. */
 let corte: 'ida' | 'vuelta' | null = null
 
-/** Pedidos que creó la API anterior, sin clave (CAX-B-006): el 409 trae `previousShortId`, una vez por contenido. */
+type Aviso = { key: string; shortId: string } | null
+/**
+ * Clientes con un pedido que creó la API anterior, sin clave (CAX-B-006): el 409 trae `previousShortId`, y solo crea el
+ * envío que confirma ESE aviso (CAX-A-006). Aviso sin gastar → el contenido que lo recibió.
+ */
 let sinClave: string[] = []
-const avisados = new Set<string>()
+const avisados = new Map<string, string>()
 
-function servidor(quien: string, cuerpo: ReturnType<typeof cuerpoDe>, clave: string) {
+function servidor(
+  quien: string,
+  { previousNotice, ...cuerpo }: ReturnType<typeof cuerpoDe> & { previousNotice?: Aviso },
+  clave: string,
+) {
   const id = `${quien}:${clave}`
   const texto = JSON.stringify(cuerpo)
   const antes = claves.get(id)
-  if (antes === undefined && sinClave.includes(cuerpo.customerName) && !avisados.has(texto)) {
-    avisados.add(texto)
+  const confirma =
+    previousNotice?.shortId === 'ABCD2345' &&
+    avisados.get(`${quien}:${previousNotice.key}`) === texto
+  if (confirma) avisados.delete(`${quien}:${previousNotice.key}`)
+  const repite = antes === 'aviso' && avisados.get(id) === texto
+  if (repite || (antes === undefined && sinClave.includes(cuerpo.customerName) && !confirma)) {
+    avisados.set(id, texto)
     claves.set(id, 'aviso')
     const detail = 'Ya hay un pedido reciente de este cliente (#ABCD2345).'
     const extra = { previousShortId: 'ABCD2345' }
@@ -358,6 +371,35 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     leer()
     expect(await enviar(form)).toBeNull()
     expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
+  })
+
+  it('el aviso de un pedido sin clave vale para el formulario que lo recibió: otro igual recibe el suyo (CAX-A-006)', async () => {
+    sinClave = ['Vecina']
+    const una = abrir()
+    const otra = abrir()
+    expect(await enviar(una)).toContain('Ya hay un pedido reciente')
+    expect(await enviar(otra)).toContain('Ya hay un pedido reciente')
+    expect(creados).toEqual([])
+    leer()
+    expect(await enviar(una)).toBeNull()
+    expect(await enviar(otra)).toBeNull()
+    expect(creados).toHaveLength(2)
+  })
+
+  it('se pierde la respuesta de ese aviso: el reintento lo recibe y el toque siguiente crea (CAX-A-006)', async () => {
+    sinClave = ['Vecina']
+    const form = abrir()
+    // El servidor respondió 409 y no llegó: para el panel es un corte.
+    post.mockImplementationOnce(async (_path, cuerpo, clave) => {
+      expect(() => servidor(cuenta.id, JSON.parse(JSON.stringify(cuerpo)), clave)).toThrow()
+      throw new TypeError('Failed to fetch')
+    })
+    expect(await enviar(form)).toContain('No sabemos si el pedido entró')
+    expect(await enviar(form)).toContain('Ya hay un pedido reciente')
+    expect(post.mock.calls[1]?.[2]).toBe(post.mock.calls[0]?.[2])
+    leer()
+    expect(await enviar(form)).toBeNull()
+    expect(creados).toHaveLength(1)
   })
 
   it('el primero sí había entrado: el servidor lo dice y no se crea nada con su clave', async () => {

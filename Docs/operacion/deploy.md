@@ -39,6 +39,44 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
+### 0.2 La versión final (`0302`–`0311`): qué mirar antes y después
+
+**Antes del push**, solo lectura. Si devuelve filas, la `0307` se niega y no cambia nada: decide cada una antes.
+
+```sql
+-- Tablas o vistas de otro dueño, y permisos de escritura por columna de anon o authenticated.
+select 'otro dueño' as motivo, c.oid::regclass::text as cual, c.relowner::regrole::text as detalle
+  from pg_class c
+ where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+   and c.relowner <> 'postgres'::regrole
+union all
+select 'permiso por columna', format('%s.%I', c.oid::regclass, a.attname), x.grantee::regrole || ' ' || x.privilege_type
+  from pg_attribute a
+  join pg_class c on c.oid = a.attrelid
+  cross join lateral aclexplode(a.attacl) x
+ where c.relnamespace = 'public'::regnamespace and not a.attisdropped
+   and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
+```
+
+Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella.
+
+**Después del push**, solo lectura. Tiene que salir vacía: lo que salga se creó mientras corría la `0307` y quedó abierto o sin
+preimagen. No reviertas por eso: ciérralo con una migración nueva.
+
+```sql
+select c.oid::regclass as cual, c.relowner::regrole as duenio,
+       has_any_column_privilege('anon', c.oid, 'INSERT, UPDATE') or has_table_privilege('anon', c.oid, 'DELETE, TRUNCATE') as anon_escribe,
+       has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE') or has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE') as authenticated_escribe
+  from pg_class c
+ where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+   and not exists (select 1 from public.migration_preimages p
+                    where p.migration = '0307' and p.item = format('relacl:public.%I', c.relname));
+```
+
+**El mismo día, al publicar el panel de negocios:** llama a cada negocio y que **recargue todas las pestañas del panel**, en
+todas sus computadoras y tablets. Una pestaña sin recargar crea pedidos igual, pero ahí un aviso de «¿ya lo
+registraste?» puede valer para otra pestaña del mismo navegador (DA-34).
+
 ## 1. Variables de entorno por app **[tú]**
 
 Copia `.env.example` → `.env.local` (o configúralas en Vercel) por proyecto. Valores reales:

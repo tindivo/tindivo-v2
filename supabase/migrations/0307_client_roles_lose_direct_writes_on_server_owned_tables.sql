@@ -29,6 +29,17 @@
 --       la preimagen; uno que llegue después espera y, si esto confirma, falla él («tuple concurrently
 --       updated»): nadie pisa a nadie en silencio. Cada espera tiene 10 s como mucho; si no entra,
 --       falla sin cambiar nada y se repite el push.
+--       Cada tabla se guarda en cuanto se toma, y solo esas (CAX-A-005). Ya tomada, no cambia de nombre, de dueño ni de
+--       permisos de tabla hasta el final. Falla entera, y se repite, si al llegar al control del final ve en `public` una
+--       tabla o vista que no tomó, o a otra sesión creando algo.
+--       También se niega, y ahí no basta con repetir:
+--         · si `anon` o `authenticated` tienen INSERT o UPDATE sobre columnas sueltas: el REVOKE de tabla los borra y la
+--           preimagen no los guarda;
+--         · si al terminar siguen pudiendo escribir en algo que no es una de las diez tablas del punto 2: una tabla de
+--           otro dueño, donde el REVOKE solo da un WARNING, o un permiso dado a PUBLIC.
+--       LO QUE NO CUBRE: lo que otra sesión haga entre ese control y el COMMIT, y un permiso por columna dado entre su
+--       control y el REVOKE. Son instantes, pero nada los bloquea: las consultas de antes y después del push están en
+--       `Docs/operacion/deploy.md` §0.2.
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -63,27 +74,32 @@
 do $tomar$
 declare
   r record;
+  v_tomadas oid[] := '{}';
 begin
   -- Hasta el final de la transacción: los REVOKE y GRANT de abajo también esperan con límite.
   perform set_config('lock_timeout', '10s', true);
-  for r in select format('%I.%I', n.nspname, c.relname) as rel, c.relowner::regrole as dueno
+  for r in select format('%I.%I', n.nspname, c.relname) as rel, c.relowner::regrole as dueno, c.oid
              from pg_class c
              join pg_namespace n on n.oid = c.relnamespace
             where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
             order by 1 loop
     execute format('grant select on table %s to %s', r.rel, r.dueno);
+    -- La lista se leyó antes: lo que se tomó tiene que seguir siendo esa misma tabla.
+    perform 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where c.oid = r.oid and format('%I.%I', n.nspname, c.relname) = r.rel and c.relowner = r.dueno;
+    if not found then
+      raise exception '0307: % cambió mientras se aplicaba esta migración. Repite el push.', r.rel;
+    end if;
+    v_tomadas := v_tomadas || r.oid;
+    insert into public.migration_preimages (migration, item, existed, value)
+    select '0307', 'relacl:' || r.rel, true, to_jsonb(c.relacl::text[]) from pg_class c where c.oid = r.oid
+    on conflict (migration, item) do nothing;
   end loop;
+  -- Para el control del final. Solo vive en esta transacción.
+  perform set_config('tindivo.tomadas_0307', v_tomadas::text, true);
   alter default privileges for role postgres in schema public grant select on tables to postgres;
 end
 $tomar$;
-
-insert into public.migration_preimages (migration, item, existed, value)
-select '0307', 'relacl:' || format('%I.%I', n.nspname, c.relname), true, to_jsonb(c.relacl::text[])
-  from pg_class c
-  join pg_namespace n on n.oid = c.relnamespace
- where n.nspname = 'public'
-   and c.relkind in ('r', 'p', 'v', 'm', 'f')
-on conflict (migration, item) do nothing;
 
 insert into public.migration_preimages (migration, item, existed, value)
 select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_jsonb(d.defaclacl::text[])
@@ -94,6 +110,22 @@ select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_json
 on conflict (migration, item) do nothing;
 
 -- 1 · Fuera la escritura directa.
+do $columnas$
+declare
+  v_columnas text;
+begin
+  select string_agg(distinct format('public.%I.%I', c.relname, a.attname), ', ') into v_columnas
+    from pg_attribute a
+    join pg_class c on c.oid = a.attrelid
+    cross join lateral aclexplode(a.attacl) x
+   where c.relnamespace = 'public'::regnamespace and not a.attisdropped
+     and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
+  if v_columnas is not null then
+    raise exception '0307: hay permisos de escritura por columna de anon o authenticated, y esta migración los borraría sin guardarlos: %. No basta con repetir el push: decide cada uno y quítalo antes (Docs/operacion/deploy.md §0.2).', v_columnas;
+  end if;
+end
+$columnas$;
+
 revoke insert, update, delete, truncate on all tables in schema public from anon;
 revoke insert, update, delete, truncate on all tables in schema public from authenticated;
 
@@ -132,19 +164,47 @@ select '0307', 'default_acl_after:postgres:public:r', d.defaclacl is not null, t
                    and da.defaclobjtype = 'r') as defaclacl) d
 on conflict (migration, item) do nothing;
 
--- 5 · Una tabla creada entre la captura y el REVOKE perdería permisos que nadie guardó: se repite.
+-- 5 · Nada en `public` que no se haya tomado: habría perdido permisos que nadie guardó, o seguiría abierto. Y nada
+--     abierto fuera de las diez del punto 2.
 do $check$
 declare
   v_sin text;
+  v_abiertas text;
 begin
-  select string_agg(substr(d.item, length('relacl_after:') + 1), ', ') into v_sin
-    from public.migration_preimages d
-   where d.migration = '0307' and d.item like 'relacl_after:%'
-     and not exists (select 1 from public.migration_preimages a
-                      where a.migration = '0307'
-                        and a.item = 'relacl:' || substr(d.item, length('relacl_after:') + 1));
+  -- Primero, lo que otra sesión está creando sin confirmar: no se ve, pero quien crea en un esquema lo tiene bloqueado
+  -- hasta que termina. Lo que haya confirmado antes de esta mirada lo ve la siguiente.
+  if exists (select 1 from pg_locks l
+              where l.locktype = 'object' and l.classid = 'pg_namespace'::regclass
+                and l.objid = 'public'::regnamespace and l.pid <> pg_backend_pid()
+                and l.database = (select d.oid from pg_database d where d.datname = current_database())) then
+    raise exception '0307: otra sesión está creando algo en `public` mientras se aplica esta migración. Espera a que termine y repite el push.';
+  end if;
+
+  select string_agg(format('%I.%I', n.nspname, c.relname), ', ' order by c.relname) into v_sin
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f')
+     and c.oid <> all (current_setting('tindivo.tomadas_0307')::oid[]);
   if v_sin is not null then
     raise exception '0307: % se creó mientras se aplicaba esta migración y no se guardó qué permisos tenía. Repite el push.', v_sin;
+  end if;
+
+  -- El permiso efectivo, venga de donde venga; por columna solo existen INSERT y UPDATE.
+  select string_agg(distinct format('public.%I (dueño %s)', c.relname, c.relowner::regrole), ', ') into v_abiertas
+    from pg_class c
+    cross join unnest(array['anon', 'authenticated']) as r(rol)
+    cross join unnest(array['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) as p(permiso)
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+     and case when p.permiso in ('INSERT', 'UPDATE')
+           then has_any_column_privilege(r.rol, c.oid, p.permiso)
+           else has_table_privilege(r.rol, c.oid, p.permiso)
+         end
+     and not (r.rol = 'authenticated' and p.permiso <> 'TRUNCATE' and c.relname in (
+           'address_directory', 'business_schedule', 'business_service_days', 'customer_addresses', 'menu_categories',
+           'menu_item_modifier_groups', 'menu_items', 'menu_modifier_groups', 'menu_modifier_options'))
+     and not (r.rol = 'authenticated' and p.permiso = 'INSERT' and c.relname = 'order_review_dismissals');
+  if v_abiertas is not null then
+    raise exception '0307: %: anon o authenticated siguen con escritura directa después del REVOKE. O la tabla es de otro dueño, o el permiso viene de PUBLIC. No basta con repetir el push: ciérralo antes (Docs/operacion/deploy.md §0.2).', v_abiertas;
   end if;
 end
 $check$;

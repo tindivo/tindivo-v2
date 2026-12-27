@@ -455,6 +455,28 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     expect(guardado[1]).toBe(guardado[0])
   })
 
+  it('dice siempre qué aviso vio: null al principio; tras el 409, la clave que lo recibió y su pedido (CAX-A-006)', async () => {
+    const aviso = new ApiError({
+      type: 'about:blank',
+      title: 'Ya hay',
+      status: 409,
+      code: 'conflict',
+      detail: 'Ya hay un pedido reciente de este cliente (#ABCD2345).',
+      previousShortId: 'ABCD2345',
+    } as never)
+    post.mockRejectedValueOnce(aviso).mockResolvedValue({})
+    const { result, unmount } = renderHook(() => useCreateOrder())
+    await enviar(result)
+    leerAviso()
+    await enviar(result)
+    unmount()
+    await enviar(renderHook(() => useCreateOrder()).result)
+
+    const vistos = post.mock.calls.map((c) => (c[1] as { previousNotice?: unknown }).previousNotice)
+    expect(vistos).toEqual([null, { key: claveDe(0), shortId: 'ABCD2345' }, null])
+    expect(claveDe(1)).not.toBe(claveDe(0))
+  })
+
   it('el 409 puede ser un pedido de la API anterior: se enseña el texto del servidor y el otro toque sale con otra clave (CAX-B-006)', async () => {
     const texto =
       'Ya hay un pedido reciente de este cliente (#ABCD2345). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.'

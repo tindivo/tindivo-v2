@@ -13,6 +13,8 @@
  *  · Sin clave válida no se crea nada: un pedido sin ella no se podría reintentar sin riesgo.
  *  · Un pedido que creó la API anterior, sin clave, no se duplica al reintentarlo aquí: un aviso y nada creado. El
  *    siguiente toque sí crea, y dos pedidos iguales hechos con esta API no avisan nunca (CAX-B-006).
+ *  · Ese aviso es del envío que lo recibió: ninguna otra caja crea por él. El panel actual lo confirma con
+ *    `previousNotice`; al anterior, que no lo manda, se le reconoce por su sesión (CAX-A-006).
  */
 import { createClient } from '@supabase/supabase-js'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -36,7 +38,8 @@ let tel = 700
 const nextTel = () => `987654${++tel}`
 const telefonos: string[] = []
 const claves: string[] = []
-const tokens = { a: '', b: '' }
+/** `a2` es otra sesión de la misma cuenta que `a`: la segunda caja. */
+const tokens = { a: '', a2: '', b: '' }
 
 async function entrar(email: string): Promise<string> {
   const anon = createClient(LOCAL_URL, LOCAL_ANON_KEY, {
@@ -107,6 +110,7 @@ async function usosDeDireccion(phone: string): Promise<number[]> {
 
 beforeAll(async () => {
   tokens.a = await entrar(FIXTURES.BUSINESS_EMAIL)
+  tokens.a2 = await entrar(FIXTURES.BUSINESS_EMAIL)
   tokens.b = await entrar(FIXTURES.BUSINESS_2_EMAIL)
 })
 
@@ -328,7 +332,8 @@ async function crearConApiVieja(body: ReturnType<typeof pedido>) {
 }
 const conNombre = (customerName: string, extra: Record<string, unknown> = {}) =>
   pedido({ customerName, ...extra })
-const AVISO = /Ya hay un pedido reciente de este cliente \(#\w+\).*vuelve a tocar el botón/
+const AVISO =
+  /¿Ya lo registraste\? Mira en Pedidos o Historial: #\w{8} \(S\/ [\d.]+\).*Si es otro, toca de nuevo\./
 
 describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
   it('se perdió la respuesta: el reintento avisa y no crea; el siguiente toque sí crea', async () => {
@@ -352,8 +357,9 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(otraVez.detail).toMatch(AVISO)
     expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
 
-    // Era de verdad otro pedido: clave nueva, se crea y no vuelve a avisar.
+    // Era de verdad otro pedido: clave nueva y se crea. Un tercero igual es otro envío, con su propio aviso.
     expect((await enviar(body, clave())).status).toBe(201)
+    expect((await enviar(body, clave())).status).toBe(409)
     expect((await enviar(body, clave())).status).toBe(201)
     expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
   })
@@ -415,10 +421,24 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
   })
 
+  it('un negocio que llama «Cliente» a todos: otra venta con otro celular y otro monto se crea sin avisos', async () => {
+    for (let i = 0; i < 6; i++) {
+      await crearConApiVieja(conNombre('Cliente', { totalAmount: 20 + i }))
+    }
+    const venta = conNombre('Cliente', { totalAmount: 48 })
+    const res = await enviar(venta, clave())
+    expect(res.status, res.detail).toBe(201)
+
+    // Con el monto de una de ellas sí puede ser su reintento con el celular corregido: avisa de esa y de ninguna más.
+    const parecida = await enviar(conNombre('Cliente', { totalAmount: 23 }), clave())
+    expect(parecida.status).toBe(409)
+    expect(parecida.detail?.match(/#\w{8}/g)).toHaveLength(1)
+  })
+
   it('otra venta con el mismo nombre no gasta el aviso del reintento de verdad', async () => {
     const perdido = conNombre('Cliente')
     await crearConApiVieja(perdido)
-    const otraVenta = conNombre('Cliente', { totalAmount: 18 })
+    const otraVenta = conNombre('Cliente')
     expect(otraVenta.customerPhone).not.toBe(perdido.customerPhone)
     expect((await enviar(otraVenta, clave())).status).toBe(409)
     expect((await enviar(otraVenta, clave())).status).toBe(201)
@@ -488,6 +508,181 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(error, error?.message).toBeNull()
     expect((await enviar(body, clave())).status).toBe(201)
     expect((await enviar(body, clave())).status).toBe(201)
+  })
+})
+
+describe('el aviso es del envío que lo recibió (CAX-A-006)', () => {
+  type Pedido = ReturnType<typeof pedido>
+  type Aviso = { key: string; shortId: string } | null
+  /** El panel actual: siempre dice qué aviso vio, o `null` si ninguno. */
+  const actual = (body: Pedido, key: string, previousNotice: Aviso = null, token = tokens.a) =>
+    enviar({ ...body, previousNotice }, key, token)
+  /** Envía, exige el aviso y devuelve lo que ese panel mandará en el siguiente toque. */
+  async function avisado(body: Pedido, token = tokens.a) {
+    const key = clave()
+    const res = await actual(body, key, null, token)
+    expect([res.status, res.code], JSON.stringify(res)).toEqual([409, 'conflict'])
+    return { key, shortId: res.previousShortId as string }
+  }
+
+  it.each([
+    ['otra caja', 'a2'],
+    ['otra pestaña de la misma caja', 'a'],
+  ] as const)('%s, con los mismos datos y otra clave, recibe su propio aviso y no crea por el ajeno', async (_c, sesion) => {
+    const body = conNombre('Vecina De Dos Cajas')
+    const viejo = await crearConApiVieja(body)
+    const una = await avisado(body)
+    const otra = await avisado(body, tokens[sesion])
+    expect(await pedidosDe(body.customerPhone), 'se duplicó por un aviso ajeno').toEqual([viejo.id])
+    expect(otra.shortId).toBe(viejo.shortId)
+
+    // Cada una puede crear, pero solo confirmando el suyo.
+    expect((await actual(body, clave(), una)).status).toBe(201)
+    expect((await actual(body, clave(), otra, tokens[sesion])).status).toBe(201)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
+  })
+
+  it('se pierde la respuesta del aviso: la otra caja avisa igual, y el reintento de la primera lo repite', async () => {
+    const body = conNombre('Vecina Aviso Perdido')
+    const viejo = await crearConApiVieja(body)
+    const key = clave()
+    await actual(body, key)
+    await avisado(body, tokens.a2)
+    expect(await actual(body, key)).toMatchObject({ status: 409, previousShortId: viejo.shortId })
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+  })
+
+  it('un aviso confirma un solo envío, también con dos a la vez, y el reintento de ese envío no crea otro', async () => {
+    const body = conNombre('Vecina Confirma Una Vez')
+    await crearConApiVieja(body)
+    const aviso = await avisado(body)
+    const llaves = [clave(), clave()]
+    const res = await Promise.all(llaves.map((k) => actual(body, k, aviso)))
+    expect(res.map((r) => r.status).sort()).toEqual([201, 409])
+    const creado = res.findIndex((r) => r.status === 201)
+    const replay = await actual(body, llaves[creado] as string, aviso)
+    expect(replay.data).toEqual({ ...res[creado]?.data, replayed: true })
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(2)
+  })
+
+  it('una confirmación que no es de ese aviso no crea', async () => {
+    const body = conNombre('Vecina Confirma Mal')
+    await crearConApiVieja(body)
+    const aviso = await avisado(body)
+    for (const [caso, cuerpo, previa] of [
+      ['otro pedido', body, { ...aviso, shortId: 'ZZZZ9999' }],
+      ['una clave que no avisó', body, { ...aviso, key: clave() }],
+      ['otros datos', { ...body, totalAmount: 41 }, aviso],
+    ] as const) {
+      expect((await actual(cuerpo, clave(), previa)).status, caso).toBe(409)
+    }
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+    // El aviso sigue valiendo para quien lo recibió.
+    expect((await actual(body, clave(), aviso)).status).toBe(201)
+  })
+
+  it('aparece otro pedido sin clave después del aviso: se avisa también de ese', async () => {
+    const body = conNombre('Vecina Aparece Otro')
+    await crearConApiVieja(body)
+    const aviso = await avisado(body)
+    const segundo = await crearConApiVieja(body)
+    const res = await actual(body, clave(), aviso)
+    expect(res).toMatchObject({ status: 409, previousShortId: segundo.shortId })
+  })
+
+  it('otro pedido posterior del mismo cliente no tapa el pedido perdido: el aviso nombra los dos, el más parecido primero', async () => {
+    const perdido = conNombre('Cliente Tapado', { totalAmount: 30 })
+    const viejo = await crearConApiVieja(perdido)
+    const despues = await crearConApiVieja({ ...perdido, totalAmount: 55.5 })
+
+    const key = clave()
+    const res = await actual(perdido, key)
+    expect(res.status).toBe(409)
+    expect(res.detail, 'el pedido perdido no sale en el aviso').toContain(
+      `#${viejo.shortId} (S/ 30)`,
+    )
+    expect(res.detail).toContain(`#${viejo.shortId} (S/ 30), #${despues.shortId} (S/ 55.50)`)
+    expect(res.previousShortId).toBe(viejo.shortId)
+    // El aviso repetido dice lo mismo.
+    expect((await actual(perdido, key)).detail).toBe(res.detail)
+    expect((await actual(perdido, clave(), { key, shortId: viejo.shortId })).status).toBe(201)
+  })
+
+  it.each([
+    ['actual', true],
+    ['anterior', false],
+  ])('con más de cinco parecidos, el panel %s confirma solo los que se nombraron y recibe otro aviso con el resto', async (_p, confirma) => {
+    const body = conNombre('Cliente De Siempre', { totalAmount: 30 })
+    // El perdido es el más antiguo: solo el celular lo distingue de los demás.
+    const perdido = await crearConApiVieja(body)
+    const demas: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const otro = conNombre('Cliente De Siempre', { totalAmount: 30 })
+      demas.unshift((await crearConApiVieja(otro)).shortId)
+    }
+    const enviarlo = (key: string, aviso: Aviso) =>
+      confirma ? actual(body, key, aviso) : enviar(body, key)
+    const codigos = (detail = '') => [...detail.matchAll(/#(\w{8})/g)].map((m) => m[1])
+
+    const k1 = clave()
+    const uno = await enviarlo(k1, null)
+    expect(codigos(uno.detail)).toEqual([perdido.shortId, ...demas.slice(0, 4)])
+    const k2 = clave()
+    const dos = await enviarlo(k2, { key: k1, shortId: uno.previousShortId as string })
+    expect(dos.status, 'creó con pedidos sin nombrar').toBe(409)
+    expect(codigos(dos.detail)).toEqual(demas.slice(4))
+    const tres = await enviarlo(clave(), { key: k2, shortId: dos.previousShortId as string })
+    expect(tres.status, tres.detail).toBe(201)
+  })
+
+  it('un rechazo no gasta la confirmación', async () => {
+    const body = conNombre('Vecina Rechazada')
+    await crearConApiVieja(body)
+    const barato = { ...body, totalAmount: 1 }
+    const aviso = await avisado(barato)
+    expect((await actual(barato, clave(), aviso)).status).toBe(403)
+    // Otra vez el mismo rechazo, no un aviso nuevo.
+    expect((await actual(barato, clave(), aviso)).status).toBe(403)
+  })
+
+  it('el panel anterior, en dos cajas: cada sesión recibe su aviso y su segundo toque sí crea', async () => {
+    const body = conNombre('Vecina Panel Anterior')
+    await crearConApiVieja(body)
+    expect((await enviar(body, clave())).status).toBe(409)
+    expect((await enviar(body, clave(), tokens.a2)).status, 'creó por el aviso ajeno').toBe(409)
+    expect(await pedidosDe(body.customerPhone)).toHaveLength(1)
+    expect((await enviar(body, clave(), tokens.a2)).status).toBe(201)
+    expect((await enviar(body, clave())).status).toBe(201)
+  })
+
+  it('el panel anterior no crea por un aviso que recibió el actual en la misma sesión', async () => {
+    const body = conNombre('Vecina Paneles Mezclados')
+    await crearConApiVieja(body)
+    await avisado(body)
+    expect((await enviar(body, clave())).status).toBe(409)
+    expect((await enviar(body, clave())).status).toBe(201)
+  })
+
+  it('el panel anterior, con un aviso de hace más de 10 minutos: avisa otra vez y después crea', async () => {
+    const body = conNombre('Vecina Aviso Viejo')
+    await crearConApiVieja(body)
+    const key = clave()
+    expect((await enviar(body, key)).status).toBe(409)
+    const { error } = await db
+      .from('creation_idempotency')
+      .update({ created_at: new Date(Date.now() - 11 * 60_000).toISOString() })
+      .eq('key', key)
+    expect(error, error?.message).toBeNull()
+    expect((await enviar(body, clave())).status).toBe(409)
+    expect((await enviar(body, clave())).status).toBe(201)
+  })
+
+  it.each([
+    ['sin clave', { shortId: 'ABCD2345' }],
+    ['con una clave que no es UUID', { key: 'x', shortId: 'ABCD2345' }],
+  ])('una confirmación %s responde 422', async (_caso, previousNotice) => {
+    const res = await enviar({ ...pedido(), previousNotice }, clave())
+    expect(res.status).toBe(422)
   })
 })
 
