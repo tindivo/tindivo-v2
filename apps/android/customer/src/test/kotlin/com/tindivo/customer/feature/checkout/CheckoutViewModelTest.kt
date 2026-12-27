@@ -583,7 +583,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
             val old = System.currentTimeMillis() - ONE_HOUR_MS
             val attempt = Attempt(newUuid(), cart().fingerprint(), AttemptPhase.Uncertain, old, true)
             ledgerStore.ledger = Ledger(attempts = mapOf("user-1" to attempt))
-            lookup.next = LookupResult.Created(AttemptOrder(ORDER_ID, "ABCD2345"))
+            lookup.next = LookupResult.Created(AttemptOrder(ORDER_ID, "ABCD2345", OrderLife.Open))
             val vm = ready()
 
             vm.confirm()
@@ -593,6 +593,50 @@ class CheckoutViewModelTest : CheckoutHarness() {
             assertEquals(ORDER_ID, vm.state.value.createdOrderId)
             assertNull(cartStore.current())
         }
+
+    /** Un envío de ayer sin respuesta que sí creó el pedido [OLD_ORDER], hecho con la bolsa de huella [fingerprint]. */
+    private fun uncertainSinceYesterday(fingerprint: String) {
+        val yesterday = System.currentTimeMillis() - 24 * ONE_HOUR_MS
+        val attempt = Attempt(newUuid(), fingerprint, AttemptPhase.InFlight, yesterday, false)
+        ledgerStore.ledger = Ledger(attempts = mapOf("user-1" to attempt))
+    }
+
+    @Test
+    fun `A-1 si el pedido de ayer ya se entrego, confirmar crea el de hoy y no abre el viejo`() =
+        runTest(dispatcher) {
+            uncertainSinceYesterday(cart().fingerprint())
+            val oldKey = ledgerStore.ledger.attempts["user-1"]?.key
+            lookup.next = LookupResult.Created(deliveredOrder())
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(1, orders().size)
+            assertTrue(oldKey != orders().single().headers["Idempotency-Key"])
+            assertEquals(ORDER_ID, vm.state.value.createdOrderId)
+            assertNull(cartStore.current())
+        }
+
+    @Test
+    fun `A-1 si el pedido de ayer sigue vivo y hoy la bolsa es otra, no la vacia y manda a revisar Mis pedidos`() =
+        runTest(dispatcher) {
+            uncertainSinceYesterday("otra-bolsa")
+            lookup.next = LookupResult.Created(liveOrder())
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertTrue(orders().isEmpty())
+            assertNull(vm.state.value.createdOrderId)
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertNotNull(cartStore.current())
+        }
+
+    private fun deliveredOrder() = AttemptOrder(OLD_ORDER, "ABCD2345", OrderLife.Closed)
+
+    private fun liveOrder() = AttemptOrder(OLD_ORDER, "ABCD2345", OrderLife.Open)
 
     @Test
     fun `si no consta el pedido anterior pide revisar Mis pedidos y reintenta una vez`() =
@@ -715,6 +759,7 @@ class CheckoutViewModelTest : CheckoutHarness() {
             .toString()
 
     private companion object {
+        const val OLD_ORDER = "77777777-7777-4777-8777-777777777777"
         const val ONE_HOUR_MS = 3_600_000L
     }
 }

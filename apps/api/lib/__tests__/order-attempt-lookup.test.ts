@@ -6,7 +6,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Resultado = { data: unknown; error: unknown }
-const estado: { respuestas: Record<string, Resultado> } = { respuestas: {} }
+const USUARIO = '11111111-1111-4111-8111-111111111111'
+const estado: { respuestas: Record<string, Resultado>; filtros: string[] } = {
+  respuestas: {},
+  filtros: [],
+}
 
 vi.mock('@/lib/http/auth', () => ({
   requireRole: async () => ({ user: { id: '11111111-1111-4111-8111-111111111111' } }),
@@ -16,7 +20,10 @@ vi.mock('@/lib/supabase/service', () => ({
     from(tabla: string) {
       const builder = {
         select: () => builder,
-        eq: () => builder,
+        eq: (columna: string, valor: unknown) => {
+          estado.filtros.push(`${tabla}.${columna}=${valor}`)
+          return builder
+        },
         maybeSingle: async () => estado.respuestas[tabla],
       }
       return builder
@@ -36,6 +43,46 @@ async function consultar() {
   })
   return { res, body: await res.json() }
 }
+
+describe('intentos · el estado del pedido creado', () => {
+  const PEDIDO = '33333333-3333-4333-8333-333333333333'
+  const CREADO = {
+    data: {
+      request_hash: 'h',
+      response: { id: PEDIDO, shortId: 'ABCD2345' },
+      resource_id: PEDIDO,
+      expires_at: '2999-01-01T00:00:00Z',
+    },
+    error: null,
+  }
+
+  beforeEach(() => {
+    estado.filtros = []
+  })
+
+  it('manda el estado de ahora, leído siempre con el usuario del token', async () => {
+    estado.respuestas = {
+      creation_idempotency: CREADO,
+      idempotency_keys: SIN_FILA,
+      orders: { data: { short_id: 'ABCD2345', status: 'delivered' }, error: null },
+    }
+    const { body } = await consultar()
+    expect(body.data).toEqual({
+      state: 'created',
+      order: { id: PEDIDO, shortId: 'ABCD2345', status: 'delivered' },
+    })
+    expect(estado.filtros).toContain(`orders.customer_user_id=${USUARIO}`)
+  })
+
+  it.each([
+    ['falla', FALLO],
+    ['no encuentra el pedido', SIN_FILA],
+  ])('si la lectura del pedido %s, sigue siendo created pero sin inventar un estado', async (_, orders) => {
+    estado.respuestas = { creation_idempotency: CREADO, idempotency_keys: SIN_FILA, orders }
+    const { body } = await consultar()
+    expect(body.data).toEqual({ state: 'created', order: { id: PEDIDO, shortId: 'ABCD2345' } })
+  })
+})
 
 describe('intentos · la lectura del registro falla', () => {
   beforeEach(() => {

@@ -54,6 +54,9 @@ abstract class LedgerTestBase {
     protected class FakeLookup(
         var next: LookupResult = LookupResult.Unknown,
     ) : AttemptLookup {
+        /** Lo que contesta antes que [next], en orden. */
+        val first = ArrayDeque<LookupResult>()
+
         val asked = mutableListOf<UUID>()
         val askedFor = mutableListOf<String>()
 
@@ -63,7 +66,7 @@ abstract class LedgerTestBase {
         ): LookupResult {
             asked += key
             askedFor += accountId
-            return next
+            return first.removeFirstOrNull() ?: next
         }
     }
 
@@ -113,7 +116,10 @@ abstract class LedgerTestBase {
 
     protected val ok = ApiResult.Success("ok")
     protected val network = ApiResult.Failure(AppError.Network(IOException("sin red")))
-    protected val order = AttemptOrder("id-1", "ABCD2345")
+    protected val order = AttemptOrder("id-1", "ABCD2345", OrderLife.Open)
+
+    /** El mismo pedido, ya entregado o cancelado. */
+    protected val closedOrder = order.copy(life = OrderLife.Closed)
 
     protected fun storedKey(account: String) = store.ledger.attempts[account]?.key
 

@@ -20,6 +20,8 @@ data class AttemptSnapshot(
     val phase: AttemptPhase,
     val sentAtEpochMs: Long?,
     val lastResponseDefinitive: Boolean,
+    /** Con valor por defecto: un registro escrito antes de que existiera se lee igual, sin darlo por perdido. */
+    val earlierFingerprints: List<String> = emptyList(),
 )
 
 @Serializable
@@ -99,7 +101,14 @@ private fun LedgerSnapshot.toLedger() =
         acknowledged = acknowledged.toSet(),
         attempts =
             attempts.mapValues { (_, a) ->
-                Attempt(a.key, a.cartFingerprint, a.phase, a.sentAtEpochMs, a.lastResponseDefinitive)
+                Attempt(
+                    a.key,
+                    a.cartFingerprint,
+                    a.phase,
+                    a.sentAtEpochMs,
+                    a.lastResponseDefinitive,
+                    a.earlierFingerprints.toSet(),
+                )
             },
     )
 
@@ -109,6 +118,13 @@ private fun Ledger.toSnapshot() =
         acknowledged = acknowledged.sorted(),
         attempts =
             attempts.mapValues { (_, a) ->
-                AttemptSnapshot(a.key, a.cartFingerprint, a.phase, a.sentAtEpochMs, a.lastResponseDefinitive)
+                AttemptSnapshot(
+                    a.key,
+                    a.cartFingerprint,
+                    a.phase,
+                    a.sentAtEpochMs,
+                    a.lastResponseDefinitive,
+                    a.earlierFingerprints.sorted(),
+                )
             },
     )

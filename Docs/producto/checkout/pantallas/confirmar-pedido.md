@@ -65,7 +65,7 @@ codigo:
 | Error del servidor | Mensaje comprensible según el `code`, nunca el texto crudo | CUS-CHK-020 |
 | El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
-| No sabemos si el pedido llegó | Aviso para revisar «Mis pedidos» antes de repetir | CUS-CHK-010 |
+| No sabemos si el pedido llegó | Aviso para revisar «Mis pedidos» antes de repetir. En Android, también si el envío sin respuesta creó un pedido que sigue en curso y la bolsa de ahora es otra: no se vacía. Si aquel pedido ya se entregó o se canceló, no hay aviso y se crea el nuevo | CUS-CHK-010, CA-CHK-15 |
 
 ## Movimiento
 
