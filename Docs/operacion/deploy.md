@@ -44,7 +44,10 @@ lo que viene a impedir.
 La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
 guía**. Aquí queda el detalle de la `0307`.
 
-**Antes del push de la `0307`**, solo lectura. Si devuelve filas, se niega y no cambia nada: decide cada una antes.
+**Antes del push de la `0307`**, solo lectura. En una base en la `0271` tiene que devolver **siete** filas y solo esas: `UPDATE` de
+`authenticated` en `customer_profiles`, columnas `full_name`, `phone`, `default_address`, `default_reference`, `default_coordinates_lat`,
+`default_coordinates_lng` y `default_location_accuracy_m` (vienen de la `0004` y las quita la `0276`, antes de que llegue la `0307`). Con la
+`0276` ya aplicada, ninguna. Con cualquier otra fila, la `0307` se niega y no cambia nada: decide cada una antes.
 
 ```sql
 -- Tablas o vistas de otro dueño, y permisos de escritura por columna de anon o authenticated.

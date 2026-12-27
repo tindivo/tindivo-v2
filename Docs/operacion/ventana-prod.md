@@ -19,12 +19,15 @@ salidas contigo y no toca nada.
 - **Un solo punto de no retorno: el paso 6** (`supabase db push`). Antes, se abandona sin daño. Después, **se arregla hacia
   adelante**: no hay botón para volver a la base de hoy.
 - **La web del cliente se cierra en el paso 3 y se abre en el paso 17.** La web de hoy se rompe en cuanto entra la `0276`: nadie
-  nuevo puede registrarse y un cambio de nombre se pierde sin aviso. En ese rato nadie pide por la web; los negocios siguen
-  creando pedidos en su panel y los motorizados siguen repartiendo.
+  nuevo puede registrarse y un cambio de nombre se pierde sin aviso. El seguimiento de un pedido ya hecho sigue abierto. De lunes a
+  viernes **no cuesta ventas antes de las 18:00**: el servidor rechaza cualquier pedido web con el restaurante cerrado, y los
+  cuatro abren desde las 18:00 (`Docs/negocio/plataforma.md`; confírmalo con cada uno en A9). La hora que importa es esa: la web tiene que estar abierta a las 18:00.
+- **La prueba tiene dos partes.** De mañana, lo que se puede sin restaurantes abiertos (paso 18). A las 18:00, el primer pedido real,
+  con reparto y cobro (paso 20). Los horarios de producción **no se tocan** para probar antes.
 - **La API y las webs no salen juntas.** Se construyen todas y tú las promueves a mano: **API → motorizados → panel → admin →
   cliente**. Si el panel nuevo sale antes de que un motorizado recargue su app, **el cliente puede pagar dos veces**.
 - **Cuándo:** de lunes a miércoles, desde las 9:00 de Lima. Nunca de 18:00 a 23:00. Si a las 12:00 no has llegado al paso 6,
-  déjalo para otro día.
+  déjalo para otro día. Esa noche tienes que estar libre de 18:00 a 23:00.
 
 ### Cuánto dura
 
@@ -32,14 +35,14 @@ salidas contigo y no toca nada.
 
 | Parte | Tiempo | De dónde sale |
 |---|---|---|
-| Aplicar las 34 migraciones | 2 s | Medido en la base local **sin datos** (2026-12-27). En producción: **sin medir** |
+| Aplicar las 34 migraciones | 2,5 s | Ensayo local de la `0271` a la `0313` **con datos inventados** (2026-12-27; sin datos, 2 s). Con `migration up`, no con `db push`. En producción: **sin medir** |
 | Espera antes de encender el reintento de avisos | 1 min | Fija (paso 8) |
 | Espera antes de volver el plazo a 180 s | 16 min | Fija (paso 9). Corre mientras Vercel construye |
 | Copia de respaldo | **sin medir** | Su guía calcula unos 15 min; nunca se ha corrido contra producción |
 | Construir las 5 apps en Vercel | **sin medir** | Apúntalo la víspera (A7): ahí lo sabrás |
 | Desplegar `send-push`, promover, llamar a motorizados y negocios, pedido real | **sin medir** | Las llamadas serán lo más largo |
 
-Lo medido y lo fijo suman **unos 17 minutos**. Reserva la mañana entera (9:00 a 13:00): es un margen, no una medida.
+Lo medido y lo fijo suman **unos 17 minutos**. Reserva la mañana entera (9:00 a 13:00) y la noche: es un margen, no una medida.
 
 ## Antes: la víspera
 
@@ -52,6 +55,8 @@ Nada de esto cambia lo que ven los clientes.
 - [ ] Aprobaste **por escrito** lo que toca dinero: `0275`, `0283`, `0285`, `0286`, `0295`, `0302` a `0306`, `0308` a `0311`.
 - [ ] Pruebas en verde sobre `<FIRMADO>`: `pnpm test:e2e`, `pnpm db:cycle` y el ensayo de
   [`revertir-la-version-final.md`](revertir-la-version-final.md) («Ensayo local»).
+- [ ] Recomendado: el archivo `apagar` de esa guía, armado y firmado, en una rama aparte. Es el freno si de noche alguien fuera a cobrar
+  dos veces (paso 20); sin firma previa, esa noche no se puede usar.
 - [ ] `supabase --version` dice `2.109.1`. **No la actualices:** el ensayo se hizo con esa y otra puede comportarse distinto.
 - [ ] La lista de migraciones es la de esta guía. En Git Bash, desde una carpeta limpia en ese commit:
 
@@ -105,6 +110,10 @@ variables de producción, y no cambia ningún dominio hasta que pulses **Promote
 ([documentación de Vercel](https://vercel.com/docs/deployments/promoting-a-deployment)).
 **Si no encuentras el interruptor en alguno:** no hay ventana; sin él, los cinco salen a la vez.
 
+**Ojo con la dirección `….vercel.app` de cada proyecto:** Vercel avisa de que puede servir la versión nueva **antes** de promoverla. Los
+dominios `tindivo.com` no cambian. Que nadie use esas direcciones, y comprueba en `tindivo-api` → Production que no existan
+`ALLOW_VERCEL_PREVIEWS` ni `ALLOWED_ORIGINS`: sin ellas, la API no acepta desde ahí ningún cambio, tampoco confirmar un pago.
+
 No hace falta tocar ningún `vercel.json`: `git.deploymentEnabled` solo decide si una rama se construye, no si se publica
 ([documentación](https://vercel.com/docs/project-configuration/git-configuration)).
 
@@ -126,16 +135,25 @@ No hace falta tocar ningún `vercel.json`: `git.deploymentEnabled` solo decide s
 **Quién:** Jesús, en el proyecto `tindivo-customer`.
 
 1. **Firewall → ⋯ → Configure → Add New… → Rule.** Nombre: `ventana`.
-2. **If** `Hostname` · `Is any of` · `www.tindivo.com`, `tindivo.com`. **Then** `Log`.
-3. **Save Rule → Review Changes → Publish.** Abre `www.tindivo.com` y mira que la regla cuente visitas.
+2. Cuatro condiciones, todas unidas con **AND**. Las tres últimas dejan pasar el seguimiento, para que quien ya pidió o pagó lo vea:
 
-**Debes ver:** visitas en la regla y la web funcionando igual. Mañana solo cambias `Log` por `Deny`
+   | Campo | Operador | Valor |
+   |---|---|---|
+   | `Hostname` | `Is any of` | `www.tindivo.com`, `tindivo.com` |
+   | `Request Path` | `Does not start with` | `/pedido` (vale también para `/pedidos`) |
+   | `Request Path` | `Does not start with` | `/entregas/` |
+   | `Request Path` | `Does not start with` | `/_next/` |
+
+3. **Then** `Log`. **Save Rule → Review Changes → Publish.**
+4. Abre `www.tindivo.com`, luego `www.tindivo.com/pedidos`.
+
+**Debes ver:** la portada cuenta en la regla y `/pedidos` no; la web funciona igual. Mañana solo cambias `Log` por `Deny`
 ([reglas](https://vercel.com/docs/vercel-firewall/vercel-waf/custom-rules)): el efecto es inmediato y no hay que publicar de
 nuevo. Quien entre verá una página de «acceso denegado» de Vercel, fea pero segura. Si prefieres que lleguen a un WhatsApp de
 Tindivo, usa `Redirect` con esa dirección en vez de `Deny`.
 
 **Si no puedes crear la regla, plan B:** Settings → General → **Pause Project**
-([documentación](https://vercel.com/docs/projects/managing-projects)): todos ven un error 503. Vercel no dice si se puede promover
+([documentación](https://vercel.com/docs/projects/managing-projects)): todos ven un error 503, **también quien sigue un pedido**. Vercel no dice si se puede promover
 con el proyecto en pausa, así que en el paso 15 tendrías que reanudarlo primero, y durante un momento se vería la web vieja.
 
 ### A7 · Subir el código y ver que construye
@@ -143,7 +161,11 @@ con el proyecto en pausa, así que en el paso 15 tendrías que reanudarlo primer
 
 ```bash
 git push origin <FIRMADO>:refs/heads/ventana/0313
+gh pr create --draft --base main --head ventana/0313 --title "Ventana 0313" --body "No unir: se publica con la guía de la ventana."
 ```
+
+El PR hace falta: subir solo la rama no lanza las pruebas (`.github/workflows/ci.yml` corre con un PR o en `main`, `staging` y
+`develop`). **Nadie pulsa «Merge»** hasta el paso 10.
 
 **Debes ver:** las pruebas de GitHub en verde, y en Vercel una vista previa **Ready** de API, motorizados, panel y admin.
 **Apunta cuánto tardó cada una**: es la única medida que tendrás. La web del cliente no hace vista previa (solo construye
@@ -192,12 +214,16 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
           or has_table_privilege('anon', c.oid, 'DELETE, TRUNCATE')
           or has_any_column_privilege('authenticated', c.oid, 'INSERT, UPDATE')
           or has_table_privilege('authenticated', c.oid, 'DELETE, TRUNCATE'))), '0'
-  union all select 12, 'Permisos de escritura por columna (0307)',
+  union all select 12, 'Permisos de escritura por columna, sin contar los 7 de la fila 20 (0307)',
     (select count(*)::text from pg_attribute a
        join pg_class c on c.oid = a.attrelid cross join lateral aclexplode(a.attacl) x
       where c.relnamespace = 'public'::regnamespace and not a.attisdropped
         and x.grantee in ('anon'::regrole, 'authenticated'::regrole)
-        and x.privilege_type in ('INSERT', 'UPDATE')), '0'
+        and x.privilege_type in ('INSERT', 'UPDATE')
+        and not (c.relname = 'customer_profiles' and x.grantee = 'authenticated'::regrole
+             and x.privilege_type = 'UPDATE' and a.attname in ('full_name', 'phone', 'default_address',
+               'default_reference', 'default_coordinates_lat', 'default_coordinates_lng',
+               'default_location_accuracy_m'))), '0'
   union all select 13, 'Permisos de escritura para PUBLIC (0307)',
     (select count(*)::text from pg_class c cross join lateral aclexplode(c.relacl) x
       where c.relnamespace = 'public'::regnamespace and x.grantee = 0
@@ -223,6 +249,12 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
     (select count(*)::text from pg_trigger
       where tgrelid in ('public.push_subscriptions'::regclass, 'public.push_devices'::regclass)
         and not tgisinternal and tgtype & 8 = 8), '0'
+  union all select 20, 'Los 7 permisos conocidos de customer_profiles (0004; los quita la 0276)',
+    (select count(*)::text from pg_attribute a cross join lateral aclexplode(a.attacl) x
+      where a.attrelid = 'public.customer_profiles'::regclass and not a.attisdropped
+        and x.grantee = 'authenticated'::regrole and x.privilege_type = 'UPDATE'
+        and a.attname in ('full_name', 'phone', 'default_address', 'default_reference',
+          'default_coordinates_lat', 'default_coordinates_lng', 'default_location_accuracy_m')), '7'
 ) t(n, que, dio, debe) order by n;
 ```
 
@@ -236,6 +268,7 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
 | 11 a 13 | La `0307` se negaría | El detalle, con la consulta de [`deploy.md`](deploy.md) §0.2 |
 | 15 | Ese pedido quedaría con dos devoluciones | Se resuelve ese caso antes |
 | 16 a 19 | La `0312` no es segura | Se mira antes; no se aplica |
+| 20 | Alguien tocó los permisos de `customer_profiles` a mano | Enséñaselo a Claude: producción no es como se cree |
 
 **Consulta 2 · Números que tú aceptas.** Apunta cada uno; los marcados «sin vuelta» se pierden de verdad.
 
@@ -276,16 +309,35 @@ select n, que, cuanto from (
     (select count(*)::text from public.orders where status::text not in ('delivered', 'cancelled'))
   union all select 12, 'Entregas abiertas ahora',
     (select count(*)::text from public.courier_orders where status::text not in ('delivered', 'cancelled'))
+  union all select 13, 'Horario de reparto (los motorizados solo se ponen disponibles dentro)',
+    coalesce((select concat(value -> 'days', ' ', value ->> 'startHHMM', '-', value ->> 'endHHMM')
+                from public.app_settings where key = 'platform_schedule'), 'no existe')
+  union all select 14, 'Horario de Tindivo Entregas',
+    coalesce((select concat(value -> 'hours' -> 'days', ' ', value -> 'hours' ->> 'start', '-', value -> 'hours' ->> 'end')
+                from public.app_settings where key = 'courier'), 'no existe')
 ) t(n, que, cuanto) order by n;
 ```
 
 Por qué importan: quien pierde la verificación (fila 1) no puede pedir hasta verificar de nuevo, y puede tener que pagar por
-adelantado. Si la fila 9 no es 0, registra esas devoluciones **antes** de la ventana o avisa a esos clientes.
+adelantado. Si la fila 9 no es 0, registra esas devoluciones **antes** de la ventana o avisa a esos clientes. Las filas 13 y 14 tienen que incluir el día de la ventana, de 18:00 a
+23:00: si esa noche no se reparte, el paso 20 no se puede hacer; elige otro día.
 
 ### A9 · Avisar
-**Quién:** Jesús. A los negocios: «mañana por la mañana la web de pedidos estará cerrada un rato; el panel sigue; te llamaré para que
-lo recargues». A los motorizados: «mañana te llamo para que cierres la app del todo y la abras de nuevo». Ten a mano la lista de
-teléfonos de los dos: la vas a usar en los pasos 13 y 14.
+**Quién:** Jesús. A los negocios: «mañana por la mañana la web de pedidos estará cerrada; a las 18:00 abre como siempre. ¿Tú abres antes? Te llamaré para que
+recargues el panel». A **todos** los motorizados activos, trabajen o no ese día: «mañana te llamo para que cierres la app del todo y
+la abras de nuevo». Queda con un negocio y un motorizado para el primer pedido de las 18:00. Guarda esta lista, la usas en el 13:
+
+```sql
+-- ventana:motorizados
+select d.full_name, d.phone,
+       (select string_agg(b.name, ', ' order by b.name) from public.driver_restaurants dr
+          join public.businesses b on b.id = dr.business_id where dr.driver_id = d.id) as locales,
+       (select count(*) from public.orders o where o.driver_id = d.id
+           and o.status not in ('delivered', 'cancelled')) as pedidos_abiertos
+  from public.drivers d
+ where exists (select 1 from public.driver_restaurants dr where dr.driver_id = d.id)
+ order by d.full_name;
+```
 
 ## Durante
 
@@ -300,8 +352,20 @@ la mañana libre. **Si algo falta:** otro día. No cuesta nada.
 **Si no:** para; todavía no ha cambiado nada.
 
 ### 3 · Cerrar la web del cliente
-**Quién:** Jesús. Firewall de `tindivo-customer` → regla `ventana` → `Log` por `Deny` → **Review Changes → Publish**.
-**Debes ver:** `www.tindivo.com` y `tindivo.com` bloqueadas desde tu teléfono con datos (no con el wifi).
+**Quién:** Jesús. Primero, que no quede ningún pedido de la web esperando algo:
+
+```sql
+-- ventana:pedidos-web
+select short_id, status, payment_intent, payment_proof_status, customer_name, customer_phone, created_at
+  from public.orders
+ where source = 'customer_pwa' and status in ('validando', 'pending_acceptance', 'awaiting_payment')
+ order by created_at;
+```
+
+**Debes ver:** cero filas. **Si hay alguna:** espera a que el negocio la resuelva o venza sola (son minutos); si el cliente ya pagó, que el negocio
+la confirme antes. No sigas con una abierta. Después, Firewall de `tindivo-customer` → regla `ventana` → `Log` por `Deny` → **Review Changes → Publish**.
+**Debes ver:** `www.tindivo.com` y `tindivo.com` bloqueadas desde tu teléfono con datos (no con el wifi), y `www.tindivo.com/pedidos` abierta.
+Repite la consulta: cero filas.
 **Espera:** es inmediato según Vercel; dale un minuto. **Si sigue abierta:** revisa los dos nombres en la regla; si no, plan B de A6.
 
 Una pestaña que ya estaba abierta todavía puede mandar un pedido. No es peligroso: entra o se rechaza, no se pierde a medias.
@@ -327,7 +391,22 @@ supabase db push --linked --dry-run
 ```
 
 **Debes ver:** exactamente 34 archivos, de la `0272` a la `0313`. **Si lista otros, o pide `--include-all`:** para. Nunca uses
-`--include-all`. Para abandonar aquí: regla `ventana` de vuelta en `Log`, y listo (lo del paso 4 no molesta).
+`--include-all`.
+
+**Para abandonar aquí** (o en cualquier punto antes del 6), deshaz las tres cosas, en este orden:
+
+1. Lo del paso 4, para que la próxima vez no haya una sorpresa. Solo borra la fila si nadie la cambió:
+
+   ```sql
+   -- ventana:abandonar
+   delete from public.app_settings where key = 'push_retry' and value = '{"leaseSeconds": 900}'::jsonb;
+   select count(*) as quedan from public.app_settings where key = 'push_retry';
+   ```
+
+   **Debes ver:** `quedan` en 0.
+2. Regla `ventana` de vuelta en `Log` → **Publish**. La web abre.
+3. «Auto-assign Custom Production Domains» encendido otra vez en los cinco proyectos. Si no, el próximo arreglo que llegue a `main` no se
+   publicará y nadie sabrá por qué.
 
 ---
 
@@ -341,11 +420,14 @@ supabase db push --linked
 Pregunta una vez; responde `y`. **Debes ver:** 34 líneas `Applying migration…` y `Finished`. **Espera:** en local son 2 s; en
 producción, sin medir. Copia toda la salida en el registro.
 
-**Si pasa un minuto sin avanzar**, algo ocupa una tabla. La `0277` y la `0281` esperan sin límite. Mira quién, sin cambiar nada:
+**Si pasa un minuto sin avanzar**, otra sesión ocupa una tabla. Casi todas las migraciones esperan **sin límite** y la CLI no deja ponerles uno (en
+local ignora `PGOPTIONS`). **No pulses `Ctrl+C` ni cierres la terminal:** la base no se entera, la migración sigue esperando y **se aplica
+sola** cuando la tabla se libera. Mira quién espera a quién, en otra pestaña del SQL Editor:
 
 ```sql
 -- ventana:bloqueos
-select a.pid, a.state, now() - a.query_start as lleva, pg_blocking_pids(a.pid) as bloqueado_por, left(a.query, 100) as consulta
+select a.pid, a.usename, a.state, now() - a.query_start as lleva, pg_blocking_pids(a.pid) as bloqueado_por,
+       left(a.query, 100) as consulta
   from pg_stat_activity a
  where a.datname = current_database() and a.pid <> pg_backend_pid()
    and (cardinality(pg_blocking_pids(a.pid)) > 0
@@ -353,14 +435,35 @@ select a.pid, a.state, now() - a.query_start as lleva, pg_blocking_pids(a.pid) a
  order by a.query_start;
 ```
 
-Espera 3 minutos. Si sigue igual, `Ctrl+C` en la terminal y trata la salida como un fallo.
+La migración es la fila con `bloqueado_por` lleno cuya consulta reconoces (`alter table`, `create index`, `revoke`…). Espera 3 minutos. Si sigue igual, **cancélala desde
+la base**, con el `pid` de **esa** fila, no el de quien la bloquea:
+
+```sql
+select pg_cancel_backend(<pid de la migración>);
+```
+
+**Debes ver:** `true`, y en la terminal `canceling statement due to user request`. Esa migración no deja nada (comprobado en local). Trátalo como
+un fallo y sigue abajo.
+
+**Antes de repetir el comando, siempre** (sobre todo si se cortó internet o se cerró la terminal):
+
+```sql
+-- ventana:antes-de-repetir
+select (select max(version) from supabase_migrations.schema_migrations) as ultima,
+       (select count(*) from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0) as esperando,
+       (select count(*) from pg_stat_activity where usename like '%postgres' and state = 'active'
+           and backend_type = 'client backend' and pid <> pg_backend_pid()) as trabajando;
+```
+
+**Debes ver**, dos veces seguidas con 30 segundos en medio: `esperando` y `trabajando` en 0, y la misma `ultima`. Si no, puede haber una
+migración viva: espérala o cancélala como arriba. `ultima` dice por dónde vas; si es `0313`, ya terminó: ve al 7.
 
 **Si falla**, las anteriores quedan aplicadas y la que falló no deja nada a medias (cada archivo va en su propia transacción:
-comprobado en local con esta CLI, no contra producción). El mismo comando sigue desde ahí:
+comprobado en local con esta CLI, no contra producción). Después de la consulta de arriba, el mismo comando sigue desde ahí:
 
 | Mensaje | Qué se hace |
 |---|---|
-| `lock timeout`, `could not obtain lock`, `55P03`, `tuple concurrently updated` | Espera un minuto y repite el mismo comando |
+| `lock timeout`, `could not obtain lock`, `55P03`, `canceling statement`, `tuple concurrently updated` | Espera un minuto y repite |
 | `0277: hay teléfonos verificados…` | Entró uno malo hace un momento: se corrige y se repite |
 | Algo de la `0307` sobre permisos | Corre la consulta de [`deploy.md`](deploy.md) §0.2, decide y repite |
 | Cualquier otro | **No edites ninguna migración.** Deja la web cerrada y pásale la salida a Claude. Negocios y motorizados siguen con lo de hoy, aunque con la base a medias eso no está probado |
@@ -522,8 +625,12 @@ git fetch origin && git rev-parse origin/main   # a0ef7091…
 git push origin <FIRMADO>:main
 ```
 
-**Debes ver:** cinco despliegues de `main` en Vercel, con el commit `<FIRMADO>`, en **Ready** y **Staged**. Ningún dominio cambió:
-`https://motorizados.tindivo.com` sigue siendo la de antes. **Espera:** lo que apuntaste en A7.
+**Ten abierto Inngest desde ya.** La API nueva trae `apply-data-retention-cron`, que **borra datos viejos cada día a las 4:45**. Puede
+aparecer sola en cuanto termine de construirse, sin que la promuevas. En ese momento: ábrela y **All actions → Pause**
+([documentación](https://www.inngest.com/docs/guides/pause-functions)). **Debes ver:** `Paused`, con captura. Si no aparece, lo harás en el 11.
+
+**Debes ver también:** cinco despliegues de `main` en Vercel, con el commit `<FIRMADO>`, en **Ready** y **Staged**. Ningún dominio `tindivo.com` cambió.
+No abras ni compartas las direcciones `….vercel.app` (A4). **Espera:** lo que apuntaste en A7.
 
 | Si… | Qué se hace |
 |---|---|
@@ -547,13 +654,14 @@ curl -s -o /dev/null -w "%{http_code}\n" -X PUT https://apiv2.tindivo.com/api/v1
 
 Pide a un negocio que abra su panel (todavía el viejo) y cree un pedido manual de verdad cuando le toque: tiene que entrar.
 
-**Inngest, enseguida:** en el panel, sincroniza `https://apiv2.tindivo.com/api/inngest`. Aparece una función nueva,
-`apply-data-retention-cron`: ábrela y pulsa **All actions → Pause**. Es la que borra datos viejos cada día a las 4:45 y **no se enciende en esta
-ventana**. **Debes ver:** `Paused`, con captura. Las demás siguen activas.
+**Inngest, en este mismo paso:** sincroniza `https://apiv2.tindivo.com/api/inngest` y mira `apply-data-retention-cron`. Si acaba de aparecer,
+**All actions → Pause**. Si ya la habías pausado, comprueba que la sincronización no la encendió. **Debes ver:** `Paused`, con captura. Las demás
+siguen activas. **No pases al 12 sin eso**, y no te vayas a dormir sin mirarlo otra vez.
 
 **Si la API falla:** ⋯ → **Instant Rollback** a la de antes. Es válido **solo hasta aquí**: la API de hoy atiende al panel y a los
 motorizados con la base nueva (comprobado en local). La web del cliente sigue cerrada.
-**Si no puedes pausar la función:** no termines el día así. Antes de las 4:45 decide entre volver la API atrás o pedir ayuda a Inngest.
+**Si no puedes pausar la función:** mira la fila 21 del paso 7. Si dio `0`, esta noche no tiene nada que borrar y hay tiempo de pedir ayuda a Inngest.
+Si no dio `0`, vuelve la API atrás **ahora**, sincroniza Inngest de nuevo y comprueba que la función desapareció.
 
 ### 12 · Motorizados
 **Quién:** Jesús. Lo mismo en `tindivo-motorizados`: **Staged** de `<FIRMADO>` → **Promote** → **Current**.
@@ -561,14 +669,25 @@ motorizados con la base nueva (comprobado en local). La web del cliente sigue ce
 antes sin leer `deploy.md` §3.1: la vieja no ve las entregas cobradas sin señal que guardó la nueva.
 
 ### 13 · Llamar a cada motorizado
-**Quién:** Jesús, por teléfono, uno por uno. **Este paso evita cobrar dos veces.**
+**Quién:** Jesús, por teléfono, uno por uno, con la lista de A9. **Este paso evita cobrar dos veces.**
 
 > «Abre Tindivo con señal y espera un minuto. Si te sale algún aviso, léemelo. Ahora **cierra la app del todo**, no solo la
 > minimices, y ábrela otra vez. ¿Qué ves?»
 
-**Debes tener:** todos los que trabajan hoy, marcados en la lista. **No pases al 14 mientras falte uno.** A quien hoy no trabaja,
-llámalo antes de su próximo turno y apunta su nombre en el registro.
-**Si uno no contesta:** el panel espera. Con el panel viejo nadie puede confirmar un pago único, así que no hay riesgo en esperar.
+**Debes tener:** todos los de la lista marcados, trabajen hoy o no: **recargó** o **sin locales**. Con eso pasas al 14.
+
+**Si uno no contesta** en dos llamadas, déjalo sin locales; no esperes por él:
+
+1. Mira en la lista que tenga **0 pedidos abiertos**. Si tiene uno, espera a que lo termine: ese sí podría cobrarlo.
+2. Apunta sus locales. En el admin → **Motorizados** → su tarjeta → **Locales (N)**: desmárcalos todos y guarda.
+   **Debes ver:** «⚠️ Sin locales».
+3. Mándale un mensaje: «Tienes la app en pausa. Llámame antes de salir».
+4. Cuando llame: primero cierra la app del todo y la abre; **después** le devuelves sus locales.
+
+Por qué sirve: sin locales, el servidor le niega tomar un pedido y pedir que se lo pasen, aunque tenga la app vieja abierta. Sin pedido no hay cobro. Está
+en la base (`advance_order`, `request_order_transfer`) y lo prueban `release-and-transfer.integration.test.ts` (G1) y
+`advance-order-foreign-order.integration.test.ts` (C). **No sirve «Pausar»**: al tomar un pedido la base no mira si está pausado. **Tampoco cerrarle
+la sesión:** puede volver a entrar sin recargar, con la misma app vieja.
 
 ### 14 · Panel de negocios
 **Quién:** Jesús. `tindivo-negocios` → **Promote** → **Current**. Luego **llama a cada negocio**:
@@ -576,7 +695,7 @@ llámalo antes de su próximo turno y apunta su nombre en el registro.
 > «Recarga **todas** las pestañas de Tindivo, en todas las computadoras y tablets. ¿Tienes algún pedido manual a medio crear?
 > Revísalo en la lista antes de volver a mandarlo.»
 
-**Debes ver:** `https://negocios.tindivo.com` abre con sesión y suena un pedido nuevo cuando entre. **Si falla:** versión nueva, no la vieja: la vieja
+**Debes ver:** `https://negocios.tindivo.com` abre con sesión y carga la lista de pedidos. **Si falla:** versión nueva, no la vieja: la vieja
 duplica los pedidos manuales que quedaron sin confirmar. Si un negocio no contesta, sigue y vuelve a llamarlo: una
 pestaña vieja funciona, pero no ve lo nuevo (DA-34).
 
@@ -607,16 +726,44 @@ dirección propia de su despliegue; ahí no se puede entrar con Google.
 Google. **Si se ve la web vieja:** cierra y abre el navegador. **Si está rota:** regla de vuelta en `Deny` y se corrige. **No** vuelvas a la web
 vieja: con la base nueva no sirve.
 
-### 18 · Un pedido real pequeño
-**Quién:** Jesús como cliente, un negocio y un motorizado avisados. Es dinero real; no se inventan pedidos ni se cancelan de prueba.
+### 18 · Lo que se puede probar de mañana
+**Quién:** Jesús, un negocio y un motorizado al teléfono. Con los restaurantes cerrados **no se puede pedir por la web**, y el motorizado no puede
+ponerse disponible: es lo normal, no un fallo.
 
+- [ ] **Alta:** entra con una cuenta de Google que no exista en Tindivo, pon tu nombre, verifica el celular y acepta los Términos. Cambia el nombre,
+  recarga: sigue cambiado. (Es justo lo que la web vieja ya no podía hacer.)
+- [ ] **Carta:** abre dos restaurantes, mete platos en la bolsa. La bolsa dice «El restaurante está cerrado ahora.» y no deja pedir.
+- [ ] **Panel:** el negocio entra, ve su historial y su saldo de ayer.
+- [ ] **Motorizado:** entra, ve su historial y su estado, «Fuera de horario».
+- [ ] **Admin:** abre un pedido de ayer, un negocio y la lista de motorizados.
+- [ ] **Tindivo Entregas:** abre su pantalla. Solo se puede pedir dentro del horario de la fila 14 (A8): normalmente, de noche.
+
+**Si algo falla:** la web vuelve a `Deny` y se corrige con una versión nueva. Tienes hasta las 18:00.
+
+### 19 · Cierre de la mañana
+**Quién:** Jesús y Claude. Todo esto en verde:
+
+- [ ] Plazo de avisos en `180` (paso 9) y `apply-data-retention-cron` en `Paused`.
+- [ ] Todos los motorizados: **recargó** o **sin locales**.
+- [ ] Supabase → Authentication → Sessions sigue en `0`, `0` y apagada. Se queda así siempre.
+- [ ] Supabase → Advisors: nada nuevo de seguridad.
+- [ ] **«Auto-assign Custom Production Domains» encendido** otra vez en los cinco proyectos. Si usaste *Instant Rollback* y luego
+  promoviste, Vercel pudo cambiar ese interruptor solo: míralo uno por uno
+  ([documentación](https://vercel.com/docs/instant-rollback)).
+
+La ventana **no está terminada**: falta el reparto.
+
+### 20 · A las 18:00, el primer pedido real
+**Quién:** Jesús como cliente, con el negocio y el motorizado de A9; Claude mirando. En la primera media hora, antes de que lleguen los demás. Es dinero
+real: no se inventan pedidos ni se cancelan de prueba.
+
+- [ ] El negocio confirma que hoy atiende. El motorizado se pone disponible.
 - [ ] **Pide** algo barato con entrega, pago en efectivo. El total de la web es el mismo que ve el negocio.
 - [ ] **El panel suena** y el negocio lo acepta. Te llega el aviso.
-- [ ] **El motorizado** lo ve, lo toma, lo recoge y lo entrega. Te llega un aviso en cada paso y ninguno repetido.
+- [ ] **El motorizado** lo toma, lo recoge y lo entrega. Te llega un aviso en cada paso y ninguno repetido.
 - [ ] En el admin, el pedido queda **entregado** y el saldo del negocio sube solo lo que toca.
 - [ ] **Segundo pedido, si tu cuenta puede pagar con Yape o Plin al recibir:** págalo por adelantado, el negocio pulsa «Ya me llegó el
-  pago» → «Confirmar ingreso», y el motorizado ve «**El restaurante ya confirmó el pago. No
-  cobres nada.**». Es la prueba de lo que protege el paso 13.
+  pago» → «Confirmar ingreso», y el motorizado ve «**El restaurante ya confirmó el pago. No cobres nada.**». Es la prueba de lo que protege el 13.
 
 Después, en el SQL Editor:
 
@@ -631,40 +778,43 @@ select count(*) filter (where push_done_at is not null) as terminados,
    and event_type = any (public.push_event_types());
 ```
 
-**Debes ver:** `terminados` 1 o más, `perdidos` 0 y `atascados` 0. **Si no:** apaga el reintento (paso 8, «Si los avisos fallan»).
-**Si el motorizado ve que tiene que cobrar un pago ya confirmado:** que no cobre; repite el paso 13 con él.
+**Debes ver:** `terminados` 1 o más, `perdidos` 0 y `atascados` 0.
 
-### 19 · Cierre de la ventana
-**Quién:** Jesús y Claude. Todo esto en verde, o la ventana sigue abierta:
+| Si falla… | En el momento | Después |
+|---|---|---|
+| No se puede pedir, o el panel no lo recibe | Regla `ventana` en `Deny`. Los negocios toman pedidos por teléfono y los crean en su panel | Versión nueva |
+| El motorizado no puede tomar, recoger o entregar | Regla en `Deny`. Los pedidos en marcha los termina hablando con el negocio por teléfono; apunta código, monto y forma de pago | Versión nueva; luego se registran |
+| Los avisos no llegan o se repiten | Apaga el reintento (paso 8, «Si los avisos fallan»). Negocio y motorizado miran la app; la venta sigue | Se investiga al día siguiente |
+| Al motorizado le pide cobrar un pago ya confirmado | **Que no cobre.** Quítale los locales y repite el 13 con él. Llama a los negocios: que nadie pulse «Ya me llegó el pago» | Si le pasa a otro con la app recién abierta, aplica `apagar` (A1), y sigue «Quien ya transfirió» de [`revertir-la-version-final.md`](revertir-la-version-final.md) |
+| El dinero o el saldo no cuadran | No toques nada. Apunta el pedido | Lo decide Jesús |
 
-- [ ] Plazo de avisos en `180` (paso 9) y `apply-data-retention-cron` en `Paused`.
-- [ ] Supabase → Authentication → Sessions sigue en `0`, `0` y apagada. Se queda así siempre.
-- [ ] Supabase → Advisors: nada nuevo de seguridad.
-- [ ] **Vuelve a encender «Auto-assign Custom Production Domains»** en los cinco proyectos. Si usaste *Instant Rollback* y luego
-  promoviste, Vercel pudo cambiar ese interruptor solo: míralo uno por uno
-  ([documentación](https://vercel.com/docs/instant-rollback)).
+Con el primer pedido entregado y cobrado bien, **la ventana está terminada**.
 
 ## Si se hace tarde o hay que parar
 
-A las 17:00, cierra en el último paso completo. La única que sufre es la web del cliente:
+A las 17:00, cierra en el último paso completo. La web del cliente es la única que sufre: cerrada de noche se pierden pedidos, pero no dinero ni
+datos. No aceleres las llamadas por abrirla.
+
+**Si paraste después del paso 10, antes de irte:** Inngest → `apply-data-retention-cron` en `Paused`, o que no exista. Mírala otra vez a última
+hora: puede aparecer sola. Si está activa a las 4:45, borra.
 
 | Paraste después del… | Qué funciona | Al día siguiente |
 |---|---|---|
-| 1 a 5 | Todo lo de hoy. Regla en `Log` y se abre la web | Empieza de nuevo |
+| 1 a 5 | Todo lo de hoy, después de deshacer las tres cosas del paso 5 | Empieza de nuevo |
 | 6 o 7 | Panel y motorizados de hoy. Web cerrada. Haz al menos el paso 8 | Paso 8 o 10 |
-| 8 a 12 | Panel y motorizados. Web cerrada | El paso siguiente |
-| 13 o 14 | Todo menos la web | Paso 15 |
-| 15 o 16 | Todo menos la web | Termina el 16 y abre: queda poco |
-
-Con la web cerrada de noche se pierden pedidos, pero no dinero ni datos. No aceleres las llamadas por abrirla.
+| 8 o 9 | Panel y motorizados de hoy. Web cerrada | Paso 10 |
+| 10 a 12 | Panel y motorizados. Web cerrada. **Purga en `Paused`** | El paso siguiente |
+| 13 o 14 | Todo menos la web. **Purga en `Paused`** | Paso 15 |
+| 15 o 16 | Todo menos la web. **Purga en `Paused`** | Termina el 16 y abre: queda poco |
 
 ## Después
 
 | Cuándo | Quién | Qué | Debes ver |
 |---|---|---|---|
-| Esa noche, 18:00–23:00 | Jesús y Claude | Panel, avisos y pedidos en vivo | Avisos que llegan una vez; ningún `PushDeliveryFailed` |
+| Esa noche, 18:00–23:00 | Jesús y Claude | El paso 20 y, después, panel, avisos y pedidos en vivo | Avisos que llegan una vez; ningún `PushDeliveryFailed` |
 | Mañana, después de las 5:00 | Jesús | Inngest → `apply-data-retention-cron` | `Paused` y **ninguna** corrida. La documentación de Inngest no dice si la pausa frena también un horario: por eso se mira. Si corrió, cancélala y avisa a Claude: lo borrado solo está en la copia |
-| Antes del turno de cada motorizado que faltó | Jesús | La llamada del paso 13 | Todos marcados |
+| Cuando llame un motorizado sin locales | Jesús | El paso 13: cierra, abre y **después** le devuelves sus locales | Nadie «Sin locales» por olvido |
+| Al terminar | Jesús | Borrar la regla `ventana` o dejarla en `Log` | La web abre |
 | Dos días | Jesús y Claude | Errores de la API, pedidos por plataforma, reclamos de cobro | Nada raro |
 | Al final | Jesús | **App Android** ([`publicar-apps-nativas.md`](publicar-apps-nativas.md)) | Ver abajo |
 
@@ -691,9 +841,15 @@ las webs y la app nuevas no sirven con la API de hoy.
 
 ## Lo que esta guía no ha podido comprobar
 
-- `supabase db push` contra un remoto con estas 34. En local se midió la carga completa de la base, sin datos.
-- Las consultas y los cambios de ajustes de esta guía se ejecutaron en la base local en la `0313` (los cambios, deshechos al terminar).
-  Las de A8 no se han corrido en una base en la `0271`, y contra producción, ninguna.
+- **`supabase db push`, nunca.** El ensayo del 2026-12-27, hecho por el revisor de esta guía, aplicó las 34 de la `0271` a la `0313` en una base local con
+  `migration up` y **datos inventados**: 2,5 s, y los pedidos, cargos, avisos y sesiones quedaron iguales. No prueba el volumen, los datos
+  reales ni la conexión de producción.
+- Las consultas y los cambios de ajustes se ejecutaron en la base local en la `0313` (los cambios, deshechos). El semáforo de A8, además, en la
+  `0271` durante ese ensayo, donde salió el fallo de la fila 12 ya corregido. Contra producción, ninguna.
+- Que cerrar la terminal no detiene una migración, y que `pg_cancel_backend` sí, se comprobó con una tabla bloqueada en la base local, no con
+  `db push` contra producción.
+- Que la regla del Firewall con cuatro condiciones deje el seguimiento utilizable: se dedujo de las rutas de la web de hoy; se comprueba en A6.
+- Si Inngest sincroniza la API en cuanto se construye o solo al promoverla: su documentación no lo dice. Por eso se mira en el 10 y en el 11.
 - Los nombres de los botones de Vercel, Supabase e Inngest se leyeron en su documentación o en guías anteriores, no en tu
   cuenta. Tampoco se sabe tu plan de Vercel: en Hobby, *Instant Rollback* solo vuelve a la versión inmediatamente anterior.
 - La convivencia de la API de hoy con la base nueva se comprobó en local (llamadas a la base y permisos), no con las apps de `main` en un teléfono.
