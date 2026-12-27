@@ -154,12 +154,6 @@ export function AddressSheet({
             </button>
           )}
 
-          {error && (
-            <p role="alert" className="mt-3 text-danger text-sm">
-              {error}
-            </p>
-          )}
-
           {onDelete && (
             <button
               type="button"
@@ -172,6 +166,11 @@ export function AddressSheet({
         </div>
 
         <div className="shrink-0 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+          {error && (
+            <p role="alert" className="mb-3 text-danger text-sm">
+              {error}
+            </p>
+          )}
           {error === NOT_SENT ? (
             <SwitchAccount owner={owner} />
           ) : (

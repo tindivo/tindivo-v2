@@ -13,6 +13,7 @@ import { OrderDetail } from '@/features/checkout/components/order-detail'
 import { PaymentMethodList } from '@/features/checkout/components/payment-method-list'
 import { PrepayExplainer } from '@/features/checkout/components/prepay-explainer'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
+import { UNKNOWN_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
 import type { UseCheckoutValidationReturn } from '@/features/checkout/hooks/use-checkout-validation'
 import { soles } from '@/features/checkout/lib/format'
 import {
@@ -552,7 +553,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
             {error}
           </p>
         )}
-        {error === NOT_SENT ? (
+        {error === NOT_SENT || error === UNKNOWN_BY_OTHER ? (
           <SwitchAccount owner={userId} next="/checkout" />
         ) : (
           <>

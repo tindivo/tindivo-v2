@@ -17,7 +17,6 @@ import {
  * El celular, las direcciones y el nombre se guardan en la cuenta con la que se abrió la hoja, o en ninguna (CA-ACC-12).
  * Son las hojas de verdad; se simulan la red, el mapa y la sesión que otra pestaña deja en las cookies.
  */
-vi.setConfig({ testTimeout: 20_000 })
 vi.mock('@supabase/ssr', async (importOriginal) => {
   const real = await importOriginal<typeof import('@supabase/ssr')>()
   const build = real.createBrowserClient as (url: string, key: string, options: object) => unknown

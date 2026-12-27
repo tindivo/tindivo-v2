@@ -185,7 +185,12 @@ describe('el pedido es de la cuenta que lo armó', () => {
     await fin
     expect(pedidos()).toEqual(['cliente-a POST /customer/orders'])
     expect(c.bolsa()).toBe(1)
-    expect(c.visto).toMatchObject({ error: NO_SE_ENVIO, cargando: false, ruta: null })
+    // Ya hay un pedido con esa clave: no se puede decir «No se envió».
+    expect(c.visto).toMatchObject({
+      error: 'No sabemos si tu pedido anterior llegó',
+      cargando: false,
+      ruta: null,
+    })
   })
 
   /** A envía y B entra mientras el servidor crea el pedido. `entretanto`: lo que pasa antes de la respuesta. */

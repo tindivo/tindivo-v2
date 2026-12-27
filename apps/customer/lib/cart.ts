@@ -329,23 +329,29 @@ export const useCart = create<CartState>()(
   ),
 )
 
+type Bag = Partial<Pick<CartState, 'businessId' | 'lines'>>
+
+/** Lo mismo del mismo negocio. Sin la clave de cada línea: se inventa otra en cada pestaña. */
+export function isSameBag(a: Bag, b: Bag): boolean {
+  const content = (bag: Bag) =>
+    JSON.stringify([bag.businessId, bag.lines?.map((line) => ({ ...line, key: '' }))])
+  return content(a) === content(b)
+}
+
 /**
  * Vacía la bolsa que se acaba de enviar, y solo esa. La guardada es una para todas las pestañas: si en otra ya pusieron
  * algo distinto, se deja y es la que pasa a verse aquí.
  */
 export function clearSentCart(sent: Pick<CartState, 'businessId' | 'lines'>): void {
   const now = useCart.getState()
-  if (now.businessId !== sent.businessId || now.lines !== sent.lines) return
-  // Sin la clave de cada línea: se inventa otra en cada pestaña.
-  const content = (bag: Partial<Pick<CartState, 'businessId' | 'lines'>>) =>
-    JSON.stringify([bag.businessId, bag.lines?.map((line) => ({ ...line, key: '' }))])
+  if (!isSameBag(now, sent)) return
   let saved: Partial<CartState> | undefined
   try {
     saved = JSON.parse(localStorage.getItem('tindivo-cart-v1') ?? 'null')?.state
   } catch {
     // Bloqueado o ilegible: solo cuenta la de esta pestaña.
   }
-  if (!saved || content(saved) === content(sent)) now.clear()
+  if (!saved || isSameBag(saved, sent)) now.clear()
   else void useCart.persist.rehydrate()
 }
 

@@ -30,9 +30,6 @@ vi.mock('@/features/checkout/components/address-selector-sheet', () => ({
   AddressSelectorSheet: () => null,
 }))
 
-// La primera prueba carga toda la página.
-vi.setConfig({ testTimeout: 20_000 })
-
 const PEDIDOS = '/customer/orders'
 const PLATO = {
   itemId: 'plato-1',

@@ -81,15 +81,14 @@ export function AddressStep({
             <AddressFields value={addr} onChange={patch} onValidityChange={setInsideZone} />
           )}
         </div>
+      </div>
 
+      <div className="flex flex-wrap gap-2.5 border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
         {error && (
-          <p role="alert" className="mt-3 text-[13px] text-danger">
+          <p role="alert" className="w-full text-[13px] text-danger">
             {error}
           </p>
         )}
-      </div>
-
-      <div className="flex gap-2.5 border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
         {error === NOT_SENT ? (
           <div className="flex-1">
             <SwitchAccount owner={userId} />

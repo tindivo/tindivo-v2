@@ -239,14 +239,14 @@ export function AddressSelectorSheet({
               onValidityChange={setManualInside}
               frameAt={frameFallback(addresses)}
             />
-            {error && (
-              <p role="alert" className="-mt-1 text-danger text-sm">
-                {error}
-              </p>
-            )}
             {/* Anclado abajo por lo mismo que en el perfil: el botón tiene que
                 estar a la vista Y decir qué falta. */}
-            <div className="-mx-4 -mb-6 sticky bottom-0 flex gap-2 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+            <div className="-mx-4 -mb-6 sticky bottom-0 flex flex-wrap gap-2 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+              {error && (
+                <p role="alert" className="w-full text-danger text-sm">
+                  {error}
+                </p>
+              )}
               {error === NOT_SENT ? (
                 <div className="flex-1">
                   <SwitchAccount owner={owner} />

@@ -24,9 +24,8 @@ vi.mock('@/features/checkout/components/address-selector-sheet', () => ({
   AddressSelectorSheet: () => null,
 }))
 
-// La primera prueba carga toda la página.
-vi.setConfig({ testTimeout: 20_000 })
-
+const NO_SE_SABE =
+  'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
 const CAMBIO = 'El total cambió a S/ 22.00. Revísalo y vuelve a confirmar.'
 const PLATO = {
   itemId: 'plato-1',
@@ -99,14 +98,19 @@ function intento(url: URL): Response {
 
 let cerrar: () => void = () => {}
 
-async function abrirCheckout(pago: Partial<PaymentChoice> = { intent: 'pending_yape' }) {
+async function abrirCheckout(
+  pago: Partial<PaymentChoice> = { intent: 'pending_yape' },
+  recargada = false,
+) {
   vi.resetModules()
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { useCart } = await import('@/lib/cart')
   await useCart.persist.rehydrate()
-  useCart.getState().addLine('negocio-1', 'Al Punto', PLATO)
-  useCart.getState().setPaymentChoice(pago)
+  if (!recargada) {
+    useCart.getState().addLine('negocio-1', 'Al Punto', PLATO)
+    useCart.getState().setPaymentChoice(pago)
+  }
   const { default: CheckoutPage } = await import('@/app/checkout/page')
 
   const caja = document.createElement('div')
@@ -304,7 +308,7 @@ describe('el reintento de un envío que no se sabe si llegó', () => {
     servidor.pierdeRespuesta = true
     const p = await abrirCheckout()
     await p.tocar('Confirmar pedido · S/ 20.00')
-    expect(p.aviso()).toBe('No se pudo crear el pedido')
+    expect(p.aviso()).toBe(NO_SE_SABE)
     expect(servidor.pedidos.size).toBe(1)
 
     servidor.pierdeRespuesta = false
@@ -374,6 +378,139 @@ describe('el reintento de un envío que no se sabe si llegó', () => {
       Response.json({ data: { state: 'unknown', order: null } })
     await p.tocar('Confirmar pedido')
     expect(servidor.envios).toHaveLength(1)
-    expect(p.aviso()).toBe('No se pudo crear el pedido')
+    expect(p.aviso()).toBe(NO_SE_SABE)
+  })
+})
+
+/** La misma página otra vez, con lo que dejó guardado el navegador. */
+async function recargar() {
+  cerrar()
+  cerrar = () => {}
+  return abrirCheckout(undefined, true)
+}
+
+describe('el envío sin respuesta, después de recargar', () => {
+  it('sí se había creado: el siguiente toque abre ese y vacía la bolsa', async () => {
+    servidor.pierdeRespuesta = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    const p = await recargar()
+    expect(p.bolsa()).toBe(1)
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toHaveLength(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+  })
+
+  it('se recargó con la petición en camino: tampoco sale otro', async () => {
+    const respuesta = pausa<Response>()
+    red.responde['/customer/orders'] = (url, init) => {
+      void crea(url, init)
+      return respuesta.espera
+    }
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    const p = await recargar()
+    red.responde['/customer/orders'] = crea
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it('no había llegado: sale una vez, con la clave de antes', async () => {
+    servidor.sinLlegar = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.sinLlegar = false
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(1)
+  })
+
+  it('después de aclararse, el pedido siguiente es otro', async () => {
+    servidor.pierdeRespuesta = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    await (await recargar()).tocar('Confirmar pedido')
+    cerrar()
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(2)
+  })
+
+  it('a la hora ya no cuenta: quien pide otra vez hace otro pedido', async () => {
+    servidor.pierdeRespuesta = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    const ahora = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(ahora + 31 * 60_000)
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(2)
+  })
+
+  it('el servidor dijo que no: no queda nada pendiente', async () => {
+    red.responde['/customer/orders'] = () => problema(422, 'validation_error', 'Está cerrado')
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe('Está cerrado')
+    expect(Object.keys(localStorage).filter((k) => k.includes('sin-respuesta'))).toEqual([])
+  })
+
+  it('un servidor que no sabe buscarlo no deja atascado: recargar deja seguir', async () => {
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    servidor.sinLlegar = false
+    red.responde['/customer/orders/attempts/'] = () => new Response('', { status: 404 })
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(NO_SE_SABE)
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+  })
+})
+
+describe('un envío sin respuesta y entra otra cuenta', () => {
+  const NO_SE_SABE_DE_A = 'No sabemos si tu pedido anterior llegó'
+
+  it.each([
+    ['sí había llegado', 'pierdeRespuesta', 1],
+    ['no había llegado', 'sinLlegar', 2],
+  ] as const)('%s: no se afirma nada, y al volver A no se duplica', async (_n, corte, envios) => {
+    servidor[corte] = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    servidor[corte] = false
+    entra('cliente-b')
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(NO_SE_SABE_DE_A)
+    expect(p.botones().some((b) => b.includes('Confirmar pedido'))).toBe(false)
+    await p.tocar('Cambiar de cuenta')
+    expect(ir.replace.mock.calls).toEqual([['/entrar?next=%2Fcheckout']])
+
+    ir.replace.mockClear()
+    entra('cliente-a')
+    const deNuevo = await recargar()
+    await deNuevo.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(servidor.envios).toHaveLength(envios)
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it('B entra con la petición en camino y se corta: tampoco se afirma', async () => {
+    const respuesta = pausa<Response>()
+    red.responde['/customer/orders'] = () => respuesta.espera
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    entra('cliente-b')
+    respuesta.soltar(new Response('', { status: 503 }))
+    await p.espera()
+    expect(p.aviso()).toBe(NO_SE_SABE_DE_A)
+  })
+
+  it('la duda de A no es de B: el suyo sale con otra clave', async () => {
+    servidor.sinLlegar = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.sinLlegar = false
+    entra('cliente-b')
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(2)
   })
 })

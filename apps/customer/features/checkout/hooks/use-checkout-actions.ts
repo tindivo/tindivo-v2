@@ -1,6 +1,6 @@
 'use client'
 
-import { type ApiClient, type ApiEnvelope, ApiError } from '@tindivo/api-client'
+import { type ApiClient, type ApiEnvelope, ApiError, ApiHttpError } from '@tindivo/api-client'
 import type { PaymentIntent } from '@tindivo/contracts'
 import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
@@ -10,6 +10,12 @@ import { cashError, payingAmount } from '@/features/checkout/lib/cash'
 import { soles } from '@/features/checkout/lib/format'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import {
+  forgetOrder,
+  noteOrder,
+  type OrderNote,
+  readOrderNote,
+} from '@/features/checkout/lib/order-note'
+import {
   type CheckoutQuote,
   deliveryCoordinates,
   quoteRequest,
@@ -17,7 +23,7 @@ import {
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
 import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
-import { type CartState, clearSentCart, useCart } from '@/lib/cart'
+import { type CartState, clearSentCart, isSameBag, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
@@ -25,6 +31,13 @@ import { createAudioTrigger } from '@/lib/sound'
 
 /** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
 export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
+
+/** Lo mismo, cuando de un envío anterior no se supo la respuesta: ni salió ni no salió. Texto de Android. */
+export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
+
+/** No hubo respuesta. El siguiente toque va con la misma clave, así que no duplica. Texto de la app de negocios. */
+const UNKNOWN =
+  'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -101,8 +114,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   } = state
 
   const idempotencyKeyRef = useRef<string>(crypto.randomUUID())
-  /** La bolsa del último envío del que no se supo el resultado, con esta misma clave: quizá el pedido ya existe. */
-  const unresolvedRef = useRef<Pick<CartState, 'businessId' | 'lines'> | null>(null)
+  /** El último envío del que no se supo el resultado: quizá el pedido ya existe. Sale con esa misma clave. */
+  const unresolvedRef = useRef<OrderNote | null>(null)
 
   function getIdempotencyKey(): string {
     if (!idempotencyKeyRef.current) {
@@ -222,6 +235,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     sent: Pick<CartState, 'businessId' | 'lines'> = cart,
   ) {
     setConfirmed(order)
+    forgetOrder(userId, getIdempotencyKey())
     if (isOtherAccountIn(userId)) {
       setError(SENT_BY_OTHER)
       setLoading(false)
@@ -229,33 +243,50 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       return
     }
     // Lo que se puso después de enviar no salió: se queda.
-    if (sent === cart || isCartUnchanged(sent, useCart.getState())) cart.clear()
+    if (sent === cart || isSameBag(sent, useCart.getState())) cart.clear()
     unresolvedRef.current = null
     regenerateIdempotencyKey()
     router.replace(`/pedido/${order.shortId}`)
   }
 
+  /** Entró otra cuenta y este toque no envió nada. Con un envío anterior sin respuesta no se dice «No se envió». */
+  function stopForOther() {
+    setError(unresolvedRef.current ? UNKNOWN_BY_OTHER : NOT_SENT)
+    setLoading(false)
+  }
+
   /**
    * ¿El envío anterior con esta clave llegó a crear el pedido? Si lo creó, se abre ese y no hay nada más que enviar:
    * calcular el total otra vez diría que cambió (ese pedido gastó la promo), y mandarlo con otra clave lo duplicaría.
-   * Devuelve `true` solo si se sabe que no existe.
+   * Devuelve `true` solo si se sabe que no existe. Vale también para el que se quedó sin respuesta antes de recargar.
    */
   async function noOrderYet(ownApi: ApiClient): Promise<boolean> {
-    const sent = unresolvedRef.current
+    const sent = unresolvedRef.current ?? readOrderNote(userId)
     if (!sent) return true
+    unresolvedRef.current = sent
+    idempotencyKeyRef.current = sent.key
     try {
       const { data } = await ownApi.get<{
         data: { state: string; order: Pick<OrderResult, 'id' | 'shortId'> | null }
-      }>(`/customer/orders/attempts/${getIdempotencyKey()}`)
+      }>(`/customer/orders/attempts/${sent.key}`)
       if (data.state === 'not_found') return true
       if (data.order) {
         openOrder(data.order, sent)
         return false
       }
-      setError('No se pudo crear el pedido')
+      // Se creó y ya no se puede leer cuál es: preguntar otra vez no lo va a aclarar, y recargar deja seguir.
+      if (data.state === 'created') forgetOrder(userId, sent.key)
     } catch (err) {
-      setError(err instanceof SessionChangedError ? NOT_SENT : 'No se pudo crear el pedido')
+      if (err instanceof SessionChangedError) {
+        stopForOther()
+        return false
+      }
+      // Un servidor que no sabe responder a esto tampoco deja a nadie atascado: recargar deja seguir.
+      if ((err instanceof ApiError || err instanceof ApiHttpError) && err.status === 404) {
+        forgetOrder(userId, sent.key)
+      }
     }
+    setError(UNKNOWN)
     setLoading(false)
     return false
   }
@@ -347,8 +378,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
 
     if (isOtherAccountIn(userId)) {
-      setError(NOT_SENT)
-      setLoading(false)
+      stopForOther()
       return
     }
 
@@ -374,12 +404,14 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         return
       }
     } catch (err) {
+      if (err instanceof SessionChangedError) {
+        stopForOther()
+        return
+      }
       setError(
-        err instanceof SessionChangedError
-          ? NOT_SENT
-          : err instanceof ApiError && err.status < 500
-            ? (err.problem.detail ?? err.message)
-            : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
+        err instanceof ApiError && err.status < 500
+          ? (err.problem.detail ?? err.message)
+          : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
       )
       setLoading(false)
       return
@@ -467,6 +499,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     if (!enPantalla.current) return
 
     const currentKey = getIdempotencyKey()
+    const note = { key: currentKey, businessId: cart.businessId, lines: cart.lines }
+    noteOrder(userId, note)
 
     try {
       const res = await ownApi.post<{ data: OrderResult }>(
@@ -478,8 +512,10 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       openOrder(res.data)
     } catch (err) {
       if (err instanceof SessionChangedError) {
-        setError(NOT_SENT)
-        setLoading(false)
+        // Este no salió: vuelve a constar solo el anterior, si lo hay.
+        if (unresolvedRef.current) noteOrder(userId, unresolvedRef.current)
+        else forgetOrder(userId, currentKey)
+        stopForOther()
         return
       }
       if (err instanceof ApiError) {
@@ -489,15 +525,16 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         ) {
           // Con esta clave ya hay un pedido: el del envío anterior, que llegó mientras tanto. Mandarlo con otra clave
           // lo repetía.
-          unresolvedRef.current ??= { businessId: cart.businessId, lines: cart.lines }
+          unresolvedRef.current ??= note
           if (await noOrderYet(ownApi)) {
-            setError('No se pudo crear el pedido')
+            setError(UNKNOWN)
             setLoading(false)
           }
           return
         }
         if (err.status >= 400 && err.status < 500) {
           // 4xx error (400, 403, 409 validation, 422) -> regenerar clave porque el servidor no creó nada
+          forgetOrder(userId, currentKey)
           regenerateIdempotencyKey()
           unresolvedRef.current = null
         }
@@ -509,14 +546,14 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       }
       // 5xx / error de red -> conservar la clave (resultado desconocido)
       if (!(err instanceof ApiError) || err.status >= 500) {
-        unresolvedRef.current = { businessId: cart.businessId, lines: cart.lines }
+        unresolvedRef.current = note
+        if (isOtherAccountIn(userId)) stopForOther()
+        else setError(UNKNOWN)
+        setLoading(false)
+        return
       }
-      setError(
-        err instanceof ApiError
-          ? (err.problem.detail ?? err.message)
-          : 'No se pudo crear el pedido',
-      )
-      if (err instanceof ApiError && err.status === 422 && err.code === 'validation_error') {
+      setError(err.problem.detail ?? err.message)
+      if (err.status === 422 && err.code === 'validation_error') {
         await refreshCartValidation(
           (businessId) => api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
           useCart.getState,
