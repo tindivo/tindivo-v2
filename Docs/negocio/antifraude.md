@@ -49,7 +49,14 @@ Los pedidos manuales de la cajera no pasan por estas reglas: ella tiene al clien
 La hace la **cajera**; Jesús escala. **En la práctica la cajera rara vez llama o escribe** (Jesús, 2026-10-10): resuelve
 la validación desde el tablero. Se acepta por ahora, sabiendo que el GPS se puede falsificar; mostrarle qué filtro
 pasó cada cliente nuevo está en el backlog (punto 8). Tiene **8 minutos** (`timers.validationMinutes`, 8 desde el 2026-12-05 por decisión de Jesús; migración `0305`) o el pedido se cancela
-(`validation_timeout`). Los umbrales de cuándo pedir llamada viven en `app_settings.validation` (monto, mismo
+(`validation_timeout`).
+
+**El panel le dice qué hacer** (Jesús, 2026-12-26): en el detalle de un pedido por validar, encima de «Rechazar» y
+«Aceptar pedido», sale «Llama al cliente y confirma el pedido antes de aceptar.» con el botón «Llamar al cliente», que
+marca su celular. Avisa y facilita, no bloquea: puede aceptar sin haber llamado. No sale en los demás pedidos ni cuando
+lo que se revisa es la captura de un prepago; si el pedido no trae celular, queda la frase sin el botón.
+
+Los umbrales de cuándo pedir llamada viven en `app_settings.validation` (monto, mismo
 teléfono repetido, picos de pedidos; la regla de direcciones cercanas está apagada desde la `0149` porque «tres pedidos
 en media cuadra en una hora es una noche buena, no fraude»).
 
