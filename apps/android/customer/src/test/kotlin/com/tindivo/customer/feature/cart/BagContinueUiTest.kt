@@ -171,7 +171,7 @@ class BagContinueUiTest {
                 schedule = schedule,
                 openingConfirmed = openingConfirmed,
             ).toCartMenu()
-        show(cart.toUi(null).checkedAgainst(cart, MenuCheck.Ready(NEGOCIO, menu), MONDAY_NOON))
+        show(cart.toUi(null).checkedAgainst(cart, MenuCheck.Ready(NEGOCIO, menu, MONDAY_NOON), MONDAY_NOON))
     }
 
     private fun opens(

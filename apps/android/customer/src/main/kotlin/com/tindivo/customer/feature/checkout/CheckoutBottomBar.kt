@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -167,7 +166,12 @@ private fun ConfirmPill(
                     role = Role.Button
                 },
     ) {
-        Row(modifier = Modifier.padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Con letra grande el texto pasa a dos líneas: el botón crece con él y siempre queda aire alrededor.
+        Row(
+            modifier = Modifier.padding(start = 24.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
                 text = stringResource(R.string.checkout_cta_confirm_short),
                 style = MaterialTheme.typography.titleLarge,
@@ -176,7 +180,7 @@ private fun ConfirmPill(
             Box(
                 modifier =
                     Modifier
-                        .height(40.dp)
+                        .heightIn(min = 40.dp)
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), CircleShape)
                         .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,

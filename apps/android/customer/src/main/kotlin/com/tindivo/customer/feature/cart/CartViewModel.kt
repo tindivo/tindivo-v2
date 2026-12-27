@@ -2,13 +2,18 @@ package com.tindivo.customer.feature.cart
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.openedFor
 import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,9 +21,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 
@@ -146,6 +152,8 @@ internal sealed interface MenuCheck {
     data class Ready(
         val businessId: String,
         val menu: CartMenu,
+        /** Cuándo se leyó. */
+        val readAt: Instant,
     ) : MenuCheck
 }
 
@@ -199,16 +207,28 @@ class CartViewModel
         private val store: CartStore,
         private val sessionStore: SessionStore,
         private val menuSource: CartMenuSource,
-        private val clock: Clock,
+        private val clock: ServerClock,
     ) : ViewModel() {
         private val menu = MutableStateFlow<MenuCheck>(MenuCheck.Loading(null))
         private var menuJob: Job? = null
+
+        /** Cuántas veces se volvió a ver la pantalla ([onShown]). */
+        private val shown = MutableStateFlow(0)
+
+        // La carta con la que se valida, otra vez cada vez que la hora puede cambiar lo que dice. Solo corre con la
+        // pantalla a la vista: es parte de lo que [cached] observa.
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val checks: Flow<MenuCheck> =
+            combine(menu, clock.corrections, shown) { check, _, _ -> check }.transformLatest { check ->
+                emit(check)
+                if (check is MenuCheck.Ready) followClock(check)
+            }
 
         // Lo que se guarda en caché lleva el sello de la cuenta, y `replayExpirationMillis = 0` suelta la copia al quedarse
         // sin suscriptores. Lo que se publica ([state]) abre el sello con la cuenta vigente en cada entrega, también la
         // repetición al volver a suscribirse dentro de los 5 s.
         private val cached: StateFlow<ForAccount<CartUiState>?> =
-            combine(store.cart, menu) { sealed, check ->
+            combine(store.cart, checks) { sealed, check ->
                 sealed.mapWithViewer { viewer, cart ->
                     cart.toUi(viewer).checkedAgainst(cart, check, clock.instant())
                 }
@@ -232,6 +252,45 @@ class CartViewModel
             }
         }
 
+        /** La pantalla se vuelve a ver: con el celular dormido la espera no corre, así que la hora se mira de nuevo. */
+        fun onShown() {
+            shown.value++
+        }
+
+        /**
+         * Espera hasta la próxima apertura, cierre o franja de [check] y la vuelve a emitir justo entonces. Es una sola
+         * espera hasta ese momento, no un sondeo; si lo que se ve no cambia, no se publica nada.
+         */
+        private suspend fun FlowCollector<MenuCheck>.followClock(check: MenuCheck.Ready) {
+            var replaced = rereadAtOpening(check)
+            var wait = millisUntilChange(check.menu)
+            while (!replaced && wait != null) {
+                delay(wait)
+                replaced = rereadAtOpening(check)
+                if (!replaced) emit(check)
+                wait = millisUntilChange(check.menu)
+            }
+        }
+
+        // Hacia arriba: despertar un instante antes de la hora no serviría de nada.
+        private fun millisUntilChange(menu: CartMenu): Long? {
+            val now = clock.instant()
+            return menu.nextChange(now)?.let { Duration.between(now, it).plusNanos(NANOS_ROUND_UP).toMillis() }
+        }
+
+        /**
+         * Ya es hora de abrir y la carta es de antes, cuando nadie había confirmado que hoy atiende: se lee una vez más,
+         * sin mostrar «Cargando…», para saber si ya lo confirmaron. Dice si llegó otra; con esa se vuelve a empezar.
+         */
+        private suspend fun rereadAtOpening(check: MenuCheck.Ready): Boolean {
+            val waitedToOpen =
+                check.menu.closedAt(clock.instant())?.notConfirmed == true &&
+                    check.menu.closedAt(check.readAt)?.notConfirmed == false
+            val fresh = if (waitedToOpen) menuSource.menuOf(check.businessId) as? CartMenuResult.Found else null
+            if (fresh != null) menu.compareAndSet(check, MenuCheck.Ready(check.businessId, fresh.menu, clock.instant()))
+            return fresh != null
+        }
+
         /** «Reintentar»: vuelve a pedir la carta y, al responder, la validación se repite. */
         fun retry() {
             val failed = menu.value as? MenuCheck.Failed ?: return
@@ -250,7 +309,7 @@ class CartViewModel
                 viewModelScope.launch {
                     menu.value =
                         when (val result = menuSource.menuOf(businessId)) {
-                            is CartMenuResult.Found -> MenuCheck.Ready(businessId, result.menu)
+                            is CartMenuResult.Found -> MenuCheck.Ready(businessId, result.menu, clock.instant())
                             CartMenuResult.Unavailable -> MenuCheck.Failed(businessId)
                         }
                 }
@@ -284,5 +343,6 @@ class CartViewModel
 
         private companion object {
             const val STOP_TIMEOUT_MILLIS = 5_000L
+            const val NANOS_ROUND_UP = 999_999L
         }
     }

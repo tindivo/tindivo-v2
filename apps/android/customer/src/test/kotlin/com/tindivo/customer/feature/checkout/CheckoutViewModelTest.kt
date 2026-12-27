@@ -100,6 +100,67 @@ class CheckoutViewModelTest : CheckoutHarness() {
 
             assertEquals(PayMethod.Prepaid, vm.state.value.pay)
             assertEquals(CashChoice.None, vm.state.value.cash)
+            // No se cambia en silencio: el mismo aviso que al confirmar.
+            assertEquals(CheckoutMessage.OptionsChanged, vm.state.value.message)
+        }
+
+    @Test
+    fun `si al pasar a recojo queda otro metodo de pago, se avisa`() =
+        runTest(dispatcher) {
+            val vm = ready()
+            vm.selectPay(PayMethod.Cash)
+
+            vm.setMethod(DeliveryChoice.Pickup)
+            advanceUntilIdle()
+
+            assertEquals(PayMethod.Prepaid, vm.state.value.pay)
+            assertEquals(CheckoutMessage.OptionsChanged, vm.state.value.message)
+        }
+
+    @Test
+    fun `si la cotizacion falla al pasar a recojo, el aviso del pago sale al reintentar`() =
+        runTest(dispatcher) {
+            val vm = ready()
+            val works = handlers.getValue("POST /customer/checkout/quote")
+            handlers["POST /customer/checkout/quote"] = { reply(422, problem(422, "validation_error", "x")) }
+            vm.setMethod(DeliveryChoice.Pickup)
+            advanceUntilIdle()
+            assertEquals(CheckoutMessage.QuoteFailed, vm.state.value.message)
+
+            handlers["POST /customer/checkout/quote"] = works
+            vm.retryQuote()
+            advanceUntilIdle()
+
+            assertEquals(PayMethod.Prepaid, vm.state.value.pay)
+            assertEquals(CheckoutMessage.OptionsChanged, vm.state.value.message)
+        }
+
+    @Test
+    fun `el metodo que se propone al abrir, o el que sigue valiendo, no avisa de nada`() =
+        runTest(dispatcher) {
+            val vm = ready()
+            assertEquals(PayMethod.Yape, vm.state.value.pay)
+            assertNull(vm.state.value.message)
+
+            vm.selectAddress(ADDRESS_B)
+            advanceUntilIdle()
+
+            assertEquals(PayMethod.Yape, vm.state.value.pay)
+            assertNull(vm.state.value.message)
+        }
+
+    @Test
+    fun `si no habia metodo elegido, el unico del recojo se propone sin aviso`() =
+        runTest(dispatcher) {
+            handlers["GET /customer/orders"] = { reply(200, ordersJson(null)) }
+            val vm = ready()
+            assertNull(vm.state.value.pay)
+
+            vm.setMethod(DeliveryChoice.Pickup)
+            advanceUntilIdle()
+
+            assertEquals(PayMethod.Prepaid, vm.state.value.pay)
+            assertNull(vm.state.value.message)
         }
 
     @Test

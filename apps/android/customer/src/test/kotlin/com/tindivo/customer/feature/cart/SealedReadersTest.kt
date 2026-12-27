@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.catalog.business.BusinessCartViewModel
 import com.tindivo.customer.feature.catalog.home.HomeBagViewModel
 import com.tindivo.customer.session.FakeSessionStore
@@ -88,7 +89,10 @@ class SealedReadersTest {
     }
 
     /** La carta no responde: aquí importa de quién es la bolsa, no si se puede pedir. */
-    private fun cartViewModel() = CartViewModel(store, session, { CartMenuResult.Unavailable }, Clock.systemUTC())
+    private fun cartViewModel() =
+        CartViewModel(store, session, {
+            CartMenuResult.Unavailable
+        }, ServerClock(Clock.systemUTC()))
 
     /** Suscribe, recoge TODO lo que entrega mientras dure y devuelve el trabajo y la lista. */
     private fun <T> TestScope.record(

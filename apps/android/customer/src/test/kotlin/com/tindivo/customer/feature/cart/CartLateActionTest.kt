@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.cart
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.session.FakeSessionStore
 import com.tindivo.customer.support.testDataStore
 import kotlinx.coroutines.CompletableDeferred
@@ -124,7 +125,7 @@ class CartLateActionTest {
     private suspend fun TestScope.assertLateTapOfASpares(tap: CartViewModel.(CartUiState.Filled) -> Unit) {
         bagOf(USER_A)
         val menus = CartMenuSource { CartMenuResult.Unavailable }
-        val viewModel = CartViewModel(slowCart, session, menus, Clock.systemUTC())
+        val viewModel = CartViewModel(slowCart, session, menus, ServerClock(Clock.systemUTC()))
         val shown = viewModel.state.first { it is CartUiState.Filled } as CartUiState.Filled
         gated.hold()
         viewModel.tap(shown)

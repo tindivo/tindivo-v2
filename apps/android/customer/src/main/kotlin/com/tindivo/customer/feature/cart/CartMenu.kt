@@ -15,6 +15,8 @@ class CartMenu(
     val catalogOnly: Boolean,
     /** Si el negocio está cerrado en el instante dado, cuándo abre; `null` si atiende (horario de Lima y jornada). */
     val closedAt: (Instant) -> BagClosed?,
+    /** El siguiente momento, después del dado, en que esta carta puede cambiar solo por la hora; `null` si ninguno. */
+    val nextChange: (Instant) -> Instant?,
 )
 
 /** El negocio de la bolsa está cerrado. Lo mismo que dice su carta: la próxima apertura, si se sabe. */
@@ -25,6 +27,8 @@ data class BagClosed(
     val daysAhead: Int,
     /** «sáb», para cuando no es hoy ni mañana. */
     val opensDay: String?,
+    /** Por horario estaría abierto, pero al leer la carta nadie había confirmado que hoy atiende. */
+    val notConfirmed: Boolean = false,
 )
 
 class CartMenuItem(

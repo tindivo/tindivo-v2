@@ -65,6 +65,12 @@ class CheckoutViewModel
         private var lastFingerprint: String? = null
 
         /**
+         * Cómo se iba a pagar antes de pasar de delivery a recojo (o al revés): el cambio lo suelta a la espera de la
+         * cotización nueva, y si con ella queda otro, se avisa.
+         */
+        private var payBeforeSwitch: PayMethod? = null
+
+        /**
          * La evidencia de ubicación ya leída para un intento. Un reintento del mismo pedido (misma cuenta, misma bolsa,
          * mismo método de pago) reusa la lectura: la clave de idempotencia es la misma y el servidor rechaza esa clave
          * con un cuerpo distinto. Se olvida al cambiar de cuenta y al crearse el pedido.
@@ -148,6 +154,7 @@ class CheckoutViewModel
             loadJob?.cancel()
             loadJob = null
             lastIntent = null
+            payBeforeSwitch = null
             loadedFor = null
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
@@ -408,6 +415,7 @@ class CheckoutViewModel
             val current = mutableState.value
             val allowed = if (method == DeliveryChoice.Pickup) current.acceptsPickup else current.acceptsDelivery
             if (!allowed || current.method == method) return
+            payBeforeSwitch = current.pay ?: payBeforeSwitch
             // La cotización del otro método no vale para este: no se enseña como elegible mientras llega la nueva.
             edit {
                 copy(
@@ -466,7 +474,11 @@ class CheckoutViewModel
                     if (debounced) debounce.await()
                     val outcome = fetchQuote(cart, account)
                     if (!isCurrent(started, account)) return@launch
-                    mutableState.update { it.withQuote(outcome, lastIntent) }
+                    val switchedFrom = payBeforeSwitch
+                    mutableState.update {
+                        it.withQuote(outcome, lastIntent).warningIfPayChanged(before = it.pay ?: switchedFrom)
+                    }
+                    if (outcome is QuoteOutcome.Ok) payBeforeSwitch = null
                 }
         }
 

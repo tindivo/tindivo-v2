@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Clock
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,6 +54,7 @@ class ConfigService
         private val system: SystemRepository,
         @AppVersionName private val appVersion: String,
         @ApplicationScope private val scope: CoroutineScope,
+        private val serverClock: ServerClock = ServerClock(Clock.systemUTC()),
     ) {
         private val _state = MutableStateFlow<ConfigState>(ConfigState.Unknown)
         val state: StateFlow<ConfigState> = _state.asStateFlow()
@@ -97,6 +99,7 @@ class ConfigService
         private fun feature(key: String): ClientFeature? = (state.value as? ConfigState.Ready)?.features?.get(key)
 
         private fun apply(config: GetClientConfig200ResponseData) {
+            serverClock.sync(config.serverTime)
             val minRaw = config.minAppVersion.customer.android
             val min = AppVersion.parse(minRaw)
             val own = AppVersion.parse(appVersion)

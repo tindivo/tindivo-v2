@@ -12,6 +12,7 @@ import com.tindivo.customer.feature.cart.ModifierGroupRule
 import com.tindivo.customer.feature.catalog.business.BusinessDetailUi
 import com.tindivo.customer.feature.catalog.business.MenuItemUi
 import com.tindivo.customer.feature.catalog.business.OrderingMode
+import com.tindivo.customer.feature.catalog.business.nextClockChange
 import com.tindivo.customer.feature.catalog.business.orderingModeFor
 import com.tindivo.customer.feature.catalog.business.toDetail
 import dagger.Module
@@ -45,6 +46,7 @@ internal fun BusinessDetailUi.toCartMenu(): CartMenu =
         items = categories.flatMap { it.items }.associate { it.id.lowercase(Locale.ROOT) to it.toCartMenuItem() },
         catalogOnly = catalogOnly,
         closedAt = { now -> (orderingModeFor(this, now) as? OrderingMode.Closed)?.toBagClosed() },
+        nextChange = ::nextClockChange,
     )
 
 private fun OrderingMode.Closed.toBagClosed(): BagClosed =
@@ -52,6 +54,7 @@ private fun OrderingMode.Closed.toBagClosed(): BagClosed =
         opensAt = status.opensAt.takeUnless { status.notConfirmed },
         daysAhead = status.daysAhead,
         opensDay = opensDay,
+        notConfirmed = status.notConfirmed,
     )
 
 private fun MenuItemUi.toCartMenuItem(): CartMenuItem =

@@ -5,6 +5,7 @@ import com.tindivo.core.network.CatalogRepository
 import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
@@ -16,7 +17,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import mockwebserver3.Dispatcher
@@ -34,6 +37,8 @@ import java.io.File
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 /**
@@ -119,20 +124,52 @@ class CartValidationViewModelTest {
         vararg dishes: String,
         schedule: String = "[]",
         primary: String = "catalog_full",
+        openingConfirmed: Boolean? = null,
     ) = """{"data":{"business":{"id":"$BUSINESS","slug":"don-lucho","name":"Don Lucho","accent_color":"F97316",
         "logo_url":null,"banner_url":null,"tagline":null,"categoria":null,"primary_capability":"$primary",
         "estimated_eta_min":25,"estimated_eta_max":40,"coordinates_lat":null,"coordinates_lng":null,"address":null,
         "accepts_web_pickup":true,"accepts_web_delivery":true,"whatsapp_number":null},
         "categories":[{"id":"$CATEGORY","name":"Platos","blurb":null,"display_order":1,
-        "items":[${dishes.joinToString(",")}]}],"schedule":$schedule,"opening_confirmed":null}}"""
+        "items":[${dishes.joinToString(",")}]}],"schedule":$schedule,"opening_confirmed":$openingConfirmed}}"""
 
-    private suspend fun TestScope.openBag(vararg lines: CartLine): CartViewModel {
+    /** Cada estado que publicó la bolsa, en orden: si algo parpadea, sale aquí. */
+    private val published = mutableListOf<CartUiState>()
+
+    private suspend fun TestScope.openBag(
+        vararg lines: CartLine,
+        clock: Clock = clock(),
+        serverClock: ServerClock = ServerClock(clock),
+    ): CartViewModel {
         lines.forEach { store.add(BUSINESS, "Don Lucho", it) }
-        val viewModel = CartViewModel(store, NO_ACCOUNT_SESSION_STORE, CatalogCartMenuSource(catalog), clock())
+        val viewModel = CartViewModel(store, NO_ACCOUNT_SESSION_STORE, CatalogCartMenuSource(catalog), serverClock)
         // Mantiene viva la suscripción: el estado se calcula solo mientras alguien lo mira.
-        backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
+        backgroundScope.launch(dispatcher) { viewModel.state.collect { published += it } }
         return viewModel
     }
+
+    /** La hora del celular, que avanza con el tiempo de la prueba; cuenta cuántas veces se mira. */
+    private class PhoneClock(
+        private val scope: TestScope,
+        private val start: Instant,
+    ) : Clock() {
+        var reads = 0
+
+        override fun instant(): Instant {
+            reads++
+            return start.plusMillis(scope.testScheduler.currentTime)
+        }
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId?): Clock = this
+    }
+
+    private fun TestScope.advance(millis: Long) {
+        advanceTimeBy(millis)
+        runCurrent()
+    }
+
+    private fun CartViewModel.filledNow() = state.value as CartUiState.Filled
 
     private suspend fun CartViewModel.settled(): CartUiState.Filled =
         state.first { it is CartUiState.Filled && it.gate != ContinueGate.Validating } as CartUiState.Filled
@@ -287,7 +324,157 @@ class CartValidationViewModelTest {
             assertEquals(ContinueGate.Ready, ui.gate)
         }
 
+    @Test
+    fun `CA-CRT-07 con la bolsa a la vista, al llegar la apertura deja continuar sola y sin parpadeo`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22)
+            val phone = PhoneClock(this, lunes("17:59"))
+            val viewModel = openBag(line(1), clock = phone)
+            assertEquals(ContinueGate.Closed, viewModel.settled().gate)
+            published.clear()
+            val requests = menuRequests
+            val reads = phone.reads
+
+            advance(59_999)
+            assertEquals(ContinueGate.Closed, viewModel.filledNow().gate)
+            assertEquals("Se espera hasta la hora: no se mira el reloj a cada rato", reads, phone.reads)
+
+            advance(1)
+            assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
+            assertEquals("Un solo cambio en la pantalla", 1, published.size)
+            assertEquals("Sin volver a pedir la carta", requests, menuRequests)
+        }
+
+    @Test
+    fun `CA-CRT-07 con la bolsa a la vista, al llegar el cierre dice cuando abre`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22)
+            val viewModel = openBag(line(1), clock = PhoneClock(this, lunes("21:59")))
+            assertEquals(ContinueGate.Ready, viewModel.settled().gate)
+            published.clear()
+
+            advance(60_000)
+
+            assertEquals(ContinueGate.Closed, viewModel.filledNow().gate)
+            assertEquals("18:00", viewModel.filledNow().closed?.opensAt)
+            assertEquals(1, published.size)
+        }
+
+    @Test
+    fun `con la bolsa a la vista, a medianoche lo que abria mañana pasa a abrir hoy`() =
+        runTest {
+            val martesDesdeLas9 =
+                """[{"day_of_week":1,"is_open":true,"shift1_start":"09:00","shift1_end":"15:00",
+                "shift2_start":null,"shift2_end":null}]"""
+            menuBody = menu(dish(1), schedule = martesDesdeLas9)
+            val viewModel = openBag(line(1), clock = PhoneClock(this, lunes("23:30")))
+            assertEquals(1, viewModel.settled().closed?.daysAhead)
+
+            advance(30 * 60_000L)
+            assertEquals(0, viewModel.filledNow().closed?.daysAhead)
+
+            advance(9 * 60 * 60_000L)
+            assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
+        }
+
+    @Test
+    fun `con la bolsa a la vista, un plato que sale de su franja se avisa en su linea`() =
+        runTest {
+            menuBody = menu(dish(1, from = "11:00", to = "15:00"))
+            val viewModel = openBag(line(1), clock = PhoneClock(this, lunes("14:59")))
+            assertEquals(ContinueGate.Ready, viewModel.settled().gate)
+
+            advance(60_000)
+
+            assertEquals(
+                LineIssue.OutOfWindow,
+                viewModel
+                    .filledNow()
+                    .lines
+                    .single()
+                    .issue,
+            )
+        }
+
+    @Test
+    fun `si la carta se leyo antes de confirmar la jornada, a la apertura se relee una vez y sin parpadeo`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22, openingConfirmed = false)
+            val viewModel = openBag(line(1), clock = PhoneClock(this, lunes("17:59")))
+            assertEquals("18:00", viewModel.settled().closed?.opensAt)
+            published.clear()
+            val requests = menuRequests
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22, openingConfirmed = true)
+
+            advance(60_000)
+
+            assertEquals(requests + 1, menuRequests)
+            assertEquals(listOf(ContinueGate.Ready), published.map { (it as CartUiState.Filled).gate })
+        }
+
+    @Test
+    fun `si a la apertura nadie confirmo la jornada, sigue cerrado y no se insiste`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22, openingConfirmed = false)
+            val viewModel = openBag(line(1), clock = PhoneClock(this, lunes("17:59")))
+            viewModel.settled()
+            val requests = menuRequests
+
+            advance(60 * 60_000L)
+
+            assertEquals(ContinueGate.Closed, viewModel.filledNow().gate)
+            assertNull(viewModel.filledNow().closed?.opensAt)
+            assertEquals(requests + 1, menuRequests)
+        }
+
+    @Test
+    fun `con la hora del celular mal puesta manda la del servidor, tambien si llega con la bolsa a la vista`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22)
+            // El celular va tres horas atrasado: por su hora, el negocio recién abriría dentro de tres horas.
+            val clock = ServerClock(PhoneClock(this, lunes("14:59")), nanos = { testScheduler.currentTime * 1_000_000 })
+            val viewModel = openBag(line(1), serverClock = clock)
+            assertEquals(ContinueGate.Closed, viewModel.settled().gate)
+
+            clock.sync("2026-10-26T22:59:00.000Z")
+            runCurrent()
+            assertEquals(ContinueGate.Closed, viewModel.filledNow().gate)
+
+            advance(60_000)
+            assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
+        }
+
+    @Test
+    fun `al volver a verse, la bolsa mira la hora aunque la espera no haya corrido con el celular dormido`() =
+        runTest {
+            menuBody = menu(dish(1), schedule = LUNES_18_A_22)
+            var now = lunes("17:00")
+            val phone =
+                object : Clock() {
+                    override fun instant() = now
+
+                    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+                    override fun withZone(zone: ZoneId?): Clock = this
+                }
+            val viewModel = openBag(line(1), clock = phone)
+            assertEquals(ContinueGate.Closed, viewModel.settled().gate)
+
+            now = lunes("18:30")
+            viewModel.onShown()
+            runCurrent()
+
+            assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
+        }
+
     private companion object {
+        const val LUNES_18_A_22 =
+            """[{"day_of_week":0,"is_open":true,"shift1_start":"18:00","shift1_end":"22:00",
+            "shift2_start":null,"shift2_end":null}]"""
+
+        /** Las `HH:MM` de Lima de ese lunes. */
+        fun lunes(time: String): Instant = OffsetDateTime.parse("2026-10-26T$time:00-05:00").toInstant()
+
         const val BUSINESS = "8f1f2b5e-6d3c-4a7b-9e10-1a2b3c4d5e6f"
         const val CATEGORY = "11111111-1111-4111-8111-111111111111"
 

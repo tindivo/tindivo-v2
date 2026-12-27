@@ -38,6 +38,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.feature.cart.CartDestination
 import com.tindivo.customer.feature.cart.CartSerializer
@@ -437,7 +438,7 @@ class PurchaseFlowTest {
                                 cartStore,
                                 session,
                                 CatalogCartMenuSource(catalog),
-                                Clock.systemUTC(),
+                                ServerClock(Clock.systemUTC()),
                             )
                         },
                 )

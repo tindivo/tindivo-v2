@@ -63,7 +63,7 @@ codigo:
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |
 | Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp. Android dice «Tu cuenta está en pausa por ahora.» | CUS-CHK-012 |
 | Error del servidor | Mensaje comprensible según el `code`, nunca el texto crudo | CUS-CHK-020 |
-| El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
+| El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar. En Android, también apenas se cambia de dirección, de modalidad o de bolsa: si el método que estaba puesto deja de valer y queda otro, sale el mismo aviso; nunca se cambia en silencio | CUS-CHK-007, CUS-CHK-029 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
 | No sabemos si el pedido llegó | Aviso para revisar «Mis pedidos» antes de repetir. En Android, también si el envío sin respuesta creó un pedido que sigue en curso y la bolsa de ahora es otra: no se vacía. Si aquel pedido ya se entregó o se canceló, no hay aviso y se crea el nuevo | CUS-CHK-010, CA-CHK-15 |
 
