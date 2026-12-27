@@ -107,9 +107,8 @@ export function DeleteAccountPanel() {
       {phase === 'other' && (
         <>
           <p role="alert" className="text-[14px] leading-[1.55] text-ink/75">
-            No borramos nada: esta página se abrió con otra cuenta y ahora está abierta la de{' '}
-            <strong className="break-all text-ink">{account?.label}</strong>. Para borrar esta,
-            entra a Cuenta y toca «Borrar mi cuenta».
+            No borramos nada: ahora está abierta la cuenta de{' '}
+            <strong className="break-all text-ink">{account?.label}</strong>.
           </p>
           <Link
             href="/cuenta"

@@ -15,12 +15,7 @@ import { useActiveOrders } from '@/lib/active-orders'
 import { heirAfterRemoving, pickDefaultAddress, SAVED_ADDRESS_COLUMNS } from '@/lib/address-record'
 import { api } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
-import {
-  SIGN_OUT_ERROR,
-  type SignOutResult,
-  signOutDevice,
-  signOutEverywhereDevice,
-} from '@/lib/sign-out'
+import { type SignOutResult, signOutDevice, signOutEverywhereDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export interface AccountStats {
@@ -87,7 +82,7 @@ export function useAccountPage() {
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [appeals, setAppeals] = useState<AppealSummary[]>([])
   const [signingOut, setSigningOut] = useState(false)
-  const [signOutError, setSignOutError] = useState<string | null>(null)
+  const [signOutError, setSignOutError] = useState<'error' | 'unconfirmed' | null>(null)
 
   /**
    * Los pedidos en curso salen del store compartido con la BottomNav, que ya
@@ -325,8 +320,8 @@ export function useAccountPage() {
     setSignOutError(null)
     const result = await close()
     setSigningOut(false)
-    if (result === 'error') {
-      setSignOutError(SIGN_OUT_ERROR)
+    if (result === 'error' || result === 'unconfirmed') {
+      setSignOutError(result)
       return
     }
     // Lo que haya a medias de otra cuenta que entró no es suyo.

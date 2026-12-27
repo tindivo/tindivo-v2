@@ -17,10 +17,8 @@ import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
 
-const NOT_SENT =
-  'Tu pedido no se envió: en este navegador entró otra cuenta. Vuelve a entrar con la tuya.'
-const SENT_BY_OTHER =
-  'Tu pedido ya se envió, pero en este navegador entró otra cuenta. Entra con la tuya para verlo.'
+const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent

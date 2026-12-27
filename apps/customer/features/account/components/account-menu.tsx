@@ -2,6 +2,7 @@ import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
 import { Icon } from '@tindivo/ui'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { SIGN_OUT_MESSAGE } from '@/lib/sign-out'
 import { getSupportWhatsapp } from '@/lib/support'
 
 interface AccountMenuProps {
@@ -10,7 +11,7 @@ interface AccountMenuProps {
   onSignOut: () => void
   onSignOutEverywhere: () => void
   signingOut: boolean
-  signOutError: string | null
+  signOutError: keyof typeof SIGN_OUT_MESSAGE | null
 }
 
 export function AccountMenu({
@@ -53,7 +54,12 @@ export function AccountMenu({
 
       {signOutError && (
         <p role="alert" className="mt-3 text-[13px] text-danger">
-          {signOutError}
+          {SIGN_OUT_MESSAGE[signOutError]}
+          {signOutError === 'unconfirmed' && (
+            <Link href="/entrar?next=/cuenta" className="ml-1 font-semibold underline">
+              Entrar
+            </Link>
+          )}
         </p>
       )}
 

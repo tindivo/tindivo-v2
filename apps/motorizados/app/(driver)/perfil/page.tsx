@@ -8,7 +8,12 @@ import { useAvailability } from '@/hooks/use-availability'
 import type { PushDevice, SubscribeFailReason } from '@/hooks/use-push-subscription'
 import { usePushSubscription } from '@/hooks/use-push-subscription'
 import { holdPushSignup } from '@/lib/push-account'
-import { type SignOutResult, signOutEverywhereDevice, signOutThisDevice } from '@/lib/sign-out'
+import {
+  type SignOutResult,
+  signOutEverywhereDevice,
+  signOutEverywhereMessage,
+  signOutThisDevice,
+} from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -240,7 +245,7 @@ export default function PerfilPage() {
     } catch (err) {
       console.error('[perfil] no se pudo cerrar sesión en todos los dispositivos', err)
       setLoggingOutEverywhere(false)
-      alert('No se pudo completar. Revisa tu conexión e intenta de nuevo.')
+      alert(signOutEverywhereMessage(err))
     }
   }
 

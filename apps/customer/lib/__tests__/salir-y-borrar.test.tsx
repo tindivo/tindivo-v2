@@ -127,7 +127,7 @@ describe('borrar la cuenta', () => {
 
   /** Lo que ve quien está dentro cuando la página se abrió con otra cuenta: de quién es la suya, y nada que confirmar. */
   const esDeOtra = (p: Awaited<ReturnType<typeof abrir>>, dentro: string) => {
-    expect(p.alerta()).toContain('No borramos nada: esta página se abrió con otra cuenta')
+    expect(p.alerta()).toContain('No borramos nada: ahora está abierta la cuenta de')
     expect(p.alerta()).toContain(`${dentro}@correo.pe`)
     expect(p.caja.querySelector('input')).toBeNull()
     expect(p.caja.querySelector('a[href="/cuenta"]')).not.toBeNull()
@@ -322,7 +322,17 @@ describe.each([
 
   /** Sin una sesión que valga, aquí ya se salió; de los demás aparatos, no. */
   const segunCuales = (p: Pantalla) => {
-    if (scope === 'global') return sigueDentro(p)
+    if (scope === 'global') {
+      expect(p.alerta()).toContain(
+        'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.',
+      )
+      expect(p.alerta()).not.toContain('internet')
+      expect(p.caja.querySelector('[role=alert] a')?.getAttribute('href')).toBe(
+        '/entrar?next=/cuenta',
+      )
+      expect(ir.replace).not.toHaveBeenCalled()
+      return
+    }
     expect(ir.replace).toHaveBeenCalledWith('/')
     expect(p.alerta()).toBeNull()
     expect(guardada()).toBeNull()
@@ -389,7 +399,7 @@ it.each([
   entra('cliente-a')
   red.responde = { '/logout': () => Response.json({ error_code: 'x', msg: 'x' }, { status }) }
   const { signOutEverywhereDevice } = await import('../sign-out')
-  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
   expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
   expect(guardada()).toBeNull()
 })
@@ -398,8 +408,19 @@ it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra
   entra('cliente-a', -60)
   red.responde = { 'grant_type=refresh_token': () => Response.json({ msg: 'x' }, { status: 500 }) }
   const { signOutEverywhereDevice } = await import('../sign-out')
-  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
   expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
+})
+
+it.each([
+  ['sin red', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['un 500', () => Response.json({ msg: 'x' }, { status: 500 })],
+])('todos, y al preguntar por la sesión hay %s: el aviso es el de la red', async (_n, falla) => {
+  entra('cliente-a')
+  red.responde = { '/auth/v1/user': falla }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(guardada()).toBe('cliente-a')
 })
 
 it('todos, y la sesión se cierra en otra pestaña durante la baja de avisos: no se da por hecho', async () => {
@@ -411,7 +432,7 @@ it('todos, y la sesión se cierra en otra pestaña durante la baja de avisos: no
   await vi.waitFor(() => expect(cambios()).toHaveLength(1))
   sinSesion()
   baja.soltar(new Response(null, { status: 204 }))
-  expect(await fin).toBe('error')
+  expect(await fin).toBe('unconfirmed')
 })
 
 it.each([

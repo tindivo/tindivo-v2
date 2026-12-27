@@ -18,10 +18,8 @@ vi.mock('@supabase/ssr', async (importOriginal) => {
   }
 })
 
-const NO_SE_ENVIO =
-  'Tu pedido no se envió: en este navegador entró otra cuenta. Vuelve a entrar con la tuya.'
-const YA_SE_ENVIO =
-  'Tu pedido ya se envió, pero en este navegador entró otra cuenta. Entra con la tuya para verlo.'
+const NO_SE_ENVIO = 'No se envió: entró otra cuenta. Entra con la tuya.'
+const YA_SE_ENVIO = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
 
 const PLATO = {
   itemId: 'plato-1',

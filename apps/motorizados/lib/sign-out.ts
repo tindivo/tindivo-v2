@@ -50,7 +50,19 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
  */
 function staleOrLost(): 'stale' {
   if (sessionOwner() !== null) return 'stale'
-  throw new Error('La sesión terminó sin revocar los otros dispositivos')
+  throw new OtherDevicesOpenError('La sesión terminó sin revocar los otros dispositivos')
+}
+
+/** De aquí ya se salió y los demás no se cerraron: reintentar no sirve, hay que entrar otra vez. */
+class OtherDevicesOpenError extends Error {
+  readonly code = 'global_sign_out_unconfirmed'
+}
+
+/** Qué decirle a quien pidió cerrar en todos y no se pudo: con la sesión de aquí perdida, no es cosa de la red. */
+export function signOutEverywhereMessage(err: unknown): string {
+  return (err as { code?: string } | null)?.code === 'global_sign_out_unconfirmed'
+    ? 'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.'
+    : 'No se pudo completar. Revisa tu conexión e intenta de nuevo.'
 }
 
 /**
