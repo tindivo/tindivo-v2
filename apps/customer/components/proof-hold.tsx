@@ -72,8 +72,8 @@ export function ProofHold({
         </div>
       )}
       {ayuda}
-      {/* Se ofrece siempre que el servidor siga esperando el pago, también con el plazo vencido: ese plazo lo cuenta la
-          hora del celular, que puede ir adelantada, y sin esta salida quien envió por error se quedaría sin pagar. */}
+      {/* Se ofrece siempre que el servidor siga esperando el pago. Con el plazo vencido no enseña a quién pagar, sino que
+          se acabó el tiempo. */}
       {!sending && (
         <button
           type="button"

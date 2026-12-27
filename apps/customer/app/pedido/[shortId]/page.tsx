@@ -25,6 +25,7 @@ import { useCountdown } from '@/features/tracking/hooks/use-countdown'
 import { useStatusAlerts } from '@/features/tracking/hooks/use-status-alerts'
 import { useTracking } from '@/features/tracking/hooks/use-tracking'
 import { useWakeLock } from '@/features/tracking/hooks/use-wake-lock'
+import { paymentExpired } from '@/features/tracking/lib/deadline'
 import { isCancellable, stepsFor } from '@/features/tracking/lib/format'
 import { prepayStage } from '@/features/tracking/lib/prepay-stage'
 import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
@@ -95,6 +96,8 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const cobro = usePrepayInfo(esperaPago ? ownedId : null)
   /** Le toca pagar y todavía no se sabe a quién: tampoco se le manda. */
   const sinCuenta = esperaPago && !cobro.info
+  /** Se acabó el tiempo y el servidor aún no cancela: nada manda pagar. */
+  const vencido = esperaPago && paymentExpired(countdown)
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -129,7 +132,10 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       // que pagar; solo entonces hace falta reservarle sitio al final.
       pieFijo={esperaPago}
     >
-      <TrackingAlertToast alerta={capturaEnDuda || sinCuenta ? null : alerta} onClose={descartar} />
+      <TrackingAlertToast
+        alerta={capturaEnDuda || sinCuenta || vencido ? null : alerta}
+        onClose={descartar}
+      />
       {data && (
         <PushPermissionSheet
           open={ofertaPush.abierta}
@@ -153,14 +159,14 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   countdown={plazoHuerfano ? countdown : null}
                   pasoVisible={!etapaPrepago}
                   proofInDoubt={capturaEnDuda}
-                  noAccount={sinCuenta}
+                  noAccount={sinCuenta || vencido}
                 />
 
                 {/* De quién es el turno con el dinero. Va pegado al hero y sin
                     tarjeta porque es su pie, no una sección: dice lo único que
                     el hero no puede decir —«esto lo hace el negocio, no tú»— y
                     es justo lo que faltaba para que el prepago se entienda. */}
-                {etapaPrepago && !capturaEnDuda && <PrepayRail stage={etapaPrepago} />}
+                {etapaPrepago && !capturaEnDuda && !vencido && <PrepayRail stage={etapaPrepago} />}
 
                 {/* Por dónde le va a llegar el aviso. Va pegado al estado y
                     encima de las acciones porque responde a la pregunta que
@@ -219,9 +225,8 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               data={data}
               current={current}
               cancellable={cancellable}
-              proofInDoubt={capturaEnDuda}
+              helpAbove={capturaEnDuda || vencido}
               noAccount={sinCuenta}
-              paymentExpired={countdown?.kind === 'grace' && countdown.deadlineKind === 'payment'}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>

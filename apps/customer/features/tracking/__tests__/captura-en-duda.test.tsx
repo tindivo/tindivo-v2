@@ -113,6 +113,12 @@ async function abrir() {
         await reposar(60)
       }),
     foto: () => caja.querySelector('img[alt="Vista previa"]') !== null,
+    agrandarQr: () =>
+      act(async () => {
+        const imagen = caja.querySelector('img[src*="qr-la-florencia"]')
+        ;(imagen?.closest('button') as HTMLButtonElement).click()
+        await reposar(30)
+      }),
     descansa: (ms = 60) => act(async () => void (await reposar(ms))),
     tocar: (texto: string) =>
       act(async () => {
@@ -390,7 +396,13 @@ describe('lo que la cierra', () => {
     const otra = await abrir()
     noMandaPagar(otra)
     expect(otra.boton('Subir captura')).toBeDefined()
+    // Vencido, quien dice que no pagó ya no ve a quién: el aviso de que se acabó el tiempo.
     await otra.tocar(NO_PAGUE)
+    noMandaPagar(otra)
+    expect(otra.texto()).toContain('Se acabó el tiempo para pagar')
+    // Si el servidor da más tiempo, vuelve a verlo.
+    pedido = espera()
+    await otra.volver()
     expect(otra.texto()).toContain(NUMERO)
   })
 
@@ -612,15 +624,163 @@ describe('se acabó el tiempo para pagar', () => {
   const enlace = () =>
     [...document.querySelectorAll('a')].find((a) => a.textContent?.includes(YA_PAGUE))
 
-  it('mientras se cancela, el pie ofrece escribir y ya no manda pagar', async () => {
-    const p = await abrir()
-    expect(enlace()).toBeUndefined()
-    expect(p.texto()).toContain('Realiza tu pago')
-    p.cerrar()
-    pedido = { ...espera(), awaitingPaymentAt: new Date(Date.now() - 16 * 60_000).toISOString() }
-    const otra = await abrir()
+  /** Los de Android: `prepay_expired_title` y `prepay_expired_body`. */
+  const VENCIO = 'Se acabó el tiempo para pagarEstamos revisando en qué quedó tu pedido.'
+  const hace = (minutos: number) => new Date(Date.now() - minutos * 60_000).toISOString()
+  const avanza = async (p: Pestana, ms: number) => {
+    vi.advanceTimersByTime(ms)
+    await p.descansa()
+  }
+  const qr = () => document.querySelectorAll('img[src*="qr-la-florencia"]').length
+
+  function vencido(p: Pestana) {
+    noMandaPagar(p)
+    expect(p.texto()).toContain(VENCIO)
+    expect(p.texto()).not.toMatch(/cobr|sin costo/i)
+    expect(qr()).toBe(0)
+    expect(cuantas(p, 'scríbenos')).toBe(1)
     expect(enlace()?.href).toContain(CORTO)
-    expect(otra.texto()).not.toContain('Realiza tu pago')
+  }
+  function sePuedePagar(p: Pestana) {
+    expect(p.texto()).toContain(NUMERO)
+    expect(p.texto()).toContain('Ahora te toca pagar')
+    expect(p.texto()).not.toContain('Se acabó el tiempo')
+    expect(enlace()).toBeUndefined()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    // Queda un minuto.
+    pedido = { ...espera(), awaitingPaymentAt: hace(14) }
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('al llegar a cero, sin recargar: ni número, ni QR, ni la orden de pagar; y así sigue', async () => {
+    const paymentQr = {
+      wallet: 'yape',
+      accountNumber: NUMERO,
+      accountName: 'La Florencia',
+      qrUrl: 'https://x.test/qr-la-florencia.png',
+    }
+    red.responde['/prepay-info'] = () =>
+      Response.json({
+        data: { businessName: 'La Florencia', yapeNumber: NUMERO, paymentQr, total: 53 },
+      })
+    const p = await abrir()
+    await avanza(p, 59_000)
+    sePuedePagar(p)
+    // Con el QR abierto en grande, que es como se escanea.
+    await p.agrandarQr()
+    expect(qr()).toBe(2)
+
+    await avanza(p, 1_000)
+    vencido(p)
+    expect(p.boton('Ya pagué · Subir captura')).toBeUndefined()
+    expect(p.texto()).not.toMatch(/subir/i)
+
+    await avanza(p, 40_000)
+    vencido(p)
+  })
+
+  it('abierto ya vencido, también sin saber a quién se paga', async () => {
+    pedido = { ...espera(), awaitingPaymentAt: hace(16) }
+    vencido(await abrir())
+    cerrar.at(-1)?.()
+    cerrar = []
+    red.responde['/prepay-info'] = sinRed
+    vencido(await abrir())
+  })
+
+  it('el aviso de «ya puedes pagar», que no se va solo, se retira', async () => {
+    const esperando = pedido
+    pedido = { ...pedido, status: 'pending_acceptance', pendingAcceptanceAt: hace(0) }
+    const p = await abrir()
+    pedido = esperando
+    await p.volver()
+    expect(p.texto()).toContain('Ya puedes pagar')
+    await avanza(p, 60_000)
+    vencido(p)
+  })
+
+  it('en el segundo intento tampoco se le pide intentar de nuevo', async () => {
+    pedido = { ...rechazada(AJENA), awaitingPaymentAt: hace(14) }
+    const p = await abrir()
+    expect(p.texto()).toContain('Te queda 1 intento')
+    await avanza(p, 60_000)
+    vencido(p)
+    expect(p.texto()).not.toMatch(/te queda|reintento/i)
+  })
+
+  it.each([
+    ['da más minutos', () => ({ ...pedido, paymentMinutes: 30 })],
+    ['vuelve a contar', () => ({ ...pedido, awaitingPaymentAt: hace(0) })],
+  ])('si el servidor %s, se puede pagar otra vez, y vuelve a vencer', async (_n, cambio) => {
+    const p = await abrir()
+    await avanza(p, 60_000)
+    vencido(p)
+    pedido = cambio()
+    await p.volver()
+    sePuedePagar(p)
+    await avanza(p, 15 * 60_000)
+    vencido(p)
+  })
+
+  it('si el servidor lo cancela, dice que se canceló', async () => {
+    const p = await abrir()
+    await avanza(p, 60_000)
+    vencido(p)
+    pedido = { ...pedido, status: 'cancelled', cancelReason: 'prepay_timeout' }
+    await avanza(p, 8_000)
+    expect(p.texto()).toContain('no recibimos tu comprobante a tiempo')
+    expect(p.texto()).not.toContain('Estamos revisando')
+    expect(enlace()?.href).toContain(CORTO)
+  })
+
+  it('si el negocio ya tiene una captura, dice que la verifica', async () => {
+    const p = await abrir()
+    await avanza(p, 60_000)
+    pedido = { ...pedido, status: 'validando', proofUrl: AJENA, validatingAt: hace(0) }
+    await avanza(p, 8_000)
+    expect(p.texto()).toContain('Verificando tu pago')
+    expect(p.texto()).not.toContain('Se acabó el tiempo')
+  })
+
+  it('sin plazo no se inventa que venció', async () => {
+    pedido = { ...pedido, awaitingPaymentAt: null }
+    const p = await abrir()
+    await avanza(p, 60 * 60_000)
+    sePuedePagar(p)
+  })
+
+  it('con la captura ya elegida, vence y todavía se puede enviar', async () => {
+    const p = await abrir()
+    await p.elegir()
+    await avanza(p, 60_000)
+    vencido(p)
+    expect(p.foto()).toBe(true)
+    await p.tocar('Enviar mi comprobante')
+    expect(confirmadas()).toHaveLength(1)
+    expect(p.texto()).toContain('Recibimos tu comprobante')
+    expect(p.texto()).not.toContain('Se acabó el tiempo')
+  })
+
+  it('vence con el envío en camino: sigue «Enviando…», y si se pierde se puede reintentar', async () => {
+    const { espera: colgada, soltar } = pausa<Response>()
+    red.responde[CONFIRMAR] = () => colgada
+    const p = await abrir()
+    await enviar(p)
+    await avanza(p, 60_000)
+    expect(p.boton('Enviando…')).toBeDefined()
+    expect(p.texto()).not.toContain('Se acabó el tiempo')
+    soltar(problema(500, 'internal'))
+    await p.descansa()
+    noMandaPagar(p)
+    expect(p.texto()).toContain(YA_NO)
+    expect(p.texto()).not.toContain('Se acabó el tiempo')
+    expect(cuantas(p, 'Escríbenos')).toBe(1)
+    red.responde[CONFIRMAR] = () => Response.json({ data: { ok: true } })
+    await p.tocar('Volver a enviar la captura')
+    expect(p.texto()).toContain('Recibimos tu comprobante')
   })
 
   it.each([

@@ -4,7 +4,7 @@ import { Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import { PrepayProofSection } from '@/components/prepay-proof-section'
 import { CountdownPill } from '@/features/tracking/components/tracking-countdown'
-import type { CountdownView } from '@/features/tracking/lib/deadline'
+import { type CountdownView, paymentExpired } from '@/features/tracking/lib/deadline'
 import type { Tracking } from '@/features/tracking/types'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import type { PrepayInfoView } from '@/lib/use-prepay-info'
@@ -80,6 +80,8 @@ export function TrackingPrepay({
 
   if (data.paymentIntent !== 'prepaid') return null
 
+  const vencido = paymentExpired(countdown)
+
   const minutosParaPagar = data.paymentMinutes ?? 15
 
   return (
@@ -119,7 +121,7 @@ export function TrackingPrepay({
           preguntándose cuál de los dos es el bueno. */}
       {data.status === 'awaiting_payment' && (
         <div>
-          {data.proofAttempt === 1 && !proofInDoubt && (
+          {data.proofAttempt === 1 && !proofInDoubt && !vencido && (
             <div className="mt-3.5 rounded-[18px] border border-danger/20 bg-danger-soft p-3.5 text-left text-[13px] text-danger">
               <strong>Tu comprobante no fue válido.</strong> Revisa e intenta de nuevo. Te queda 1
               intento.
@@ -132,6 +134,7 @@ export function TrackingPrepay({
             inDoubt={proofInDoubt}
             sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
+            expired={vencido}
             countdown={
               countdown
                 ? {

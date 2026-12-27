@@ -3,6 +3,9 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 let cachedSupportWhatsapp: Promise<string> | null = null
 
+/** Venció el plazo de pago: quien ya transfirió tiene que escribir, no pagar otro pedido. Texto de Android. */
+export const PAID_HELP = 'Si ya pagaste, escríbenos'
+
 /**
  * Devuelve el número de WhatsApp de soporte configurado en public.app_settings
  * (formato internacional, ej: '51906550166').

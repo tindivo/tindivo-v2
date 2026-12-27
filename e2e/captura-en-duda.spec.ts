@@ -182,6 +182,54 @@ test.afterEach(async () => {
   while (sembrados.length) await borrar(sembrados.pop() as string)
 })
 
+test('se acaba el tiempo con la pantalla abierta: deja de enseñar a quién pagar, sin recargar', async ({
+  page,
+}) => {
+  const { id, shortId } = await pedidoEsperandoPago()
+  await entrar(page)
+  await page.goto(`/pedido/${shortId}`)
+  await conCuenta(page)
+  // El plazo que lee la pantalla: quedan 20 segundos. La base sigue esperando el pago, así que nadie lo cancela.
+  let quedan = 20_000
+  const minutos = 15
+  const base = Date.now()
+  await page.route(`**/public/orders/${shortId}`, async (route) => {
+    const response = await route.fetch()
+    const awaitingPaymentAt = new Date(base + quedan - minutos * 60_000).toISOString()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), awaitingPaymentAt, paymentMinutes: minutos },
+    })
+  })
+  await page.reload()
+  await conCuenta(page)
+
+  const vencio = page.getByRole('heading', { name: 'Se acabó el tiempo para pagar' })
+  await expect(vencio).toBeVisible({ timeout: 30_000 })
+  await sinCuenta(page)
+  await expect(page.getByText('Estamos revisando en qué quedó tu pedido.')).toBeVisible()
+  await expect(page.getByText('te toca pagar')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /subir/i })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Si ya pagaste, escríbenos' })).toBeVisible()
+  await foto(page, '7-vencido')
+
+  // El servidor da más tiempo, y luego lo cancela.
+  quedan = 10 * 60_000
+  await conCuenta(page)
+  await expect(vencio).toHaveCount(0)
+  await db
+    .from('orders')
+    .update({
+      status: 'cancelled',
+      cancel_reason: 'prepay_timeout',
+      cancelled_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+  await expect(page.getByText('no recibimos tu comprobante a tiempo')).toBeVisible({
+    timeout: 15_000,
+  })
+})
+
 test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el reintento entra', async ({
   page,
   context,

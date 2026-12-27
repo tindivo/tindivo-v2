@@ -3,19 +3,17 @@ import { Icon } from '@tindivo/ui'
 import Link from 'next/link'
 import { SupportLink } from '@/components/support-link'
 import { PostDeliveryExitLink } from '@/features/reviews/components/post-delivery-exit-link'
-import { getStatusMessage, PAID_HELP } from '@/features/tracking/lib/format'
+import { getStatusMessage } from '@/features/tracking/lib/format'
 import type { Tracking } from '@/features/tracking/types'
 
 interface TrackingActionsProps {
   data: Tracking
   current: TrackingStep | null
   cancellable: boolean
-  /** Quizá ya transfirió: ni el mensaje de estado («Realiza tu pago…») ni «Escríbenos», que ya va en `ProofHold`. */
-  proofInDoubt: boolean
+  /** Quizá ya transfirió, o venció el plazo: ni «Realiza tu pago…» ni «Escríbenos», que ya va en la tarjeta del pago. */
+  helpAbove: boolean
   /** Falta leer a quién se le paga: va la ayuda, sin «Realiza tu pago…». */
   noAccount: boolean
-  /** Se acabó el tiempo para pagar y el pedido aún no se cancela: tampoco se manda pagar aquí. */
-  paymentExpired: boolean
   /** Ver `PostDeliveryExitLink`: hay otra hoja modal disputando la pantalla. */
   holdReviewPopup?: boolean
 }
@@ -35,21 +33,17 @@ export function TrackingActions({
   data,
   current,
   cancellable,
-  proofInDoubt,
+  helpAbove,
   noAccount,
-  paymentExpired,
   holdReviewPopup = false,
 }: TrackingActionsProps) {
   return (
     <>
-      {!proofInDoubt && (
+      {!helpAbove && (
         <div className="mt-5 border-t border-ink/[0.06] pt-4">
-          {cancellable || noAccount || paymentExpired ? (
+          {cancellable || noAccount ? (
             <div className="flex justify-center">
-              <SupportLink
-                orderShortId={data.shortId}
-                label={paymentExpired ? PAID_HELP : undefined}
-              />
+              <SupportLink orderShortId={data.shortId} />
             </div>
           ) : (
             <div className="flex items-start gap-2.5 rounded-[14px] border border-ink/[0.04] bg-white px-3.5 py-3 shadow-elev-1">
