@@ -63,6 +63,9 @@ internal class ProofSender(
         pending = null
     }
 
+    /** Esa foto ya está subida: enviarla otra vez es confirmar la misma ruta. */
+    fun resends(photo: String): Boolean = pending?.photo == photo
+
     suspend fun deliver(
         account: String,
         orderId: UUID,

@@ -282,16 +282,15 @@ class PrepayTriedProofTest : PrepayHarness() {
 
             ProofDoubts(disk).settle(PREPAY_ACCOUNT, ORDER_ID, seen = 1) { true }
 
-            assertEquals(ProofRecord.Tried(1), ProofDoubts(disk).open(PREPAY_ACCOUNT, ORDER_ID))
+            assertEquals(ProofRecord.Tried, ProofDoubts(disk).open(PREPAY_ACCOUNT, ORDER_ID))
         }
 
     @Test
-    fun `la cierran la captura vista, el pago confirmado, el pedido terminado o decir que no se pago`() =
+    fun `la cierran el pago confirmado, el pedido terminado o decir que no se pago`() =
         runTest(dispatcher) {
             for (mode in Mode.entries) {
                 val ways =
                     mapOf<String, (Env) -> Unit>(
-                        "en revisión" to { it.gateway.infoResult = mode.info(attempt = 1, proof = "pending") },
                         "confirmado" to { it.gateway.infoResult = mode.info(verifiedAt = "2026-11-10T15:00:00Z") },
                         "cancelado" to { it.gateway.infoResult = mode.info(status = "cancelled") },
                         "detalle pagado" to { it.detail(mode.turn.copy(paid = true)) },
@@ -447,7 +446,7 @@ class PrepayTriedProofTest : PrepayHarness() {
         }
 
     @Test
-    fun `si el servidor dice que ese intento se rechazo, la nota se cierra aunque lo gastara otro aparato`() =
+    fun `que se rechace una captura no cierra la nota de otra que no llego, y la foto se vuelve a elegir`() =
         runTest(dispatcher) {
             for (mode in Mode.entries) {
                 val rejected = mode.info(attempt = 1, proof = "rejected")
@@ -460,14 +459,39 @@ class PrepayTriedProofTest : PrepayHarness() {
                     read(env)
                     runCurrent()
 
-                    assertFalse("$mode, $label", env.state.inDoubt)
+                    assertHeld("$mode, $label", env)
+                    assertTrue("$mode, $label", env.state.canSayNotPaid)
+                    // Puede ser la misma foto que rechazaron: mandarla sin elegirla otra vez gastaría el último intento (I-1).
                     assertEquals("$mode, $label", null, env.state.photo)
-                    assertEquals("$mode, $label", emptyList<UnsavedOrder>(), memory.data.value.unsaved)
                 }
                 val mark = UnsavedOrder(PREPAY_ACCOUNT, "$ORDER_ID", attempt = 0)
                 memory.data.value = ProofDoubtsSnapshot(unsaved = listOf(mark))
-                assertFalse("$mode, reabierto", open(mode, rejected).state.inDoubt)
-                assertEquals("$mode, reabierto", emptyList<UnsavedOrder>(), memory.data.value.unsaved)
+                assertHeld("$mode, reabierto", open(mode, rejected))
+                assertEquals("$mode, reabierto", listOf(mark), memory.data.value.unsaved)
+            }
+            finish()
+        }
+
+    @Test
+    fun `con la captura de otro aparato en revision se ve enviada, y la nota espera a que se resuelva`() =
+        runTest(dispatcher) {
+            val mark = UnsavedOrder(PREPAY_ACCOUNT, "$ORDER_ID", attempt = 0)
+            for (mode in Mode.entries) {
+                memory.data.value = ProofDoubtsSnapshot(unsaved = listOf(mark))
+                val env = open(mode)
+                env.gateway.infoResult = mode.info(attempt = 1, proof = "pending")
+                env.viewModel.load()
+                runCurrent()
+
+                assertEquals("$mode", SendState.Sent, env.state.send)
+                assertFalse("$mode", env.state.inDoubt)
+                assertEquals("$mode", listOf(mark), memory.data.value.unsaved)
+
+                env.gateway.infoResult = mode.info(attempt = 1, proof = "rejected")
+                env.viewModel.load()
+                runCurrent()
+                assertHeld("$mode", env)
+                assertTrue("$mode", env.state.canSayNotPaid)
             }
             finish()
         }

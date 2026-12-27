@@ -25,7 +25,7 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrepayOfferReturnsTest : PrepayHarness() {
     private val memory = MemoryDataStore(ProofDoubtsSnapshot())
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
     private val noted = ProofDoubtsSnapshot(doubts = listOf(doubt))
     private val lost = ProofDoubtsSnapshot(lost = true)
     private val cooking = PaymentTurn("preparing", 0, prepaid = false)

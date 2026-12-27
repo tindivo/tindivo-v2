@@ -35,7 +35,7 @@ import java.util.UUID
 class ProofDoubtsLostTest : PrepayHarness() {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val file = File(context.filesDir, "tindivo_proof_doubts.json")
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
     private var process: CoroutineScope? = null
 
     /** Otro proceso: el DataStore de antes se cierra y se abre uno nuevo sobre el mismo archivo. */
@@ -224,11 +224,10 @@ class ProofDoubtsLostTest : PrepayHarness() {
         }
 
     @Test
-    fun `el servidor lo aclara sin preguntar - recibida, confirmada o ya sin esperar el pago`() =
+    fun `el servidor lo aclara sin preguntar - pago confirmado o pedido terminado`() =
         runTest(dispatcher) {
             val answers =
                 listOf(
-                    prepayInfo(status = "validando", canUploadProof = false),
                     prepayInfo(paymentVerifiedAt = "2026-11-10T15:00:00Z"),
                     prepayInfo(status = "cancelled", canUploadProof = false),
                 )

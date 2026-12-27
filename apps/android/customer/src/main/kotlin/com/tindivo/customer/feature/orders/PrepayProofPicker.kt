@@ -43,11 +43,8 @@ internal fun ProofPicker(
         }
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val photo = state.photo
-    // Con la captura incierta, «No pudimos enviarlo» afirmaría lo que no se sabe: el aviso y el botón ya lo cubren.
-    val problem =
-        (state.send as? SendState.Failed)?.problem?.takeUnless {
-            use == ProofPickerUse.Resend && (it == SendProblem.Offline || it == SendProblem.Generic)
-        }
+    val failure = (state.send as? SendState.Failed)?.problem
+    val problem = failure?.takeUnless { use.alreadySays(it) }
     PickerFrame(use = use) {
         if (photo == null) {
             TindivoPrimaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
@@ -56,28 +53,28 @@ internal fun ProofPicker(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else if (use == ProofPickerUse.Retry) {
+            SmallProof(photo = photo, problem = problem, onChange = pick)
         } else {
-            ProofPreview(photo = photo)
             // «Cambiar» es una salida, no la acción: texto bajo la imagen, sin competir con «Enviar comprobante».
+            ProofPreview(photo = photo, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
             TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick)
         }
-        // Quién verá la captura (CUS-PAY-015): siempre a la vista, encima de «Enviar comprobante» (CA-PAY-P8).
-        Text(
-            text = stringResource(R.string.prepay_proof_notice),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (problem != null) SendFailure(problem = problem)
+        // Reintentar la misma foto: el aviso ya se leyó encima del botón, así que va debajo y «Reintentar» queda a la vista.
+        val resending = use == ProofPickerUse.Retry && failure != null
+        if (!resending) ProofNotice()
+        if (problem != null && use != ProofPickerUse.Retry) SendFailure(problem = problem)
         if (problem?.needsAnotherPhoto == true) {
             TindivoPrimaryButton(text = stringResource(R.string.prepay_pick_other), onClick = pick)
         } else {
             // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4).
             TindivoPrimaryButton(
-                text = stringResource(sendLabel(use, problem)),
+                text = stringResource(sendLabel(use, failure)),
                 onClick = actions.send,
                 enabled = state.canSend,
             )
         }
+        if (resending) ProofNotice()
         if (photo == null) {
             Text(
                 text = stringResource(R.string.prepay_send_needs_photo),
@@ -88,29 +85,70 @@ internal fun ProofPicker(
     }
 }
 
-/** La captura va en camino: solo eso y la foto, sin nada que tocar. */
+/** Quién verá la captura (CUS-PAY-015): encima de «Enviar comprobante» (CA-PAY-P8). */
+@Composable
+private fun ProofNotice() {
+    Text(
+        text = stringResource(R.string.prepay_proof_notice),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** La foto que no llegó, pequeña, con el motivo y «Cambiar» al lado. */
+@Composable
+private fun SmallProof(
+    photo: String,
+    problem: SendProblem?,
+    onChange: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ProofPreview(photo = photo, modifier = Modifier.size(72.dp))
+        Column {
+            if (problem != null) SendFailure(problem = problem)
+            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = onChange)
+        }
+    }
+}
+
+/** La captura va en camino: solo eso, que no salga (el envío se cortaría) y la foto, sin nada que tocar. */
 @Composable
 internal fun SendingProof(photo: String?) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
-        PrepayHeading(stringResource(R.string.prepay_sending))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+            PrepayHeading(stringResource(R.string.prepay_sending))
+        }
+        Text(text = stringResource(R.string.prepay_sending_stay), style = MaterialTheme.typography.bodyLarge)
     }
-    if (photo != null) ProofPreview(photo = photo)
+    if (photo != null) ProofPreview(photo = photo, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
 }
 
 @Composable
-private fun ProofPreview(photo: String) {
+private fun ProofPreview(
+    photo: String,
+    modifier: Modifier,
+) {
     AsyncImage(
         model = photo,
         contentDescription = stringResource(R.string.prepay_preview_description),
         contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)),
+        modifier = modifier.clip(RoundedCornerShape(12.dp)),
     )
 }
+
+/**
+ * El título del aviso ya dice este fallo. Con la captura incierta, además, «No pudimos enviarlo» afirmaría lo que no se sabe.
+ */
+private fun ProofPickerUse.alreadySays(problem: SendProblem): Boolean =
+    when (this) {
+        ProofPickerUse.Resend -> problem == SendProblem.Offline || problem == SendProblem.Generic
+        ProofPickerUse.Retry -> problem == SendProblem.Generic
+        ProofPickerUse.Step, ProofPickerUse.AlreadyPaid -> false
+    }
 
 /** Un solo botón principal: tras un fallo que se arregla insistiendo, ese mismo dice «Reintentar». */
 @StringRes
@@ -119,6 +157,7 @@ private fun sendLabel(
     problem: SendProblem?,
 ): Int =
     when {
+        use == ProofPickerUse.Resend && (problem == null || use.alreadySays(problem)) -> R.string.prepay_send_again
         problem != null && problem !is SendProblem.Rejected -> R.string.prepay_retry
         use == ProofPickerUse.Resend -> R.string.prepay_send_again
         else -> R.string.prepay_send
@@ -149,13 +188,13 @@ private fun PickerFrame(
             }
         }
 
-        ProofPickerUse.Resend -> {
+        ProofPickerUse.Resend, ProofPickerUse.Retry -> {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
         }
     }
 }
 
-/** Por qué no se envió, justo encima del botón que lo arregla. */
+/** Por qué no se envió, cerca del botón que lo arregla. */
 @Composable
 private fun SendFailure(problem: SendProblem) {
     val message =

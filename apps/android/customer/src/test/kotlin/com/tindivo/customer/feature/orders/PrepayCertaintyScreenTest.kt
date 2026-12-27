@@ -5,11 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -452,7 +455,9 @@ class PrepayCertaintyScreenTest {
         count("Volver a enviar la captura").assertCountEquals(0)
     }
 
+    /** Un teléfono pequeño de los de ahora, 360 × 800, sin las barras del sistema. */
     @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
     fun `C1D-003 una captura que no llego a subirse no es incierta, pero tampoco se manda pagar otra vez`() {
         mount(awaitingPayment(paymentWait()))
         gateway.slotResults += ApiResult.Failure(AppError.Network(IOException("sin red")))
@@ -464,8 +469,10 @@ class PrepayCertaintyScreenTest {
 
         count("No sabemos si llegó tu captura").assertCountEquals(0)
         count("No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.").assertCountEquals(1)
-        assertRecordUnknown()
-        // Un solo botón principal: reintentar.
+        assertNotSent()
+        // Un solo botón principal: reintentar, a la vista sin bajar.
+        val retry = compose.onAllNodesWithText("Reintentar")[0].getUnclippedBoundsInRoot()
+        assertTrue("$retry", retry.top >= 0.dp && retry.bottom <= 740.dp)
         count("Reintentar").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
 
@@ -484,6 +491,7 @@ class PrepayCertaintyScreenTest {
         compose.waitForIdle()
 
         count("Subiendo…").assertCountEquals(1)
+        count("No salgas todavía.").assertCountEquals(1)
         compose.onAllNodesWithContentDescription("Vista previa de tu captura de pago").assertCountEquals(1)
         assertNothingToPayWith()
         count("Espera antes de pagar").assertCountEquals(0)
@@ -521,7 +529,7 @@ class PrepayCertaintyScreenTest {
 
         count("Elegir otra captura").assertCountEquals(1)
         count("Enviar comprobante").assertCountEquals(0)
-        assertRecordUnknown()
+        assertNotSent()
     }
 
     @Test
@@ -539,7 +547,8 @@ class PrepayCertaintyScreenTest {
         compose.waitForIdle()
 
         assertNothingToPayWith()
-        count("Espera antes de pagar").assertCountEquals(1)
+        count("Tu captura no se envió").assertCountEquals(1)
+        count("Espera antes de pagar").assertCountEquals(0)
         count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
         count("Escríbenos por WhatsApp").assertCountEquals(1)
         count("sube tu captura", substring = true).assertCountEquals(0)
@@ -568,14 +577,14 @@ class PrepayCertaintyScreenTest {
         sendWithLostAnswer()
 
         assertEquals(0, gateway.confirmedPaths.size)
-        assertRecordUnknown()
+        assertNotSent()
         val notSaved = "No pudimos enviarla: tu celular no guardó el envío. Libera espacio e inténtalo de nuevo."
         count(notSaved).assertCountEquals(1)
         count("Reintentar").assertCountEquals(1)
 
         // Con el celular todavía lleno, decir que no pagó tampoco enseña a quién pagar.
         tapNotPaidYet()
-        assertRecordUnknown()
+        assertNotSent()
         count(BLOCKED).assertCountEquals(1)
     }
 
@@ -691,9 +700,16 @@ class PrepayCertaintyScreenTest {
         count("Todavía no pagué").assertCountEquals(0)
     }
 
-    private fun assertRecordUnknown() {
+    /** Se sabe que no llegó: se dice una vez, sin volver a preguntar si ya pagó. */
+    private fun assertNotSent() {
+        assertRecordUnknown(title = "Tu captura no se envió")
+        count("Espera antes de pagar").assertCountEquals(0)
+        count("¿Ya pagaste? Sube tu captura").assertCountEquals(0)
+    }
+
+    private fun assertRecordUnknown(title: String = "Espera antes de pagar") {
         assertNothingToPayWith()
-        count("Espera antes de pagar").assertCountEquals(1)
+        count(title).assertCountEquals(1)
         count("Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.").assertCountEquals(1)
         count("Todavía no pagué").assertCountEquals(1)
         count("Escríbenos por WhatsApp").assertCountEquals(1)

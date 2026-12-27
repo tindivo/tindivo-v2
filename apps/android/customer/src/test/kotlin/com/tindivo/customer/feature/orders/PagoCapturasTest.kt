@@ -157,7 +157,7 @@ internal abstract class PagoCapturasBase(
                 photo = "content://captura/1",
                 send = SendState.Sending,
                 recordUnknown = true,
-                tried = ProofRecord.Tried(0),
+                tried = true,
             ),
             hasta = "Subiendo…",
         )
@@ -172,9 +172,9 @@ internal abstract class PagoCapturasBase(
                 photo = "content://captura/1",
                 send = SendState.Failed(SendProblem.Offline),
                 recordUnknown = true,
-                tried = ProofRecord.Tried(0),
+                tried = true,
             ),
-            hasta = "Escríbenos por WhatsApp",
+            hasta = "Reintentar",
         )
 
     @Test
@@ -184,7 +184,7 @@ internal abstract class PagoCapturasBase(
             PrepayUiState(
                 info = PrepayInfoState.NotAwaiting,
                 recordUnknown = true,
-                tried = ProofRecord.Tried(0),
+                tried = true,
             ),
             hasta = "Escríbenos por WhatsApp",
         )

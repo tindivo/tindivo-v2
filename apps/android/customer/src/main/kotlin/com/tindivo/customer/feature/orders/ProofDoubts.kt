@@ -22,13 +22,21 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Una captura que se mandó confirmar sin que conste qué hizo el servidor con ella (C1D-003), en el prepago o en el pago
  * opcional. Solo lo que hace falta para no volver a mandar pagar al reabrir: de quién, de qué pedido y [attempt], el
- * `proofAttempt` que había antes de mandarla (si sube, la recibió y la rechazaron). Ni la imagen ni su ruta.
+ * `proofAttempt` que había antes de mandarla. Ni la imagen ni su ruta: de la ruta, solo [print], su huella, para reconocerla si el
+ * servidor la nombra. `null`: anotada antes de guardar huellas.
  */
 @Serializable
 data class ProofDoubt(
     val accountId: String,
     val orderId: String,
     val attempt: Int,
+    val print: String? = null,
+)
+
+/** Lo que el servidor tiene de un pedido: cuántas capturas recibió, y la huella de la última, la hayan rechazado o no. */
+data class ServerProof(
+    val attempts: Int,
+    val print: String?,
 )
 
 /** Un pedido del que ya consta, después de perderse el registro, que no quedó ninguna captura incierta. */
@@ -80,13 +88,8 @@ sealed interface ProofRecord {
         val doubt: ProofDoubt,
     ) : ProofRecord
 
-    /**
-     * Se quiso mandar una captura y no consta que llegara ([UnsavedOrder]). [attempt], los intentos que había, en la más alta;
-     * `null`: además se perdió el registro, y que se rechace un intento no aclara nada.
-     */
-    data class Tried(
-        val attempt: Int?,
-    ) : ProofRecord
+    /** Se quiso mandar una captura y no consta que llegara ([UnsavedOrder]): que rechacen otra no dice nada de esta. */
+    data object Tried : ProofRecord
 
     /** El registro se perdió y nada lo aclaró todavía. */
     data object Lost : ProofRecord
@@ -159,7 +162,8 @@ class ProofDoubts(
 
     /**
      * Se va a mandar una captura: se anota antes de la primera petición. Devuelve lo que consta del pedido; `null`: no quedó
-     * anotado ([stillCurrent]: ver [remember]). No lo quita ningún fallo ni un «no» del servidor: solo [settle] o [notPaidYet].
+     * anotado ([stillCurrent]: ver [remember]). No lo quita ningún fallo ni un «no» del servidor, tampoco que rechacen una
+     * captura: solo que llegue una posterior de este celular ([remember]), [settle] o [notPaidYet].
      */
     suspend fun markTried(
         order: UnsavedOrder,
@@ -184,7 +188,8 @@ class ProofDoubts(
     }
 
     /**
-     * Anota [doubt] sin quitar las que hubiera de ese pedido, y dice si quedó anotada. [stillCurrent] se mira DENTRO de la
+     * Anota [doubt] sin quitar las que hubiera de ese pedido, y dice si quedó anotada. Ocupa el lugar de las que no llegaron
+     * ([markTried]): desde aquí importa la última que se mandó. [stillCurrent] se mira DENTRO de la
      * escritura: si la sesión ya se cerró no anota nada, y así lo que olvida [forgetAccount] al borrar la cuenta no vuelve
      * a aparecer.
      */
@@ -197,41 +202,46 @@ class ProofDoubts(
         try {
             store.updateData { current ->
                 noted = stillCurrent()
-                if (noted) current.copy(doubts = current.doubts + doubt) else current
+                if (noted) current.remembering(doubt) else current
             }
         } catch (e: IOException) {
             pendingUnsaved += order
             throw e
         }
-        if (noted) pendingUnsaved -= order
+        if (noted) pendingUnsaved.removeAll { it.isOf(doubt.accountId, doubt.orderId) }
         return noted
     }
 
     /**
-     * La captura recién anotada con [doubt] no está en el aire: se retira solo esa, porque de las demás (de antes, o de otra
-     * pantalla) no se sabe nada. Que se quiso mandar sigue anotado ([markTried]); con [refused], el servidor le dijo que no, y
-     * consta con el intento de [doubt], que es el que él dio: que se rechace uno anterior no habla de ella. Devuelve lo que
-     * queda.
+     * La captura recién anotada con [doubt] no salió, o el servidor contestó que no: se retira solo esa, porque de las demás (de
+     * antes, o de otra pantalla) no se sabe nada, y queda como una que no llegó. Si era el reenvío de una que ya estaba en duda,
+     * esa sigue igual. Devuelve lo que queda.
      */
-    suspend fun withdraw(
-        doubt: ProofDoubt,
-        refused: Boolean,
-    ): ProofRecord =
+    suspend fun withdraw(doubt: ProofDoubt): ProofRecord =
         store
             .updateData { current ->
+                val left = current.doubts - doubt
                 val tried = UnsavedOrder(doubt.accountId, doubt.orderId, doubt.attempt)
                 // Si la duda ya no está, la cuenta se borró: no se vuelve a escribir nada suyo.
-                val isNew = refused && doubt in current.doubts && tried !in current.unsaved
-                current.copy(
-                    doubts = current.doubts - doubt,
-                    unsaved = if (isNew) current.unsaved + tried else current.unsaved,
-                )
+                val isNew = doubt in current.doubts && doubt !in left && tried !in current.unsaved
+                current.copy(doubts = left, unsaved = if (isNew) current.unsaved + tried else current.unsaved)
             }.recordOf(doubt.accountId, doubt.orderId)
 
     /**
-     * El servidor ya dijo en qué quedó el pedido hasta el intento [seen]: se retiran las dudas que aclara (la captura que se
-     * manda con [ProofDoubt.attempt] intentos hechos es el siguiente) y, con el registro perdido, el pedido queda aclarado
-     * ([stillCurrent]: ver [remember]). La de un intento posterior se queda, haya salido o no.
+     * Lo que queda por aclarar de un pedido con lo que el servidor tiene de él ([proof]), que puede ser de otro aparato. Una
+     * captura en duda se retira solo si es la que él nombra, y con ella las que se mandaron antes. Si su intento lo gastó otra, ya
+     * no puede llegar: queda como una que no llegó. Los intentos solo suben, así que una respuesta atrasada tampoco engaña.
+     */
+    suspend fun answer(
+        accountId: String,
+        orderId: UUID,
+        proof: ServerProof,
+    ): ProofRecord = store.updateData { it.answering(accountId, "$orderId", proof) }.recordOf(accountId, "$orderId")
+
+    /**
+     * El servidor recibió la captura de este celular, que es el intento [seen], o ya no queda nada que pagar ([ALL_ATTEMPTS]): se
+     * retira lo anotado hasta ahí (la captura que se manda con [ProofDoubt.attempt] intentos hechos es el siguiente) y, con el
+     * registro perdido, el pedido queda aclarado ([stillCurrent]: ver [remember]). La de un intento posterior se queda.
      */
     suspend fun settle(
         accountId: String,
@@ -292,14 +302,32 @@ private fun ProofDoubtsSnapshot.recordOf(
     orderId: String,
 ): ProofRecord {
     val doubt = doubts.filter { it.isOf(accountId, orderId) }.maxByOrNull { it.attempt }
-    val tried = unsaved.filter { it.isOf(accountId, orderId) }.maxOfOrNull { it.attempt }
     val isLost = lost && SettledOrder(accountId, orderId) !in settled
     return when {
         doubt != null -> ProofRecord.InDoubt(doubt)
-        tried != null -> ProofRecord.Tried(tried.takeUnless { isLost })
+        unsaved.any { it.isOf(accountId, orderId) } -> ProofRecord.Tried
         isLost -> ProofRecord.Lost
         else -> ProofRecord.Clear
     }
+}
+
+private fun ProofDoubtsSnapshot.remembering(doubt: ProofDoubt): ProofDoubtsSnapshot =
+    copy(
+        doubts = doubts + doubt,
+        unsaved = unsaved.filterNot { it.isOf(doubt.accountId, doubt.orderId) },
+    )
+
+/** Ver [ProofDoubts.answer]. */
+private fun ProofDoubtsSnapshot.answering(
+    accountId: String,
+    orderId: String,
+    proof: ServerProof,
+): ProofDoubtsSnapshot {
+    val reached = doubts.filter { it.isOf(accountId, orderId) && it.attempt < proof.attempts }
+    if (reached.isEmpty()) return this
+    val known = reached.indexOfLast { it.print != null && it.print == proof.print }
+    val lost = reached.drop(known + 1).map { UnsavedOrder(accountId, orderId, it.attempt) }
+    return copy(doubts = doubts - reached.toSet(), unsaved = (unsaved + lost).distinct())
 }
 
 private fun ProofDoubtsSnapshot.settling(

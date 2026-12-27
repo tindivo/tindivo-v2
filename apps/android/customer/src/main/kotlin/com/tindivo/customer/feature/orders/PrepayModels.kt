@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
+import com.tindivo.customer.session.sha256Hex
 
 /** La billetera de la cuenta del negocio; [Other] es una que esta versión no conoce (CLI-2). */
 internal enum class PayWallet { Yape, Plin, Other }
@@ -157,7 +158,7 @@ internal data class PrepayUiState(
     /** Con [recordUnknown], la persona dijo que no pagó y el celular no lo pudo guardar: le falta espacio. */
     val recordBlocked: Boolean = false,
     /** Con [recordUnknown], consta que se quiso mandar una captura y no que llegara (C1D-003). */
-    val tried: ProofRecord.Tried? = null,
+    val tried: Boolean = false,
 ) {
     /** Hay una captura incierta, o no se sabe si la hay. */
     val inDoubt: Boolean
@@ -237,19 +238,7 @@ internal data class PrepayUiState(
 
     /** El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó. */
     val doubtOutlivesOffer: Boolean
-        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried != null)
-
-    /**
-     * Con [attempts] intentos según el servidor, y ninguno en revisión, la captura de aquí ya se rechazó, u otra posterior, la
-     * mandara este aparato u otro. [known]: los que había antes de la que está en duda; los de una que no llegó van en [tried].
-     */
-    fun isRejectedBy(
-        attempts: Int,
-        known: Int,
-    ): Boolean {
-        val before = if (proofUncertain) known else tried?.attempt
-        return before != null && attempts > before
-    }
+        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried)
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
@@ -265,7 +254,7 @@ internal data class PrepayUiState(
             resendRefused = false,
             recordUnknown = false,
             recordBlocked = false,
-            tried = null,
+            tried = false,
         )
 }
 
@@ -327,6 +316,9 @@ internal enum class ProofPickerUse {
 
     /** Una captura que quizá llegó: se ofrece mandarla de nuevo (C1D-003). */
     Resend,
+
+    /** Una que no llegó: el aviso ya lo dice, así que va sin título y con la foto pequeña, para que «Reintentar» se vea. */
+    Retry,
 }
 
 /** Lo que la sección puede pedirle a su ViewModel. */
@@ -386,6 +378,14 @@ internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
 internal val GetPrepayInfo200ResponseData.isFinished: Boolean
     get() = status in FINISHED_STATUSES
 
+/** Ya no queda nada que pagar, así que ninguna captura importa: el pago está confirmado o el pedido terminó. */
+internal val GetPrepayInfo200ResponseData.closesDoubts: Boolean
+    get() = paymentVerifiedAt != null || isFinished
+
+/** Lo que el servidor tiene, para compararlo con lo anotado aquí. `comprobantePrepagoUrl` es la ruta en Storage, no una URL. */
+internal fun GetPrepayInfo200ResponseData.serverProof(): ServerProof =
+    ServerProof(attempts = proofAttempt, print = comprobantePrepagoUrl?.let(::sha256Hex))
+
 /** El servidor tiene una captura de este pedido y el negocio todavía no la revisó. */
 internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
     status == PROOF_IN_REVIEW || (paymentProofStatus == PENDING && paymentVerifiedAt == null)
@@ -412,18 +412,25 @@ internal fun PaymentTurn.isLate(known: Int): Boolean =
 
 /**
  * Hasta qué intento aclara el detalle las capturas en duda ([ProofDoubts.settle]); `null`: no dice nada de ellas. Todas, con el
- * pago confirmado o el pedido terminado; en el prepago, también la que está en revisión. Antes de que el negocio acepte no se
- * pudo mandar ninguna: aclara un registro perdido, pero no borra una que sí consta. Que el pedido cambie a otro estado (uno que
- * esta versión no conoce, o el siguiente del pago opcional) no resuelve nada (C1D-003).
+ * pago confirmado o el pedido terminado. Antes de que el negocio acepte no se pudo mandar ninguna: aclara un registro perdido,
+ * pero no borra una que sí consta. Una en revisión, o rechazada, puede ser de otro aparato y el detalle no dice cuál es: lo mira
+ * `prepay-info` ([ProofDoubts.answer]). Que el pedido cambie a otro estado (uno que esta versión no conoce, o el siguiente del
+ * pago opcional) no resuelve nada (C1D-003).
  */
 internal val PaymentTurn.settledAttempts: Int?
     get() =
         when {
             paid || status in FINISHED_STATUSES -> ALL_ATTEMPTS
+
             status == PENDING_ACCEPTANCE -> NO_ATTEMPTS
+
             !prepaid -> null
-            isProofInReview -> proofAttempts
+
+            // Sin intentos es la llamada de antes de aceptar; con uno, no dice de qué aparato es.
+            isProofInReview -> NO_ATTEMPTS.takeIf { proofAttempts == 0 }
+
             status in AFTER_PREPAYMENT -> ALL_ATTEMPTS
+
             else -> null
         }
 

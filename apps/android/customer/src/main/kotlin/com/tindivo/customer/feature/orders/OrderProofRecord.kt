@@ -74,10 +74,14 @@ internal class OrderProofRecord(
     }
 
     /** Ver [ProofDoubts.withdraw]. */
-    suspend fun withdraw(
-        doubt: ProofDoubt,
-        refused: Boolean,
-    ): ProofRecord? = orNull { doubts.withdraw(doubt, refused) }
+    suspend fun withdraw(doubt: ProofDoubt): ProofRecord? = orNull { doubts.withdraw(doubt) }
+
+    /** Ver [ProofDoubts.answer]. */
+    suspend fun answer(
+        account: String,
+        orderId: UUID,
+        proof: ServerProof,
+    ): ProofRecord? = orNull { doubts.answer(account, orderId, proof) }
 
     /** Ver [ProofDoubts.notPaidYet]. */
     suspend fun notPaidYet(

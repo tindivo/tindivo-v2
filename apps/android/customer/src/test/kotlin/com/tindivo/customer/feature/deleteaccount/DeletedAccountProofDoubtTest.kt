@@ -91,7 +91,7 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
             doubts.forgetAccount(A)
 
             assertEquals(ProofRecord.Clear, doubts.open(A, order))
-            assertEquals(ProofRecord.Tried(0), doubts.open(B, order))
+            assertEquals(ProofRecord.Tried, doubts.open(B, order))
             assertEquals(listOf(UnsavedOrder(B, "$order")), proofDoubts.data.value.unsaved)
         }
 

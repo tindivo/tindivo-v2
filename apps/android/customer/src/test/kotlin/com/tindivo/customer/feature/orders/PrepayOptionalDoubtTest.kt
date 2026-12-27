@@ -25,7 +25,7 @@ import java.io.IOException
 class PrepayOptionalDoubtTest : PrepayHarness() {
     private val memory = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(memory)
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
     private val opened = mutableListOf<Env>()
 
     private fun info(
