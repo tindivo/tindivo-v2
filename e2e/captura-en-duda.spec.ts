@@ -105,7 +105,7 @@ async function foto(page: Page, nombre: string) {
   const carpeta = process.env.CAPTURAS
   if (!carpeta) return
   await page.evaluate(() => document.fonts.ready)
-  await page.screenshot({ path: `${carpeta}/web-captura-${nombre}.png`, fullPage: true })
+  await page.screenshot({ path: `${carpeta}/web-captura-${nombre}.png` })
 }
 
 test.afterEach(async () => {
@@ -143,6 +143,10 @@ test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el 
   await page.reload()
   await expect(enDuda(page)).toBeVisible()
   await expect(cuenta(page)).toHaveCount(0)
+  // Cabe entera, sin quedar debajo de la barra fija.
+  const salida = await page.getByRole('button', { name: 'Todavía no pagué' }).boundingBox()
+  const barra = await page.getByRole('button', { name: 'Subir captura' }).boundingBox()
+  expect((salida?.y ?? 0) + (salida?.height ?? 0)).toBeLessThan(barra?.y ?? 0)
   await foto(page, '3-al-recargar')
 
   // Y sigue siendo el primer intento.

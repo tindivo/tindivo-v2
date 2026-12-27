@@ -161,8 +161,10 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
 
                 {/* Por dónde le va a llegar el aviso. Va pegado al estado y
                     encima de las acciones porque responde a la pregunta que
-                    nace justo al leer «Preparando»: «¿y cómo me entero?». */}
-                {enEspera && (
+                    nace justo al leer «Preparando»: «¿y cómo me entero?».
+                    Con una captura en duda no va: empujaba lo único que
+                    importa entonces fuera de la vista. */}
+                {enEspera && !capturaEnDuda && (
                   <TrackingAlertChannel canal={canalAviso} pantalla={pantallaEncendida} />
                 )}
 
