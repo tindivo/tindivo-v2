@@ -33,9 +33,11 @@ export function sesionDe(id: string, segundos = 3600) {
 }
 
 /** Entra esa cuenta desde otra pestaña. */
-export function entra(id: string, segundos?: number) {
+export function entra(id: string, segundos?: number, correo = `${id}@correo.pe`) {
+  const sesion = sesionDe(id, segundos)
+  sesion.user.email = correo
   // biome-ignore lint/suspicious/noDocumentCookie: es donde la guarda la librería.
-  document.cookie = `${CLAVE}=base64-${b64(sesionDe(id, segundos))}; path=/`
+  document.cookie = `${CLAVE}=base64-${b64(sesion)}; path=/`
 }
 export function guardada(): string | null {
   const texto = document.cookie.split('; ').find((c) => c.startsWith(`${CLAVE}=`))

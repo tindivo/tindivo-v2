@@ -199,7 +199,7 @@ it.each([
   [
     'el servidor no confirmó los demás',
     Object.assign(new Error('x'), { code: 'global_sign_out_unconfirmed' }),
-    'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.',
+    'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
   ],
   [
     'no hay red',

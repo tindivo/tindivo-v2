@@ -19,8 +19,17 @@ type Phase = 'loading' | 'signed-out' | 'other' | 'ready' | 'working' | 'done'
 
 interface Account {
   id: string
-  /** Cómo se le dice a la persona cuál es: su correo. */
-  label: string
+  email: string
+}
+
+/** Cómo se le dice a la persona cuál es, detrás de «la cuenta»: por su correo o, sin él, por su final. */
+function AccountName({ account }: { account: Account | null }) {
+  return (
+    <>
+      {account?.email ? 'de ' : 'terminada en '}
+      <strong className="break-all text-ink">{account?.email || account?.id.slice(-4)}</strong>
+    </>
+  )
 }
 
 /**
@@ -43,7 +52,7 @@ export function DeleteAccountPanel() {
       setPhase('signed-out')
       return
     }
-    setAccount({ id: user.id, label: user.email || `terminada en ${user.id.slice(-8)}` })
+    setAccount({ id: user.id, email: user.email ?? '' })
     if (openedForAnother(user.id)) {
       setPhase('other')
       return
@@ -107,8 +116,7 @@ export function DeleteAccountPanel() {
       {phase === 'other' && (
         <>
           <p role="alert" className="text-[14px] leading-[1.55] text-ink/75">
-            No borramos nada: ahora está abierta la cuenta de{' '}
-            <strong className="break-all text-ink">{account?.label}</strong>.
+            No borramos nada: ahora está abierta la cuenta <AccountName account={account} />.
           </p>
           <Link
             href="/cuenta"
@@ -122,9 +130,8 @@ export function DeleteAccountPanel() {
       {(phase === 'ready' || phase === 'working') && (
         <>
           <p className="text-[14px] leading-[1.55] text-ink/75">
-            Vas a borrar la cuenta de{' '}
-            <strong className="break-all text-ink">{account?.label}</strong>. Esto no se puede
-            deshacer. Para confirmar, escribe <strong className="text-ink">{CONFIRM_WORD}</strong>.
+            Vas a borrar la cuenta <AccountName account={account} />. Esto no se puede deshacer.
+            Para confirmar, escribe <strong className="text-ink">{CONFIRM_WORD}</strong>.
           </p>
           <input
             value={typed}

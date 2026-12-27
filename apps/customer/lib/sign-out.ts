@@ -8,15 +8,15 @@ import { getSupabaseBrowser } from './supabase/client'
 /**
  * `error`: la sesión sigue abierta (sin red, un fallo del servidor, o no contestó a tiempo). Quien pulsó NO ha salido, y
  * se le dice.
- * `unconfirmed`: solo al cerrar en todos. La sesión de aquí ya no vale, así que el servidor no cerró las demás y
- * reintentar no sirve: hay que entrar otra vez.
+ * `unconfirmed`: solo al cerrar en todos. La sesión de aquí ya no valía, así que el servidor no cerró las demás y
+ * reintentar no sirve: hay que entrar otra vez. En este navegador ya se salió.
  * `stale`: mientras se cerraba entró otra cuenta en este navegador; no se toca nada suyo.
  */
 export type SignOutResult = 'ok' | 'error' | 'unconfirmed' | 'stale'
 
 export const SIGN_OUT_MESSAGE = {
   error: 'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.',
-  unconfirmed: 'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.',
+  unconfirmed: 'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
 }
 
 /** El servidor contestó que esa sesión no vale; sin red o con un 5xx no dijo nada. */
@@ -60,9 +60,18 @@ async function salir(
     () => !entroOtra(cuenta),
   )
   let vencido = false
+  let cerradaAqui = false
   /** Al cerrar en todos: ¿sirve reintentar con la sesión que queda? */
-  const noCerro = (error: unknown): SignOutResult =>
-    rechazada(error) || savedAccount(getSupabaseBrowser()) === null ? 'unconfirmed' : 'error'
+  const noCerro = async (error: unknown): Promise<SignOutResult> => {
+    // auth-js conserva la que el servidor rechaza con `bad_jwt` o `user_not_found`, y con ella guardada /entrar devuelve
+    // a Cuenta sin pedir el ingreso: se cierra la de aquí.
+    if (rechazada(error) && savedAccount(getSupabaseBrowser()) !== null) {
+      await signOutLocal(getSupabaseBrowser(), cuenta).catch(() => {})
+      if (entroOtra(cuenta)) return 'stale'
+      cerradaAqui = savedAccount(getSupabaseBrowser()) === null
+    }
+    return savedAccount(getSupabaseBrowser()) === null ? 'unconfirmed' : 'error'
+  }
   const intentar = async (): Promise<SignOutResult> => {
     if (primera) {
       const { session } = (await primera).data
@@ -104,8 +113,8 @@ async function salir(
   const resultado = await Promise.race([intento, plazo])
   clearTimeout(reloj)
   // Con `stale` no se hace nada: el freno era de la sesión que se fue.
-  if (resultado === 'ok') freno.signedOut()
-  if (resultado === 'error' || resultado === 'unconfirmed') freno.release()
+  if (resultado === 'ok' || cerradaAqui) freno.signedOut()
+  else if (resultado === 'error' || resultado === 'unconfirmed') freno.release()
   // El servidor contestó pasado el plazo y la cerró: los avisos que se recuperaron se sueltan.
   if (vencido) void intento.then((tarde) => tarde === 'ok' && freno.signedOut())
   return resultado

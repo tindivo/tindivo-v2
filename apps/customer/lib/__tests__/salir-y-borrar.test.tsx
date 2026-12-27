@@ -10,6 +10,7 @@ import {
   red,
   reposar,
   sinSesion,
+  suscribir,
 } from './navegador'
 
 /** Borrar la cuenta y cerrar sesión, con las pantallas de verdad: qué se envía, qué queda y qué ve la persona. */
@@ -145,6 +146,15 @@ describe('borrar la cuenta', () => {
     esDeOtra(p, 'cliente-b')
     // Recargar tampoco: la página sigue siendo de quien la abrió, aunque entrara directo.
     esDeOtra(await abrirPanel(), 'cliente-b')
+  })
+
+  it('sin correo se dice en qué termina, bien escrito', async () => {
+    entra('cliente-sin-correo-a1b2', undefined, '')
+    const p = await abrirPanel()
+    expect(p.caja.textContent).toContain('Vas a borrar la cuenta terminada en a1b2. Esto no se')
+    entra('cliente-sin-correo-c3d4', undefined, '')
+    const otra = await abrirPanel()
+    expect(otra.alerta()).toBe('No borramos nada: ahora está abierta la cuenta terminada en c3d4.')
   })
 
   it('B entra mientras el servidor borra la de A: se borra la de A y B conserva su sesión', async () => {
@@ -324,23 +334,25 @@ describe.each([
   const segunCuales = (p: Pantalla) => {
     if (scope === 'global') {
       expect(p.alerta()).toContain(
-        'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.',
+        'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
       )
       expect(p.alerta()).not.toContain('internet')
       expect(p.caja.querySelector('[role=alert] a')?.getAttribute('href')).toBe(
         '/entrar?next=/cuenta',
       )
       expect(ir.replace).not.toHaveBeenCalled()
-      return
+    } else {
+      expect(ir.replace).toHaveBeenCalledWith('/')
+      expect(p.alerta()).toBeNull()
     }
-    expect(ir.replace).toHaveBeenCalledWith('/')
-    expect(p.alerta()).toBeNull()
+    // También para «Entrar»: con la sesión guardada, /entrar devuelve a Cuenta en vez de pedirla.
     expect(guardada()).toBeNull()
   }
 
   it.each([
     [401, 'bad_jwt'],
     [403, 'session_not_found'],
+    [403, 'user_not_found'],
     [404, 'user_not_found'],
   ])('el servidor ya no la acepta (%i %s): solo vale en este', async (status, error_code) => {
     const p = await abrirCuenta()
@@ -402,6 +414,44 @@ it.each([
   expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
   expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
   expect(guardada()).toBeNull()
+})
+
+it('todos, el servidor ya no la acepta y B entra mientras se cierra la de aquí: la de B no se toca', async () => {
+  entra('cliente-a')
+  const cierre = pausa<Response>()
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+    '/logout': () => cierre.espera,
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  const fin = signOutEverywhereDevice('cliente-a')
+  await vi.waitFor(() => expect(cambios()).toEqual(['cliente-a POST /auth/v1/logout?scope=local']))
+  entra('cliente-b')
+  cierre.soltar(Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }))
+  expect(await fin).toBe('stale')
+  expect(guardada()).toBe('cliente-b')
+})
+
+it('todos, el servidor ya no la acepta y la de aquí no se pudo cerrar: sigue dentro y el aviso es el de la red', async () => {
+  entra('cliente-a')
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+    '/logout': () => Promise.reject(new TypeError('Failed to fetch')),
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(guardada()).toBe('cliente-a')
+})
+
+it('todos, y el servidor ya no la acepta: este navegador deja de recibir avisos', async () => {
+  entra('cliente-a')
+  suscribir()
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
+  await vi.waitFor(() => expect(red.viva).toBeNull())
 })
 
 it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra, pero no se da por hecho', async () => {

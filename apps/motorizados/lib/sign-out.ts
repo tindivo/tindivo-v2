@@ -61,7 +61,7 @@ class OtherDevicesOpenError extends Error {
 /** Qué decirle a quien pidió cerrar en todos y no se pudo: con la sesión de aquí perdida, no es cosa de la red. */
 export function signOutEverywhereMessage(err: unknown): string {
   return (err as { code?: string } | null)?.code === 'global_sign_out_unconfirmed'
-    ? 'No pudimos cerrar tus otros equipos. Entra otra vez y repítelo.'
+    ? 'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.'
     : 'No se pudo completar. Revisa tu conexión e intenta de nuevo.'
 }
 
