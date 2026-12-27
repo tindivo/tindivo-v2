@@ -758,6 +758,8 @@
     <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
     <!-- El celular perdió el registro de capturas, o no lo puede leer ni escribir (C1D-005). Textos aprobados por Jesús el 2026-12-25. -->
     <string name="prepay_record_unknown_body">Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.</string>
+    <!-- Se quiso mandar una captura y no llegó (C1D-003): texto PENDIENTE de aprobación de Jesús -->
+    <string name="prepay_not_sent_title">Tu captura no se envió</string>
     <string name="prepay_not_paid_yet">Todavía no pagué</string>
     <string name="prepay_not_paid_blocked">Tu celular no pudo guardar tu respuesta. Libera espacio e inténtalo de nuevo.</string>
     <string name="prepay_help">Escríbenos por WhatsApp</string>
@@ -794,6 +796,8 @@
     <string name="prepay_change">Cambiar</string>
     <string name="prepay_send">Enviar comprobante</string>
     <string name="prepay_sending">Subiendo…</string>
+    <!-- Salir de la pantalla corta el envío: texto PENDIENTE de aprobación de Jesús -->
+    <string name="prepay_sending_stay">No salgas todavía.</string>
     <string name="prepay_sent">Recibimos tu comprobante. El negocio lo está revisando.</string>
     <string name="prepay_retry">Reintentar</string>
     <string name="prepay_pick_other">Elegir otra captura</string>

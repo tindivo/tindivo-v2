@@ -63,6 +63,8 @@ export async function POST(
       // pero el tipo generado no admite null (mismo caso que create_courier_order).
       p_payment_method: (body.paymentMethod ?? null) as unknown as string,
       p_cancel_reason: (body.failReason ?? null) as unknown as 'other',
+      // Solo si viene (0313): sin él, la llamada es la de siempre.
+      ...(body.expectedAcceptedAt ? { p_expected_accepted_at: body.expectedAcceptedAt } : {}),
     })
     if (error) {
       if (error.code === 'P0001') {

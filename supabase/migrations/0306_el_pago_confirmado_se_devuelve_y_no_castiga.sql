@@ -40,8 +40,8 @@
 --       (`payment_verified_at IS NULL`): la misma pregunta que ya hace el recojo desde la 0224.
 --       Cubre el pago único confirmado y también el prepago verificado (Jesús eligió «a todo
 --       pago confirmado»). El evento `CustomerNoShow` sale siempre y ahora dice `paid` y
---       `strike`, como el del recojo. Fuera de esta rama y de la guardia del punto 2 bis, la
---       función es byte a byte la 0303.
+--       `strike`, como el del recojo. Fuera de esta rama y de las guardias de los puntos 2 bis y 2 ter,
+--       la función es byte a byte la 0303.
 --
 --   2 bis · `advance_order`, rama de validación de `cancel` (Jesús, 2026-12-20). El negocio
 --       solo cancela como `business_cancelled` y el admin como `admin_cancelled`; cualquier otro
@@ -49,6 +49,13 @@
 --       un motivo armado a mano (`no_show`, `customer_cancelled`, `proof_rejected_final`) para
 --       que el trigger no registrara la devolución; el hueco ya existía en el prepago. Ninguna
 --       app manda hoy otro motivo (negocios: `business_cancelled`; admin: `admin_cancelled`).
+--
+--   2 ter · `advance_order`, rama de validación de `release` (D-R2-3, Codex lote D). Un «soltar» que
+--       el teléfono dio por fallido puede seguir vivo en el servidor y aplicarse después de lo que el
+--       motorizado hizo a continuación. La app manda lo que veía al tocar (`expectedStatus` y
+--       `expectedHeadingAt`) y aquí, con la fila ya bloqueada, se rechaza con P0001 si después marcó
+--       «Llegué» o si soltó el pedido y lo volvió a tomar (`heading_at` se borra al soltar y se pone al
+--       tomar: identifica la asignación). Una app que no los manda sigue como antes.
 --
 --   3 · `delivery_payment_proof_next_attempt` (DA-30). El segundo intento de captura solo se da
 --       si el primero está rechazado: con una captura todavía en revisión responde
@@ -625,6 +632,15 @@ BEGIN
 
       IF v_order.status NOT IN ('heading_to_restaurant', 'waiting_at_restaurant') THEN
         RAISE EXCEPTION 'El pedido no está en un estado que permita soltarlo' USING errcode = 'P0001';
+      END IF;
+
+      -- UN «SOLTAR» VIEJO NO DESHACE LO QUE SE HIZO DESPUES (0306, D-R2-3). Al reves no se rechaza: si
+      -- el motorizado ya veia «en el local» y aqui aun va de camino, su «Llegue» no ha salido del
+      -- telefono y soltar es lo ultimo que toco.
+      IF (p_params ->> 'expectedStatus' = 'heading_to_restaurant' AND v_order.status = 'waiting_at_restaurant')
+         OR (p_params ->> 'expectedHeadingAt' IS NOT NULL
+             AND (p_params ->> 'expectedHeadingAt')::timestamptz IS DISTINCT FROM v_order.heading_at) THEN
+        RAISE EXCEPTION 'Este pedido cambió y sigue a tu cargo. Suéltalo otra vez si aún quieres.' USING errcode = 'P0001';
       END IF;
 
       v_release_reason := NULLIF(p_params ->> 'reason', '');

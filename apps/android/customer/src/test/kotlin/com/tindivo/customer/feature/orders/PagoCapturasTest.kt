@@ -82,6 +82,21 @@ internal abstract class PagoCapturasBase(
         )
     }
 
+    /** La captura opcional, cuando el servidor deja de ofrecer el pago. */
+    protected fun retirada(
+        nombre: String,
+        estado: PrepayUiState,
+        hasta: String,
+    ) = captura("seguimiento_$nombre", antes = { onNodeWithText(hasta).performScrollTo() }) {
+        OrderDetailScreen(
+            state = OrderDetailUiState.Loaded(pedido),
+            onRetry = {},
+            onOpenLink = {},
+            onBack = {},
+            prepay = estado,
+        )
+    }
+
     /** El prepago normal cuando no se manda transferir (C1D-001, C1D-003 y C1D-005). */
     protected fun prepago(
         nombre: String,
@@ -129,6 +144,48 @@ internal abstract class PagoCapturasBase(
         prepago(
             "prepago_sin_registro",
             PrepayUiState(info = normal, countdown = PrepayCountdown.Remaining(8), recordUnknown = true),
+            hasta = "Escríbenos por WhatsApp",
+        )
+
+    @Test
+    fun `prepago con la captura subiendo`() =
+        prepago(
+            "prepago_captura_subiendo",
+            PrepayUiState(
+                info = normal,
+                countdown = PrepayCountdown.Remaining(8),
+                photo = "content://captura/1",
+                send = SendState.Sending,
+                recordUnknown = true,
+                tried = true,
+            ),
+            hasta = "Subiendo…",
+        )
+
+    @Test
+    fun `prepago con la captura que no se pudo enviar`() =
+        prepago(
+            "prepago_captura_fallo",
+            PrepayUiState(
+                info = normal,
+                countdown = PrepayCountdown.Remaining(8),
+                photo = "content://captura/1",
+                send = SendState.Failed(SendProblem.Offline),
+                recordUnknown = true,
+                tried = true,
+            ),
+            hasta = "Reintentar",
+        )
+
+    @Test
+    fun `pago opcional retirado con una captura que no llego`() =
+        retirada(
+            "pago_opcional_retirado",
+            PrepayUiState(
+                info = PrepayInfoState.NotAwaiting,
+                recordUnknown = true,
+                tried = true,
+            ),
             hasta = "Escríbenos por WhatsApp",
         )
 

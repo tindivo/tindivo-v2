@@ -16,7 +16,7 @@
  * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
-import { lastDirectPlace } from './direct-actions'
+import { isActionInFlight, lastDirectPlace } from './direct-actions'
 import { createEntryStore } from './entry-store'
 import { NEXT_STATUS, statusRank } from './reconcile'
 import { sessionOwner } from './session-scope'
@@ -33,7 +33,10 @@ export interface QueuedTransition {
   touchedAt?: number
   /** Número visible del pedido, para el aviso si el servidor lo niega. Opcional: los items viejos no lo traen. */
   shortId?: string
-  /** El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. Los items viejos no lo traen. */
+  /**
+   * El `user.id` de quien la encoló: de él es el aviso si el servidor la niega. No lo traen los items viejos, ni una
+   * entrega tocada antes de saber de quién es la sesión: a los dos se lo pone el servidor (`adoptLegacy`).
+   */
   ownerId?: string
   /** Cuántas veces el servidor contestó con un fallo pasajero (5xx, 401, 429…) al reenviarla. */
   fails?: number
@@ -94,16 +97,16 @@ export function enqueue(item: QueuedTransition): boolean {
 }
 
 /**
- * Lo que esta pestaña guardó ANTES de enviarlo, porque espera a una acción anterior (K2). Mientras lo lleve ella, la
+ * Lo que esta pestaña guardó ANTES de enviarlo: toda entrega o «no apareció» (K2, CAX-D-004). Mientras lo lleve ella, la
  * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más. Por lo
- * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera.
+ * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera o viaja.
  *
- * La copia se retira cuando el servidor contesta. Con la misma cuenta dentro, también con un 500 o un 401 de la API: el
- * error sale en la hoja y quien tocó decide. Sin respuesta, o si ya entró otra cuenta y el fallo es pasajero, se queda.
+ * La copia se retira cuando el servidor decide: la registra, o la niega (y entonces queda el aviso). Un 500, un 401 o la
+ * falta de red no deciden nada: se queda, y la envía la cola.
  */
 const held = new Set<string>()
 
-/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en esta espera. */
+/** Guarda la acción y se la reserva a esta pestaña. Con `false` no cupo: solo vive en este envío. */
 export function hold(item: QueuedTransition): boolean {
   held.add(item.key)
   if (enqueue(item)) return true
@@ -117,7 +120,9 @@ export function isHeld(key: string): boolean {
 
 /** Esta pestaña ya no la lleva: lo que siga guardado es de la cola. */
 export function unhold(key: string): void {
-  if (held.delete(key)) notify()
+  held.delete(key)
+  // Aunque no la llevara: ya no viaja (`isClosing`).
+  notify()
 }
 
 /** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
@@ -138,6 +143,31 @@ export function peekAll(): QueuedTransition[] {
 export function remove(key: string) {
   store.drop(key)
   notify()
+}
+
+/**
+ * Acciones que cierran el pedido: si no quedan registradas, el motorizado cree que terminó y el pedido sigue abierto.
+ * Nunca se pierden en silencio (D-004).
+ */
+export const CLOSES_ORDER: ReadonlySet<string> = new Set(['deliver', 'no_show'])
+
+/**
+ * ¿Hay una entrega o un «no apareció» de este pedido viajando o pendiente de confirmar? Mientras tanto ninguna pantalla
+ * ofrece cobrar ni cerrar otra vez: el dinero ya está cobrado, y la segunda podría salir con otro pago.
+ *
+ * Una sin dueño cuenta hasta que el servidor diga que no es de esta cuenta.
+ */
+export function isClosing(orderId: string): boolean {
+  if ([...CLOSES_ORDER].some((action) => isActionInFlight(orderId, action))) return true
+  const owner = sessionOwner()
+  return peekAll().some(
+    (i) =>
+      i.orderId === orderId &&
+      CLOSES_ORDER.has(i.action) &&
+      (i.ownerId == null
+        ? owner == null || !checked.has(checkedKey(owner, i.key))
+        : i.ownerId === owner),
+  )
 }
 
 /** Lo que encoló la versión anterior: sin dueño. */
@@ -165,13 +195,15 @@ export function legacyToCheck(ownerId: string): QueuedTransition[] {
 
 /**
  * ¿Toca avisar a esta cuenta de algo heredado (D-006)? Solo mientras falte preguntarle al servidor por alguno, o haya
- * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa.
+ * uno suyo ya adoptado que aún no salió. Lo que el servidor dijo que no es suyo no le avisa, ni lo que esta pestaña está
+ * enviando ahora.
  */
 export function legacyNeedsNotice(ownerId: string): boolean {
   return peekAll().some(
     (i) =>
-      (i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
-      (i.ownerId === ownerId && i.legacy === true),
+      !held.has(i.key) &&
+      ((i.ownerId == null && !checked.has(checkedKey(ownerId, i.key))) ||
+        (i.ownerId === ownerId && i.legacy === true)),
   )
 }
 

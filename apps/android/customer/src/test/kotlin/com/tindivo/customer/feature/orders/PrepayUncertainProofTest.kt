@@ -16,7 +16,7 @@ import java.io.IOException
 
 /**
  * C1D-003 (Codex, Ronda 1), en el ViewModel: la confirmación de una captura del prepago normal se pierde. Queda incierta
- * hasta que el servidor diga algo que la resuelva: que la tiene, que la rechazó o que el pedido ya no espera el pago.
+ * hasta que el servidor diga algo que la resuelva: que la tiene, que la rechazó, que está pagado o que el pedido terminó.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrepayUncertainProofTest : PrepayHarness() {
@@ -176,7 +176,7 @@ class PrepayUncertainProofTest : PrepayHarness() {
         }
 
     @Test
-    fun `el reintento con un 409 retira la oferta y la duda`() =
+    fun `el reintento con un 409 retira la oferta, y la duda sigue hasta que el detalle diga en que quedo`() =
         runTest(dispatcher) {
             val env = uncertain()
             env.gateway.confirmResults +=
@@ -186,7 +186,13 @@ class PrepayUncertainProofTest : PrepayHarness() {
             runCurrent()
 
             assertEquals(PrepayInfoState.NotAwaiting, env.state.info)
+            assertTrue(env.state.proofUncertain)
+            assertEquals(1, env.state.refreshRequests)
+
+            env.viewModel.onPaymentWait(null, PaymentTurn("validando", 1))
+            runCurrent()
             assertFalse(env.state.proofUncertain)
+            assertEquals(SendState.Sent, env.state.send)
         }
 
     // --- I-1 y M-2: el servidor registró la captura 1, el negocio la rechazó y el teléfono todavía no lo sabe. ---

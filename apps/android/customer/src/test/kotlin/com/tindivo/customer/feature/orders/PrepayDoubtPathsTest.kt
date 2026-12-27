@@ -32,7 +32,7 @@ import java.io.IOException
 class PrepayDoubtPathsTest : PrepayHarness() {
     private val memory = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(memory)
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
     private val awaiting = PaymentTurn("awaiting_payment", 0)
     private val firstRejected = ApiResult.Success(prepayInfo(proofAttempt = 1, paymentProofStatus = "rejected"))
 
@@ -164,7 +164,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
             doubts.open(PREPAY_ACCOUNT, ORDER_ID) { false }
 
             assertEquals(emptyList<UnsavedOrder>(), memory.data.value.unsaved)
-            assertEquals(ProofRecord.Lost, doubts.open(PREPAY_ACCOUNT, ORDER_ID) { true })
+            assertEquals(ProofRecord.Tried, doubts.open(PREPAY_ACCOUNT, ORDER_ID) { true })
         }
 
     @Test
@@ -180,17 +180,17 @@ class PrepayDoubtPathsTest : PrepayHarness() {
 
             record().open(PREPAY_ACCOUNT, ORDER_ID) { false }
 
-            assertEquals(ProofRecord.Lost, record().open(PREPAY_ACCOUNT, ORDER_ID) { true })
+            assertEquals(ProofRecord.Tried, record().open(PREPAY_ACCOUNT, ORDER_ID) { true })
         }
 
     @Test
     fun `A1 la quitan el servidor, un envio anotado o decir que no se pago`() =
         runTest(dispatcher) {
-            val received = ApiResult.Success(prepayInfo(status = "validando", canUploadProof = false, proofAttempt = 1))
+            val paid = ApiResult.Success(prepayInfo(paymentVerifiedAt = "2026-11-10T15:00:00Z"))
             val ways =
                 mapOf<String, (Env) -> Unit>(
                     "servidor" to {
-                        it.gateway.infoResult = received
+                        it.gateway.infoResult = paid
                         it.viewModel.load()
                     },
                     "envío" to { send(it, ApiResult.Success(Unit)) },
@@ -212,22 +212,21 @@ class PrepayDoubtPathsTest : PrepayHarness() {
         }
 
     @Test
-    fun `recien intentado enviar, un toque en Todavia no pague no ensena a quien pagar`() =
+    fun `recien intentado enviar, Todavia no pague solo ensena como pagar si el celular lo guarda`() =
         runTest(dispatcher) {
             val env = notSaved()
-            disk.failWrites = false
-            env.viewModel.load()
-            runCurrent()
-
-            assertFalse(env.state.canSayNotPaid)
-            env.viewModel.onNotPaidYet()
-            env.viewModel.onPhotoPicked(PHOTO_B)
+            assertTrue(env.state.canSayNotPaid)
             env.viewModel.onNotPaidYet()
             runCurrent()
-
             assertNotPayable(env)
-            // No queda sin salida: ahora que el disco guarda, la captura se puede mandar.
+            assertTrue(env.state.recordBlocked)
+            // La captura sigue ahí para reintentar.
             assertTrue(env.state.canSend)
+
+            disk.failWrites = false
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertTrue(env.payable)
         }
 
     @Test
@@ -258,7 +257,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
                     "con otra lectura del detalle" to { it.detail(awaiting) },
                 )
             for ((label, retry) in retries) {
-                disk.failNextWrites = 1
+                disk.failNextWrites = 2
                 val env = open()
                 assertTrue(label, env.state.recordUnknown)
 
@@ -273,7 +272,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
     @Test
     fun `M2 en el pago opcional se recupera con el sondeo`() =
         runTest(dispatcher) {
-            disk.failNextWrites = 1
+            disk.failNextWrites = 2
             val optional = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
             val env = open { gateway.infoResult = optional }
             assertTrue(env.state.recordUnknown)
@@ -288,7 +287,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
     fun `M2 si el disco vuelve con una duda que el servidor ya contesto, no se queda tapado`() =
         runTest(dispatcher) {
             memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
-            disk.failNextWrites = 1
+            disk.failNextWrites = 2
             val env = open { gateway.infoResult = firstRejected }
             assertTrue(env.state.recordUnknown)
 
@@ -327,8 +326,10 @@ class PrepayDoubtPathsTest : PrepayHarness() {
     fun `A2 el rechazo de la segunda si la aclara`() =
         runTest(dispatcher) {
             val env = open { gateway.infoResult = firstRejected }
+            env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
             send(env, offline())
 
+            env.gateway.infoResult = ApiResult.Success(prepayInfo(proofAttempt = 2, paymentProofStatus = "rejected"))
             env.detail(awaiting.copy(proofAttempts = 2))
             runCurrent()
 
@@ -380,9 +381,12 @@ class PrepayDoubtPathsTest : PrepayHarness() {
             env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
             // El rechazo de la primera llega entre la nota y la confirmación de la segunda.
             afterWrite = {
-                afterWrite = {}
-                assertEquals(listOf(doubt.copy(attempt = 1)), memory.data.value.doubts)
-                env.detail(awaiting.copy(proofAttempts = 1))
+                val noted = memory.data.value.doubts
+                if (noted.isNotEmpty()) {
+                    afterWrite = {}
+                    assertEquals(listOf(proofDoubt(attempt = 1)), noted)
+                    env.detail(awaiting.copy(proofAttempts = 1))
+                }
             }
             env.viewModel.onPhotoPicked(PHOTO_A)
             env.viewModel.send()
@@ -390,7 +394,10 @@ class PrepayDoubtPathsTest : PrepayHarness() {
 
             assertEquals(emptyList<String>(), env.gateway.confirmedPaths)
             assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
-            assertFalse(env.state.inDoubt)
+            assertFalse(env.state.proofUncertain)
+            // Se quiso mandar y no llegó: lo que rechazaron era otra.
+            assertNotPayable(env)
+            assertTrue(env.state.canSayNotPaid)
         }
 
     @Test
@@ -453,7 +460,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
     }
 
     @Test
-    fun `A3 si al segundo envio le dicen que no, el rechazo de la primera si se ve`() =
+    fun `A3 si al segundo envio le dicen que no, el rechazo de la primera aclara solo la primera`() =
         runTest(dispatcher) {
             memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
             val env = open()
@@ -461,8 +468,10 @@ class PrepayDoubtPathsTest : PrepayHarness() {
             env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
             send(env, refusal(422), PHOTO_B)
 
-            assertFalse(env.state.inDoubt)
+            assertFalse(env.state.proofUncertain)
             assertEquals(emptyList<ProofDoubt>(), memory.data.value.doubts)
+            assertNotPayable(env)
+            assertTrue(env.state.canSayNotPaid)
         }
 
     // --- El «no» del servidor a otra captura ---
@@ -479,7 +488,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
                 )
             for (answer in answers) {
                 memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
-                disk.failNextWrites = 1
+                disk.failNextWrites = 2
                 val env = open()
                 assertTrue("$answer", env.state.recordUnknown)
 

@@ -39,8 +39,7 @@ la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escrib
 `push_subscriptions` y `push_devices`), no toca nada de la `0302` a la `0311` y la API de esta entrega la necesita para
 activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Para
 quitarla sola, primero va la API anterior y después `supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`,
-copiado a una migración nueva: no borra ningún registro. Los números de esta guía son el siguiente al último del repo; si hay
-más, se corren.
+copiado a una migración nueva: no borra ningún registro.
 
 **Antes del push de la `0312`**, esta consulta, de solo lectura, tiene que dar `t|t|0|0`: se puede crear la clave foránea, apunta
 a la clave primaria, y ni una restricción ni un trigger de borrado ajenos al repo pueden frenar un cierre de sesión. Si no,
@@ -57,6 +56,13 @@ select has_table_privilege('postgres', 'auth.sessions', 'references') as puede_c
          where tgrelid in ('public.push_subscriptions'::regclass, 'public.push_devices'::regclass)
            and not tgisinternal and tgtype & 8 = 8) as triggers_de_borrado;
 ```
+
+**La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
+`heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la
+necesita para los pasos de Entregas. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a
+pedir. Para quitarla sola, primero va la API anterior y después
+`supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, copiado a una migración nueva: no cambia
+ningún dato. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
@@ -81,7 +87,7 @@ pedido se cobra al entregar.
 1. **Ensaya** (sección de abajo) y deja lista la primera migración, en una rama nueva, con el número siguiente al último:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar apagar 0313
+   node scripts/version-final-recuperacion.mjs armar apagar 0314
    ```
 
    Pásala por Codex. **Antes del push, resuelve los pagos únicos vivos** (sección «Quien ya transfirió»): mientras se pueda
@@ -99,7 +105,7 @@ pedido se cobra al entregar.
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0314
+   node scripts/version-final-recuperacion.mjs armar revertir 0315
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.
@@ -168,6 +174,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 - Dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`).
 - Una sesión de admin vuelve a poder escribir tablas del servidor (`0307`).
 - El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
+- Un «soltar» que llega tarde vuelve a poder quitarle el pedido al motorizado que siguió con él (`0306`).
 - Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
 - `validationMinutes` vuelve al valor que tenía antes de la `0305`, si nadie lo cambió después: el negocio puede quedarse con
   menos de 8 minutos para validar.
@@ -179,7 +186,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 2. En una rama nueva, con el número siguiente. Pásala por Codex y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar recuperar 0315
+   node scripts/version-final-recuperacion.mjs armar recuperar 0316
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
@@ -192,10 +199,10 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 6. Solo entonces:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar encender 0316 --motorizados-renovados --recuperada 0315
+   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
    ```
 
-   Antes, `supabase migration list` tiene que enseñar la `0315` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
+   Antes, `supabase migration list` tiene que enseñar la `0316` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
 
 **Si falla en cualquier punto**, la base queda como antes de ese push, con la confirmación apagada: no hay estado intermedio.
 
@@ -206,7 +213,7 @@ posteriores a la `0311`, y se niega si alguna no está revisada. No cubre las qu
 
 ```bash
 node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ../ensayo-version-final.log
-pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0312, queda en la 0316)
+pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0313, queda en la 0317)
 ```
 
 El log es la evidencia que se adjunta a Codex: trae el commit, si había cambios sin confirmar, la versión de Postgres y de la

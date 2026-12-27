@@ -91,7 +91,7 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
             doubts.forgetAccount(A)
 
             assertEquals(ProofRecord.Clear, doubts.open(A, order))
-            assertEquals(ProofRecord.Lost, doubts.open(B, order))
+            assertEquals(ProofRecord.Tried, doubts.open(B, order))
             assertEquals(listOf(UnsavedOrder(B, "$order")), proofDoubts.data.value.unsaved)
         }
 
@@ -103,7 +103,7 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
 
             doubts.settle(A, UUID.randomUUID()) { false }
             doubts.notPaidYet(A, UUID.randomUUID()) { false }
-            doubts.open(A, UUID.randomUUID(), unsaved = true) { false }
+            doubts.open(A, UUID.randomUUID(), unsaved = 0) { false }
 
             assertEquals(emptyList<UnsavedOrder>(), proofDoubts.data.value.unsaved)
             assertEquals(emptyList<SettledOrder>(), proofDoubts.data.value.settled)

@@ -41,6 +41,10 @@ export function DeliveredScreen({
   const [mapOpen, setMapOpen] = useState(false)
 
   const total = order.orderAmount + order.deliveryFee
+  const startedAtStore =
+    order.headingAt != null &&
+    order.waitingAtRestaurantAt != null &&
+    Date.parse(order.headingAt) > Date.parse(order.waitingAtRestaurantAt)
 
   // Filtramos la dirección en pedidos manuales cuando viene como 'Pedido manual' de relleno.
   const rawAddress = order.deliveryAddress?.trim() || null
@@ -402,7 +406,8 @@ export function DeliveredScreen({
         <Eyebrow>Tiempos del pedido</Eyebrow>
         <div className="mt-3 space-y-2.5">
           <TimelineItem icon="receipt" label="Pedido creado" time={order.createdAt} isComplete />
-          {order.headingAt && (
+          {/* Traspasado ya en el local (0313): su viaje empezó allí, no hubo camino. */}
+          {order.headingAt && !startedAtStore && (
             <TimelineItem
               icon="two_wheeler"
               label="En camino al local"

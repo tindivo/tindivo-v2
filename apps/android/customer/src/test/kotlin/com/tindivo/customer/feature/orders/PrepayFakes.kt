@@ -5,6 +5,7 @@ import com.tindivo.core.network.StorageUploadTarget
 import com.tindivo.core.network.UploadOutcome
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseDataPaymentQr
+import com.tindivo.customer.session.sha256Hex
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -33,11 +34,14 @@ internal fun encodedBytes(photo: String): ByteArray = "jpeg:$photo".toByteArray(
 internal fun prepayInfo(
     status: String = "awaiting_payment",
     awaitingPaymentAt: String? = null,
-    proofAttempt: Int = 0,
     proofOptional: Boolean = false,
     canUploadProof: Boolean = true,
     paymentProofStatus: String? = null,
+    /** Sin una captura no hay nada que revisar ni que rechazar. */
+    proofAttempt: Int = if (status == "validando" || paymentProofStatus != null) 1 else 0,
     paymentVerifiedAt: String? = null,
+    /** La última registrada, también después de rechazarla; sin decir otra cosa, la que se mandó desde aquí. */
+    proofPath: String? = prepayPath(proofAttempt).takeIf { proofAttempt > 0 },
 ) = GetPrepayInfo200ResponseData(
     businessName = "Pollería Rosa",
     yapeNumber = "987654321",
@@ -55,7 +59,7 @@ internal fun prepayInfo(
     status = status,
     hasProof = false,
     proofAttempt = proofAttempt,
-    comprobantePrepagoUrl = null,
+    comprobantePrepagoUrl = proofPath,
     awaitingPaymentAt = awaitingPaymentAt,
     totalText = "43.50",
     currency = GetPrepayInfo200ResponseData.Currency.PEN,
@@ -191,3 +195,7 @@ internal class FakeProofEncoder(
         return result(photo)
     }
 }
+
+/** Una captura en duda de aquí, la del intento siguiente a [attempt], con la ruta que da [FakePrepayGateway]. */
+internal fun proofDoubt(attempt: Int) =
+    ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt, print = sha256Hex(prepayPath(attempt + 1)))

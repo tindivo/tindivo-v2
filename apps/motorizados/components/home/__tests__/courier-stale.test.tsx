@@ -88,7 +88,7 @@ describe('D-005 · un paso de Entregas «stale» no se celebra', () => {
       <CourierAvailableItem order={entrega({ status: 'pending' })} onChanged={onChanged} />,
     )
     await arrastraALaDerecha(container)
-    expect(sendStep).toHaveBeenCalledWith('c1', { step: 'accept' })
+    expect(sendStep).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }), { step: 'accept' })
     await act(() => new Promise((r) => setTimeout(r, 600)))
     expect(screen.queryByText('Es tuya')).toBeNull()
     expect(onChanged).not.toHaveBeenCalled()
@@ -100,7 +100,9 @@ describe('D-005 · un paso de Entregas «stale» no se celebra', () => {
       <CourierMineItem order={entrega({ status: 'accepted' })} onChanged={onChanged} />,
     )
     await arrastraALaDerecha(container)
-    expect(sendStep).toHaveBeenCalledWith('c1', { step: 'pick_up' })
+    expect(sendStep).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }), {
+      step: 'pick_up',
+    })
     await act(() => new Promise((r) => setTimeout(r, 100)))
     expect(visto(container)).toBeNull()
     expect(onChanged).not.toHaveBeenCalled()
@@ -112,7 +114,9 @@ describe('D-005 · un paso de Entregas «stale» no se celebra', () => {
       <CourierMineItem order={entrega({ status: 'picked_up' })} onChanged={onChanged} />,
     )
     await arrastraALaDerecha(container)
-    expect(sendStep).toHaveBeenCalledWith('c1', { step: 'deliver' })
+    expect(sendStep).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }), {
+      step: 'deliver',
+    })
     await act(() => new Promise((r) => setTimeout(r, 600)))
     expect(screen.queryByText('Entregada')).toBeNull()
     expect(onChanged).not.toHaveBeenCalled()

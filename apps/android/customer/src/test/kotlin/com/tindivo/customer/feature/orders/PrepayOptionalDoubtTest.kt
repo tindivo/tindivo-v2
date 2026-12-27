@@ -25,7 +25,7 @@ import java.io.IOException
 class PrepayOptionalDoubtTest : PrepayHarness() {
     private val memory = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(memory)
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
     private val opened = mutableListOf<Env>()
 
     private fun info(
@@ -178,7 +178,7 @@ class PrepayOptionalDoubtTest : PrepayHarness() {
         }
 
     @Test
-    fun `un envio que el servidor contesta no deja duda`() =
+    fun `un envio que el servidor contesta no deja duda, y si lo nego sigue sin mandar pagar`() =
         runTest(dispatcher) {
             val rejected = ApiResult.Failure(AppError.Known(ApiErrorCode.ValidationError, 422, "No se pudo leer"))
             for (answer in listOf(ApiResult.Success(Unit), rejected)) {
@@ -188,7 +188,8 @@ class PrepayOptionalDoubtTest : PrepayHarness() {
                 env.viewModel.send()
                 runCurrent()
 
-                assertFalse("$answer", env.state.inDoubt)
+                assertFalse("$answer", env.state.proofUncertain)
+                assertEquals("$answer", answer == rejected, env.state.recordUnknown)
                 assertEquals("$answer", emptyList<ProofDoubt>(), memory.data.value.doubts)
             }
             finish()
