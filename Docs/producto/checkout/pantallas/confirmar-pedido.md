@@ -57,7 +57,7 @@ codigo:
 | Cargando la cotización | Esqueletos en resumen y pagos; botón deshabilitado | CUS-CHK-014 |
 | Revalidando la bolsa | Botón deshabilitado con «Estamos verificando tu bolsa con el menú actual.» | CUS-CHK-014 |
 | Falta un dato | Botón con la acción («Agrega tu dirección», «Verifica tu celular», «¿Con cuánto pagas?») | CUS-CHK-013 |
-| GPS dudoso con historial y pago al recibir | Hoja de bloqueo: «Reintentar» o «Pagar por adelantado» | CUS-CHK-009 |
+| GPS dudoso con historial y pago al recibir | Hoja de bloqueo: «Reintentar» o «Pagar por adelantado». En Android no ocurre: al cliente de confianza no se le pide ni se le lee la ubicación (Jesús, 2026-12-27) | CUS-CHK-009, CA-CHK-18 |
 | Permiso de ubicación negado o sin GPS | El pedido sigue; el cliente pasa a prepago o a llamada según el servidor | CUS-CHK-009 |
 | Negocio cerrado o pausado | Aviso y botón deshabilitado | CUS-CAT-012 y CUS-CAT-014 (catálogo, aún sin migrar) |
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |

@@ -212,6 +212,26 @@ class CheckoutPayVisibleUiTest {
         composeRule.onNodeWithText(COMPARTE).assertIsDisplayed()
     }
 
+    @Test
+    fun `CA-CHK-18 al cliente de confianza el toque confirma ya, sin dialogo de permiso`() {
+        show(justQuoted("pending_yape").copy(previousPurchase = true))
+
+        composeRule.onNodeWithContentDescription("Confirmar pedido", substring = true).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, confirmed)
+    }
+
+    @Test
+    fun `a quien no consta como de confianza se le pide el permiso antes de confirmar`() {
+        show(justQuoted("pending_yape", newcomer))
+
+        composeRule.onNodeWithContentDescription("Confirmar pedido", substring = true).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("El diálogo del sistema está abierto", 0, confirmed)
+    }
+
     private companion object {
         /** Con el espacio duro que pone `formatSoles`: el importe nunca se parte en dos líneas. */
         val ENVIO = BigDecimal("4.00").soles()

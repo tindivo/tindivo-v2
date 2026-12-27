@@ -9,7 +9,7 @@ class ConfirmLocationStepTest {
     fun `sin permiso y sin haber preguntado, el primer toque pide el permiso`() {
         assertEquals(
             ConfirmStep.AskPermission,
-            confirmStep(needsLocation = true, asked = false, waitingAnswer = false, granted = false),
+            confirmStep(asksForLocation = true, asked = false, waitingAnswer = false, granted = false),
         )
     }
 
@@ -17,7 +17,7 @@ class ConfirmLocationStepTest {
     fun `un segundo toque con el dialogo abierto no confirma, espera la respuesta`() {
         assertEquals(
             ConfirmStep.Ignore,
-            confirmStep(needsLocation = true, asked = true, waitingAnswer = true, granted = false),
+            confirmStep(asksForLocation = true, asked = true, waitingAnswer = true, granted = false),
         )
     }
 
@@ -25,7 +25,7 @@ class ConfirmLocationStepTest {
     fun `contestado el dialogo, el toque confirma aunque la persona haya negado`() {
         assertEquals(
             ConfirmStep.Confirm,
-            confirmStep(needsLocation = true, asked = true, waitingAnswer = false, granted = false),
+            confirmStep(asksForLocation = true, asked = true, waitingAnswer = false, granted = false),
         )
     }
 

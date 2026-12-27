@@ -31,15 +31,30 @@ import com.tindivo.customer.R
 private val LOCATION_PERMISSIONS =
     arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
-/** ¿Este pedido lee la ubicación? Solo el que se paga al recibir en delivery; el prepago y el recojo no la necesitan. */
+/** ¿A este pedido le sirve la ubicación? Solo al que se paga al recibir en delivery; ni al prepago ni al recojo. */
 internal fun CheckoutUiState.needsLocation(): Boolean = !isPickup && (pay == PayMethod.Cash || pay == PayMethod.Yape)
+
+/**
+ * ¿Se le pide y se le lee? A un cliente de confianza no, ni en silencio con el permiso ya dado (Jesús, 2026-12-27,
+ * CA-CHK-18). Tiene que constar en las dos respuestas del servidor: `GET /customer/payment-options` dijo `trusted`
+ * ([CheckoutUiState.previousPurchase]) y la cotización de ahora no trae `prepaid`. Si falta una o no coinciden (dejó de
+ * serlo, no se pudo leer, no hay cotización), en duda se pide como a cualquiera.
+ */
+internal fun CheckoutUiState.asksForLocation(): Boolean =
+    needsLocation() && !(previousPurchase && quoteStatus == QuoteStatus.Ready && quote.confirmsTrust())
+
+/** ¿La cotización es la de un cliente de confianza? Solo a él el servidor no le manda `prepaid` (`planQuotePayment`). */
+internal fun QuoteView?.confirmsTrust(): Boolean {
+    val options = this?.options.orEmpty()
+    return options.isNotEmpty() && options.none { it.method == PayMethod.Prepaid }
+}
 
 /**
  * ¿De la ubicación depende que pueda pagar al recibir? Solo a esa persona se le dice que la comparta (Jesús,
  * 2026-12-27). Lo dice el servidor: a quien ya es de confianza la cotización no le trae `prepaid` junto a las opciones al
  * recibir, y si se lo trae porque los importes son dudosos, `GET /customer/payment-options` ya dijo que lo es
- * ([CheckoutUiState.previousPurchase]). Sin cotización no se sabe y no se dice nada. No cambia qué se lee ni cuándo se
- * pide el permiso: eso sigue en [needsLocation].
+ * ([CheckoutUiState.previousPurchase]). Sin cotización no se sabe y no se dice nada. Es solo lo que se explica: a quién
+ * se le pide el permiso lo dice [asksForLocation].
  */
 internal fun CheckoutUiState.payDependsOnLocation(): Boolean =
     needsLocation() && !previousPurchase && quote?.options.orEmpty().any { it.method == PayMethod.Prepaid }
@@ -65,14 +80,14 @@ internal class ConfirmWithLocation(
  * un toque más no confirma: el pedido sigue solo cuando la persona contesta.
  */
 internal fun confirmStep(
-    needsLocation: Boolean,
+    asksForLocation: Boolean,
     asked: Boolean,
     waitingAnswer: Boolean,
     granted: Boolean,
 ): ConfirmStep =
     when {
         waitingAnswer -> ConfirmStep.Ignore
-        needsLocation && !asked && !granted -> ConfirmStep.AskPermission
+        asksForLocation && !asked && !granted -> ConfirmStep.AskPermission
         else -> ConfirmStep.Confirm
     }
 
@@ -80,7 +95,8 @@ internal fun confirmStep(
  * La acción de «Confirmar pedido» con la ubicación en tiempo de ejecución (CUS-CHK-009). Si el pedido la lee y aún no
  * hay permiso, lo pide UNA vez por pantalla y, diga lo que diga la persona, sigue con [onConfirm]: negar el permiso
  * nunca impide pedir (CA-CHK-10). Si ya lo negó para siempre, Android no muestra el diálogo y devuelve la negativa al
- * instante: el pedido sigue igual. Un toque mientras el diálogo está abierto se ignora.
+ * instante: el pedido sigue igual. Un toque mientras el diálogo está abierto se ignora. Al cliente de confianza no se le
+ * pide ([asksForLocation]).
  */
 @Composable
 internal fun rememberConfirmWithLocation(
@@ -96,9 +112,9 @@ internal fun rememberConfirmWithLocation(
             waitingAnswer = false
             latestConfirm.value()
         }
-    val needsLocation = state.needsLocation()
+    val asksForLocation = state.asksForLocation()
     val onClick = {
-        when (confirmStep(needsLocation, asked, waitingAnswer, hasLocationPermission(context))) {
+        when (confirmStep(asksForLocation, asked, waitingAnswer, hasLocationPermission(context))) {
             ConfirmStep.AskPermission -> {
                 asked = true
                 waitingAnswer = true

@@ -57,7 +57,7 @@ macOS Sequoia 15.6+ o Tahoe 26.2+, porque desde el 28-abr-2026 App Store Connect
 
 | Permiso | Para qué | Texto propuesto (iOS `Info.plist` / diálogo previo en Android) |
 |---|---|---|
-| Ubicación **mientras se usa** | Marcar la entrega en el mapa («Mi ubicación») | «Tindivo usa tu ubicación para marcar dónde te entregamos el pedido.» |
+| Ubicación **mientras se usa** | Marcar la entrega en el mapa («Mi ubicación») y, en el checkout, saber si se puede pagar al recibir (Android: salvo a los clientes de confianza) | «Tindivo usa tu ubicación para marcar dónde te entregamos el pedido.» (en el checkout de Android, «Comparte tu ubicación para poder pagar al recibir.») |
 | Cámara | Fotografiar el comprobante de Yape/Plin | «Para tomar la foto del comprobante de pago.» |
 | Fotos | Elegir la captura del comprobante | «Para elegir la captura de tu pago con Yape o Plin.» (En Android 13+, el selector de fotos del sistema no pide permiso) |
 | Notificaciones | Avisos del pedido | Se piden **después** del primer pedido, no al abrir la app |
@@ -147,7 +147,7 @@ nativos aún no existen: **cada SDK que se añada se cruza con esta tabla antes 
 | Nombre | `users.full_name`, `customer_profiles.full_name`, copia en `orders.customer_name` | Pedido | Sí | El usuario / Google / Apple |
 | Correo | `users.email` | Cuenta | Sí | Google / Apple |
 | Teléfono | `customer_profiles.phone`, copia en `orders.customer_phone`, `address_directory.phone` | Pedido, antifraude | Sí | El usuario |
-| Ubicación precisa | `customer_addresses.coordinates_*`, `orders.delivery_coordinates_*`, `orders.customer_gps_*` | Entrega | Sí | Pin en el mapa y GPS mientras se usa |
+| Ubicación precisa | `customer_addresses.coordinates_*`, `orders.delivery_coordinates_*`, `orders.customer_gps_*` | Entrega; y prevención de fraude: en el checkout ayuda a decidir si se puede pagar al recibir | Sí | Pin en el mapa y GPS mientras se usa, opcional. En Android el checkout no la lee a los clientes de confianza (Jesús, 2026-12-27); a los demás sí, así que **se sigue declarando** |
 | Direcciones y referencias | `customer_addresses`, `orders.delivery_address/reference`, `address_directory` | Entrega | Sí | El usuario |
 | Historial de compras | `orders`, `courier_orders` | Servicio, caja del negocio | Sí | La app |
 | Fotos | Bucket `payment-proofs` | Verificar el pago | Sí | Cámara o galería |
