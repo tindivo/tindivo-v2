@@ -6,6 +6,7 @@ import { SupabaseDeviceRepository } from './supabase-device-repository'
 
 const INPUT: DeviceRegistration = {
   actorUserId: 'user-1',
+  sessionId: null,
   installId: '5f0f6d0e-2f86-4e8f-9c0e-3b2f6a1d7c11',
   platform: 'android',
   app: 'negocios',
@@ -76,6 +77,23 @@ describe('SupabaseDeviceRepository.register', () => {
       updatedAt: '2026-10-19T07:05:00.000Z',
     })
     expect(JSON.stringify(device)).not.toContain('f'.repeat(64))
+  })
+
+  it('ata el registro a la sesión; sin sesión, no manda el argumento', async () => {
+    const { repository, calls } = repositoryWith({ data: ROW, error: null })
+    await repository.register({ ...INPUT, sessionId: '0b0f7d9e-6c1c-4a55-9d3a-7d1c5a1f2e33' })
+    await repository.register(INPUT)
+    expect(calls[0]?.args.p_session_id).toBe('0b0f7d9e-6c1c-4a55-9d3a-7d1c5a1f2e33')
+    expect(calls[1]?.args).not.toHaveProperty('p_session_id')
+  })
+
+  it('traduce una sesión que se cerró a la vez (23503) a unauthorized', async () => {
+    const { repository } = repositoryWith({
+      data: null,
+      error: { code: '23503', message: 'push_devices_session_id_fkey' },
+    })
+    const err = await repository.register(INPUT).catch((e: unknown) => e)
+    expect((err as DomainError).code).toBe('unauthorized')
   })
 
   it('traduce account_deleted a unauthorized', async () => {

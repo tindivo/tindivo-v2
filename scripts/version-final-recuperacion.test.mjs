@@ -101,18 +101,18 @@ test('se niega ante cualquier migración posterior sin revisar, y dice cuál y q
   }
 })
 
-test('la 0313 ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse', () => {
-  const nombre = '0313_a_web_push_subscription_ends_with_its_session.sql'
+test('la 0312 ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse', () => {
+  const nombre = '0312_a_push_registration_ends_with_its_session.sql'
   const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   // En Windows el archivo puede llegar con saltos CRLF: es el mismo.
   for (const texto of [sql, sql.replace(/\n/g, '\r\n')]) {
     conMigraciones({ [nombre]: texto }, (raiz) => {
-      for (const modo of MODOS) assert.doesNotMatch(armar(modo, raiz), /push_subscriptions[^;]*session_id/)
+      for (const modo of MODOS) assert.doesNotMatch(armar(modo, raiz), /session_id/)
     })
   }
   conMigraciones({ [nombre]: `${sql}\ngrant update on public.push_subscriptions to authenticated;\n` }, (raiz) => {
-    assert.throws(() => armar('recuperar', raiz), /sin revisar: 0313_/)
-    assert.ok(armar('recuperar', raiz, ['0313']))
+    assert.throws(() => armar('recuperar', raiz), /sin revisar: 0312_/)
+    assert.ok(armar('recuperar', raiz, ['0312']))
   })
 })
 

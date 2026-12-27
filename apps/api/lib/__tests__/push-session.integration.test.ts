@@ -1,8 +1,8 @@
 /**
- * Cerrar la sesión corta los avisos de ese navegador en el SERVIDOR (0313, CAX-B-009), aunque fallen las dos bajas de
- * la web: el DELETE de la suscripción y `unsubscribe()` del navegador. Aquí no se llama a ninguna: solo al `/logout`.
+ * Cerrar la sesión corta los avisos de ese aparato en el SERVIDOR (0312, CAX-B-009), en la web y en las apps, aunque
+ * fallen o no se pidan las bajas. Aquí no se llama a ninguna: solo al `/logout`.
  *
- * Todo real contra la base local: sesiones de GoTrue, rutas de la API y la fila que lee `send-push`. Sin fila no hay
+ * Todo real contra la base local: sesiones de GoTrue, rutas de la API y las filas que lee `send-push`. Sin fila no hay
  * envío. Los endpoints llevan el prefijo que barre `push-subscriptions.integration.test.ts`.
  */
 import { readFileSync } from 'node:fs'
@@ -20,6 +20,7 @@ process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= LOCAL_ANON_KEY
 process.env.SUPABASE_SERVICE_ROLE_KEY ??=
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU'
 
+import { PUT } from '../../app/api/v1/push/devices/[installId]/route'
 import { GET as ME } from '../../app/api/v1/push/subscriptions/me/route'
 import { POST } from '../../app/api/v1/push/subscriptions/route'
 
@@ -78,7 +79,7 @@ async function reciben(): Promise<string[]> {
   return data.map((r) => r.endpoint)
 }
 
-/** Una suscripción de antes de la 0313: sin sesión apuntada. */
+/** Una suscripción de antes de la 0312: sin sesión apuntada. */
 async function antigua(endpoint: string) {
   const { error } = await localClient.from('push_subscriptions').insert({
     user_id: ids[0] as string,
@@ -114,6 +115,20 @@ afterAll(async () => {
     await localClient.auth.admin.deleteUser(id)
   }
 })
+
+/** El cuerpo se lee después de comprobar la sesión: es ahí donde se cierra. */
+function cierraAlLeer(sesion: { salir: () => Promise<void> }, texto: string) {
+  return new ReadableStream(
+    {
+      async pull(control) {
+        await sesion.salir()
+        control.enqueue(new TextEncoder().encode(texto))
+        control.close()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+}
 
 describe('la suscripción vive lo que vive su sesión', () => {
   it('salir en un navegador corta los avisos de ese y no los del otro', async () => {
@@ -195,22 +210,11 @@ describe('la suscripción vive lo que vive su sesión', () => {
 
   it('la sesión se cierra mientras se activa: 401, y no deja avisos sin dueño', async () => {
     const telefono = await entrar()
-    // El cuerpo se lee después de comprobar la sesión: es ahí donde se cierra.
-    const lento = new ReadableStream(
-      {
-        async pull(control) {
-          await telefono.salir()
-          control.enqueue(new TextEncoder().encode(cuerpo(TELEFONO)))
-          control.close()
-        },
-      },
-      { highWaterMark: 0 },
-    )
     const res = await POST(
       new Request(URL_API, {
         method: 'POST',
         headers: cabeceras(telefono.token),
-        body: lento,
+        body: cierraAlLeer(telefono, cuerpo(TELEFONO)),
         duplex: 'half',
       } as RequestInit),
     )
@@ -219,16 +223,158 @@ describe('la suscripción vive lo que vive su sesión', () => {
   })
 })
 
+describe('el registro de la app vive lo que vive su sesión', () => {
+  const RUTA = 'http://localhost:3001/api/v1/push/devices'
+  const nuevo = () => ({ install: crypto.randomUUID(), fcm: `fcm-${crypto.randomUUID()}` })
+  type Aparato = ReturnType<typeof nuevo>
+  const datos = (a: Aparato) => ({
+    platform: 'android',
+    app: 'customer',
+    token: a.fcm,
+    appVersion: '1.0.0',
+    notificationsEnabled: true,
+  })
+  const registrar = (token: string, a: Aparato, body?: ReadableStream) =>
+    PUT(
+      new Request(`${RUTA}/${a.install}`, {
+        method: 'PUT',
+        headers: cabeceras(token),
+        body: body ?? JSON.stringify(datos(a)),
+        duplex: 'half',
+      } as RequestInit),
+      { params: Promise.resolve({ installId: a.install }) },
+    )
+  /** Los tokens a los que `send-push` les mandaría un aviso ahora, con sus mismos filtros. */
+  async function suenan(cuenta = 0): Promise<string[]> {
+    const { data, error } = await localClient
+      .from('push_devices')
+      .select('token')
+      .eq('user_id', ids[cuenta] as string)
+      .eq('app', 'customer')
+      .is('disabled_at', null)
+      .eq('notifications_enabled', true)
+      .order('created_at')
+    if (error) throw new Error(error.message)
+    return data.map((d) => d.token)
+  }
+  /** Un registro de antes de la 0312, o de la API anterior: la función con sus doce argumentos. */
+  async function antiguo(a: Aparato) {
+    const nulo = null as unknown as string
+    const { error } = await localClient.rpc('register_push_device', {
+      p_actor_user_id: ids[0] as string,
+      p_install_id: a.install,
+      p_platform: 'android',
+      p_app: 'customer',
+      p_token: a.fcm,
+      p_environment: 'production',
+      p_app_version: '1.0.0',
+      p_os_version: nulo,
+      p_device_model: nulo,
+      p_locale: nulo,
+      p_timezone: nulo,
+      p_notifications_enabled: true,
+    })
+    if (error) throw new Error(error.message)
+  }
+
+  beforeEach(async () => {
+    await localClient.from('push_devices').delete().in('user_id', ids)
+  })
+
+  it('salir en un aparato corta los avisos de ese y no los del otro', async () => {
+    const [uno, dos] = [await entrar(), await entrar()]
+    const [a, b] = [nuevo(), nuevo()]
+    expect((await registrar(uno.token, a)).status).toBe(200)
+    expect((await registrar(dos.token, b)).status).toBe(200)
+    expect(await suenan()).toEqual([a.fcm, b.fcm])
+    await uno.salir()
+    expect(await suenan()).toEqual([b.fcm])
+  })
+
+  it('«cerrar en todos» desde otro aparato corta los del teléfono perdido', async () => {
+    const [perdido, mio] = [await entrar(), await entrar()]
+    await registrar(perdido.token, nuevo())
+    await mio.salir('global')
+    expect(await suenan()).toEqual([])
+  })
+
+  it('renovar la sesión, registrarse otra vez o que rote el token de FCM no corta nada ni lo desata', async () => {
+    const telefono = await entrar()
+    const a = nuevo()
+    await registrar(telefono.token, a)
+    const renovado = await telefono.renovar()
+    expect(await suenan()).toEqual([a.fcm])
+    expect((await registrar(renovado, a)).status).toBe(200)
+    const rotado = { ...a, fcm: nuevo().fcm }
+    expect((await registrar(renovado, rotado)).status).toBe(200)
+    expect(await suenan()).toEqual([rotado.fcm])
+    await telefono.salir()
+    expect(await suenan()).toEqual([])
+  })
+
+  it('un registro de antes sigue recibiendo; al registrarse otra vez queda atado y salir lo corta', async () => {
+    const a = nuevo()
+    await antiguo(a)
+    await (await entrar()).salir()
+    expect(await suenan()).toEqual([a.fcm])
+
+    const telefono = await entrar()
+    await registrar(telefono.token, a)
+    await telefono.salir()
+    expect(await suenan()).toEqual([])
+  })
+
+  it('la misma cuenta volvió a entrar en el aparato: cerrar la sesión vieja no corta la nueva', async () => {
+    const a = nuevo()
+    const vieja = await entrar()
+    await registrar(vieja.token, a)
+    const nueva = await entrar()
+    await registrar(nueva.token, a)
+    await vieja.salir()
+    expect(await suenan()).toEqual([a.fcm])
+    await nueva.salir()
+    expect(await suenan()).toEqual([])
+  })
+
+  it('entró otra cuenta en el aparato: cerrar tarde la de quien salió no le quita los avisos', async () => {
+    const a = nuevo()
+    const quienSalio = await entrar()
+    await registrar(quienSalio.token, a)
+    // La app cambia de instalación al salir; el token de FCM es el mismo.
+    const mismoAparato = { install: crypto.randomUUID(), fcm: a.fcm }
+    const quienEntro = await entrar(correos[1])
+    expect((await registrar(quienEntro.token, mismoAparato)).status).toBe(200)
+    expect(await suenan(0)).toEqual([])
+    await quienSalio.salir('global')
+    expect(await suenan(1)).toEqual([a.fcm])
+    await quienEntro.salir()
+    expect(await suenan(1)).toEqual([])
+  })
+
+  it('la sesión se cierra mientras se registra: 401, y no deja avisos sin dueño', async () => {
+    const telefono = await entrar()
+    const a = nuevo()
+    const res = await registrar(telefono.token, a, cierraAlLeer(telefono, JSON.stringify(datos(a))))
+    expect(res.status).toBe(401)
+    expect(await suenan()).toEqual([])
+  })
+})
+
 /** Todo en una transacción que se deshace: la base compartida no cambia. */
-describe('aplicar y revertir la 0313', () => {
+describe('aplicar y revertir la 0312', () => {
   const archivo = (ruta: string) =>
     readFileSync(new URL(`../../../../supabase/${ruta}`, import.meta.url), 'utf8')
-  const NOMBRE = '0313_a_web_push_subscription_ends_with_its_session'
+  const NOMBRE = '0312_a_push_registration_ends_with_its_session'
   const migracion = archivo(`migrations/${NOMBRE}.sql`)
   const rollback = archivo(`rollbacks/${NOMBRE}.rollback.sql`)
   const ESTADO = `select 'filas ' || count(*) from public.push_subscriptions where endpoint = '${TELEFONO}';
-    select 'columna ' || count(*) from pg_attribute
-     where attrelid = 'public.push_subscriptions'::regclass and attname = 'session_id' and not attisdropped;
+    select 'columnas ' || count(*) from pg_attribute
+     where attrelid in ('public.push_subscriptions'::regclass, 'public.push_devices'::regclass)
+       and attname = 'session_id' and not attisdropped;
+    select 'funcion ' || count(*) || ' ' || max(pronargs) || ' ' ||
+           bool_and(has_function_privilege('service_role', oid, 'execute')
+                    and not has_function_privilege('authenticated', oid, 'execute'))
+      from pg_proc where pronamespace = 'public'::regnamespace and proname = 'register_push_device';
     select 'espera ' || current_setting('lock_timeout');`
 
   it('revertir no borra suscripciones, reaplicar tampoco, y repetir cualquiera no falla', async () => {
@@ -249,8 +395,13 @@ describe('aplicar y revertir la 0313', () => {
       ].join('\n'),
     )
     expect(r.code, r.stderr).toBe(0)
-    const estado = r.lineas.filter((l) => /^(filas|columna|espera) /.test(l))
-    const con = (n: number) => ['filas 1', `columna ${n}`, 'espera 0']
-    expect(estado).toEqual([...con(1), ...con(0), ...con(1)])
+    const estado = r.lineas.filter((l) => /^(filas|columnas|funcion|espera) /.test(l))
+    const con = (n: number, argumentos: number) => [
+      'filas 1',
+      `columnas ${n}`,
+      `funcion 1 ${argumentos} true`,
+      'espera 0',
+    ]
+    expect(estado).toEqual([...con(2, 13), ...con(0, 12), ...con(2, 13)])
   })
 })

@@ -30,7 +30,7 @@ export interface RepositoryOptions {
 }
 
 /**
- * Llama a `register_push_device` y `unregister_push_device` (migración 0268) con el cliente
+ * Llama a `register_push_device` y `unregister_push_device` (migraciones 0268 y 0312) con el cliente
  * service-role. Único sitio de este módulo que conoce el SDK (DES-2).
  */
 export class SupabaseDeviceRepository implements DeviceRepository {
@@ -79,6 +79,8 @@ export class SupabaseDeviceRepository implements DeviceRepository {
       p_locale: input.locale as string,
       p_timezone: input.timezone as string,
       p_notifications_enabled: input.notificationsEnabled,
+      // Sin ella el argumento no viaja y la función usa NULL.
+      ...(input.sessionId ? { p_session_id: input.sessionId } : {}),
     }
     const { data, error } = await this.withTxRetry(() =>
       this.supabase().rpc('register_push_device', args),
@@ -86,6 +88,10 @@ export class SupabaseDeviceRepository implements DeviceRepository {
     if (error) {
       if (error.code === 'P0001' && error.message === 'account_deleted') {
         throw new DomainError('Esta cuenta fue eliminada', 'unauthorized')
+      }
+      // La sesión (o la cuenta) se borró entre que se verificó el token y se escribió la fila.
+      if (error.code === '23503') {
+        throw new DomainError('Sesión inválida o expirada', 'unauthorized')
       }
       if (error.code === 'P0001' && error.message === 'install_id_taken') {
         throw new DomainError('Esta instalación pertenece a otra cuenta', 'conflict')

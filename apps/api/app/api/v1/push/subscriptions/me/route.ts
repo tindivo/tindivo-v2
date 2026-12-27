@@ -1,3 +1,4 @@
+import { sessionIdOf } from '@tindivo/backend/identity'
 import { createLogger } from '@tindivo/backend/shared'
 import { z } from 'zod'
 import { requireUser } from '@/lib/http/auth'
@@ -5,7 +6,7 @@ import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
-import { sessionIdOf, throwIfSessionEnded } from '../session-id'
+import { throwIfSessionEnded } from '../session-ended'
 
 const log = createLogger({ module: 'push-subscriptions' })
 
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic'
 
 /**
  * ¿Los avisos de este navegador son míos? La web lo pregunta al abrirse, y aquí se ata la suscripción a la sesión que
- * hay ahora: así quedan atadas las de antes de la 0313 y las de quien volvió a entrar, sin que la web haga nada.
+ * hay ahora: así quedan atadas las de antes de la 0312 y las de quien volvió a entrar, sin que la web haga nada.
  */
 export async function GET(req: Request): Promise<Response> {
   const requestId = getRequestId(req)

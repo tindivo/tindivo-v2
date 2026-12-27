@@ -3,10 +3,10 @@
  * Apagar, revertir, recuperar y encender la versión final (migraciones 0302–0311) por la CLI (CAX-A2-005).
  * Procedimiento: Docs/operacion/revertir-la-version-final.md.
  *
- *   node scripts/version-final-recuperacion.mjs armar apagar 0314      escribe supabase/migrations/0314_….sql
- *   node scripts/version-final-recuperacion.mjs armar revertir 0315
- *   node scripts/version-final-recuperacion.mjs armar recuperar 0316
- *   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
+ *   node scripts/version-final-recuperacion.mjs armar apagar 0313      escribe supabase/migrations/0313_….sql
+ *   node scripts/version-final-recuperacion.mjs armar revertir 0314
+ *   node scripts/version-final-recuperacion.mjs armar recuperar 0315
+ *   node scripts/version-final-recuperacion.mjs armar encender 0316 --motorizados-renovados --recuperada 0315
  *   node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ensayo.log
  *
  * Por qué un archivo y no diez: la CLI aplica cada archivo en su propia transacción. Con las migraciones sueltas,
@@ -57,8 +57,8 @@ const HUECOS = ['0091', '0257', '0288', '0289', '0294', '0296', '0297', '0298', 
  * con saltos LF): si alguien cambia el archivo, vuelve a pedirse.
  */
 const YA_REVISADAS = {
-  // Solo añade `push_subscriptions.session_id`. La API de esta entrega, que no se baja, la necesita.
-  '0313_a_web_push_subscription_ends_with_its_session.sql': '792d4a39cd58d2a9211269b834c9f3da68f384afb3a41bfe0cf676bb049dba6d',
+  // Ata los registros de avisos a su sesión (`session_id`) y rehace `register_push_device`. La API de esta entrega, que no se baja, la necesita.
+  '0312_a_push_registration_ends_with_its_session.sql': '653b07f508a4ced12b4180aa8830347bcce59df7d0e72da20a7a9605c0cd0484',
 }
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',

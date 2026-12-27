@@ -3001,6 +3001,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version: string | null
           platform: string
+          session_id: string | null
           timezone: string | null
           token: string
           token_sha256: string
@@ -3025,6 +3026,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version?: string | null
           platform: string
+          session_id?: string | null
           timezone?: string | null
           token: string
           token_sha256?: string
@@ -3049,6 +3051,7 @@ export type Database = {
           notifications_enabled?: boolean
           os_version?: string | null
           platform?: string
+          session_id?: string | null
           timezone?: string | null
           token?: string
           token_sha256?: string
@@ -4278,6 +4281,7 @@ export type Database = {
           p_notifications_enabled: boolean
           p_os_version: string
           p_platform: string
+          p_session_id?: string
           p_timezone: string
           p_token: string
         }
@@ -4299,6 +4303,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version: string | null
           platform: string
+          session_id: string | null
           timezone: string | null
           token: string
           token_sha256: string

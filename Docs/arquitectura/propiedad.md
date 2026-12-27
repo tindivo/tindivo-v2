@@ -58,8 +58,8 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `outbox_events` | tabla | platform |  |
 | `promo_redemptions` | tabla | promotions |  |
 | `push_delivery_log` | tabla | notifications | 0270 añade `device_id` (FK a `push_devices`) y `channel` (`web`, `apns`, `fcm`) |
-| `push_devices` | tabla | notifications | Tokens de APNs/FCM de las apps nativas (MV7a, 0268); solo servidor, nunca se devuelven |
-| `push_subscriptions` | tabla | notifications | 0313 añade `session_id` (FK a `auth.sessions`, borrado en cascada): al cerrar la sesión se va la suscripción |
+| `push_devices` | tabla | notifications | Tokens de APNs/FCM de las apps nativas (MV7a, 0268); solo servidor, nunca se devuelven. 0312 añade `session_id`, como en `push_subscriptions` |
+| `push_subscriptions` | tabla | notifications | 0312 añade `session_id` (FK a `auth.sessions`, borrado en cascada): al cerrar la sesión se va la suscripción |
 | `reports` | tabla | sin asignar |  |
 | `restaurant_payments` | tabla | sin asignar |  |
 | `store_categories` | tabla | store |  |
@@ -194,7 +194,7 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `refresh_customer_risk_from_strike` | función | sin asignar |  |
 | `register_appeal_refund` | función | sin asignar |  |
 | `register_prepay_proof` | función | sin asignar |  |
-| `register_push_device` | función | notifications | 0268; solo `service_role` |
+| `register_push_device` | función | notifications | 0268 y 0312 (`p_session_id`); solo `service_role` |
 | `reject_deleted_account` | función | sin asignar |  |
 | `reorder_store_images` | función | store |  |
 | `request_order_transfer` | función | sin asignar |  |

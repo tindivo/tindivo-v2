@@ -1,3 +1,4 @@
+import { sessionIdOf } from '@tindivo/backend/identity'
 import { createLogger } from '@tindivo/backend/shared'
 import { PushSubscriptionRequestSchema, PushUnsubscribeRequestSchema } from '@tindivo/contracts'
 import { requireUser } from '@/lib/http/auth'
@@ -5,7 +6,7 @@ import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
-import { sessionIdOf, throwIfSessionEnded } from './session-id'
+import { throwIfSessionEnded } from './session-ended'
 
 const log = createLogger({ module: 'push-subscriptions' })
 
