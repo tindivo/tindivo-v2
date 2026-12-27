@@ -37,6 +37,7 @@ import com.tindivo.core.network.PhoneRepository
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.customer.R
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.addresses.AddressFormViewModel
 import com.tindivo.customer.feature.addresses.FormOutcome
 import com.tindivo.customer.feature.addresses.GeoPoint
@@ -310,6 +311,7 @@ class CheckoutSheetDeliveryTest {
                         sessionStore = session,
                         debounce = QuoteDebounce { },
                         gps = CheckoutGps { null },
+                        clock = ServerClock(Clock.systemUTC()),
                     )
                 }
             }
