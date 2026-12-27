@@ -101,20 +101,35 @@ test('se niega ante cualquier migración posterior sin revisar, y dice cuál y q
   }
 })
 
-test('la 0313 ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse', () => {
-  const nombre = '0313_a_stale_release_does_not_fit_another_trip.sql'
-  const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  // En Windows el archivo puede llegar con saltos CRLF: es el mismo.
-  for (const texto of [sql, sql.replace(/\n/g, '\r\n')]) {
-    conMigraciones({ [nombre]: texto }, (raiz) => {
-      for (const modo of MODOS) assert.doesNotMatch(armar(modo, raiz), /apply_order_transfer|driver_courier_step/)
+for (const { numero, nombre, suyo, retoque } of [
+  {
+    numero: '0312',
+    nombre: '0312_a_push_registration_ends_with_its_session.sql',
+    suyo: /register_push_device|column (if not exists )?session_id/i,
+    retoque: 'grant update on public.push_subscriptions to authenticated;',
+  },
+  {
+    numero: '0313',
+    nombre: '0313_a_stale_release_does_not_fit_another_trip.sql',
+    suyo: /apply_order_transfer|driver_courier_step/,
+    retoque: 'grant execute on function public.apply_order_transfer to authenticated;',
+  },
+]) {
+  test(`la ${numero} ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse`, () => {
+    const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(sql, suyo)
+    // En Windows el archivo puede llegar con saltos CRLF: es el mismo.
+    for (const texto of [sql, sql.replace(/\n/g, '\r\n')]) {
+      conMigraciones({ [nombre]: texto }, (raiz) => {
+        for (const modo of MODOS) assert.doesNotMatch(armar(modo, raiz), suyo)
+      })
+    }
+    conMigraciones({ [nombre]: `${sql}\n${retoque}\n` }, (raiz) => {
+      assert.throws(() => armar('recuperar', raiz), new RegExp(`sin revisar: ${numero}_`))
+      assert.ok(armar('recuperar', raiz, [numero]))
     })
-  }
-  conMigraciones({ [nombre]: `${sql}\ngrant execute on function public.apply_order_transfer to authenticated;\n` }, (raiz) => {
-    assert.throws(() => armar('recuperar', raiz), /sin revisar: 0313_/)
-    assert.ok(armar('recuperar', raiz, ['0313']))
   })
-})
+}
 
 test('una migración con un número bajo que estaba libre también se pide: puede no estar aplicada', () => {
   for (const nombre of ['0296_de_otra_rama.sql', '0300_de_otra_rama.sql', '0294_de_otra_rama.sql']) {

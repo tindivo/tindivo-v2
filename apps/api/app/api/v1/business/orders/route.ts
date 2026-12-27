@@ -1,3 +1,4 @@
+import { sessionIdOf } from '@tindivo/backend/identity'
 import { BLACKLISTED_PHONES, DeliveryMethodSchema, PaymentIntentSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
@@ -95,16 +96,6 @@ function noticeText(previous: { shortId: string; total: string }[]): string {
     .map((o) => `#${o.shortId} (S/ ${o.total.replace(/\.00$/, '')})`)
     .join(', ')
   return `¿Ya lo registraste? Mira en Pedidos o Historial: ${orders}. Si es otro, toca de nuevo.`
-}
-
-/** El `session_id` de un token que `requireRole` ya validó: el mismo hasta que se vuelva a entrar en ese navegador. */
-function sessionIdOf(token: string): string | undefined {
-  try {
-    const claims = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'))
-    return typeof claims.session_id === 'string' ? claims.session_id : undefined
-  } catch {
-    return undefined
-  }
 }
 
 export function OPTIONS(req: Request): Response {

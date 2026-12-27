@@ -112,6 +112,7 @@ describe('registerDevice', () => {
     )
     expect(registered[0]).toEqual({
       actorUserId: 'user-1',
+      sessionId: null,
       installId: INSTALL_ID,
       platform: 'ios',
       app: 'customer',
@@ -124,6 +125,18 @@ describe('registerDevice', () => {
       timezone: null,
       notificationsEnabled: true,
     })
+  })
+
+  it('ata el registro a la sesión de su token, nunca a algo del cuerpo', async () => {
+    const { devices, registered } = fakeDevices()
+    const sesion = '0b0f7d9e-6c1c-4a55-9d3a-7d1c5a1f2e33'
+    const datos = Buffer.from(JSON.stringify({ sub: 'user-1', session_id: sesion }))
+    const actor = { ...actorWith('customer'), accessToken: `x.${datos.toString('base64url')}.y` }
+    await registerDevice(
+      { devices },
+      { actor, installId: INSTALL_ID, registration: registration() },
+    )
+    expect(registered[0]?.sessionId).toBe(sesion)
   })
 
   it('deja pasar el error del repositorio (cuenta eliminada) sin cambiarlo', async () => {

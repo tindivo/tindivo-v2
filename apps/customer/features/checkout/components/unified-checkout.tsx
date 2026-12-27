@@ -11,7 +11,9 @@ import { GeoBlockSheet } from '@/features/checkout/components/geo-block-sheet'
 import { OrderDetail } from '@/features/checkout/components/order-detail'
 import { PaymentMethodList } from '@/features/checkout/components/payment-method-list'
 import { PrepayExplainer } from '@/features/checkout/components/prepay-explainer'
+import { SwitchAccount } from '@/features/checkout/components/switch-account'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
+import { NOT_SENT } from '@/features/checkout/hooks/use-checkout-actions'
 import type { UseCheckoutValidationReturn } from '@/features/checkout/hooks/use-checkout-validation'
 import { soles } from '@/features/checkout/lib/format'
 import {
@@ -33,6 +35,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
     name,
     setName,
     phone,
+    userId,
     setVerifiedPhone,
     addresses,
     addressId,
@@ -549,23 +552,29 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
             {error}
           </p>
         )}
-        <Button
-          type="button"
-          variant={issue && !busy ? 'secondary' : 'brand'}
-          size="lg"
-          className="w-full"
-          disabled={busy}
-          onClick={handleCta}
-        >
-          {busy && (
-            <span
-              aria-hidden
-              className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
-            />
-          )}
-          {ctaLabel}
-        </Button>
-        <p className="mt-2 text-center text-[11px] text-ink-subtle leading-snug">{ctaPie}</p>
+        {error === NOT_SENT ? (
+          <SwitchAccount owner={userId} next="/checkout" />
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant={issue && !busy ? 'secondary' : 'brand'}
+              size="lg"
+              className="w-full"
+              disabled={busy}
+              onClick={handleCta}
+            >
+              {busy && (
+                <span
+                  aria-hidden
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                />
+              )}
+              {ctaLabel}
+            </Button>
+            <p className="mt-2 text-center text-[11px] text-ink-subtle leading-snug">{ctaPie}</p>
+          </>
+        )}
       </div>
 
       <NameEditSheet

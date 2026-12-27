@@ -40,12 +40,22 @@ export function savedAccount(client: object): string | null {
   return savedSession.get(client)?.()?.account ?? null
 }
 
+/** A qué clientes les confirmó el servidor el último cierre en todos los dispositivos. Lo apunta `session-guard.ts`. */
+const revokedEverywhere = new WeakSet<object>()
+
+export function confirmRevokedEverywhere(client: object): void {
+  revokedEverywhere.add(client)
+}
+
 /**
  * Sale quien pulsó, o quien tenía la sesión al llamar: se fija antes de la primera espera, porque durante una renovación
  * puede entrar otra cuenta. Si no había nadie, nadie sale (`''` no es ninguna cuenta).
  *
  * Si auth-js dice que cerró y queda una sesión guardada, es de quien entró entretanto: `session-guard.ts` no dejó
  * borrarla (CAX-B-007). Entonces es un error, no un cierre.
+ *
+ * Y se calla el 401, 403 o 404 de `/logout`, y ni lo llama si no hay sesión: contesta sin error y borra la de aquí. Para
+ * «este dispositivo» eso es haber salido; para «todos» no prueba nada, así que manda la respuesta HTTP (CAX-D-014).
  */
 async function signOut(
   client: SignOutCapableClient,
@@ -54,10 +64,18 @@ async function signOut(
 ): Promise<{ error: AuthError | null }> {
   const saved = savedSession.get(client)
   leaving.set(client, account ?? (saved && (saved() ?? { account: '' }).account))
+  revokedEverywhere.delete(client)
   const result = await client.auth.signOut({ scope })
-  if (result.error || !saved?.()) return result
-  const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
-  return { error }
+  if (result.error || !saved) return result
+  if (saved()) {
+    const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
+    return { error }
+  }
+  if (scope === 'global' && !revokedEverywhere.has(client)) {
+    const message = 'El servidor no confirmó el cierre en los demás dispositivos'
+    return { error: new AuthApiError(message, 409, 'global_sign_out_unconfirmed') }
+  }
+  return result
 }
 
 /**
@@ -142,6 +160,10 @@ export async function closeLocalSession(
  * NO es lo que debe hacer un botón de «cerrar sesión»: eso es `signOutLocal`.
  * Este va detrás de una acción explícita y con confirmación, porque echa al
  * usuario de dispositivos que no tiene delante. `account`, como en `signOutLocal`.
+ *
+ * Sin error, el servidor los cerró todos. Con `global_sign_out_unconfirmed`, de ESTE dispositivo ya se salió, pero los
+ * demás pueden seguir abiertos: hay que entrar otra vez para volver a pedirlo. Esto solo lo sabe el cliente de
+ * `createTindivoBrowserClient`; con otro, vale lo que diga auth-js.
  */
 export async function signOutEverywhere(
   client: SignOutCapableClient,

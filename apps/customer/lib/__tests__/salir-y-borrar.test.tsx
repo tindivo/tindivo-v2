@@ -10,6 +10,7 @@ import {
   red,
   reposar,
   sinSesion,
+  suscribir,
 } from './navegador'
 
 /** Borrar la cuenta y cerrar sesión, con las pantallas de verdad: qué se envía, qué queda y qué ve la persona. */
@@ -125,18 +126,35 @@ describe('borrar la cuenta', () => {
       return estricto ? <StrictMode>{panel}</StrictMode> : panel
     })
 
-  it('B entra en otra pestaña antes de confirmar: no se envía nada, B sigue dentro y se dice que no se borró', async () => {
+  /** Lo que ve quien está dentro cuando la página se abrió con otra cuenta: de quién es la suya, y nada que confirmar. */
+  const esDeOtra = (p: Awaited<ReturnType<typeof abrir>>, dentro: string) => {
+    expect(p.alerta()).toContain('No borramos nada: ahora está abierta la cuenta de')
+    expect(p.alerta()).toContain(`${dentro}@correo.pe`)
+    expect(p.caja.querySelector('input')).toBeNull()
+    expect(p.caja.querySelector('a[href="/cuenta"]')).not.toBeNull()
+    expect(cambios()).toEqual([])
+    expect(guardada()).toBe(dentro)
+  }
+
+  it('B entra en otra pestaña antes de confirmar: no se envía nada, B sigue dentro y se le dice', async () => {
     entra('cliente-a')
     const p = await abrirPanel()
+    expect(p.caja.textContent).toContain('Vas a borrar la cuenta de cliente-a@correo.pe')
     await p.escribir('BORRAR')
     entra('cliente-b')
     await p.tocar(BORRAR)
-    expect(cambios()).toEqual([])
-    expect(guardada()).toBe('cliente-b')
-    expect(p.alerta()).toBe('No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.')
-    // Insistir tampoco: el panel es de quien lo abrió.
-    await p.tocar(BORRAR)
-    expect(cambios()).toEqual([])
+    esDeOtra(p, 'cliente-b')
+    // Recargar tampoco: la página sigue siendo de quien la abrió, aunque entrara directo.
+    esDeOtra(await abrirPanel(), 'cliente-b')
+  })
+
+  it('sin correo se dice en qué termina, bien escrito', async () => {
+    entra('cliente-sin-correo-a1b2', undefined, '')
+    const p = await abrirPanel()
+    expect(p.caja.textContent).toContain('Vas a borrar la cuenta terminada en a1b2. Esto no se')
+    entra('cliente-sin-correo-c3d4', undefined, '')
+    const otra = await abrirPanel()
+    expect(otra.alerta()).toBe('No borramos nada: ahora está abierta la cuenta terminada en c3d4.')
   })
 
   it('B entra mientras el servidor borra la de A: se borra la de A y B conserva su sesión', async () => {
@@ -166,15 +184,15 @@ describe('borrar la cuenta', () => {
   })
 
   describe('desde «Borrar mi cuenta», en Mi cuenta', () => {
-    const NO = 'No pudimos borrar tu cuenta. Revisa tu conexión e inténtalo de nuevo.'
     type Pantalla = Awaited<ReturnType<typeof abrir>>
-    /** jsdom no navega: el toque hace lo suyo y el panel se abre aparte, en la misma pestaña. */
+    /** jsdom no navega: el toque deja la dirección y el panel se abre aparte, en la misma pestaña. */
     const tocarEnlace = async (p: Pantalla) => {
-      const enlace = p.caja.querySelector<HTMLElement>('a[href="/borrar-cuenta"]')
+      const enlace = p.caja.querySelector<HTMLElement>('a[href^="/borrar-cuenta"]')
       if (!enlace) throw new Error('no hay enlace a /borrar-cuenta')
-      enlace.click()
-      await reposar()
+      history.pushState(null, '', enlace.getAttribute('href'))
     }
+    /** Escribe la dirección o llega desde la ficha de Google Play. */
+    const vaDirecto = () => history.pushState(null, '', '/borrar-cuenta')
     const confirmar = async (estricto = false) => {
       const p = await abrirPanel(estricto)
       await p.escribir('BORRAR')
@@ -190,49 +208,69 @@ describe('borrar la cuenta', () => {
       if (antes) entra('cliente-b')
       await tocarEnlace(cuenta)
       if (!antes) entra('cliente-b')
-      const p = await confirmar()
-      expect(cambios()).toEqual([])
-      expect(guardada()).toBe('cliente-b')
-      expect(p.alerta()).toBe(NO)
+      esDeOtra(await abrirPanel(), 'cliente-b')
+      // React repite el efecto en desarrollo.
+      esDeOtra(await abrirPanel(true), 'cliente-b')
     })
 
-    it('tampoco cuando React repite el efecto (modo estricto)', async () => {
-      const cuenta = await abrirCuenta()
-      entra('cliente-b')
-      await tocarEnlace(cuenta)
-      await confirmar(true)
-      expect(cambios()).toEqual([])
-    })
-
-    it('sin nadie más se borra la suya, y no queda apuntada (control)', async () => {
+    it('sin nadie más se borra la suya (control)', async () => {
       await tocarEnlace(await abrirCuenta())
       await confirmar()
       expect(borrado()).toEqual(['cliente-a DELETE /customer/account'])
-      expect(sessionStorage.length).toBe(0)
     })
 
-    it('A abre el panel y lo deja; B entra y va directo o recarga en esa pestaña: borra la suya', async () => {
+    const sinAlmacenamiento = () => {
+      for (const metodo of ['getItem', 'setItem', 'removeItem'] as const) {
+        vi.spyOn(Storage.prototype, metodo).mockImplementation(() => {
+          throw new DOMException('bloqueado', 'SecurityError')
+        })
+      }
+    }
+    const adelante = async () => {
+      history.back()
+      await reposar()
+      history.forward()
+      await reposar()
+    }
+    it.each([
+      ['recarga', () => {}],
+      ['vuelve con «adelante»', adelante],
+      ['la abre en una pestaña nueva', () => sessionStorage.clear()],
+      ['recarga sin almacenamiento', sinAlmacenamiento],
+    ])('A abre el panel y lo deja; B entra y %s: no se borra ninguna, y B borra la suya desde su Cuenta', async (_n, hace) => {
       await tocarEnlace(await abrirCuenta())
       await abrirPanel()
       entra('cliente-b')
-      await confirmar()
+      await hace()
+      esDeOtra(await abrirPanel(), 'cliente-b')
+
+      await tocarEnlace(await abrirCuenta('cliente-b'))
+      const p = await confirmar()
+      expect(p.caja.textContent).toContain('Listo: tu cuenta se borró')
       expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
     })
 
-    it('A lo abrió en otra pestaña y sale en esta; B entra aquí y va directo: borra la suya', async () => {
+    it('A lo abrió antes y sale; B entra y va directo: se le enseña la suya y borra esa', async () => {
       const cuenta = await abrirCuenta()
       await tocarEnlace(cuenta)
       await cuenta.tocar('Cerrar sesión')
       entra('cliente-b')
-      await confirmar()
+      vaDirecto()
+      const p = await abrirPanel()
+      expect(p.caja.textContent).toContain('Vas a borrar la cuenta de cliente-b@correo.pe')
+      await p.escribir('BORRAR')
+      await p.tocar(BORRAR)
       expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
     })
 
-    it('quedó apuntada la de A y B llega desde su Cuenta: borra la suya', async () => {
+    it('la sesión de A se cerró: iniciar sesión desde aquí no suelta de quién era la página', async () => {
       await tocarEnlace(await abrirCuenta())
-      await tocarEnlace(await abrirCuenta('cliente-b'))
-      await confirmar()
-      expect(borrado()).toEqual(['cliente-b DELETE /customer/account'])
+      sinSesion()
+      const p = await abrirPanel()
+      const next = new URL(p.caja.querySelector('a')?.href ?? '').searchParams.get('next')
+      expect(next).toBe(location.pathname + location.hash)
+      entra('cliente-b')
+      esDeOtra(await abrirPanel(), 'cliente-b')
     })
   })
 
@@ -294,15 +332,27 @@ describe.each([
 
   /** Sin una sesión que valga, aquí ya se salió; de los demás aparatos, no. */
   const segunCuales = (p: Pantalla) => {
-    if (scope === 'global') return sigueDentro(p)
-    expect(ir.replace).toHaveBeenCalledWith('/')
-    expect(p.alerta()).toBeNull()
+    if (scope === 'global') {
+      expect(p.alerta()).toContain(
+        'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
+      )
+      expect(p.alerta()).not.toContain('internet')
+      expect(p.caja.querySelector('[role=alert] a')?.getAttribute('href')).toBe(
+        '/entrar?next=/cuenta',
+      )
+      expect(ir.replace).not.toHaveBeenCalled()
+    } else {
+      expect(ir.replace).toHaveBeenCalledWith('/')
+      expect(p.alerta()).toBeNull()
+    }
+    // También para «Entrar»: con la sesión guardada, /entrar devuelve a Cuenta en vez de pedirla.
     expect(guardada()).toBeNull()
   }
 
   it.each([
     [401, 'bad_jwt'],
     [403, 'session_not_found'],
+    [403, 'user_not_found'],
     [404, 'user_not_found'],
   ])('el servidor ya no la acepta (%i %s): solo vale en este', async (status, error_code) => {
     const p = await abrirCuenta()
@@ -355,12 +405,72 @@ describe.each([
   })
 })
 
+it.each([
+  401, 403, 404,
+])('todos, y el servidor reconoce la sesión pero luego rechaza el cierre (%i): no se da por hecho', async (status) => {
+  entra('cliente-a')
+  red.responde = { '/logout': () => Response.json({ error_code: 'x', msg: 'x' }, { status }) }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
+  expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
+  expect(guardada()).toBeNull()
+})
+
+it('todos, el servidor ya no la acepta y B entra mientras se cierra la de aquí: la de B no se toca', async () => {
+  entra('cliente-a')
+  const cierre = pausa<Response>()
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+    '/logout': () => cierre.espera,
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  const fin = signOutEverywhereDevice('cliente-a')
+  await vi.waitFor(() => expect(cambios()).toEqual(['cliente-a POST /auth/v1/logout?scope=local']))
+  entra('cliente-b')
+  cierre.soltar(Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }))
+  expect(await fin).toBe('stale')
+  expect(guardada()).toBe('cliente-b')
+})
+
+it('todos, el servidor ya no la acepta y la de aquí no se pudo cerrar: sigue dentro y el aviso es el de la red', async () => {
+  entra('cliente-a')
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+    '/logout': () => Promise.reject(new TypeError('Failed to fetch')),
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(guardada()).toBe('cliente-a')
+})
+
+it('todos, y el servidor ya no la acepta: este navegador deja de recibir avisos', async () => {
+  entra('cliente-a')
+  suscribir()
+  red.responde = {
+    '/auth/v1/user': () => Response.json({ error_code: 'bad_jwt', msg: 'x' }, { status: 401 }),
+  }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
+  await vi.waitFor(() => expect(red.viva).toBeNull())
+})
+
 it('todos los dispositivos, y la renovación contesta 500: esta sesión se borra, pero no se da por hecho', async () => {
   entra('cliente-a', -60)
   red.responde = { 'grant_type=refresh_token': () => Response.json({ msg: 'x' }, { status: 500 }) }
   const { signOutEverywhereDevice } = await import('../sign-out')
-  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('unconfirmed')
   expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
+})
+
+it.each([
+  ['sin red', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['un 500', () => Response.json({ msg: 'x' }, { status: 500 })],
+])('todos, y al preguntar por la sesión hay %s: el aviso es el de la red', async (_n, falla) => {
+  entra('cliente-a')
+  red.responde = { '/auth/v1/user': falla }
+  const { signOutEverywhereDevice } = await import('../sign-out')
+  expect(await signOutEverywhereDevice('cliente-a')).toBe('error')
+  expect(guardada()).toBe('cliente-a')
 })
 
 it('todos, y la sesión se cierra en otra pestaña durante la baja de avisos: no se da por hecho', async () => {
@@ -372,7 +482,7 @@ it('todos, y la sesión se cierra en otra pestaña durante la baja de avisos: no
   await vi.waitFor(() => expect(cambios()).toHaveLength(1))
   sinSesion()
   baja.soltar(new Response(null, { status: 204 }))
-  expect(await fin).toBe('error')
+  expect(await fin).toBe('unconfirmed')
 })
 
 it.each([

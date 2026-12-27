@@ -1,3 +1,4 @@
+import { sessionIdOf } from '@tindivo/backend/identity'
 import { createLogger } from '@tindivo/backend/shared'
 import { PushSubscriptionRequestSchema, PushUnsubscribeRequestSchema } from '@tindivo/contracts'
 import { requireUser } from '@/lib/http/auth'
@@ -5,6 +6,7 @@ import { corsHeaders, handleOptions } from '@/lib/http/cors'
 import { handleError, ok } from '@/lib/http/problem'
 import { getRequestId } from '@/lib/http/request-id'
 import { createServiceClient } from '@/lib/supabase/service'
+import { throwIfSessionEnded } from './session-ended'
 
 const log = createLogger({ module: 'push-subscriptions' })
 
@@ -42,7 +44,7 @@ export function OPTIONS(req: Request): Response {
 export async function POST(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
-    const { user } = await requireUser(req)
+    const { user, token } = await requireUser(req)
     const body = PushSubscriptionRequestSchema.parse(await req.json())
     const service = createServiceClient()
 
@@ -105,11 +107,14 @@ export async function POST(req: Request): Promise<Response> {
         // "Android"), no para decidir qué fila borrar.
         user_agent: body.userAgent ?? null,
         install_id: body.installId ?? null,
+        // Al cerrar esta sesión, la fila se va con ella aunque la web no logre darla de baja.
+        session_id: sessionIdOf(token),
         failure_count: 0,
         last_failed_at: null,
       },
       { onConflict: 'user_id,endpoint' },
     )
+    throwIfSessionEnded(error)
     if (error) throw new Error(error.message)
 
     log.info('subscribe_ok', { requestId })
@@ -178,7 +183,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 }
 
-/** Da de baja la suscripción de este dispositivo, o la de todos (`{ all: true }`). */
+/** Da de baja la suscripción de este dispositivo, o la de todos con sus apps (`{ all: true }`). */
 export async function DELETE(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
@@ -206,6 +211,16 @@ export async function DELETE(req: Request): Promise<Response> {
     const { data, error } = await filtrada.select('id')
 
     if (error) throw new Error(error.message)
+
+    // «Cerrar en todos» también son las apps. Las que ya tienen sesión apuntada las corta el cierre (0312); las
+    // registradas antes de esa migración solo se quitan aquí.
+    if ('all' in body) {
+      const { error: errorApps } = await service
+        .from('push_devices')
+        .delete()
+        .eq('user_id', user.id)
+      if (errorApps) throw new Error(errorApps.message)
+    }
 
     const borradas = data?.length ?? 0
 

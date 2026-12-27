@@ -3001,6 +3001,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version: string | null
           platform: string
+          session_id: string | null
           timezone: string | null
           token: string
           token_sha256: string
@@ -3025,6 +3026,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version?: string | null
           platform: string
+          session_id?: string | null
           timezone?: string | null
           token: string
           token_sha256?: string
@@ -3049,6 +3051,7 @@ export type Database = {
           notifications_enabled?: boolean
           os_version?: string | null
           platform?: string
+          session_id?: string | null
           timezone?: string | null
           token?: string
           token_sha256?: string
@@ -3068,6 +3071,7 @@ export type Database = {
           last_failed_at: string | null
           last_successful_at: string | null
           p256dh: string
+          session_id: string | null
           updated_at: string
           user_agent: string | null
           user_id: string
@@ -3082,6 +3086,7 @@ export type Database = {
           last_failed_at?: string | null
           last_successful_at?: string | null
           p256dh: string
+          session_id?: string | null
           updated_at?: string
           user_agent?: string | null
           user_id: string
@@ -3096,6 +3101,7 @@ export type Database = {
           last_failed_at?: string | null
           last_successful_at?: string | null
           p256dh?: string
+          session_id?: string | null
           updated_at?: string
           user_agent?: string | null
           user_id?: string
@@ -4015,6 +4021,7 @@ export type Database = {
           p_actor_user_id: string
           p_cancel_reason?: Database["public"]["Enums"]["courier_cancel_reason"]
           p_courier_order_id: string
+          p_expected_accepted_at?: string
           p_payment_method?: string
           p_step: string
         }
@@ -4275,6 +4282,7 @@ export type Database = {
           p_notifications_enabled: boolean
           p_os_version: string
           p_platform: string
+          p_session_id?: string
           p_timezone: string
           p_token: string
         }
@@ -4296,6 +4304,7 @@ export type Database = {
           notifications_enabled: boolean
           os_version: string | null
           platform: string
+          session_id: string | null
           timezone: string | null
           token: string
           token_sha256: string

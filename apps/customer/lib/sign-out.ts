@@ -2,27 +2,29 @@ import { savedAccount, signOutEverywhere, signOutLocal } from '@tindivo/supabase
 import { dropLocalPushSubscription, holdPush, unsubscribeFromPush } from '@tindivo/ui'
 import { useActiveCourierOrdersStore } from './active-courier-orders'
 import { useActiveOrdersStore } from './active-orders'
-import { apiFor } from './api'
+import { apiFor, isOtherAccountIn as entroOtra } from './api'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
  * `error`: la sesión sigue abierta (sin red, un fallo del servidor, o no contestó a tiempo). Quien pulsó NO ha salido, y
  * se le dice.
+ * `unconfirmed`: solo al cerrar en todos. La sesión de aquí ya no valía, así que el servidor no cerró las demás y
+ * reintentar no sirve: hay que entrar otra vez. En este navegador ya se salió.
  * `stale`: mientras se cerraba entró otra cuenta en este navegador; no se toca nada suyo.
  */
-export type SignOutResult = 'ok' | 'error' | 'stale'
+export type SignOutResult = 'ok' | 'error' | 'unconfirmed' | 'stale'
 
-export const SIGN_OUT_ERROR =
-  'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.'
+export const SIGN_OUT_MESSAGE = {
+  error: 'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.',
+  unconfirmed: 'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
+}
+
+/** El servidor contestó que esa sesión no vale; sin red o con un 5xx no dijo nada. */
+const rechazada = (error: unknown): boolean =>
+  [401, 403, 404].includes((error as { status?: number } | null)?.status ?? 0)
 
 /** Lo más que se espera una salida entera. Ni auth-js ni el navegador ponen un plazo razonable a `/logout`. */
 const PLAZO_MS = 30_000
-
-/** La sesión del navegador es una sola para todas las pestañas. ¿Entró otra cuenta que la que está saliendo? */
-function entroOtra(cuenta: string | null): boolean {
-  const ahora = savedAccount(getSupabaseBrowser())
-  return ahora !== null && ahora !== cuenta
-}
 
 /**
  * El store de pedidos activos sobrevive al logout (es memoria del módulo, no del árbol de React): sin esto el badge de
@@ -38,7 +40,7 @@ function soltarPedidos(): void {
  *
  * Con un error, manda si la sesión sigue guardada: auth-js la conserva sin red o con un 5xx, y la borra si el servidor
  * ya no la conocía (eso es haber salido de ESTE aparato). `todas`: los demás solo se cierran con una sesión que el
- * servidor acepte. Sin ella es `error`, aunque la de aquí ya no esté.
+ * servidor acepte. Sin ella es `unconfirmed`, aunque la de aquí ya no esté.
  *
  * Mientras dura, ninguna pestaña repone los avisos de quien se va; si no sale, los recupera `PushManager` (D-R2-5).
  */
@@ -58,29 +60,44 @@ async function salir(
     () => !entroOtra(cuenta),
   )
   let vencido = false
+  let cerradaAqui = false
+  /** Al cerrar en todos: ¿sirve reintentar con la sesión que queda? */
+  const noCerro = async (error: unknown): Promise<SignOutResult> => {
+    // auth-js conserva la que el servidor rechaza con `bad_jwt` o `user_not_found`, y con ella guardada /entrar devuelve
+    // a Cuenta sin pedir el ingreso: se cierra la de aquí.
+    if (rechazada(error) && savedAccount(getSupabaseBrowser()) !== null) {
+      await signOutLocal(getSupabaseBrowser(), cuenta).catch(() => {})
+      if (entroOtra(cuenta)) return 'stale'
+      cerradaAqui = savedAccount(getSupabaseBrowser()) === null
+    }
+    return savedAccount(getSupabaseBrowser()) === null ? 'unconfirmed' : 'error'
+  }
   const intentar = async (): Promise<SignOutResult> => {
     if (primera) {
       const { session } = (await primera).data
       if (entroOtra(cuenta)) return 'stale'
-      // Se pregunta antes: auth-js se calla el 401, 403 o 404 de `/logout` y lo da por cerrado. Con el token ya leído,
-      // para no preguntar nunca por la sesión de otra cuenta.
-      const vale = session && !(await getSupabaseBrowser().auth.getUser(session.access_token)).error
+      // Se pregunta antes, para no quitar los avisos si ya se sabe que no hay con qué cerrar los demás. Con el token ya
+      // leído, para no preguntar nunca por la sesión de otra cuenta. Lo que manda es la respuesta del cierre.
+      const { error } = session
+        ? await getSupabaseBrowser().auth.getUser(session.access_token)
+        : { error: new Error('sin sesión') }
       if (entroOtra(cuenta)) return 'stale'
-      if (!vale || vencido) return 'error'
+      if (vencido) return 'error'
+      if (error) return noCerro(error)
     }
     await baja()
     if (entroOtra(cuenta)) return 'stale'
     // Ya se dijo que no se pudo: cerrarla ahora la sacaría sin avisar.
     if (vencido) return 'error'
     // Se cerró en otra pestaña durante la baja: ya no hay con qué cerrar las demás.
-    if (todas && savedAccount(getSupabaseBrowser()) === null) return 'error'
+    if (todas && savedAccount(getSupabaseBrowser()) === null) return 'unconfirmed'
     const { error } = await cierre().catch((e: unknown) => ({
       error: e ?? new Error('sin motivo'),
     }))
     if (entroOtra(cuenta)) return 'stale'
     if (error && (todas || savedAccount(getSupabaseBrowser()) !== null)) {
       console.error('[auth] no se pudo cerrar la sesión', error)
-      return 'error'
+      return todas ? noCerro(error) : 'error'
     }
     soltarPedidos()
     return 'ok'
@@ -96,10 +113,10 @@ async function salir(
   const resultado = await Promise.race([intento, plazo])
   clearTimeout(reloj)
   // Con `stale` no se hace nada: el freno era de la sesión que se fue.
-  if (resultado === 'ok') freno.signedOut()
-  if (resultado === 'error') freno.release()
+  if (resultado === 'ok' || cerradaAqui) freno.signedOut()
+  else if (resultado === 'error' || resultado === 'unconfirmed') freno.release()
   // El servidor contestó pasado el plazo y la cerró: los avisos que se recuperaron se sueltan.
-  if (vencido) void intento.then((tarde) => tarde === 'ok' && freno.signedOut())
+  if (vencido) void intento.then((tarde) => (tarde === 'ok' || cerradaAqui) && freno.signedOut())
   return resultado
 }
 

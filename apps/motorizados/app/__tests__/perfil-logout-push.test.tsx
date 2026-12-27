@@ -195,6 +195,28 @@ describe.each([
   })
 })
 
+it.each([
+  [
+    'el servidor no confirmó los demás',
+    Object.assign(new Error('x'), { code: 'global_sign_out_unconfirmed' }),
+    'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
+  ],
+  [
+    'no hay red',
+    new Error('Failed to fetch'),
+    'No se pudo completar. Revisa tu conexión e intenta de nuevo.',
+  ],
+])('«en todos los dispositivos» y %s: el aviso dice qué hacer', async (_caso, error, texto) => {
+  const aviso = vi.fn()
+  vi.stubGlobal('alert', aviso)
+  await abrir()
+  fireEvent.click(screen.getByRole('button', { name: /todos/i }))
+  await vi.waitFor(() => expect(salir).toHaveBeenCalled())
+  await act(async () => cerrar({ error }))
+  await vi.waitFor(() => expect(aviso).toHaveBeenCalledWith(texto))
+  expect(replace).not.toHaveBeenCalled()
+})
+
 it('si el cierre no responde nunca, a los 60 s la cuenta que sigue dentro recupera sus avisos', async () => {
   await abrir()
   vi.useFakeTimers()

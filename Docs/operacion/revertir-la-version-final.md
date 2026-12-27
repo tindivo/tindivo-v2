@@ -35,12 +35,41 @@ puede confirmar el pago desde aquí», sea cual sea su versión.
 la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escribe si la reversión sigue sin recuperar, ni sin
 `--motorizados-renovados`, ni sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
 
+**La `0312` no se revierte.** Ata los avisos de cada navegador y de cada app a su sesión (`session_id` en
+`push_subscriptions` y `push_devices`), no toca nada de la `0302` a la `0311` y la API de esta entrega la necesita para
+activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Para
+quitarla sola, primero va la API anterior y después `supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`,
+copiado a una migración nueva: no borra ningún registro.
+
+**Antes del push de la `0312`**, dos comprobaciones; si falla cualquiera, no se aplica: se mira primero.
+
+1. En el panel de Supabase, Authentication → Sessions: la duración máxima («Time-box user sessions») y la inactividad
+   («Inactivity timeout») apagadas (en `0`), y «una sola sesión por persona» también. Con cualquiera puesta, el servidor borra
+   sesiones por su cuenta y, desde la `0312`, con cada una se van los avisos de ese aparato sin que nadie haya salido.
+2. Esta consulta, de solo lectura, tiene que dar `t|t|0|0`: se puede crear la clave foránea, apunta a la
+   clave primaria, y ni una restricción ni un trigger de borrado ajenos al repo pueden frenar un cierre de sesión.
+
+```sql
+select has_table_privilege('postgres', 'auth.sessions', 'references') as puede_crearla,
+       exists (select 1 from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+                where c.conrelid = 'auth.sessions'::regclass and c.contype = 'p'
+                  and cardinality(c.conkey) = 1 and a.attname = 'id' and a.atttypid = 'uuid'::regtype) as clave_primaria,
+       (select count(*) from pg_constraint
+         where confrelid = 'auth.sessions'::regclass and connamespace <> 'auth'::regnamespace) as otras_fk,
+       (select count(*) from pg_trigger
+         where tgrelid in ('public.push_subscriptions'::regclass, 'public.push_devices'::regclass)
+           and not tgisinternal and tgtype & 8 = 8) as triggers_de_borrado;
+```
+
+**Desde la `0312`, si soporte le cambia la clave a un negocio, se lo avisa en el momento.** Cambiarla cierra sus sesiones y, con
+ellas, los avisos: la tablet no suena con los pedidos nuevos hasta que alguien vuelva a entrar. Va en `Docs/operacion/deploy.md` §2.1.
+
 **La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
 `heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la
 necesita para los pasos de Entregas. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a
 pedir. Para quitarla sola, primero va la API anterior y después
 `supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, copiado a una migración nueva: no cambia
-ningún dato.
+ningún dato. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
@@ -65,7 +94,7 @@ pedido se cobra al entregar.
 1. **Ensaya** (sección de abajo) y deja lista la primera migración, en una rama nueva, con el número siguiente al último:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar apagar 0312
+   node scripts/version-final-recuperacion.mjs armar apagar 0314
    ```
 
    Pásala por Codex. **Antes del push, resuelve los pagos únicos vivos** (sección «Quien ya transfirió»): mientras se pueda
@@ -83,7 +112,7 @@ pedido se cobra al entregar.
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0313
+   node scripts/version-final-recuperacion.mjs armar revertir 0315
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.
@@ -143,6 +172,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 | `handle_prepaid_refund_on_cancel` (`0306`), `resolve_fraud_claim`, `resolve_appeal` y `register_appeal_refund` (`0310`) | Impiden cargar dos devoluciones del mismo pedido al negocio, o registran la que ya se envió. Un error en ellas se corrige con una migración nueva |
 | El motivo de cancelación por rol, dentro de `advance_order` (`0306`) | Sin él, un negocio cancelaría un prepago verificado con un motivo que no devuelve el dinero (CAX-A2-006) |
 | `create_manual_order_idempotently` y sus claves (`0311`) | La API la necesita para crear pedidos manuales, y un reintento devuelve el mismo pedido |
+| `session_id` en `push_subscriptions` y `push_devices` (`0312`) | Sin ella, la API de esta entrega no puede activar los avisos |
 | Los cargos, las capturas y los pedidos cerrados | Son hechos de dinero |
 | `payment_block_window_hours`, `validationMinutes` o un permiso de tabla, si alguien los cambió después | La reversión no pisa un cambio posterior: lo dice con un NOTICE |
 
@@ -163,7 +193,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 2. En una rama nueva, con el número siguiente. Pásala por Codex y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar recuperar 0314
+   node scripts/version-final-recuperacion.mjs armar recuperar 0316
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
@@ -176,10 +206,10 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 6. Solo entonces:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados --recuperada 0314
+   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
    ```
 
-   Antes, `supabase migration list` tiene que enseñar la `0314` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
+   Antes, `supabase migration list` tiene que enseñar la `0316` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
 
 **Si falla en cualquier punto**, la base queda como antes de ese push, con la confirmación apagada: no hay estado intermedio.
 

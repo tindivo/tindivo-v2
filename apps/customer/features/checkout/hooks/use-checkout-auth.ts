@@ -44,7 +44,9 @@ export function useCheckoutAuth(state: CheckoutState) {
     // carga directa/refresh de /checkout el store arranca vacío (skipHydration) y sin
     // este guard redirigiría al home aunque la bolsa exista.
     if (!cartHydrated) return
-    if (bolsaVacia && !confirmed) {
+    // El pedido ya existe y la pantalla está de salida: si entró otra cuenta, sus datos no van aquí.
+    if (confirmed) return
+    if (bolsaVacia) {
       router.replace('/')
       return
     }

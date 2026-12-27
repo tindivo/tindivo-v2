@@ -1,6 +1,6 @@
 import type { ClientApp, PushDevice, PushDeviceRegistration, UserRole } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
-import type { Actor } from '../../identity'
+import { type Actor, sessionIdOf } from '../../identity'
 import type { DeviceRepository } from './ports'
 
 /** El rol que debe tener la sesión para registrar el dispositivo de cada app. */
@@ -26,6 +26,7 @@ export async function registerDevice(
   }
   return deps.devices.register({
     actorUserId: actor.userId,
+    sessionId: sessionIdOf(actor.accessToken),
     installId,
     platform: registration.platform,
     app: registration.app,

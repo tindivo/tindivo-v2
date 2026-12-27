@@ -10,12 +10,16 @@ import { cashError, payingAmount } from '@/features/checkout/lib/cash'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
-import { api } from '@/lib/api'
-import { useCart } from '@/lib/cart'
+import { api, apiFor, isOtherAccountIn, SessionChangedError } from '@/lib/api'
+import { clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
+
+/** Entró otra cuenta en este navegador. Los dos van con «Cambiar de cuenta» (`switch-account.tsx`). */
+export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -201,7 +205,26 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     await runExclusive(placingRef, () => placeOrderOnce(options))
   }
 
+  /**
+   * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
+   * salió se vacía igual: llena, se podía volver a enviar con otra clave.
+   */
+  function openOrder(order: OrderResult) {
+    setConfirmed(order)
+    if (isOtherAccountIn(userId)) {
+      setError(SENT_BY_OTHER)
+      setLoading(false)
+      clearSentCart({ businessId: cart.businessId, lines: cart.lines })
+      return
+    }
+    cart.clear()
+    regenerateIdempotencyKey()
+    router.replace(`/pedido/${order.shortId}`)
+  }
+
   async function placeOrderOnce(options?: PlaceOrderOptions) {
+    // El pedido es de la cuenta que enseña esta pantalla: si al firmarlo la sesión ya es de otra, no sale (CAX-D-013).
+    const ownApi = apiFor(userId)
     const triggerSubmittedSound = createAudioTrigger('orderSubmitted')
     const selectedPayment = options?.paymentIntent ?? payment
     const paying = payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange })
@@ -281,6 +304,12 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       return
     } finally {
       setLocating(false)
+    }
+
+    if (isOtherAccountIn(userId)) {
+      setError(NOT_SENT)
+      setLoading(false)
+      return
     }
 
     // Sin dirección guardada: persistir la ubicación capturada (mapa + referencia)
@@ -377,17 +406,19 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     const currentKey = getIdempotencyKey()
 
     try {
-      const res = await api.post<{ data: OrderResult }>(
+      const res = await ownApi.post<{ data: OrderResult }>(
         '/customer/orders',
         orderPayload,
         currentKey,
       )
       triggerSubmittedSound()
-      setConfirmed(res.data)
-      cart.clear()
-      regenerateIdempotencyKey()
-      router.replace(`/pedido/${res.data.shortId}`)
+      openOrder(res.data)
     } catch (err) {
+      if (err instanceof SessionChangedError) {
+        setError(NOT_SENT)
+        setLoading(false)
+        return
+      }
       if (err instanceof ApiError) {
         if (
           err.code === 'idempotency_conflict' ||
@@ -395,17 +426,19 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         ) {
           const freshKey = regenerateIdempotencyKey()
           try {
-            const res = await api.post<{ data: OrderResult }>(
+            const res = await ownApi.post<{ data: OrderResult }>(
               '/customer/orders',
               orderPayload,
               freshKey,
             )
-            setConfirmed(res.data)
-            cart.clear()
-            regenerateIdempotencyKey()
-            router.replace(`/pedido/${res.data.shortId}`)
+            openOrder(res.data)
             return
           } catch (retryErr) {
+            if (retryErr instanceof SessionChangedError) {
+              setError(NOT_SENT)
+              setLoading(false)
+              return
+            }
             if (retryErr instanceof ApiError && retryErr.status >= 400 && retryErr.status < 500) {
               regenerateIdempotencyKey()
             }

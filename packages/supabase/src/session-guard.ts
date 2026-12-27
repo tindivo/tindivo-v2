@@ -152,10 +152,14 @@ export interface SessionGuard {
   saved(): { account?: string } | null
 }
 
-/** `leaving`: la cuenta que pulsó «cerrar sesión», si quien llamó la dijo. */
+/**
+ * `leaving`: la cuenta que pulsó «cerrar sesión», si quien llamó la dijo. `onRevokedEverywhere`: el servidor contestó
+ * que cerró la sesión en todos los dispositivos.
+ */
 export function createSessionGuard(
   storageKey: string,
   leaving: () => string | undefined,
+  onRevokedEverywhere: () => void = () => {},
 ): SessionGuard {
   /** Sesiones (`session_id`) que esta pestaña ya vio guardadas: volver a guardarlas es continuarlas, no entrar. */
   const known = new Set<string>()
@@ -329,6 +333,7 @@ export function createSessionGuard(
       const account = leaving()
       if (account !== undefined && mine.account !== account) return replaced()
       const res = await fetch(input, init)
+      if (res.ok && url.searchParams.get('scope') === 'global') onRevokedEverywhere()
       // Las respuestas con las que auth-js borra la sesión.
       if (res.ok || [401, 403, 404].includes(res.status)) close(mine.session)
       const now = stored()
