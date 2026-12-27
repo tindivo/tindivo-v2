@@ -30,7 +30,7 @@ export default function CheckoutPage() {
   if (blocked) return <BlockedView />
 
   // El pedido ya existe, pero en el navegador hay otra cuenta: no se abre hasta que entre quien lo hizo.
-  if (confirmed && error === SENT_BY_OTHER) {
+  if (confirmed?.shortId && error === SENT_BY_OTHER) {
     return (
       <SwitchAccountScreen message={error} owner={userId} next={`/pedido/${confirmed.shortId}`} />
     )

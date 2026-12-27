@@ -27,7 +27,6 @@ import {
   DEFAULT_PREPAY_THRESHOLD,
   DEFAULT_PREPAY_TIMERS,
   type GeoBlockKind,
-  type OrderResult,
   PROMO_DESCONOCIDA,
   type PrepayTimers,
   type PromoState,
@@ -142,8 +141,9 @@ export interface CheckoutState {
   setLoading: (v: boolean) => void
   error: string | null
   setError: (v: string | null) => void
-  confirmed: Pick<OrderResult, 'id' | 'shortId'> | null
-  setConfirmed: (v: Pick<OrderResult, 'id' | 'shortId'> | null) => void
+  /** El pedido ya existe y la pantalla está de salida. `shortId: null`: no se sabe cuál es, y va a «Mis pedidos». */
+  confirmed: { shortId: string | null } | null
+  setConfirmed: (v: { shortId: string | null } | null) => void
   blocked: boolean
   setBlocked: (v: boolean) => void
   geoBlock: GeoBlockKind | null

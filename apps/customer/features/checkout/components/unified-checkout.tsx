@@ -13,7 +13,7 @@ import { OrderDetail } from '@/features/checkout/components/order-detail'
 import { PaymentMethodList } from '@/features/checkout/components/payment-method-list'
 import { PrepayExplainer } from '@/features/checkout/components/prepay-explainer'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
-import { UNKNOWN_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
+import { ALREADY_SENT, UNKNOWN_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
 import type { UseCheckoutValidationReturn } from '@/features/checkout/hooks/use-checkout-validation'
 import { soles } from '@/features/checkout/lib/format'
 import {
@@ -71,6 +71,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
     showOtpSheet,
     setShowOtpSheet,
     placeOrder,
+    seeOrders,
     selectedAddress,
     cartHydrated,
     reloadAddresses,
@@ -555,6 +556,10 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
         )}
         {error === NOT_SENT || error === UNKNOWN_BY_OTHER ? (
           <SwitchAccount owner={userId} next="/checkout" />
+        ) : error === ALREADY_SENT ? (
+          <Button type="button" variant="brand" size="lg" className="w-full" onClick={seeOrders}>
+            Ver mis pedidos
+          </Button>
         ) : (
           <>
             <Button

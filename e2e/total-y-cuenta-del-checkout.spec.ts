@@ -98,7 +98,7 @@ async function irAlCheckout(page: Page) {
 async function pedidosDe(userId: string) {
   const { data } = await db
     .from('orders')
-    .select('order_amount, delivery_fee, client_pays_with')
+    .select('short_id, order_amount, delivery_fee, client_pays_with')
     .eq('customer_user_id', userId)
   return data ?? []
 }
@@ -303,7 +303,7 @@ test.describe('se cortó la señal al confirmar', () => {
   })
 
   for (const recarga of [false, true]) {
-    test(`con una API sin la ruta de buscar el envío, ${recarga ? 'tras recargar' : 'en la misma pestaña'}: tampoco sale otro`, async ({
+    test(`con una API sin la ruta de buscar el envío, ${recarga ? 'tras recargar' : 'en la misma pestaña'}: no sale otro y va a sus pedidos`, async ({
       page,
     }) => {
       await page.route('**/customer/orders/attempts/**', (r) =>
@@ -314,9 +314,14 @@ test.describe('se cortó la señal al confirmar', () => {
       await page.context().setGeolocation({ latitude: -9.1511, longitude: -78.2801 })
       if (recarga) await page.reload()
       await confirmar(page)
-      await page.waitForURL(/\/pedido\//)
+      await expect(page.getByText('Tu pedido sí se envió.')).toBeVisible()
+      await foto(page, 'pedido-si-se-envio')
+      await page.getByRole('button', { name: 'Ver mis pedidos' }).click()
+      await page.waitForURL(/\/pedidos$/)
       expect(new Set(claves).size).toBe(1)
-      expect(await pedidosDe(A.userId)).toHaveLength(1)
+      const pedidos = await pedidosDe(A.userId)
+      expect(pedidos).toHaveLength(1)
+      await expect(page.locator(`a[href="/pedido/${pedidos[0]?.short_id}"]`).first()).toBeVisible()
     })
   }
 

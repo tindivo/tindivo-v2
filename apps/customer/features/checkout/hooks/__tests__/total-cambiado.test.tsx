@@ -27,6 +27,8 @@ vi.mock('@/features/checkout/components/address-selector-sheet', () => ({
 const NO_SE_SABE =
   'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
 const CAMBIO = 'El total cambió a S/ 22.00. Revísalo y vuelve a confirmar.'
+const SI_SE_ENVIO = 'Tu pedido sí se envió.'
+const PENDIENTE = 'tindivo-pedido-pendiente'
 const PLATO = {
   itemId: 'plato-1',
   name: 'Ceviche',
@@ -459,7 +461,7 @@ describe('el envío sin respuesta, después de recargar', () => {
     const p = await abrirCheckout()
     await p.tocar('Confirmar pedido')
     expect(p.aviso()).toBe('Está cerrado')
-    expect(Object.keys(localStorage).filter((k) => k.includes('sin-respuesta'))).toEqual([])
+    expect(localStorage.getItem(PENDIENTE)).toBeNull()
   })
 })
 
@@ -481,88 +483,153 @@ function gpsQueSeMueve() {
 }
 const claves = () => new Set(servidor.envios.map((e) => e.clave)).size
 
+/** La respuesta de un envío se pierde y, cuando vuelve la señal, se toca otra vez. */
+async function perderYVolver(
+  corte: 'pierdeRespuesta' | 'sinLlegar',
+  recarga: boolean,
+  entretanto: (p: Awaited<ReturnType<typeof abrirCheckout>>) => void | Promise<void> = () => {},
+) {
+  servidor[corte] = true
+  const p = await abrirCheckout()
+  await p.tocar('Confirmar pedido')
+  expect(p.aviso()).toBe(NO_SE_SABE)
+  servidor[corte] = false
+  await entretanto(p)
+  const luego = recarga ? await recargar() : p
+  await luego.tocar('Confirmar pedido')
+  return luego
+}
+
 describe.each([
-  ['sin la ruta de buscar un envío', true],
-  ['con ella', false],
-])('la respuesta se perdió, contra una API %s', (_api, sinRuta) => {
-  beforeEach(() => {
-    gpsQueSeMueve()
-    // La página de Next, no un error de la API.
-    if (sinRuta) {
-      red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
-    }
+  ['en la misma pestaña', false],
+  ['tras recargar', true],
+])('la respuesta se perdió, %s', (_donde, recarga) => {
+  beforeEach(gpsQueSeMueve)
+
+  it('sí se había creado: se abre ese, no sale otro', async () => {
+    const p = await perderYVolver('pierdeRespuesta', recarga)
+    expect(servidor.pedidos.size).toBe(1)
+    expect(servidor.envios).toHaveLength(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
   })
 
-  describe.each([
-    ['en la misma pestaña', false],
-    ['tras recargar', true],
-  ])('%s', (_donde, recarga) => {
-    async function perderYVolver(corte: 'pierdeRespuesta' | 'sinLlegar', entretanto = () => {}) {
-      servidor[corte] = true
-      const p = await abrirCheckout()
-      await p.tocar('Confirmar pedido')
-      expect(p.aviso()).toBe(NO_SE_SABE)
-      servidor[corte] = false
-      entretanto()
-      const luego = recarga ? await recargar() : p
-      await luego.tocar('Confirmar pedido')
-      return luego
-    }
+  it('no se había creado: sale una vez, con la misma clave', async () => {
+    await perderYVolver('sinLlegar', recarga)
+    expect(servidor.pedidos.size).toBe(1)
+    expect(claves()).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
 
-    it('sí se había creado: se abre ese, no sale otro', async () => {
-      const p = await perderYVolver('pierdeRespuesta')
+  it('no se había creado y pidió otra cosa: se abre el nuevo y su bolsa se vacía', async () => {
+    const p = await perderYVolver('sinLlegar', recarga, (q) => q.agregar())
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+    expect(localStorage.getItem(PENDIENTE)).toBeNull()
+  })
+
+  it.each([
+    'delivered',
+    'cancelled',
+  ])('el de antes ya terminó (%s): este toque es otro pedido', async (estado) => {
+    await perderYVolver('pierdeRespuesta', recarga, () => {
+      servidor.estado = { PEDIDO01: estado }
+    })
+    expect(servidor.pedidos.size).toBe(2)
+    expect(claves()).toBe(2)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
+  })
+
+  it('falla una vez la lectura de cómo va: ni se abre ni sale otro, y el toque siguiente lo abre', async () => {
+    const p = await perderYVolver('pierdeRespuesta', recarga, () => {
+      red.responde['/public/orders/'] = () => new Response('', { status: 503 })
+    })
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace).not.toHaveBeenCalled()
+    expect(p.bolsa()).toBe(1)
+    expect(p.aviso()).toBe(NO_SE_SABE)
+
+    red.responde['/public/orders/'] = seguimiento
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+  })
+
+  it('el 2xx del segundo llega y falla la lectura de cómo va: se abre y se vacía su bolsa', async () => {
+    const p = await perderYVolver('sinLlegar', recarga, async (q) => {
+      await q.agregar()
+      red.responde['/public/orders/'] = () => new Response('', { status: 503 })
+    })
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+  })
+
+  describe('contra una API sin la ruta de buscar un envío', () => {
+    beforeEach(() => {
+      // La página de Next, no un error de la API.
+      red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+    })
+
+    it('sí se había creado: se le dice y va a sus pedidos; lo que confirme después es otro', async () => {
+      const p = await perderYVolver('pierdeRespuesta', recarga)
       expect(servidor.pedidos.size).toBe(1)
       expect(claves()).toBe(1)
-      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+      expect(p.aviso()).toBe(SI_SE_ENVIO)
+      expect(p.botones().some((b) => b.includes('Confirmar pedido'))).toBe(false)
+      expect(p.bolsa()).toBe(1)
+
+      await p.tocar('Ver mis pedidos')
+      expect(ir.replace.mock.calls).toEqual([['/pedidos']])
       expect(p.bolsa()).toBe(0)
+      expect(localStorage.getItem(PENDIENTE)).toBeNull()
+
+      cerrar()
+      await (await abrirCheckout()).tocar('Confirmar pedido')
+      expect(servidor.pedidos.size).toBe(2)
+    })
+
+    it('sí se había creado y cambió la bolsa: al ir a sus pedidos, lo nuevo se queda', async () => {
+      const p = await perderYVolver('pierdeRespuesta', recarga, (q) => q.agregar())
+      expect(p.aviso()).toBe(SI_SE_ENVIO)
+      await p.tocar('Ver mis pedidos')
+      expect(servidor.pedidos.size).toBe(1)
+      expect(p.bolsa()).toBe(2)
     })
 
     it('no se había creado: sale una vez, con la misma clave', async () => {
-      await perderYVolver('sinLlegar')
+      await perderYVolver('sinLlegar', recarga)
       expect(servidor.pedidos.size).toBe(1)
       expect(claves()).toBe(1)
       expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
     })
 
-    it.each([
-      'delivered',
-      'cancelled',
-    ])('el de antes ya terminó (%s): este toque es otro pedido', async (estado) => {
-      await perderYVolver('pierdeRespuesta', () => {
-        servidor.estado = { PEDIDO01: estado }
-      })
-      expect(servidor.pedidos.size).toBe(2)
-      expect(claves()).toBe(2)
-      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
-    })
-
-    it('no se puede saber si terminó: ni se abre ni sale otro, y la bolsa se queda', async () => {
-      const p = await perderYVolver('pierdeRespuesta', () => {
-        red.responde['/public/orders/'] = () => new Response('', { status: 503 })
-      })
-      expect(servidor.pedidos.size).toBe(1)
-      expect(ir.replace).not.toHaveBeenCalled()
-      expect(p.bolsa()).toBe(1)
-      expect(p.aviso()).toBe(NO_SE_SABE)
-
-      red.responde['/public/orders/'] = seguimiento
-      await p.tocar('Confirmar pedido')
-      expect(servidor.pedidos.size).toBe(1)
-      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
-    })
-
-    it('el reintento recibe un rechazo: la clave sigue, y el que sí llegó se abre después', async () => {
-      const p = await perderYVolver('pierdeRespuesta', () => {
-        red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+    it('el reintento recibe un rechazo: la clave sigue y no sale otro', async () => {
+      const p = await perderYVolver('pierdeRespuesta', recarga, () => {
         red.responde['/customer/orders'] = () => problema(401, 'unauthorized', 'Vuelve a entrar')
       })
       expect(p.aviso()).toBe('Vuelve a entrar')
       red.responde['/customer/orders'] = crea
       await p.tocar('Confirmar pedido')
       expect(servidor.pedidos.size).toBe(1)
-      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+      expect(p.aviso()).toBe(SI_SE_ENVIO)
     })
   })
+})
+
+it('en el aparato no queda nada de la persona ni de lo que pidió', async () => {
+  servidor.sinLlegar = true
+  const p = await abrirCheckout()
+  const antes = new Set(Object.keys(localStorage))
+  await p.tocar('Confirmar pedido')
+  expect(Object.keys(localStorage).filter((k) => !antes.has(k))).toEqual([PENDIENTE])
+  const guardado = localStorage.getItem(PENDIENTE) ?? ''
+  expect(Object.keys(JSON.parse(guardado)['cliente-a']).sort()).toEqual(['at', 'bag', 'key'])
+  for (const dato of ['Ana', '987654321', 'Jr. Lima', 'parque', '-9.17', '-78.28', 'plato-1']) {
+    expect(guardado).not.toContain(dato)
+  }
 })
 
 it('si la API ya dice el estado, no se pregunta por otra ruta', async () => {

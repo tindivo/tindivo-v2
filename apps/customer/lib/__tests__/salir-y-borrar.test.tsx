@@ -43,6 +43,19 @@ vi.mock('next/link', () => ({
 vi.mock('@/components/address-sheet', () => ({ AddressSheet: () => null }))
 vi.mock('@/components/gates/phone-gate-modal', () => ({ PhoneGateModal: () => null }))
 
+/** Un envío sin respuesta de cada cuenta. */
+const PENDIENTE = 'tindivo-pedido-pendiente'
+const dejarPendientes = () =>
+  localStorage.setItem(
+    PENDIENTE,
+    JSON.stringify(
+      Object.fromEntries(
+        ['cliente-a', 'cliente-b'].map((c) => [c, { key: `clave-${c}`, bag: 'x', at: Date.now() }]),
+      ),
+    ),
+  )
+const conPendiente = () => Object.keys(JSON.parse(localStorage.getItem(PENDIENTE) ?? '{}'))
+
 let cerrar: Array<() => void> = []
 /** Otra pestaña: módulos y React nuevos. `pantalla` se importa dentro para que sea de esa copia. */
 async function abrir(pantalla: () => Promise<ReactElement>) {
@@ -175,11 +188,13 @@ describe('borrar la cuenta', () => {
 
   it('sin nadie más: se borra la suya, sale y se dice (control)', async () => {
     entra('cliente-a')
+    dejarPendientes()
     const p = await abrirPanel()
     await p.escribir('BORRAR')
     await p.tocar(BORRAR)
     expect(borrado()).toEqual(['cliente-a DELETE /customer/account'])
     expect(guardada()).toBeNull()
+    expect(conPendiente()).toEqual(['cliente-b'])
     expect(p.caja.textContent).toContain('Listo: tu cuenta se borró')
   })
 
@@ -300,16 +315,19 @@ describe.each([
     ['un 503', () => new Response('caído', { status: 503 })],
   ])('%s: sigue en la pantalla con su sesión, se le dice, y al reintentar sale', async (_n, falla) => {
     const p = await abrirCuenta()
+    dejarPendientes()
     red.responde = { '/logout': falla }
     await p.tocar(boton)
     sigueDentro(p)
     expect(guardada()).toBe('cliente-a')
+    expect(conPendiente()).toEqual(['cliente-a', 'cliente-b'])
 
     red.responde = {}
     await p.tocar(boton)
     expect(ir.replace).toHaveBeenCalledWith('/')
     expect(p.alerta()).toBeNull()
     expect(guardada()).toBeNull()
+    expect(conPendiente()).toEqual(['cliente-b'])
     expect(cambios().at(-1)).toBe(`cliente-a POST /auth/v1/logout?scope=${scope}`)
   })
 
@@ -364,9 +382,11 @@ describe.each([
 
   it('ya se cerró en otra pestaña: solo vale en este', async () => {
     const p = await abrirCuenta()
+    dejarPendientes()
     sinSesion()
     await p.tocar(boton)
     segunCuales(p)
+    if (scope === 'global') expect(conPendiente()).toEqual(['cliente-b'])
     expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
   })
 

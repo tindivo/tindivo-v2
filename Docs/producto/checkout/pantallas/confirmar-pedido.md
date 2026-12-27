@@ -64,7 +64,7 @@ codigo:
 | El total cambió (Android y web) | No se envía. Ya con los montos nuevos: «El total cambió a S/ [TOTAL]. Revísalo y vuelve a confirmar.» | CUS-CHK-007, CA-CHK-14 |
 | Las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
-| No sabemos si el pedido llegó | Android: aviso para revisar «Mis pedidos» antes de repetir. Web: «No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.», con el mismo botón, también después de recargar; si entró otra cuenta, «No sabemos si tu pedido anterior llegó» y «Cambiar de cuenta» | CUS-CHK-010, CA-CHK-14 |
+| No sabemos si el pedido llegó | Android: aviso para revisar «Mis pedidos» antes de repetir. Web: «No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.», con el mismo botón, también después de recargar; si consta que llegó y no se sabe cuál es, «Tu pedido sí se envió.» y «Ver mis pedidos»; si entró otra cuenta, «No sabemos si tu pedido anterior llegó» y «Cambiar de cuenta» | CUS-CHK-010, CA-CHK-14 |
 
 ## Movimiento
 
