@@ -69,6 +69,8 @@ function paso(
   extra: {
     payment?: 'cash' | 'yape'
     reason?: 'not_ready' | 'unreachable' | 'other' | 'no_driver'
+    /** El `accepted_at` que veía al tocar (0313). */
+    visto?: string | null
   } = {},
 ) {
   return localClient.rpc('driver_courier_step', {
@@ -77,6 +79,7 @@ function paso(
     p_step: step,
     p_payment_method: extra.payment ?? (null as unknown as string),
     p_cancel_reason: extra.reason ?? (null as unknown as 'other'),
+    ...(extra.visto ? { p_expected_accepted_at: extra.visto } : {}),
   })
 }
 
@@ -149,6 +152,52 @@ describe('driver_courier_step', () => {
     // Al entregar ya no pide método: el cobro fue en el origen.
     expect((await paso(id, driverA, 'deliver')).error).toBeNull()
     expect((await leer(id)).status).toBe('delivered')
+  })
+
+  describe('un paso viejo que llega cuando ya la soltó y la volvió a aceptar (0313)', () => {
+    async function segundoViaje() {
+      const id = await crear('origin')
+      await paso(id, driverA, 'accept')
+      const { accepted_at: visto } = await leer(id)
+      await paso(id, driverA, 'release', { visto })
+      expect((await leer(id)).status).toBe('requested')
+      await paso(id, driverA, 'accept')
+      return { id, visto }
+    }
+
+    it.each([
+      ['release', {}],
+      ['fail', { reason: 'other' }],
+      ['pick_up', { payment: 'cash' }],
+    ] as const)('«%s» se rechaza y no cambia nada; con lo que ve ahora, entra', async (step, extra) => {
+      const { id, visto } = await segundoViaje()
+      const antes = await leer(id)
+      const viejo = await paso(id, driverA, step, { ...extra, visto })
+      expect(viejo.error?.message).toContain('courier_invalid_transition')
+      expect(await leer(id)).toEqual(antes)
+      const nuevo = await paso(id, driverA, step, { ...extra, visto: antes.accepted_at })
+      expect(nuevo.error).toBeNull()
+    })
+
+    it('la app de antes, que no dice lo que veía: igual que siempre', async () => {
+      const { id } = await segundoViaje()
+      expect((await paso(id, driverA, 'release')).error).toBeNull()
+      expect((await leer(id)).driver_id).toBeNull()
+    })
+
+    it('repetir un paso ya dado en el mismo viaje sigue contestando su estado', async () => {
+      const id = await crear('origin')
+      await paso(id, driverA, 'accept')
+      const { accepted_at: visto } = await leer(id)
+      for (const [step, extra] of [
+        ['pick_up', { payment: 'cash' }],
+        ['deliver', {}],
+      ] as const) {
+        expect((await paso(id, driverA, step, { ...extra, visto })).error).toBeNull()
+        expect((await paso(id, driverA, step, { ...extra, visto })).error).toBeNull()
+      }
+      expect((await leer(id)).status).toBe('delivered')
+    })
   })
 
   it('repetir un paso ya dado no falla ni cobra dos veces', async () => {

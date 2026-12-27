@@ -127,6 +127,11 @@ export const DriverCourierStepRequestSchema = z.object({
   step: z.enum(DRIVER_COURIER_STEPS),
   paymentMethod: CourierPaymentMethodSchema.optional(),
   failReason: z.enum(DRIVER_COURIER_FAIL_REASONS).optional(),
+  /**
+   * El `acceptedAt` que veía al tocar (0313): si la soltó y la volvió a aceptar, un paso viejo que llega tarde se
+   * rechaza. Opcional: una app anterior no lo manda.
+   */
+  expectedAcceptedAt: z.iso.datetime({ offset: true }).optional(),
 })
 export type DriverCourierStepRequest = z.infer<typeof DriverCourierStepRequestSchema>
 

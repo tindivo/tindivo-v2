@@ -3,7 +3,8 @@
  *
  * El teléfono da por fallido el «soltar» (se cortó la red), pero la petición sigue viva en el servidor. El motorizado
  * marca «Llegué», o suelta y vuelve a tomar, y el «soltar» viejo entra después. `advance_order` (0306) lo compara, con
- * la fila ya bloqueada, con lo que el motorizado veía al tocar (`expectedStatus` y `expectedHeadingAt`).
+ * la fila ya bloqueada, con lo que el motorizado veía al tocar (`expectedStatus` y `expectedHeadingAt`). Un traspaso de
+ * ida y vuelta también es otro viaje: `apply_order_transfer` renueva `heading_at` (0313).
  *
  * El intercalado es real: otra sesión de Postgres registra la acción posterior y retiene la fila; el «soltar», por HTTP,
  * se queda esperando ese bloqueo y decide cuando la otra confirma.
@@ -142,6 +143,53 @@ describe('el «soltar» entra después de lo que se hizo después', () => {
       driver_id: E2E.DRIVER_ID,
     })
     expect(res.status).toBe(409)
+  })
+})
+
+/** El pedido pasa de un motorizado al otro: lo pide el que lo recibe y el que lo lleva lo cede, hablando o callando. */
+async function traspasa(de: string, a: string, como: 'accepted' | 'expired') {
+  const { data, error } = await db.rpc('request_order_transfer', {
+    p_to_driver_user_id: a,
+    p_order_id: seeded.orderId,
+    p_reason: 'ida y vuelta',
+  })
+  expect(error).toBeNull()
+  const id = (data as { id: string }).id
+  if (como === 'accepted') {
+    const res = await db.rpc('respond_order_transfer', {
+      p_request_id: id,
+      p_responder_user_id: de,
+      p_accept: true,
+    })
+    expect(res.error).toBeNull()
+    return
+  }
+  const { data: req } = await db.from('order_transfer_requests').select('*').eq('id', id).single()
+  const res = await db.rpc('apply_order_transfer', { p_req: req, p_final: 'expired' })
+  expect(res).toMatchObject({ error: null, data: true })
+}
+
+describe('traspaso de ida y vuelta (A→B→A): el «soltar» del primer viaje no vale en el segundo', () => {
+  it.each([
+    ['camino del local', 'accepted'],
+    ['camino del local', 'expired'],
+    ['en el local', 'accepted'],
+    ['en el local', 'expired'],
+  ] as const)('%s, cedido así: %s', async (donde, como) => {
+    if (donde === 'en el local') await hacer('arrived')
+    const visto = await loQueVe()
+    await traspasa(E2E.DRIVER_USER_ID, E2E.DRIVER_2_USER_ID, como)
+    await traspasa(E2E.DRIVER_2_USER_ID, E2E.DRIVER_USER_ID, como)
+
+    const res = await soltar(visto)
+    expect(res.status).toBe(409)
+    expect(await pedido()).toMatchObject({
+      status: visto.expectedStatus,
+      driver_id: E2E.DRIVER_ID,
+    })
+    expect(await vecesSoltado()).toEqual([0, 0])
+    // Con lo que ve ahora, sí.
+    expect((await soltar(await loQueVe())).status).toBe(200)
   })
 })
 

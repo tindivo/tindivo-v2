@@ -76,7 +76,7 @@ pagado» se vuelve a marcar en cada envío.
 - Si nadie la acepta en **15 minutos** (`timers.courierAcceptMinutes`), se cancela sola y sin cobro. En el punto A
   espera **5 minutos** (`timers.courierWaitMinutes`).
 - Los pasos de recoger y entregar son atómicos en la base (`driver_courier_step`), para que un corte de conexión no
-  deje la entrega a medio avanzar. **El cobro es obligatorio** y no puede soltar una entrega después de cobrar.
+  deje la entrega a medio avanzar. Un paso que llega tarde no vale si ya la soltó y la volvió a aceptar (`0313`). **El cobro es obligatorio** y no puede soltar una entrega después de cobrar.
 
 ## El dinero
 

@@ -66,7 +66,7 @@ export function CourierAvailableItem({
         armSound: () => createDriverAudioTrigger('orderTaken'),
         // Con 'stale' la sesión cambió: ni «Es tuya» ni se refresca la bandeja de otra cuenta.
         commit: async () =>
-          (await sendStep(order.id, { step: 'accept' })) === 'stale' ? false : undefined,
+          (await sendStep(order, { step: 'accept' })) === 'stale' ? false : undefined,
         onDone: onChanged,
         failure: (err) => {
           if (!(err instanceof ApiError)) return null
@@ -120,7 +120,7 @@ export function CourierMineItem({
   async function pickUpNow(): Promise<false | undefined> {
     setPatched('picked_up')
     try {
-      if ((await sendStep(order.id, { step: 'pick_up' })) === 'stale') return false
+      if ((await sendStep(order, { step: 'pick_up' })) === 'stale') return false
       await onChanged()
       return undefined
     } finally {
@@ -134,9 +134,11 @@ export function CourierMineItem({
     setError(null)
     try {
       // La sesión cambió: la hoja no se cierra como si hubiera salido bien.
-      return (await sendStep(order.id, body)) === 'ok'
+      return (await sendStep(order, body)) === 'ok'
     } catch (err) {
       setError(errorText(err, 'No se pudo guardar. Intenta de nuevo.'))
+      // El servidor la negó: lo que se ve ya no es lo que hay.
+      if (err instanceof ApiError) void onChanged()
       return false
     } finally {
       setBusy(false)
@@ -189,7 +191,7 @@ export function CourierMineItem({
           icon: 'check_circle',
           tone: 'green',
           commit: async () =>
-            (await sendStep(order.id, { step: 'deliver' })) === 'stale' ? false : undefined,
+            (await sendStep(order, { step: 'deliver' })) === 'stale' ? false : undefined,
           onDone: () => void onChanged(),
         }
 

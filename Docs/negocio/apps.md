@@ -41,7 +41,9 @@ cierra la app, sale después a nombre de quien la tocó. Si el teléfono no pued
 de la pantalla que la envió: si el servidor falla (5xx, 401, sin red) queda pendiente con un aviso y sale sola; si la niega, queda
 un aviso con el motivo. Mientras una viaja o está pendiente, ninguna pantalla ofrece cobrar ni cerrar otra vez. Un «soltar»
 lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si después marcó «Llegué» o si lo soltó y lo volvió a tomar
-(`0306`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
+(`0306`), o si el pedido pasó a otro motorizado y volvió (`0313`). En Entregas los pasos no se guardan en el teléfono: sin señal
+se dice y se toca otra vez. Cada uno lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a
+aceptar (`0313`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
 - Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.
 - Con el almacenamiento lleno, dos pestañas no ven lo que la otra está enviando.

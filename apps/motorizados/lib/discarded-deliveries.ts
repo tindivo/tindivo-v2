@@ -12,6 +12,9 @@ import { sessionOwner, subscribeSessionScope } from './session-scope'
  * entrega sin señal con la hoja vieja y registra efectivo; mientras, el negocio confirma el Yape; al volver la señal
  * la 0303 niega la entrega (`payment_already_confirmed`) y el pedido vuelve a «recogido» sin que nadie se lo diga.
  *
+ * Desde CAX-D-004 también las que el servidor niega al enviarlas directo (la pantalla puede haberse ido), y las que aún
+ * no se confirman (`pending`).
+ *
  * Por eso se guardan aquí, en `localStorage` (sobreviven a una recarga y a cerrar la app), con el texto que mandó el
  * servidor, hasta que el motorizado cierra el aviso. Solo `deliver` y `no_show`, que cierran el pedido, y `release`: su
  * rechazo deja al motorizado creyendo que ya no lo lleva.
