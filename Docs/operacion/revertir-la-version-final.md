@@ -41,9 +41,13 @@ activar los avisos. El script ya la da por revisada, con la huella del archivo: 
 quitarla sola, primero va la API anterior y después `supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`,
 copiado a una migración nueva: no borra ningún registro.
 
-**Antes del push de la `0312`**, esta consulta, de solo lectura, tiene que dar `t|t|0|0`: se puede crear la clave foránea, apunta
-a la clave primaria, y ni una restricción ni un trigger de borrado ajenos al repo pueden frenar un cierre de sesión. Si no,
-no se aplica: se mira primero.
+**Antes del push de la `0312`**, dos comprobaciones; si falla cualquiera, no se aplica: se mira primero.
+
+1. En el panel de Supabase, Authentication → Sessions: la duración máxima («Time-box user sessions») y la inactividad
+   («Inactivity timeout») apagadas (en `0`), y «una sola sesión por persona» también. Con cualquiera puesta, el servidor borra
+   sesiones por su cuenta y, desde la `0312`, con cada una se van los avisos de ese aparato sin que nadie haya salido.
+2. Esta consulta, de solo lectura, tiene que dar `t|t|0|0`: se puede crear la clave foránea, apunta a la
+   clave primaria, y ni una restricción ni un trigger de borrado ajenos al repo pueden frenar un cierre de sesión.
 
 ```sql
 select has_table_privilege('postgres', 'auth.sessions', 'references') as puede_crearla,
@@ -56,6 +60,9 @@ select has_table_privilege('postgres', 'auth.sessions', 'references') as puede_c
          where tgrelid in ('public.push_subscriptions'::regclass, 'public.push_devices'::regclass)
            and not tgisinternal and tgtype & 8 = 8) as triggers_de_borrado;
 ```
+
+**Desde la `0312`, si soporte le cambia la clave a un negocio, se lo avisa en el momento.** Cambiarla cierra sus sesiones y, con
+ellas, los avisos: la tablet no suena con los pedidos nuevos hasta que alguien vuelva a entrar. Va en `Docs/operacion/deploy.md` §2.1.
 
 **La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
 `heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la

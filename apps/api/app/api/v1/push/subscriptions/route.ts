@@ -183,7 +183,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 }
 
-/** Da de baja la suscripción de este dispositivo, o la de todos (`{ all: true }`). */
+/** Da de baja la suscripción de este dispositivo, o la de todos con sus apps (`{ all: true }`). */
 export async function DELETE(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
@@ -211,6 +211,16 @@ export async function DELETE(req: Request): Promise<Response> {
     const { data, error } = await filtrada.select('id')
 
     if (error) throw new Error(error.message)
+
+    // «Cerrar en todos» también son las apps. Las que ya tienen sesión apuntada las corta el cierre (0312); las
+    // registradas antes de esa migración solo se quitan aquí.
+    if ('all' in body) {
+      const { error: errorApps } = await service
+        .from('push_devices')
+        .delete()
+        .eq('user_id', user.id)
+      if (errorApps) throw new Error(errorApps.message)
+    }
 
     const borradas = data?.length ?? 0
 

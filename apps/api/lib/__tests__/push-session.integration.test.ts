@@ -1,6 +1,6 @@
 /**
  * Cerrar la sesión corta los avisos de ese aparato en el SERVIDOR (0312, CAX-B-009), en la web y en las apps, aunque
- * fallen o no se pidan las bajas. Aquí no se llama a ninguna: solo al `/logout`.
+ * fallen o no se pidan las bajas. Aquí solo se llama al `/logout`, menos en el caso de los registros sin sesión.
  *
  * Todo real contra la base local: sesiones de GoTrue, rutas de la API y las filas que lee `send-push`. Sin fila no hay
  * envío. Los endpoints llevan el prefijo que barre `push-subscriptions.integration.test.ts`.
@@ -22,7 +22,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ??=
 
 import { PUT } from '../../app/api/v1/push/devices/[installId]/route'
 import { GET as ME } from '../../app/api/v1/push/subscriptions/me/route'
-import { POST } from '../../app/api/v1/push/subscriptions/route'
+import { DELETE, POST } from '../../app/api/v1/push/subscriptions/route'
 
 const PREFIJO = `https://fcm.googleapis.com/fcm/send/test-push-sesion-${Date.now()}`
 const TELEFONO = `${PREFIJO}-telefono`
@@ -258,10 +258,10 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     return data.map((d) => d.token)
   }
   /** Un registro de antes de la 0312, o de la API anterior: la función con sus doce argumentos. */
-  async function antiguo(a: Aparato) {
+  async function antiguo(a: Aparato, cuenta = 0) {
     const nulo = null as unknown as string
     const { error } = await localClient.rpc('register_push_device', {
-      p_actor_user_id: ids[0] as string,
+      p_actor_user_id: ids[cuenta] as string,
       p_install_id: a.install,
       p_platform: 'android',
       p_app: 'customer',
@@ -296,6 +296,31 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     await registrar(perdido.token, nuevo())
     await mio.salir('global')
     expect(await suenan()).toEqual([])
+  })
+
+  it('«cerrar en todos» quita también las apps registradas antes de la 0312, y solo las de esa cuenta', async () => {
+    const quitar = (token: string, body: object) =>
+      DELETE(
+        new Request(URL_API, {
+          method: 'DELETE',
+          headers: cabeceras(token),
+          body: JSON.stringify(body),
+        }),
+      )
+    const [perdido, ajeno] = [nuevo(), nuevo()]
+    await antiguo(perdido)
+    await antiguo(ajeno, 1)
+    const mio = await entrar()
+    await activar(mio.token, TELEFONO)
+
+    // Dar de baja un navegador no apaga las apps.
+    expect((await quitar(mio.token, { endpoint: TELEFONO })).status).toBe(200)
+    expect(await suenan()).toEqual([perdido.fcm])
+
+    expect((await quitar(mio.token, { all: true })).status).toBe(200)
+    await mio.salir('global')
+    expect(await suenan()).toEqual([])
+    expect(await suenan(1)).toEqual([ajeno.fcm])
   })
 
   it('renovar la sesión, registrarse otra vez o que rote el token de FCM no corta nada ni lo desata', async () => {

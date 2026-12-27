@@ -299,6 +299,13 @@ configuración manual en dashboards:
      motorizado desde Admin sigue funcionando (`auth.admin.createUser` no pasa por el hook).
    - Marcha atrás: apagar el hook en el panel. La función puede quedarse.
    - `supabase/config.toml` lo activa solo en local; el panel de prod no lo lee.
+4. **Sesiones y avisos (migración 0312)**. Los avisos de cada aparato viven lo que vive su sesión.
+   - **Antes** de aplicar la 0312, y siempre después: Authentication → Sessions con «Time-box user sessions» e «Inactivity
+     timeout» apagadas (en `0`) y «Single session per user» apagada. Si alguna está puesta, no se aplica la 0312: cada sesión que
+     el servidor cierre solo deja un aparato sin avisos. El resto de comprobaciones, en
+     `Docs/operacion/revertir-la-version-final.md` («Antes del push de la `0312`»).
+   - **Si soporte le cambia la clave a un negocio o a un motorizado, se lo avisa en el momento**: se cierran sus sesiones y no le
+     llega ningún aviso, tampoco el de un pedido nuevo, hasta que vuelva a entrar. Que entre mientras dura la llamada.
 
 > El mapa de direcciones usa **Leaflet + OpenStreetMap**: no requiere API key ni billing.
 
