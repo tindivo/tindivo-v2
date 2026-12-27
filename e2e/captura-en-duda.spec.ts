@@ -369,7 +369,7 @@ test('la primera lectura de a quién pagar falla: no manda pagar, y aparece sola
   await expect(page.getByText('No pudimos cargar los datos para pagar.')).toHaveCount(0)
 })
 
-for (const { caso, cambio, titulo, cuerpo } of [
+for (const { caso, cambio, titulo, cuerpo, ayuda, foto: nombre } of [
   {
     caso: 'pago único confirmado y cancelado por el restaurante',
     cambio: {
@@ -392,6 +392,22 @@ for (const { caso, cambio, titulo, cuerpo } of [
     titulo: 'No se revisó tu pago a tiempo',
     cuerpo: /No se pudo revisar tu pago a tiempo\. Comunícate con Tindivo y revisamos tu caso\./,
   },
+  {
+    caso: 'el restaurante canceló y no consta si pagó',
+    foto: 'business_cancelled-sin-constancia',
+    cambio: { cancel_reason: 'business_cancelled' },
+    titulo: 'El restaurante canceló tu pedido',
+    cuerpo:
+      /^Lamentablemente el restaurante no pudo tomar tu pedido\. Puedes pedir en otro momento\.$/,
+  },
+  {
+    caso: 'se venció el plazo de pago sin captura',
+    foto: 'prepay_timeout-sin-constancia',
+    cambio: { cancel_reason: 'prepay_timeout' },
+    titulo: 'Se acabó el tiempo para pagar',
+    cuerpo: /no recibimos tu comprobante a tiempo/,
+    ayuda: 'Si ya pagaste, escríbenos',
+  },
 ]) {
   test(`cancelado: ${caso}`, async ({ page }) => {
     const { id, shortId } = await pedidoEsperandoPago()
@@ -404,7 +420,10 @@ for (const { caso, cambio, titulo, cuerpo } of [
     await page.goto(`/pedido/${shortId}`)
     await expect(page.getByText(titulo)).toBeVisible()
     await expect(page.getByText(cuerpo)).toBeVisible()
-    await expect(page.getByText('No se te cobró nada')).toHaveCount(0)
-    await foto(page, `6-cancelado-${cambio.cancel_reason}`)
+    await expect(page.getByText(/se te cobró|sin costo/)).toHaveCount(0)
+    const enlace = page.getByRole('link', { name: ayuda ?? 'Escríbenos' })
+    await expect(enlace).toHaveAttribute('href', new RegExp(`^https://wa\\.me/.+${shortId}$`))
+    if (ayuda) expect((await enlace.boundingBox())?.height).toBeGreaterThanOrEqual(48)
+    await foto(page, `6-cancelado-${nombre ?? cambio.cancel_reason}`)
   })
 }

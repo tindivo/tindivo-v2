@@ -221,6 +221,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               cancellable={cancellable}
               proofInDoubt={capturaEnDuda}
               noAccount={sinCuenta}
+              paymentExpired={countdown?.kind === 'grace' && countdown.deadlineKind === 'payment'}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>

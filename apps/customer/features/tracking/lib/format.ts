@@ -55,6 +55,9 @@ export function stepsFor(deliveryMethod: string): typeof STEPS {
   )
 }
 
+/** Venció el plazo de pago: quien ya transfirió tiene que escribir, no pagar otro pedido. Texto de Android. */
+export const PAID_HELP = 'Si ya pagaste, escríbenos'
+
 /**
  * Copy de la pantalla de cancelado (DECISIONS §estados / prototipo).
  *
@@ -91,6 +94,8 @@ export function cancelledCopy(
   eyebrow: string
   title: string
   body: string
+  /** En vez del enlace de ayuda de siempre. */
+  help?: string
 } {
   // Pagó de verdad: prepago o pago único (`pending_yape`, 0302) con comprobante
   // subido, O con el negocio dando el pago por recibido en su cuenta sin captura
@@ -104,6 +109,9 @@ export function cancelledCopy(
   const yaPago =
     (opts?.paymentIntent === 'prepaid' || opts?.paymentIntent === 'pending_yape') &&
     (Boolean(opts?.proofUrl) || Boolean(opts?.paymentVerifiedAt))
+  // Solo en efectivo consta que no salió dinero. El Yape va directo al negocio: sin captura ni confirmación, aquí no se
+  // sabe si pagó, y no se afirma nada (textos de Android, `withoutChargeClaimRes`; Jesús, 2026-12-27).
+  const enEfectivo = opts?.paymentIntent === 'pending_cash'
 
   switch (reason) {
     case 'customer_cancelled':
@@ -112,7 +120,9 @@ export function cancelledCopy(
         title: 'Cancelaste tu pedido',
         body: yaPago
           ? 'Cancelaste tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : 'Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.',
+          : enEfectivo
+            ? 'Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.'
+            : 'Tu pedido fue cancelado porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.',
       }
     case 'prepay_timeout':
       // También vence el plazo de la cajera para revisar la captura (0287), y a
@@ -137,6 +147,7 @@ export function cancelledCopy(
         eyebrow: 'Pedido cancelado',
         title: 'Se acabó el tiempo para pagar',
         body: 'Tu pedido fue cancelado porque no recibimos tu comprobante a tiempo. Puedes volver a pedir cuando quieras.',
+        help: PAID_HELP,
       }
     case 'validation_timeout':
     case 'pending_acceptance_timeout':
@@ -145,7 +156,11 @@ export function cancelledCopy(
         title: 'No pudimos confirmar tu pedido',
         body: yaPago
           ? 'El restaurante no respondió a tiempo, así que cancelamos tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : 'El restaurante no respondió a tiempo, así que cancelamos tu pedido sin costo. Puedes intentarlo de nuevo.',
+          : enEfectivo
+            ? 'El restaurante no respondió a tiempo, así que cancelamos tu pedido sin costo. Puedes intentarlo de nuevo.'
+            : reason === 'validation_timeout'
+              ? 'No pudimos confirmar tu pedido a tiempo, así que lo cancelamos. Puedes volver a pedirlo.'
+              : 'El negocio no respondió a tiempo, así que cancelamos tu pedido. Puedes volver a pedirlo.',
       }
     case 'business_cancelled':
       return {
@@ -153,7 +168,9 @@ export function cancelledCopy(
         title: 'El restaurante canceló tu pedido',
         body: yaPago
           ? 'Lamentablemente el restaurante no pudo tomar tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : 'Lamentablemente el restaurante no pudo tomar tu pedido. No se te cobró nada. Puedes pedir en otro momento.',
+          : enEfectivo
+            ? 'Lamentablemente el restaurante no pudo tomar tu pedido. No se te cobró nada. Puedes pedir en otro momento.'
+            : 'Lamentablemente el restaurante no pudo tomar tu pedido. Puedes pedir en otro momento.',
       }
     case 'admin_cancelled':
       return {

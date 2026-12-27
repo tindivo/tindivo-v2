@@ -44,7 +44,7 @@ export function CancelledView({ data }: CancelledViewProps) {
       </div>
       <div className="pb-5 pt-5">
         <div className="flex justify-center">
-          <SupportLink orderShortId={data.shortId} />
+          <SupportLink orderShortId={data.shortId} label={c.help} />
         </div>
       </div>
     </main>

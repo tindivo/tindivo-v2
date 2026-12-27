@@ -607,6 +607,33 @@ describe('otras pestañas, otras cuentas y un navegador que no guarda', () => {
   })
 })
 
+describe('se acabó el tiempo para pagar', () => {
+  const YA_PAGUE = 'Si ya pagaste, escríbenos'
+  const enlace = () =>
+    [...document.querySelectorAll('a')].find((a) => a.textContent?.includes(YA_PAGUE))
+
+  it('mientras se cancela, el pie ofrece escribir y ya no manda pagar', async () => {
+    const p = await abrir()
+    expect(enlace()).toBeUndefined()
+    expect(p.texto()).toContain('Realiza tu pago')
+    p.cerrar()
+    pedido = { ...espera(), awaitingPaymentAt: new Date(Date.now() - 16 * 60_000).toISOString() }
+    const otra = await abrir()
+    expect(enlace()?.href).toContain(CORTO)
+    expect(otra.texto()).not.toContain('Realiza tu pago')
+  })
+
+  it.each([
+    ['sin captura', null, true],
+    ['con captura', AJENA, false],
+  ])('cancelado, %s', async (_n, proofUrl, ofrece) => {
+    pedido = { ...espera(), status: 'cancelled', cancelReason: 'prepay_timeout', proofUrl } as never
+    const p = await abrir()
+    expect(p.texto()).toMatch(/escríbenos/i)
+    expect(enlace() !== undefined).toBe(ofrece)
+  })
+})
+
 describe('no se pudo leer a quién pagar', () => {
   const FALLO = 'No pudimos cargar los datos para pagar.'
   const DATOS = '/prepay-info'
