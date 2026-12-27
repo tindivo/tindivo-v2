@@ -214,7 +214,8 @@ export function OrderCard({
         <button
           type="button"
           onClick={() => {
-            rememberOpened(order.id)
+            // Desde el historial, la entrada anterior no es el inicio.
+            if (variant !== 'delivered') rememberOpened(order.id)
             router.push(`/pedido/${order.id}`)
           }}
           aria-label={`Ver pedido de ${vm.identity} · ${vm.businessName}`}

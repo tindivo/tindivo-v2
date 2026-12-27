@@ -33,7 +33,12 @@ vi.mock('@/hooks/use-queue-lead', () => ({
 }))
 
 /** Lo que contesta cada parte de la red. La web (el inicio) y la API pueden fallar por separado. */
-const red = { inicio: false, api: false, envio: 0, estado: 'picked_up' }
+const red = {
+  inicio: false as boolean | Promise<boolean>,
+  api: false,
+  envio: 0,
+  estado: 'picked_up',
+}
 function detalle() {
   return {
     data: {
@@ -53,6 +58,7 @@ function detalle() {
         hasPaymentProof: false,
         paymentProofStatus: null,
         paymentVerifiedAt: null,
+        createdAt: '2026-12-20T00:00:00Z',
         arrivedAtCustomerAt: '2026-12-20T00:15:00Z',
         deliveryCoordinatesLat: -9.1,
         deliveryCoordinatesLng: -78.1,
@@ -71,7 +77,7 @@ const enviados: string[] = []
 vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
   const method = init.method ?? 'GET'
   if (method === 'HEAD') {
-    if (!red.inicio) throw sinRed()
+    if (!(await red.inicio)) throw sinRed()
     return new Response(null, { status: 200 })
   }
   if (method === 'GET') {
@@ -93,8 +99,9 @@ const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/sess
 const { resetDiscardedDeliveriesMemoryForTests } = await import('@/lib/discarded-deliveries')
 const { peekAll } = await import('@/lib/offline-queue')
 const { flushQueue } = await import('@/lib/transitions')
-const { rememberOpened, resetOpenedForTests } = await import('@/lib/go-home')
+const { rememberOpened, resetGoHomeForTests } = await import('@/lib/go-home')
 const { DiscardedDeliveriesNotice } = await import('@/components/discarded-deliveries-notice')
+const { OfflineBanner } = await import('@/components/offline-banner')
 const { default: PedidoPage } = await import('../[id]/page')
 
 const PARAMS = Promise.resolve({ id: 'ord-1' })
@@ -107,6 +114,7 @@ async function abre(estado = 'picked_up') {
   await act(async () => {
     render(
       <>
+        <OfflineBanner />
         <DiscardedDeliveriesNotice />
         <Suspense>
           <PedidoPage params={PARAMS} />
@@ -142,6 +150,8 @@ const cierres = () =>
     .queryAllByRole('button', { name: /entregado|Confirmar entrega|no apareció|no salió/i })
     .filter((b) => !(b as HTMLButtonElement).disabled)
 
+const SIN_CONEXION = /Sin conexión. Reintentando…/
+
 beforeEach(() => {
   localStorage.clear()
   enviados.length = 0
@@ -151,7 +161,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
-  resetOpenedForTests()
+  resetGoHomeForTests()
   resetDiscardedDeliveriesMemoryForTests()
   resetSessionScopeForTests()
 })
@@ -175,9 +185,12 @@ describe('la ficha abierta directa, sin señal', () => {
 
     // «Volver al inicio» tampoco lo saca a la página de error.
     const volver = screen.getByText('Volver al inicio')
+    expect(screen.queryByText(SIN_CONEXION)).toBeNull()
     expect(fireEvent.click(volver)).toBe(false)
     await espera()
     expect(navegaciones()).toEqual([])
+    // Y se lo dice, aunque el teléfono crea que hay internet.
+    expect(screen.getByText(SIN_CONEXION)).toBeTruthy()
   })
 
   it('al volver la señal va al inicio, como siempre', async () => {
@@ -207,7 +220,75 @@ describe('la ficha abierta directa, sin señal', () => {
   }, 10_000)
 })
 
+describe('si el servidor la niega, la ficha se queda para volver a cobrar', () => {
+  it('no salta al inicio al contestar la web, tampoco con la hoja de cobro abierta', async () => {
+    await abre()
+    // La comprobación de la web tarda; mientras, llega la negativa.
+    let contesta: (ok: boolean) => void = () => {}
+    red.inicio = new Promise((r) => {
+      contesta = r
+    })
+    await cierra('deliver')
+    red.envio = 409
+    red.api = true
+    await act(() => flushQueue())
+    fireEvent.click(await screen.findByRole('button', { name: 'Pedido entregado' }))
+    await screen.findByRole('dialog')
+
+    await act(async () => contesta(true))
+    act(() => void window.dispatchEvent(new Event('online')))
+    await espera()
+    expect(navegaciones()).toEqual([])
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('no se registró')
+  })
+})
+
+describe('las otras dos salidas también se comprueban', () => {
+  it('la flecha, con wifi sin internet: no navega y lo dice; con señal, va al inicio', async () => {
+    await abre()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
+    await espera()
+    expect(navegaciones()).toEqual([])
+    expect(screen.getByText(SIN_CONEXION)).toBeTruthy()
+
+    red.inicio = true
+    fireEvent.click(screen.getByRole('button', { name: 'Volver' }))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+    expect(screen.queryByText(SIN_CONEXION)).toBeNull()
+  })
+
+  it('la entrega se registró y se fue la señal: consta entregada, y va al inicio cuando se puede', async () => {
+    await abre()
+    red.envio = 200
+    await cierra('deliver')
+    expect(navegaciones()).toEqual([])
+    expect(cierres()).toEqual([])
+    expect(screen.queryByText('Falta confirmar')).toBeNull()
+    // Con lo que se cobró y la hora de ahora, no con lo planeado.
+    expect(screen.getAllByText('Cobrado en efectivo').length).toBeGreaterThan(0)
+    expect(document.body.textContent).not.toMatch(/Invalid/)
+
+    red.inicio = true
+    act(() => void window.dispatchEvent(new Event('online')))
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+  })
+})
+
 describe('con el inicio a mano', () => {
+  it('dos toques seguidos en la flecha vuelven atrás una sola vez', async () => {
+    rememberOpened('ord-1')
+    await abre()
+    const flecha = screen.getByRole('button', { name: 'Volver' })
+    fireEvent.click(flecha)
+    fireEvent.click(flecha)
+    await espera()
+    fireEvent.click(flecha)
+    await espera()
+    expect(navegaciones()).toHaveLength(1)
+    expect(router.back).toHaveBeenCalledTimes(1)
+  })
+
   it('se abrió desde su tarjeta: vuelve al inicio, que sigue en el teléfono', async () => {
     rememberOpened('ord-1')
     await abre()

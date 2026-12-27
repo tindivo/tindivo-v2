@@ -4,10 +4,11 @@ import { ApiError } from '@tindivo/api-client'
 import { canalUnico } from '@tindivo/supabase'
 import { BottomActionBar, Button, Icon, ScreenHeader } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
-import { use, useCallback, useEffect, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useState } from 'react'
 import { notifyDriverSuccess } from '@/components/driver-toast'
 import { BusinessCard } from '@/components/order/business-card'
 import { ChangeHeadsUp } from '@/components/order/change-heads-up'
+import type { DeliverPayment } from '@/components/order/deliver-sheet'
 import { DeliveredScreen } from '@/components/order/delivered-screen'
 import { DestinationCard } from '@/components/order/destination-card'
 import { IncidentSheet } from '@/components/order/incident-sheet'
@@ -19,12 +20,14 @@ import { StatusHero } from '@/components/order/status-hero'
 import { WaitTimer } from '@/components/order/wait-timer'
 import { useDriverOrders } from '@/hooks/use-driver-orders'
 import { useIsClosing } from '@/hooks/use-is-closing'
+import { useLeaveHome } from '@/hooks/use-leave-home'
 import { useNow } from '@/hooks/use-now'
 import { api } from '@/lib/api'
 import { isValidPePhone, waLink } from '@/lib/deeplinks'
+import { listDiscardedDeliveries } from '@/lib/discarded-deliveries'
 import { quickPosition } from '@/lib/geo'
 import { goHome } from '@/lib/go-home'
-import { getOptimistic, paintedStatus } from '@/lib/offline-queue'
+import { getOptimistic, isClosing, paintedStatus } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
 import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
@@ -48,6 +51,13 @@ type Mode =
 
 /** Cada cuánto se reintenta volver al inicio, o leer el pedido, mientras no haya señal. */
 const RETRY_MS = 5000
+
+/** ¿El servidor negó la última entrega o reporte de este pedido? Lo dice un aviso que no se va solo. */
+function wasRejected(orderId: string): boolean {
+  return listDiscardedDeliveries().some(
+    (d) => d.orderId === orderId && d.action !== 'release' && !d.pending && !d.unsaved,
+  )
+}
 
 export default function PedidoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -171,31 +181,38 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
     }
   }, [sending, unread, load])
 
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-  const tryHome = useCallback(() => goHome(router, id, () => mounted.current), [router, id])
+  const leave = useLeaveHome(id)
 
-  /** Cerró el pedido sin señal y el inicio no está en el teléfono (M-1): espera aquí, y va en cuanto se pueda. */
-  const [stranded, setStranded] = useState(false)
+  /** El servidor registró la entrega desde esta ficha: está cerrada aunque el detalle siga viejo. */
+  const [delivered, setDelivered] = useState(false)
+  const closed =
+    gone ||
+    delivered ||
+    detail?.order.status === 'delivered' ||
+    detail?.order.status === 'cancelled'
+
+  /**
+   * Cerró el pedido: va al inicio en cuanto se pueda, y si no se puede (M-1) espera aquí. Solo mientras siga pendiente o
+   * ya conste cerrado: si el servidor lo niega, se queda, que hay que volver a cobrarlo.
+   */
+  const [exiting, setExiting] = useState(false)
   useEffect(() => {
-    if (!stranded) return
-    const retry = () => void tryHome()
+    if (!exiting) return
+    // Se sabe que no quedó: la ficha vuelve a decir lo que hay.
+    if (!closing && (!closed || wasRejected(id))) return setExiting(false)
+    if (!sending && !closed) return
+    let current = true
+    const retry = () =>
+      void goHome(router, id, () => current && (isClosing(id) || (closed && !wasRejected(id))))
+    retry()
     window.addEventListener('online', retry)
     const timer = window.setInterval(retry, RETRY_MS)
     return () => {
+      current = false
       window.removeEventListener('online', retry)
       window.clearInterval(timer)
     }
-  }, [stranded, tryHome])
-  // Ya se sabe cómo quedó: la ficha vuelve a decir lo que hay.
-  useEffect(() => {
-    if (!closing) setStranded(false)
-  }, [closing])
+  }, [exiting, closing, sending, closed, router, id])
 
   const mode: Mode = gone
     ? 'lost'
@@ -203,11 +220,9 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       ? loadError
         ? 'error'
         : 'loading'
-      : closing &&
-          (stranded ||
-            (status !== detail.order.status && (status === 'delivered' || status === 'cancelled')))
+      : closing && !closed && (exiting || status === 'delivered' || status === 'cancelled')
         ? 'closing'
-        : status === 'delivered'
+        : delivered || status === 'delivered'
           ? 'delivered'
           : status === 'cancelled' || (!detail.isPreview && detail.order.status === 'cancelled')
             ? 'lost'
@@ -244,9 +259,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       }
       // Encolado no está hecho: lo dice el aviso de «pendiente», y no se celebra.
       if (result === 'queued' && (action === 'deliver' || action === 'no_show')) {
-        void tryHome().then((left) => {
-          if (!left) setStranded(true)
-        })
+        setExiting(true)
         return true
       }
       if (action === 'deliver') {
@@ -254,7 +267,27 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         const msg = detail ? deliveredMessage(detail.order, params) : 'Pedido entregado con éxito'
 
         notifyDriverSuccess(msg)
-        router.replace('/')
+        // Si no hay señal para salir, se ve entregado: con la hora y el cobro de este toque, no con los del plan.
+        const paid = params as Partial<DeliverPayment>
+        setDetail((d) =>
+          d
+            ? {
+                ...d,
+                order: {
+                  ...d.order,
+                  deliveredAt: new Date().toISOString(),
+                  paymentReal: paid.paymentReal ?? d.order.paymentReal,
+                  cashAmount: paid.cashAmount ?? d.order.cashAmount,
+                  yapeAmount: paid.yapeAmount ?? d.order.yapeAmount,
+                  ...(paid.clientPaysWith == null
+                    ? {}
+                    : { clientPaysWith: paid.clientPaysWith, changeToGive: null }),
+                },
+              }
+            : d,
+        )
+        setDelivered(true)
+        setExiting(true)
         return true
       }
 
@@ -338,7 +371,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <LostScreen
         title="Este pedido ya no está disponible"
         body="Fue cancelado o lo tomó otro motorizado."
-        onHome={tryHome}
+        onHome={leave}
       />
     )
   }
@@ -349,7 +382,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         icon="schedule"
         title="Falta confirmar"
         body="La app lo seguirá enviando. No tienes que hacer nada."
-        onHome={tryHome}
+        onHome={leave}
       />
     )
   }
@@ -359,7 +392,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <LostScreen
         title="No pudimos cargar el pedido"
         body={loadError ?? 'Revisa tu conexión e inténtalo de nuevo.'}
-        onHome={tryHome}
+        onHome={leave}
       />
     )
   }
@@ -382,7 +415,11 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <main className="mx-auto min-h-dvh max-w-[480px] bg-surface px-4 pb-10">
         <ScreenHeader
           title={headerTitle}
-          onBack={() => (window.history.length > 1 ? router.back() : router.push('/historial'))}
+          onBack={() => {
+            if (delivered) leave()
+            else if (window.history.length > 1) router.back()
+            else router.push('/historial')
+          }}
         />
         <DeliveredScreen detail={detail} justDelivered={false} />
       </main>
@@ -416,10 +453,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col bg-surface pb-48">
-      <ScreenHeader
-        title={headerTitle}
-        onBack={() => (navigator.onLine ? router.push('/') : void tryHome())}
-      />
+      <ScreenHeader title={headerTitle} onBack={leave} />
 
       <div className="flex-1 px-4 pt-1.5">
         {mode === 'preview' && <PreviewSection detail={detail} now={now} />}

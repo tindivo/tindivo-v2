@@ -25,6 +25,7 @@ const { resetDoorConfirmationsForTests, markDoorConfirmed } = await import(
 const { sessionEpoch } = await import('@/lib/session-scope')
 const { MomentPickedUp } = await import('../moment-picked-up')
 const { DeliverSheet } = await import('../deliver-sheet')
+const { NoShowConfirm } = await import('../no-show-confirm')
 
 const AHORA = Date.parse('2026-12-20T00:30:00Z')
 const FALTA = 'Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una falta.'
@@ -134,6 +135,11 @@ describe.each(Object.entries(sitios))('%s', (_sitio, { abre, ui }) => {
     expect(screen.queryByText(FALTA)).toBeNull()
     expect(screen.getByText(/ya está pagado, así que no le queda ninguna falta/)).toBeTruthy()
   })
+})
+
+it('mientras se envía, «Cancelar» tampoco se toca', () => {
+  render(<NoShowConfirm order={detalle().order} busy onConfirm={() => {}} onCancel={() => {}} />)
+  expect(boton('Cancelar').disabled).toBe(true)
 })
 
 it('la hoja llena se desplaza hasta el final: la confirmación se ve entera y «Cancelar» queda bajo el dedo', () => {

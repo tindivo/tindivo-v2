@@ -57,7 +57,7 @@ export function NoShowConfirm({
         >
           Sí, el cliente no salió
         </Button>
-        <Button variant="outline" size="lg" className="w-full" onClick={onCancel}>
+        <Button variant="outline" size="lg" className="w-full" disabled={busy} onClick={onCancel}>
           Cancelar
         </Button>
       </div>
