@@ -1,6 +1,6 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
+import { ApiError, DEFAULT_TIMEOUT_MS } from '@tindivo/api-client'
 import type {
   CourierPaymentMethod,
   DriverCourierFailReason,
@@ -37,25 +37,47 @@ const FAIL_REASONS: { value: DriverCourierFailReason; label: string }[] = [
  *
  * Lleva el `acceptedAt` que se veía (0313): si la soltó y la volvió a aceptar, un «soltar» o un «no se pudo» que el
  * teléfono dio por fallido y llega tarde no vale en el viaje nuevo.
+ *
+ * Con el cobro, la hoja no se deja cerrar mientras esto no conteste: leer la sesión también tiene plazo
+ * (`signerForCharge`).
  */
 export async function sendStep(
   order: Pick<DriverCourierOrderView, 'id' | 'acceptedAt'>,
   step: DriverCourierStepRequest,
   touch: Touch = captureTouch(),
 ): Promise<'ok' | 'stale'> {
-  const signer = await signerForTouch(touch)
-  if (signer === 'stale') return 'stale'
   const body: DriverCourierStepRequest =
     step.step !== 'accept' && order.acceptedAt
       ? { ...step, expectedAcceptedAt: order.acceptedAt }
       : step
   try {
+    const signer = await (step.paymentMethod ? signerForCharge(touch) : signerForTouch(touch))
+    if (signer === 'stale') return 'stale'
     await apiWithToken(signer?.token ?? null).post(`/driver/courier-orders/${order.id}/step`, body)
   } catch (err) {
     if (sessionEpoch() !== touch.epoch) return 'stale'
     throw err
   }
   return sessionEpoch() !== touch.epoch ? 'stale' : 'ok'
+}
+
+/**
+ * Quién firma un cobro, con el plazo de una petición. Con el token vencido y sin señal, leer la sesión lo renueva y
+ * reintenta sin tope. Pasado el plazo falla y no se envía nada, tampoco cuando la lectura acabe.
+ */
+async function signerForCharge(touch: Touch): ReturnType<typeof signerForTouch> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('La sesión no se pudo leer a tiempo')),
+      DEFAULT_TIMEOUT_MS,
+    )
+  })
+  try {
+    return await Promise.race([signerForTouch(touch), late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function errorText(err: unknown, fallback: string): string {

@@ -57,7 +57,8 @@ lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si despué
 (`0306`), o si el pedido pasó a otro motorizado y volvió (`0313`). En Entregas los pasos no se guardan en el teléfono: sin señal
 se dice y se toca otra vez. Si se entregó, soltó o reportó y la señal se va antes de salir, la ficha muestra cómo quedó y va al
 inicio cuando vuelve (2026-12-27). Si un paso que llevaba el cobro no se guarda, porque el servidor lo niega o porque se
-cae la señal o el servidor, la hoja, que vuelve a ofrecer «Yape» y «Efectivo», dice el motivo y la misma frase. Cada uno
+cae la señal o el servidor, la hoja, que vuelve a ofrecer «Yape» y «Efectivo», dice el motivo y la misma frase.
+Mientras ese paso se envía, la hoja no se puede cerrar (sin respuesta, unos 15 segundos). Cada uno
 lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a aceptar (`0313`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
 - Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.
