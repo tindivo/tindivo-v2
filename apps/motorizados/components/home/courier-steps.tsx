@@ -11,7 +11,7 @@ import { BottomSheet, Button, Icon } from '@tindivo/ui'
 import { apiWithToken } from '@/lib/api'
 import { withAlreadyCharged } from '@/lib/orders/already-charged'
 import { sessionEpoch } from '@/lib/session-scope'
-import { captureTouch, isUndecided, signerForTouch, type Touch } from '@/lib/transitions'
+import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
 import { isPicked } from './courier-card'
 
 /**
@@ -63,13 +63,13 @@ export function errorText(err: unknown, fallback: string): string {
 }
 
 /**
- * Por qué no se guardó un paso. Si el servidor lo negó y llevaba el cobro, la hoja vuelve a ofrecer «Yape» y «Efectivo»:
- * se recuerda que no se cobra dos veces.
+ * Por qué no se guardó un paso. Si llevaba el cobro, la hoja vuelve a ofrecer «Yape» y «Efectivo»: se recuerda que no se
+ * cobra dos veces. Da igual si el servidor lo negó o si no se sabe (sin señal, sin respuesta, 5xx): los pasos de Entregas
+ * no se guardan para reenviarlos, y hay que tocar otra vez.
  */
 export function stepErrorText(err: unknown, step: DriverCourierStepRequest): string {
   const text = errorText(err, 'No se pudo guardar. Intenta de nuevo.')
-  const rejected = err instanceof ApiError && !isUndecided(err)
-  return rejected && step.paymentMethod ? withAlreadyCharged(text) : text
+  return step.paymentMethod ? withAlreadyCharged(text) : text
 }
 
 export function needsPayment(o: DriverCourierOrderView, step: 'pick_up' | 'deliver'): boolean {

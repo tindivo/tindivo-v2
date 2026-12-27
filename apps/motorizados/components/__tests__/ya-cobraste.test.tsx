@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * «Si ya cobraste, no vuelvas a cobrar.»: el servidor negó una entrega que se cobra en la puerta y la pantalla vuelve a
- * ofrecer el cobro. En un pedido ya pagado, o en un «no apareció», la frase confundiría y no sale.
+ * ofrecer el cobro. En un pedido ya pagado, o en un «no apareció», la frase confundiría y no sale. En Entregas también
+ * sale si no se sabe si el paso quedó: ahí no se guarda para reenviarlo, y la hoja ofrece el cobro igual.
  */
 
 const FRASE = 'Si ya cobraste, no vuelvas a cobrar.'
@@ -145,6 +146,26 @@ const punto = (name: string) => ({
   referenceText: `Casa de ${name}`,
   coordinates: { lat: -9.1, lng: -78.1 },
 })
+const courier = (extra: Record<string, unknown>) => ({
+  id: 'c1',
+  shortId: 'CCCC2345',
+  status: 'picked_up',
+  requesterName: 'Rosa',
+  origin: punto('Rosa'),
+  destination: punto('Luis'),
+  itemDescription: 'Un sobre',
+  isFragile: false,
+  driverNote: null,
+  payer: 'destination',
+  feeAmount: 5,
+  transportCollected: false,
+  paymentMethod: null,
+  createdAt: '2026-12-20T00:00:00Z',
+  acceptedAt: '2026-12-20T00:05:00Z',
+  acceptDeadline: null,
+  deliveredAt: null,
+  ...extra,
+})
 const pantallas = {
   ficha: async () => {
     const params = Promise.resolve({ id: 'c1' })
@@ -169,26 +190,7 @@ const pantallas = {
 
 describe.each(['ficha', 'tarjeta'] as const)('Entregas, la hoja del cobro en la %s', (pantalla) => {
   const abre = async (extra: Record<string, unknown>) => {
-    entrega = {
-      id: 'c1',
-      shortId: 'CCCC2345',
-      status: 'picked_up',
-      requesterName: 'Rosa',
-      origin: punto('Rosa'),
-      destination: punto('Luis'),
-      itemDescription: 'Un sobre',
-      isFragile: false,
-      driverNote: null,
-      payer: 'destination',
-      feeAmount: 5,
-      transportCollected: false,
-      paymentMethod: null,
-      createdAt: '2026-12-20T00:00:00Z',
-      acceptedAt: '2026-12-20T00:05:00Z',
-      acceptDeadline: null,
-      deliveredAt: null,
-      ...extra,
-    }
+    entrega = courier(extra)
     await pantallas[pantalla]()
   }
   const cobra = async (err: Error) => {
@@ -210,12 +212,33 @@ describe.each(['ficha', 'tarjeta'] as const)('Entregas, la hoja del cobro en la 
     expect(await cobra(problema(409, 'La entrega cambió'))).toContain(`La entrega cambió. ${FRASE}`)
   })
 
+  const SIN_GUARDAR = 'No se pudo guardar. Intenta de nuevo.'
   it.each([
-    ['sin señal', new TypeError('Failed to fetch')],
-    ['con el servidor caído', problema(503, 'Caído')],
-    ['con un error que no es de la API', new ApiHttpError('/x', 502)],
-  ])('%s no es una negativa: sin la frase', async (_n, err) => {
+    ['sin señal', new TypeError('Failed to fetch'), SIN_GUARDAR],
+    ['sin respuesta a tiempo', new DOMException('Timeout', 'TimeoutError'), SIN_GUARDAR],
+    ['con el servidor caído', problema(503, 'Caído'), 'Caído.'],
+    ['con un 502 que no es de la API', new ApiHttpError('/x', 502), SIN_GUARDAR],
+  ])('%s no se sabe si quedó: el texto de siempre y la frase', async (_n, err, texto) => {
     await abre({})
-    expect(await cobra(err)).not.toContain(FRASE)
+    expect(await cobra(err)).toContain(`${texto} ${FRASE}`)
   })
+})
+
+it.each([
+  ['sin señal', new TypeError('Failed to fetch'), 'No se pudo guardar. Intenta de nuevo.'],
+  ['con el servidor caído', problema(503, 'Caído'), 'Caído'],
+  ['negado', problema(409, 'La entrega cambió'), 'La entrega cambió'],
+])('Entregas, un paso que no lleva el cobro, %s: el texto no cambia', async (_n, err, texto) => {
+  entrega = courier({ transportCollected: true })
+  post.mockRejectedValueOnce(err)
+  await pantallas.ficha()
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20))
+  })
+  expect(post).toHaveBeenCalledWith(
+    '/driver/courier-orders/c1/step',
+    expect.not.objectContaining({ paymentMethod: expect.anything() }),
+  )
+  expect(screen.getByText(texto)).toBeTruthy()
+  expect(document.body.textContent).not.toContain(FRASE)
 })
