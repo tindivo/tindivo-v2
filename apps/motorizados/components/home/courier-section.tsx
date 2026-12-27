@@ -224,7 +224,10 @@ export function CourierMineItem({
           fee={order.feeAmount}
           error={error}
           busy={busy}
-          onClose={() => setSheet(null)}
+          // Cerrada a medio envío, el fallo no se vería y al reabrirla se ofrecería cobrar otra vez.
+          onClose={() => {
+            if (!busy) setSheet(null)
+          }}
           onPick={async (method) => {
             if (await run({ step: sheet.payment, paymentMethod: method })) setSheet(null)
           }}

@@ -65,6 +65,8 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   const [gone, setGone] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** El paso va de camino. `busy` dura más: hasta releer la entrega. */
+  const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sheet, setSheet] = useState<Sheet | null>(null)
 
@@ -139,10 +141,12 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
           ? createDriverAudioTrigger('orderDelivered')
           : null
     setBusy(true)
+    setSending(true)
     setError(null)
     try {
       // La sesión cambió mientras se enviaba: ni sonido, ni «Entrega completada», ni navegación.
-      if ((await sendStep(order, body)) === 'stale') return false
+      const result = await sendStep(order, body).finally(() => setSending(false))
+      if (result === 'stale') return false
       sound?.()
       if (body.step === 'deliver') {
         notifyDriverSuccess('Entrega completada')
@@ -293,7 +297,10 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
           fee={order.feeAmount}
           error={error}
           busy={busy}
-          onClose={() => setSheet(null)}
+          // Cerrada a medio envío, al reabrirla se ofrecería cobrar otra vez sin decir que falló.
+          onClose={() => {
+            if (!sending) setSheet(null)
+          }}
           onPick={async (method) => {
             if (await run({ step: sheet.payment, paymentMethod: method })) setSheet(null)
           }}

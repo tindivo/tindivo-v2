@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { ApiError, ApiHttpError } from '@tindivo/api-client'
+import { ApiError, ApiHttpError, createApiClient } from '@tindivo/api-client'
 import { Suspense } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -31,8 +31,11 @@ vi.mock('@/lib/sound', () => ({ createDriverAudioTrigger: () => null }))
 const post = vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>()
 let pedido: () => Promise<unknown>
 let entrega: Record<string, unknown>
+let lee: () => Promise<unknown>
+/** Lo que tarda en leerse la sesión: con el token vencido y sin señal, no tiene tope. */
+let sesion: () => Promise<void>
 vi.mock('@/lib/api', () => ({
-  api: { get: async () => ({ data: { mine: true, order: entrega } }) },
+  api: { get: () => lee() },
   apiWithToken: () => ({
     post: (...a: [string, unknown, string?]) => post(...a),
     get: () => pedido(),
@@ -44,6 +47,7 @@ vi.mock('@/lib/supabase/client', async () => {
     getSupabaseBrowser: () => ({
       auth: {
         getSession: async () => {
+          await sesion()
           const id = sessionOwner()
           return { data: { session: id ? { user: { id }, access_token: id } : null } }
         },
@@ -69,10 +73,13 @@ const aviso = () => screen.getByRole('alert').textContent
 beforeEach(() => {
   localStorage.clear()
   post.mockReset()
+  lee = async () => ({ data: { mine: true, order: entrega } })
+  sesion = async () => {}
   bindSessionOwner('driver-a')
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   resetDiscardedDeliveriesMemoryForTests()
   resetSessionScopeForTests()
 })
@@ -241,4 +248,169 @@ it.each([
   )
   expect(screen.getByText(texto)).toBeTruthy()
   expect(document.body.textContent).not.toContain(FRASE)
+})
+
+const nunca = () => new Promise<never>(() => {})
+const hoja = () => screen.queryByRole('dialog')
+const CIERRES = {
+  'tocando fuera': () => fireEvent.click(hoja()?.parentElement as HTMLElement),
+  'con Escape': () => fireEvent.keyDown(document, { key: 'Escape' }),
+}
+const FORMAS = Object.keys(CIERRES) as (keyof typeof CIERRES)[]
+const PASOS = {
+  'al entregar': {},
+  'al recoger': { status: 'accepted', payer: 'origin' },
+}
+
+describe.each([
+  'ficha',
+  'tarjeta',
+] as const)('Entregas, cerrar la hoja del cobro en la %s', (pantalla) => {
+  const toca = async (extra: Record<string, unknown> = {}) => {
+    entrega = courier(extra)
+    await pantallas[pantalla]()
+    vi.useFakeTimers()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Efectivo/ }))
+    })
+  }
+  const pasan = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const intentaCerrar = () => {
+    for (const forma of FORMAS) act(() => CIERRES[forma]())
+  }
+
+  it('antes de tocar un método se cierra tocando fuera', async () => {
+    entrega = courier({})
+    await pantallas[pantalla]()
+    act(() => CIERRES['tocando fuera']())
+    expect(hoja()).toBeNull()
+  })
+
+  describe.each(FORMAS)('%s', (forma) => {
+    it.each(
+      Object.entries(PASOS),
+    )('%s: no se cierra mientras se envía; si falla queda abierta con la frase, y ya se cierra', async (_n, extra) => {
+      let falla = (_e: Error) => {}
+      post.mockImplementationOnce(() => new Promise((_ok, no) => (falla = no)))
+      await toca(extra)
+      expect(post).toHaveBeenCalledTimes(1)
+      act(() => CIERRES[forma]())
+      expect(hoja()).not.toBeNull()
+
+      await act(async () => falla(new TypeError('Failed to fetch')))
+      expect(hoja()?.textContent).toContain(FRASE)
+      act(() => CIERRES[forma]())
+      expect(hoja()).toBeNull()
+    })
+  })
+
+  it.each(Object.entries(PASOS))('%s: si sale bien se cierra sola', async (_n, extra) => {
+    let bien = (_v: unknown) => {}
+    post.mockImplementationOnce(() => new Promise((ok) => (bien = ok)))
+    await toca(extra)
+    intentaCerrar()
+    expect(hoja()).not.toBeNull()
+    await act(async () => bien({ data: {} }))
+    expect(hoja()).toBeNull()
+  })
+
+  it('el servidor no contesta: a los 15 s dice la frase y se puede cerrar', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_u: string, init: RequestInit) =>
+        new Promise((_ok, no) =>
+          init.signal?.addEventListener('abort', () => no(new DOMException('x', 'AbortError'))),
+        ),
+    )
+    const cliente = createApiClient({ baseUrl: 'http://api.test' })
+    post.mockImplementationOnce((ruta, cuerpo) => cliente.post(ruta, cuerpo))
+    await toca()
+    await pasan(14_000)
+    intentaCerrar()
+    expect(hoja()).not.toBeNull()
+    await pasan(1_100)
+    expect(hoja()?.textContent).toContain(FRASE)
+    intentaCerrar()
+    expect(hoja()).toBeNull()
+  })
+
+  it('la sesión no se deja leer: a los 15 s falla sin enviar nada, ni después, y se puede cerrar', async () => {
+    let lista = () => {}
+    sesion = () => new Promise((ok) => (lista = ok))
+    await toca()
+    await pasan(14_000)
+    intentaCerrar()
+    expect(hoja()).not.toBeNull()
+    await pasan(1_100)
+    expect(hoja()?.textContent).toContain(FRASE)
+    await act(async () => lista())
+    await pasan(1_000)
+    expect(post).not.toHaveBeenCalled()
+    intentaCerrar()
+    expect(hoja()).toBeNull()
+  })
+
+  it('entra otra cuenta mientras se envía: no queda atrapada', async () => {
+    let bien = (_v: unknown) => {}
+    post.mockImplementationOnce(() => new Promise((ok) => (bien = ok)))
+    await toca()
+    act(() => bindSessionOwner('driver-b'))
+    await act(async () => bien({ data: {} }))
+    expect(hoja()?.textContent ?? '').not.toContain(FRASE)
+    if (hoja()) intentaCerrar()
+    expect(hoja()).toBeNull()
+  })
+})
+
+it.each([
+  ['falla', new TypeError('Failed to fetch')],
+  ['sale bien', null],
+])('Entregas, en la ficha: el paso %s y releer la entrega no acaba; ya se puede cerrar', async (_n, err) => {
+  entrega = courier(PASOS['al recoger'])
+  await pantallas.ficha()
+  lee = nunca
+  if (err) post.mockRejectedValueOnce(err)
+  else post.mockResolvedValueOnce({ data: {} })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Efectivo/ }))
+  })
+  act(() => CIERRES['tocando fuera']())
+  expect(hoja()).toBeNull()
+})
+
+it('Entregas: el envío de una no retiene la hoja de otra', async () => {
+  post.mockImplementation(nunca)
+  entrega = courier({})
+  await pantallas.tarjeta()
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Efectivo/ }))
+  })
+  entrega = courier({ id: 'c2', feeAmount: 7 })
+  await pantallas.tarjeta()
+  const otra = () => screen.queryByRole('dialog', { name: /7\.00/ })
+  expect(otra()).not.toBeNull()
+  act(() => {
+    fireEvent.click(otra()?.parentElement as HTMLElement)
+  })
+  expect(otra()).toBeNull()
+  expect(screen.queryByRole('dialog', { name: /5\.00/ })).not.toBeNull()
+})
+
+it('Entregas: la hoja de «No se pudo», sin cobro, se cierra mientras se envía, como antes', async () => {
+  post.mockImplementation(nunca)
+  entrega = courier({ status: 'accepted' })
+  await act(async () => {
+    render(
+      <Suspense>
+        <EntregaPage params={Promise.resolve({ id: 'c1' })} />
+      </Suspense>,
+    )
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'No se pudo' }))
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Soltar entrega/ }))
+  })
+  expect(post).toHaveBeenCalledTimes(1)
+  act(() => CIERRES['tocando fuera']())
+  expect(hoja()).toBeNull()
 })
