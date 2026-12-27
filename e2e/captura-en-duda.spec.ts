@@ -444,7 +444,8 @@ for (const { caso, cambio, titulo, cuerpo, ayuda, foto: nombre } of [
       comprobante_prepago_url: 'x/y/attempt-1-1.jpg',
       proof_attempt: 1,
       payment_proof_status: 'pending',
-      validating_at: new Date(Date.now() + 60_000).toISOString(),
+      // Se calcula al cargar el archivo: con un margen corto, una tanda larga lo dejaba antes de `awaiting_payment_at`.
+      validating_at: new Date(Date.now() + 86_400_000).toISOString(),
       cancel_reason: 'prepay_timeout',
     },
     titulo: 'No se revisó tu pago a tiempo',
