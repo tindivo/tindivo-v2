@@ -90,9 +90,21 @@ export function listDiscardedDeliveries(): DiscardedDeliveryNotice[] {
   return all.filter((d) => d.ownerId === owner && (!d.pending || queued.has(d.key)))
 }
 
+/** UNO POR PEDIDO Y ACCIÓN: el último. Sin red, cada toque sumaba el suyo y todos decían lo mismo. */
 export function recordDiscardedDelivery(item: DiscardedDelivery) {
   // Primero en memoria: si guardar falla, el aviso no se pierde (D-004).
   memory.set(item.key, item)
+  for (const old of [...store.all(), ...memory.values()]) {
+    if (
+      old.key !== item.key &&
+      old.orderId === item.orderId &&
+      old.action === item.action &&
+      old.ownerId === item.ownerId
+    ) {
+      memory.delete(old.key)
+      store.drop(old.key)
+    }
+  }
   if (store.put(item)) memory.delete(item.key)
   // Lleno o bloqueado: el aviso sigue en `memory` y dice que no está guardado.
   else console.error('[offline] no se pudo guardar el aviso de una entrega descartada')

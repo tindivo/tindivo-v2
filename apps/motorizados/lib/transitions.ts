@@ -286,8 +286,8 @@ function saveBeforeSending(item: QueuedTransition): void {
  * `TransitionResult`).
  *
  * LO QUE CIERRA EL PEDIDO NO DEPENDE DE LA PANTALLA (CAX-D-004): puede haberse ido cuando llega la respuesta. Un 5xx o un
- * 401 lo encolan, como la falta de red; un rechazo se relanza, pero antes queda en un aviso que no se va solo
- * (`isNoticed`: la pantalla no lo repite).
+ * 401 lo encolan, como la falta de red; un rechazo se relanza, pero antes se comprueba que no estuviera ya hecho
+ * (`afterRejection`) y queda en un aviso que no se va solo (`isNoticed`: la pantalla no lo repite).
  *
  * `meta.shortId` viaja con el item encolado para poder nombrar el pedido si al reconectar el servidor lo niega.
  *
@@ -399,13 +399,31 @@ async function sendDirect({
     const closes = CLOSES_ORDER.has(action)
     // Un fallo pasajero no es un rechazo. Si cierra el pedido, o si la sesión cambió (nadie va a ver ese error), sigue
     // abajo y se encola como un corte de red.
-    if (err instanceof ApiError && !(isUndecided(err) && (closes || stale()))) {
+    let rejected = err instanceof ApiError && !(isUndecided(err) && (closes || stale()))
+    let reason = rejectionText(err)
+    // Puede que ya estuviera hecho (otro teléfono, o un envío anterior que sí entró): se pregunta antes de decir que no se
+    // registró, igual que la cola. Si no se puede preguntar, sigue pendiente. Con la época de AHORA: aunque ya haya otra
+    // cuenta, se lee con el token de quien tocó y no se le enseña nada a nadie.
+    if (rejected && closes && owner) {
+      const asked = { key, orderId, action, params, ts, ownerId: owner }
+      const after = await afterRejection(asked, signer?.token ?? null, sessionEpoch(), {
+        keep: () => true,
+      })
+      if (after.outcome === 'done') {
+        settle(asked)
+        retire(key)
+        return stale() ? 'stale' : 'ok'
+      }
+      if (after.outcome === 'discard') reason = after.detail ?? reason
+      else rejected = false
+    }
+    if (rejected) {
       // Una entrega que el servidor niega no puede quedar sin rastro: es dinero cobrado (o no) en la puerta. Queda el
       // mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005) y ANTES de retirar la copia: la
       // pantalla que la envió puede no estar ya. Un «soltar» no: al volver ve el pedido como está.
       if (closes && owner) {
-        leaveNotice({ key, orderId, action, shortId, ownerId: owner }, rejectionText(err))
-        noticed.add(err)
+        leaveNotice({ key, orderId, action, shortId, ownerId: owner }, reason)
+        if (err instanceof Error) noticed.add(err)
         remove(key)
       }
       // Con otra cuenta dentro, tampoco el error: su texto puede llevar importes del pedido de quien tocó.

@@ -31,6 +31,8 @@ let contesta: Record<string, number> = {}
 type Viaje = { llega: () => void; cae: () => void }
 let retenidas: Record<string, Viaje | null> = {}
 const PEDIDO = { id: 'order-1', shortId: 'ABCD2345', status: 'picked_up' }
+/** Cómo está el pedido cuando se pregunta por él; `caido`: el servidor no contesta a eso. */
+let pedido: Record<string, unknown> | 'caido' | 'sin red' = PEDIDO
 vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
   const h = new Headers(init.headers)
   if ((init.method ?? 'GET') === 'GET') {
@@ -39,7 +41,12 @@ vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
       const problema = { type: 'about:blank', title: 'x', status: 404, code: 'not_found' }
       return new Response(JSON.stringify(problema), { status: 404 })
     }
-    return new Response(JSON.stringify({ data: { order: PEDIDO, isPreview: false } }))
+    if (pedido === 'sin red') throw new TypeError('Failed to fetch')
+    if (pedido === 'caido') {
+      const problema = { type: 'about:blank', title: 'x', status: 503, code: 'x' }
+      return new Response(JSON.stringify(problema), { status: 503 })
+    }
+    return new Response(JSON.stringify({ data: { order: pedido, isPreview: false } }))
   }
   const body = JSON.parse(String(init.body)) as { action: string }
   const { action } = body
@@ -132,6 +139,7 @@ beforeEach(() => {
   llegaron.length = 0
   retenidas = {}
   contesta = {}
+  pedido = PEDIDO
   sinRed = false
   cuenta = 'driver-a'
   alLeerSesion = null
@@ -516,6 +524,60 @@ describe('sin nada delante: se guarda antes de enviarla (CAX-D-004)', () => {
     expect(await otra.fin).toBe('ok')
   })
 
+  const ENTREGADO = { ...PEDIDO, status: 'delivered', paymentReal: 'paid_cash' }
+  const NO_VINO = { ...PEDIDO, status: 'cancelled', cancelReason: 'no_show' }
+
+  // Otro teléfono, o un envío anterior que sí entró: decir «no se registró» sería mentira.
+  it.each([
+    ['deliver', ENTREGADO],
+    ['no_show', NO_VINO],
+  ] as const)('«%s» negado (409) porque ya estaba hecho igual: cuenta como hecho, sin aviso', async (accion, comoEsta) => {
+    const a = await abrirPestana()
+    contesta = { [accion]: 409 }
+    pedido = comoEsta
+    expect(await a.toca(accion)).toBe('ok')
+    await a.vaciar()
+    expect([acciones(), a.cola(), a.avisos()]).toEqual([[accion], [], []])
+  })
+
+  it('negada porque ya estaba, y entró otra cuenta mientras viajaba: tampoco deja un aviso falso', async () => {
+    const a = await abrirPestana()
+    const viaje = await a.deja('deliver')
+    contesta = { deliver: 409 }
+    pedido = ENTREGADO
+    entra('driver-b')
+    viaje.llega()
+    expect(await viaje.fin).toBe('stale')
+    entra('driver-a')
+    expect([a.cola(), a.avisos()]).toEqual([[], []])
+  })
+
+  it('ya figura entregada con otro pago: se dice eso, no el texto del rechazo', async () => {
+    const a = await abrirPestana()
+    contesta = { deliver: 409 }
+    pedido = { ...ENTREGADO, paymentReal: 'paid_yape' }
+    await expect(a.toca('deliver')).rejects.toMatchObject({ status: 409 })
+    expect(a.cola()).toEqual([])
+    expect(a.avisos()).toEqual([
+      expect.objectContaining({ detail: expect.stringContaining('otra forma de pago') }),
+    ])
+  })
+
+  it.each([
+    'caido',
+    'sin red',
+  ] as const)('negada y no se puede preguntar cómo está (%s): sigue pendiente, y la cola lo aclara después', async (como) => {
+    const a = await abrirPestana()
+    contesta = { deliver: 409 }
+    pedido = como
+    expect(await a.toca('deliver')).toBe('queued')
+    expect(a.cola()).toHaveLength(1)
+    expect(a.avisos()).toEqual([expect.objectContaining({ pending: true })])
+    pedido = ENTREGADO
+    await a.vaciar()
+    expect([a.cola(), a.avisos()]).toEqual([[], []])
+  })
+
   it('el aviso del rechazo queda ANTES de retirar la copia: si se cierra la app en medio, no falta ninguno de los dos', async () => {
     const a = await abrirPestana()
     const viaje = await a.deja('deliver')
@@ -601,6 +663,33 @@ describe('el teléfono no puede guardarla', () => {
     lleno.mockRestore()
     expect(await a.toca('deliver')).toBe('ok')
     expect(a.avisos()).toEqual([])
+  })
+
+  it.each([
+    'deliver',
+    'no_show',
+    'release',
+  ])('«%s» cuatro veces sin red: un solo aviso, el último', async (accion) => {
+    const a = await abrirPestana()
+    sinSitio()
+    sinRed = true
+    for (let i = 0; i < 4; i++) await a.toca(accion).catch(() => {})
+    expect(a.avisos()).toEqual([SIN_GUARDAR])
+  })
+
+  it('el aviso guardado de antes no se queda junto al nuevo que no cabe; el de otra acción, otro pedido u otra cuenta, sí', async () => {
+    const a = await abrirPestana()
+    const { recordDiscardedDelivery: anota } = await import('../discarded-deliveries')
+    const viejo = { orderId: 'order-1', shortId: null, detail: 'x', at: 1, ownerId: 'driver-a' }
+    anota({ ...viejo, key: 'misma' })
+    anota({ ...viejo, key: 'otra-accion', action: 'release' })
+    anota({ ...viejo, key: 'otro-pedido', orderId: 'order-2' })
+    anota({ ...viejo, key: 'otra-cuenta', ownerId: 'driver-b' })
+    sinSitio()
+    anota({ ...viejo, key: 'nueva', at: 2, unsaved: true })
+    expect(a.avisos().map((d) => d.key)).toEqual(['otra-accion', 'otro-pedido', 'nueva'])
+    entra('driver-b')
+    expect(a.avisos().map((d) => d.key)).toEqual(['otra-cuenta'])
   })
 
   it('se cae la red cuando ya hay sitio: queda guardada, y el aviso pasa a pendiente', async () => {
