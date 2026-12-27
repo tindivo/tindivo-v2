@@ -87,13 +87,14 @@ const Schema = z.object({
 
 /**
  * El aviso de CAX-B-006, para leer con prisa: qué pedidos mirar y qué tocar. Los nombra todos aquí porque el panel anterior
- * solo enseña este texto. Sin datos del cliente: aquel panel busca palabras en él y lo cambiaría por otro mensaje.
+ * solo enseña este texto. Historial, porque un pedido terminado en otra jornada ya no sale en Pedidos. Sin datos del
+ * cliente: aquel panel busca palabras en él y lo cambiaría por otro mensaje.
  */
 function noticeText(previous: { shortId: string; total: string }[]): string {
   const orders = previous
     .map((o) => `#${o.shortId} (S/ ${o.total.replace(/\.00$/, '')})`)
     .join(', ')
-  return `Quizá ya registraste este pedido. Mira en Pedidos o en Historial: ${orders}. Si este es otro pedido, vuelve a tocar el botón.`
+  return `¿Ya lo registraste? Mira en Pedidos o Historial: ${orders}. Si es otro, toca de nuevo.`
 }
 
 /** El `session_id` de un token que `requireRole` ya validó: el mismo hasta que se vuelva a entrar en ese navegador. */

@@ -223,7 +223,7 @@ describe('el panel de 66658c34 contra la API nueva', () => {
     await submit(PEDIDO, true)
     expect(await pedidosEnBase(), 'se duplicó').toHaveLength(1)
     expect(envios, 'el panel antiguo reenvió solo').toHaveLength(2)
-    expect(pantalla.error).toMatch(/Quizá ya registraste este pedido.*#\w{8} \(S\/ 30\)/)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
     expect(pantalla.navegoA).toBeNull()
 
     await submit(PEDIDO, true)
@@ -236,7 +236,7 @@ describe('el panel de 66658c34 contra la API nueva', () => {
     apiVieja = true
     await una.submit(PEDIDO, true)
     await una.submit(PEDIDO, true)
-    expect(pantalla.error).toMatch(/Quizá ya registraste este pedido.*#\w{8} \(S\/ 30\)/)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
 
     // La segunda caja no comparte la clave guardada de la primera.
     pantalla.error = null
@@ -244,7 +244,7 @@ describe('el panel de 66658c34 contra la API nueva', () => {
     const otra = panelAntiguo(tokenCaja2)
     await otra.submit(PEDIDO, true)
     expect(await pedidosEnBase(), 'creó por el aviso de la otra caja').toHaveLength(1)
-    expect(pantalla.error).toMatch(/Quizá ya registraste este pedido.*#\w{8} \(S\/ 30\)/)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
 
     await otra.submit(PEDIDO, true)
     expect(await pedidosEnBase()).toHaveLength(2)

@@ -332,7 +332,8 @@ async function crearConApiVieja(body: ReturnType<typeof pedido>) {
 }
 const conNombre = (customerName: string, extra: Record<string, unknown> = {}) =>
   pedido({ customerName, ...extra })
-const AVISO = /Quizá ya registraste este pedido\. .*#\w{8} \(S\/ [\d.]+\).*vuelve a tocar el botón/
+const AVISO =
+  /¿Ya lo registraste\? Mira en Pedidos o Historial: #\w{8} \(S\/ [\d.]+\).*Si es otro, toca de nuevo\./
 
 describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
   it('se perdió la respuesta: el reintento avisa y no crea; el siguiente toque sí crea', async () => {
@@ -420,10 +421,24 @@ describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
     expect(await pedidosDe(body.customerPhone)).toHaveLength(3)
   })
 
+  it('un negocio que llama «Cliente» a todos: otra venta con otro celular y otro monto se crea sin avisos', async () => {
+    for (let i = 0; i < 6; i++) {
+      await crearConApiVieja(conNombre('Cliente', { totalAmount: 20 + i }))
+    }
+    const venta = conNombre('Cliente', { totalAmount: 48 })
+    const res = await enviar(venta, clave())
+    expect(res.status, res.detail).toBe(201)
+
+    // Con el monto de una de ellas sí puede ser su reintento con el celular corregido: avisa de esa y de ninguna más.
+    const parecida = await enviar(conNombre('Cliente', { totalAmount: 23 }), clave())
+    expect(parecida.status).toBe(409)
+    expect(parecida.detail?.match(/#\w{8}/g)).toHaveLength(1)
+  })
+
   it('otra venta con el mismo nombre no gasta el aviso del reintento de verdad', async () => {
     const perdido = conNombre('Cliente')
     await crearConApiVieja(perdido)
-    const otraVenta = conNombre('Cliente', { totalAmount: 18 })
+    const otraVenta = conNombre('Cliente')
     expect(otraVenta.customerPhone).not.toBe(perdido.customerPhone)
     expect((await enviar(otraVenta, clave())).status).toBe(409)
     expect((await enviar(otraVenta, clave())).status).toBe(201)
@@ -575,11 +590,10 @@ describe('el aviso es del envío que lo recibió (CAX-A-006)', () => {
     expect(res).toMatchObject({ status: 409, previousShortId: segundo.shortId })
   })
 
-  it('otra venta posterior del mismo nombre no tapa el pedido perdido: el aviso nombra los dos, el más parecido primero', async () => {
+  it('otro pedido posterior del mismo cliente no tapa el pedido perdido: el aviso nombra los dos, el más parecido primero', async () => {
     const perdido = conNombre('Cliente Tapado', { totalAmount: 30 })
     const viejo = await crearConApiVieja(perdido)
-    const otraVenta = conNombre('Cliente Tapado', { totalAmount: 55.5 })
-    const despues = await crearConApiVieja(otraVenta)
+    const despues = await crearConApiVieja({ ...perdido, totalAmount: 55.5 })
 
     const key = clave()
     const res = await actual(perdido, key)
@@ -599,16 +613,15 @@ describe('el aviso es del envío que lo recibió (CAX-A-006)', () => {
     ['anterior', false],
   ])('con más de cinco parecidos, el panel %s confirma solo los que se nombraron y recibe otro aviso con el resto', async (_p, confirma) => {
     const body = conNombre('Cliente De Siempre', { totalAmount: 30 })
-    const { customerPhone: _sin, ...sinCelular } = body
-    // El perdido es el más antiguo, sin celular: solo el total lo distingue de los demás.
+    // El perdido es el más antiguo: solo el celular lo distingue de los demás.
     const perdido = await crearConApiVieja(body)
     const demas: string[] = []
     for (let i = 0; i < 6; i++) {
-      const otro = conNombre('Cliente De Siempre', { totalAmount: 40 + i })
+      const otro = conNombre('Cliente De Siempre', { totalAmount: 30 })
       demas.unshift((await crearConApiVieja(otro)).shortId)
     }
     const enviarlo = (key: string, aviso: Aviso) =>
-      confirma ? enviar({ ...sinCelular, previousNotice: aviso }, key) : enviar(sinCelular, key)
+      confirma ? actual(body, key, aviso) : enviar(body, key)
     const codigos = (detail = '') => [...detail.matchAll(/#(\w{8})/g)].map((m) => m[1])
 
     const k1 = clave()
@@ -620,18 +633,6 @@ describe('el aviso es del envío que lo recibió (CAX-A-006)', () => {
     expect(codigos(dos.detail)).toEqual(demas.slice(4))
     const tres = await enviarlo(clave(), { key: k2, shortId: dos.previousShortId as string })
     expect(tres.status, tres.detail).toBe(201)
-    await db
-      .from('domain_events')
-      .delete()
-      .eq('aggregate_id', tres.data?.id as string)
-    await db
-      .from('order_event_log')
-      .delete()
-      .eq('order_id', tres.data?.id as string)
-    await db
-      .from('orders')
-      .delete()
-      .eq('id', tres.data?.id as string)
   })
 
   it('un rechazo no gasta la confirmación', async () => {

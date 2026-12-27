@@ -19,9 +19,12 @@
 --
 -- PEDIDOS DE LA API ANTERIOR (CAX-B-006, Codex, versión final). Esa API creaba el pedido sin guardar la clave: si
 -- se perdió la respuesta, el reintento llega aquí con una clave que parece nueva. Por eso, antes de crear, se busca un
--- pedido manual del mismo negocio, de las últimas 24 h, para el mismo celular o el mismo nombre, que NO tenga clave:
+-- pedido manual del mismo negocio, de las últimas 24 h, parecido a este, que NO tenga clave:
 -- solo la API anterior los deja así. Si lo hay, no se crea nada: en la fila de la clave queda el aviso y se devuelven los
 -- pedidos que nombra (`previous`); la API responde 409 con esos códigos y montos, y la cajera los mira.
+--   · Parecido es: el mismo celular, o el mismo nombre CON el mismo total. El panel exige el celular, así que corregir solo
+--     el monto o solo el celular se reconoce igual. Con otro celular y otro total no avisa: hay negocios que llaman
+--     «Cliente» a todos, y un aviso falso en cada venta se deja de leer (DA-34 dice qué se escapa).
 --   · El aviso nombra hasta CINCO, los más parecidos primero (mismo celular y mismo total; después, el más reciente), y
 --     solo cubre los que nombra: uno que no se dijo no se da por mirado. Si hay más, confirmar trae otro aviso con los
 --     cinco siguientes, y solo se crea cuando ya se nombraron todos.
@@ -35,7 +38,7 @@
 --     despliegue ya no sirve. Se retira con una migración nueva (`Docs/trabajo/backlog.md`).
 --   · Un pedido cancelado no avisa: ya no hay un pedido vivo que duplicar.
 --   · Se apaga sola: todo pedido creado por esta función tiene clave, así que dos iguales seguidos no avisan nunca.
---   · No compara el total ni la dirección: la cajera pudo corregirlos antes de reintentar.
+--   · No compara la dirección: la cajera pudo corregirla antes de reintentar.
 --   · Espera a las creaciones del negocio que estén en curso, o no vería la que todavía no confirma.
 --
 -- POR QUÉ UNA FUNCIÓN APARTE y no otro `p_scope` de `create_order_idempotently`: esa función
@@ -191,7 +194,7 @@ begin
        where b.user_id = p_business_user_id
          and o.source = 'business_manual'
          and o.created_at > now() - interval '24 hours'
-         and (t.same_phone or lower(btrim(o.customer_name)) = v_name)
+         and (t.same_phone or (lower(btrim(o.customer_name)) = v_name and t.total = v_total))
          and o.status <> 'cancelled'
          and not coalesce(v_seen, '[]'::jsonb) ? o.id::text
          -- Un aviso solo menciona el pedido; cualquier otra fila lo creó esta función.

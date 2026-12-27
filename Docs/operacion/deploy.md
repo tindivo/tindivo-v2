@@ -74,8 +74,8 @@ select c.oid::regclass as cual, c.relowner::regrole as duenio,
 ```
 
 **El mismo día, al publicar el panel de negocios:** llama a cada negocio y que **recargue todas las pestañas del panel**, en
-todas sus computadoras y tablets. Una pestaña sin recargar crea pedidos igual, pero ahí un aviso de «quizá ya registraste este
-pedido» puede valer para otra pestaña del mismo navegador (DA-34).
+todas sus computadoras y tablets. Una pestaña sin recargar crea pedidos igual, pero ahí un aviso de «¿ya lo
+registraste?» puede valer para otra pestaña del mismo navegador (DA-34).
 
 ## 1. Variables de entorno por app **[tú]**
 
