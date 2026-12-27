@@ -63,9 +63,11 @@ codigo:
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |
 | Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp. Android dice «Tu cuenta está en pausa por ahora.» | CUS-CHK-012 |
 | Error del servidor | Mensaje comprensible según el `code`, nunca el texto crudo | CUS-CHK-020 |
-| El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar. En Android, también apenas se cambia de dirección, de modalidad o de bolsa: si el método que estaba puesto deja de valer y queda otro, sale el mismo aviso; nunca se cambia en silencio | CUS-CHK-007, CUS-CHK-029 |
+| El total cambió (Android y web) | No se envía. Ya con los montos nuevos: «El total cambió a S/ [TOTAL]. Revísalo y vuelve a confirmar.» | CUS-CHK-007, CA-CHK-18 |
+| Las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar. En Android, también apenas se cambia de dirección, de modalidad o de bolsa: si el método que estaba puesto deja de valer y queda otro, sale el mismo aviso; nunca se cambia en silencio | CUS-CHK-007, CUS-CHK-029 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
-| No sabemos si el pedido llegó | Aviso para revisar «Mis pedidos» antes de repetir. En Android, también si el envío sin respuesta creó un pedido que sigue en curso y la bolsa de ahora es otra: no se vacía, y como consta que llegó dice «Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?», con los mismos botones «Ver mis pedidos» y «Ya revisé, hacer este pedido», este activo desde el principio (si no se sabe, solo después de abrir «Mis pedidos»). Si aquel pedido ya se entregó o se canceló, no hay aviso y se crea el nuevo | CUS-CHK-010, CA-CHK-15 |
+| Ya hay un pedido activo en ese restaurante (web) | «Ya tienes un pedido activo en este restaurante. Espera a que termine antes de hacer uno nuevo.» y, en lugar del botón de confirmar, «Ver mis pedidos»; la bolsa se queda | CUS-CAT-018, CA-CHK-18 |
+| No sabemos si el pedido llegó | Android: aviso para revisar «Mis pedidos» antes de repetir, también si el envío sin respuesta creó un pedido que sigue en curso y la bolsa de ahora es otra: no se vacía, y como consta que llegó dice «Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?», con los mismos botones «Ver mis pedidos» y «Ya revisé, hacer este pedido», este activo desde el principio (si no se sabe, solo después de abrir «Mis pedidos»). Si aquel pedido ya se entregó o se canceló, no hay aviso y se crea el nuevo. Web: «No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.», con el mismo botón, también después de recargar; si consta que llegó y no se sabe cuál es, «Tu pedido sí se envió.» y «Ver mis pedidos»; si además no consta que sea lo de la bolsa, «Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?», con «Ver mis pedidos» y «Ya revisé, hacer este pedido»; si entró otra cuenta, «No sabemos si tu pedido anterior llegó» y «Cambiar de cuenta» | CUS-CHK-010, CA-CHK-15, CA-CHK-18 |
 
 ## Movimiento
 
@@ -73,5 +75,5 @@ Botón: escala 0,97 al tocar. Opción elegida: se expande en 200 ms. Opciones en
 
 ## Diferencias por plataforma
 
-- La web del cliente se apaga: no recibe el rediseño.
+- La web del cliente se apaga: no recibe el rediseño. Sí recibe los arreglos que Jesús aprueba uno por uno (el total que cambió, 2026-12-26).
 - En Android el recojo hoy conserva la pregunta «¿Vas al local ahora?», y la app aún no lee el GPS (se implementará: CUS-CHK-009 y CUS-CHK-027 siguen vigentes); ambas cosas están en los defectos de la capacidad.

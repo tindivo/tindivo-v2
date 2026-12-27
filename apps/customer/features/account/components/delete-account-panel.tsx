@@ -6,6 +6,7 @@ import { Button } from '@tindivo/ui'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { apiFor, SessionChangedError } from '@/lib/api'
+import { forgetAccount } from '@/lib/order-attempt'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
@@ -75,6 +76,7 @@ export function DeleteAccountPanel() {
     try {
       // Si la sesión ya es de otra cuenta que la enseñada, `apiFor` falla sin enviar nada.
       await apiFor(account.id).request<void>('/customer/account', { method: 'DELETE' })
+      forgetAccount(account.id)
       // La cuenta ya no existe: solo queda soltar el aparato. Un fallo aquí no
       // importa (el token ya no vale), así que no se muestra como error.
       await signOutDevice(account.id).catch(() => undefined)

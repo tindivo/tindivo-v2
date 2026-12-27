@@ -7,6 +7,7 @@ import { CountdownPill } from '@/features/tracking/components/tracking-countdown
 import type { CountdownView } from '@/features/tracking/lib/deadline'
 import type { Tracking } from '@/features/tracking/types'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
+import type { PrepayInfoView } from '@/lib/use-prepay-info'
 
 interface TrackingPrepayProps {
   data: Tracking
@@ -24,6 +25,8 @@ interface TrackingPrepayProps {
    */
   countdown: CountdownView | null
   onProofUploaded: () => void
+  /** A quién y cuánto se paga. */
+  prepayInfo: PrepayInfoView
 }
 
 export function TrackingPrepay({
@@ -34,6 +37,7 @@ export function TrackingPrepay({
   proofSending,
   countdown,
   onProofUploaded,
+  prepayInfo,
 }: TrackingPrepayProps) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null)
   const [zoomOpen, setZoomOpen] = useState(false)
@@ -140,6 +144,7 @@ export function TrackingPrepay({
                 : null
             }
             onProofUploaded={onProofUploaded}
+            prepayInfo={prepayInfo}
           />
         </div>
       )}

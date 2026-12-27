@@ -8,10 +8,10 @@ import { clearOnboardingResume } from '@/lib/onboarding-store'
 import { SIGN_OUT_MESSAGE, signOutDevice } from '@/lib/sign-out'
 
 interface SwitchAccountProps {
-  /** Quien armó el pedido: con su cuenta dentro no se cierra nada. */
+  /** De quién es lo que no se envió: con su cuenta dentro no se cierra nada. */
   owner: string | null
-  /** A dónde va después de entrar. */
-  next: string
+  /** A dónde va después de entrar. Sin él, a la pantalla donde está. */
+  next?: string
 }
 
 /**
@@ -35,7 +35,8 @@ export function SwitchAccount({ owner, next }: SwitchAccountProps) {
         return
       }
     }
-    router.replace(`/entrar?next=${encodeURIComponent(next)}`)
+    const back = next ?? window.location.pathname + window.location.search
+    router.replace(`/entrar?next=${encodeURIComponent(back)}`)
   }
 
   return (
@@ -56,5 +57,23 @@ export function SwitchAccount({ owner, next }: SwitchAccountProps) {
         </p>
       )}
     </>
+  )
+}
+
+interface SwitchAccountScreenProps extends SwitchAccountProps {
+  message: string
+}
+
+/** Toda la pantalla: lo que había era de una cuenta que ya no está dentro. */
+export function SwitchAccountScreen({ message, ...switchTo }: SwitchAccountScreenProps) {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center gap-6 px-6 text-center">
+      <p role="alert" className="font-semibold text-[17px] text-ink leading-snug">
+        {message}
+      </p>
+      <div className="w-full">
+        <SwitchAccount {...switchTo} />
+      </div>
+    </main>
   )
 }

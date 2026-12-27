@@ -3,7 +3,8 @@
 import { ApiError } from '@tindivo/api-client'
 import { Button, Card } from '@tindivo/ui'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/api'
+import { SwitchAccount } from '@/components/switch-account'
+import { apiFor, NOT_SENT } from '@/lib/api'
 
 type PhoneStepPhase = 'input' | 'verify' | 'transfer'
 
@@ -12,7 +13,7 @@ export function PhoneStep({
   active,
   fullName,
   email,
-  userId: _userId,
+  userId,
   onDone,
   mode = 'onboarding',
 }: {
@@ -23,6 +24,7 @@ export function PhoneStep({
   onDone: () => void
   mode?: 'onboarding' | 'gate'
 }) {
+  const ownApi = apiFor(userId)
   const [phase, setPhase] = useState<PhoneStepPhase>('input')
   const [challengeId, setChallengeId] = useState<string | null>(null)
   const [phone, setPhone] = useState('')
@@ -72,10 +74,9 @@ export function PhoneStep({
     setError(null)
 
     try {
-      const res = await api.post<{ data: { sent: boolean; channel: string; verified?: boolean } }>(
-        '/customer/phone/send-code',
-        { phone },
-      )
+      const res = await ownApi.post<{
+        data: { sent: boolean; channel: string; verified?: boolean }
+      }>('/customer/phone/send-code', { phone })
       // Solo el simulacro local responde `verified`: ahí el API ya selló el
       // teléfono y no hay código que pedir. Con Twilio nunca viene.
       if (res.data.verified) {
@@ -115,7 +116,7 @@ export function PhoneStep({
     setError(null)
 
     try {
-      await api.post<{ verified: boolean; phone: string }>('/customer/phone/verify', {
+      await ownApi.post<{ verified: boolean; phone: string }>('/customer/phone/verify', {
         phone,
         code,
       })
@@ -147,7 +148,7 @@ export function PhoneStep({
     setBusy(true)
     setError(null)
     try {
-      await api.post('/customer/phone/transfer', { challengeId })
+      await ownApi.post('/customer/phone/transfer', { challengeId })
       onDone()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No pudimos confirmar el traslado.')
@@ -168,14 +169,20 @@ export function PhoneStep({
             {error}
           </p>
         )}
-        <Button
-          className="mt-5"
-          disabled={busy}
-          onClick={() => void handleTransfer()}
-          tabIndex={active ? 0 : -1}
-        >
-          {busy ? 'Confirmando…' : 'Usar en esta cuenta'}
-        </Button>
+        {error === NOT_SENT ? (
+          <div className="mt-5">
+            <SwitchAccount owner={userId} />
+          </div>
+        ) : (
+          <Button
+            className="mt-5"
+            disabled={busy}
+            onClick={() => void handleTransfer()}
+            tabIndex={active ? 0 : -1}
+          >
+            {busy ? 'Confirmando…' : 'Usar en esta cuenta'}
+          </Button>
+        )}
         <Button
           variant="ghost"
           className="mt-2"
@@ -272,18 +279,26 @@ export function PhoneStep({
             </p>
           </div>
 
-          {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
+          {error && (
+            <p role="alert" className="mt-3 text-[13px] text-danger">
+              {error}
+            </p>
+          )}
         </div>
 
         <div className="border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={!isPhoneValid || busy}
-            tabIndex={active ? 0 : -1}
-          >
-            {busy ? 'Enviando código…' : 'Enviar código por SMS'}
-          </Button>
+          {error === NOT_SENT ? (
+            <SwitchAccount owner={userId} />
+          ) : (
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={!isPhoneValid || busy}
+              tabIndex={active ? 0 : -1}
+            >
+              {busy ? 'Enviando código…' : 'Enviar código por SMS'}
+            </Button>
+          )}
         </div>
       </form>
     )
@@ -360,18 +375,26 @@ export function PhoneStep({
           )}
         </div>
 
-        {error && <p className="mt-4 text-[13px] text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-4 text-[13px] text-danger">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
-        <Button
-          type="submit"
-          className="w-full"
-          disabled={!isCodeValid || busy}
-          tabIndex={active ? 0 : -1}
-        >
-          {busy ? 'Verificando…' : 'Confirmar código'}
-        </Button>
+        {error === NOT_SENT ? (
+          <SwitchAccount owner={userId} />
+        ) : (
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={!isCodeValid || busy}
+            tabIndex={active ? 0 : -1}
+          >
+            {busy ? 'Verificando…' : 'Confirmar código'}
+          </Button>
+        )}
       </div>
     </form>
   )

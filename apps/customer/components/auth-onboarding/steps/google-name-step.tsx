@@ -3,6 +3,8 @@
 import { UpdateCustomerProfileRequestSchema } from '@tindivo/contracts'
 import { Button } from '@tindivo/ui'
 import { type FormEvent, useEffect, useState } from 'react'
+import { SwitchAccount } from '@/components/switch-account'
+import { NOT_SENT } from '@/lib/api'
 import { saveGoogleName } from '../persistence'
 
 /** Camino Google: confirmar el nombre que aparecerá en el pedido. */
@@ -71,18 +73,26 @@ export function GoogleNameStep({
           <span className="tabular-nums">{name.length}/40</span>
         </div>
 
-        {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-[13px] text-danger">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
-        <Button
-          type="submit"
-          className="w-full"
-          disabled={!valid || busy}
-          tabIndex={active ? 0 : -1}
-        >
-          {busy ? 'Guardando…' : 'Continuar'}
-        </Button>
+        {error === NOT_SENT ? (
+          <SwitchAccount owner={userId} />
+        ) : (
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={!valid || busy}
+            tabIndex={active ? 0 : -1}
+          >
+            {busy ? 'Guardando…' : 'Continuar'}
+          </Button>
+        )}
       </div>
     </form>
   )

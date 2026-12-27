@@ -2,6 +2,7 @@
 
 import { type SavedAddress, sealLocation, shouldBecomeDefault } from '@/lib/address-record'
 import type { AddressValue } from '@/lib/address-validation'
+import { isOtherAccountIn, NOT_SENT } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
@@ -18,6 +19,7 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
 export type DefaultDecision = boolean | 'auto' | 'keep'
 
 export interface SaveAddressInput {
+  /** De quién es la libreta: la cuenta con la que se abrió la hoja, no la que haya al guardar. */
   userId: string
   /** La fila que se está editando, o `null` en un alta. */
   previous: SavedAddress | null
@@ -34,8 +36,60 @@ export interface SaveAddressInput {
 export type SaveAddressResult = { ok: true; id: string } | { ok: false; error: string }
 
 /**
- * Guardar una dirección: el único sitio donde se escribe `customer_addresses`
- * desde el app del cliente.
+ * Nada se escribe si en el navegador ya hay otra cuenta. Si entra justo entre esta pregunta y la escritura, tampoco:
+ * todas nombran al dueño y la base no deja tocar filas ajenas; ahí se dice lo mismo en vez del error de la base.
+ */
+const entroOtra = (userId: string) =>
+  isOtherAccountIn(userId) ? ({ ok: false, error: NOT_SENT } as const) : null
+
+const NO_SE_GUARDO = 'No pudimos guardar la dirección. Intenta de nuevo.'
+
+/** La marcada manda y las demás dejan de mandar. */
+export async function setDefaultAddress(userId: string, id: string): Promise<SaveAddressResult> {
+  const otra = entroOtra(userId)
+  if (otra) return otra
+  const supabase = getSupabaseBrowser()
+  await supabase.from('customer_addresses').update({ is_default: false }).eq('user_id', userId)
+  return entroOtra(userId) ?? marcar(userId, id)
+}
+
+async function marcar(userId: string, id: string): Promise<SaveAddressResult> {
+  const { data, error } = await getSupabaseBrowser()
+    .from('customer_addresses')
+    .update({ is_default: true })
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select('id')
+  if (error || !data?.length) {
+    return entroOtra(userId) ?? { ok: false, error: error?.message ?? NO_SE_GUARDO }
+  }
+  return { ok: true, id }
+}
+
+/** `heir`: la que pasa a mandar si se borra la predeterminada. Ver `heirAfterRemoving`. */
+export async function removeAddress(
+  userId: string,
+  id: string,
+  heir: string | null,
+): Promise<SaveAddressResult> {
+  const otra = entroOtra(userId)
+  if (otra) return otra
+  const { data, error } = await getSupabaseBrowser()
+    .from('customer_addresses')
+    .delete()
+    .eq('id', id)
+    .eq('user_id', userId)
+    .select('id')
+  if (error || !data?.length) {
+    return entroOtra(userId) ?? { ok: false, error: error?.message ?? NO_SE_GUARDO }
+  }
+  if (heir && !entroOtra(userId)) await marcar(userId, heir)
+  return { ok: true, id }
+}
+
+/**
+ * Guardar una dirección. Este archivo es el único sitio donde se escribe
+ * `customer_addresses` desde el app del cliente.
  *
  * POR QUÉ EXISTE. Esto estaba escrito en tres pantallas —perfil, checkout y
  * onboarding— y las tres se equivocaban en algo distinto: una robaba la
@@ -51,6 +105,8 @@ export type SaveAddressResult = { ok: true; id: string } | { ok: false; error: s
  */
 export async function saveAddressRow(input: SaveAddressInput): Promise<SaveAddressResult> {
   const supabase = getSupabaseBrowser()
+  const alInicio = entroOtra(input.userId)
+  if (alInicio) return alInicio
 
   /** `null` = no se toca la columna. */
   let predeterminada: boolean | null
@@ -77,6 +133,8 @@ export async function saveAddressRow(input: SaveAddressInput): Promise<SaveAddre
       .eq('user_id', input.userId)
     if (error) return { ok: false, error: error.message }
   }
+  const antesDeGuardar = entroOtra(input.userId)
+  if (antesDeGuardar) return antesDeGuardar
 
   const payload = {
     label: input.value.label,
@@ -96,11 +154,15 @@ export async function saveAddressRow(input: SaveAddressInput): Promise<SaveAddre
   }
 
   if (input.previous) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('customer_addresses')
       .update(payload)
       .eq('id', input.previous.id)
-    if (error) return { ok: false, error: error.message }
+      .eq('user_id', input.userId)
+      .select('id')
+    if (error || !data?.length) {
+      return entroOtra(input.userId) ?? { ok: false, error: error?.message ?? NO_SE_GUARDO }
+    }
     return { ok: true, id: input.previous.id }
   }
 
@@ -110,10 +172,7 @@ export async function saveAddressRow(input: SaveAddressInput): Promise<SaveAddre
     .select('id')
     .single()
   if (error || !data) {
-    return {
-      ok: false,
-      error: error?.message ?? 'No pudimos guardar la dirección. Intenta de nuevo.',
-    }
+    return entroOtra(input.userId) ?? { ok: false, error: error?.message ?? NO_SE_GUARDO }
   }
   return { ok: true, id: data.id }
 }

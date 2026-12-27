@@ -30,6 +30,8 @@ interface TrackingHeroProps {
   pasoVisible?: boolean
   /** Quizá ya transfirió: el subtítulo no ordena pagar. */
   proofInDoubt?: boolean
+  /** Falta leer a quién se le paga: el subtítulo tampoco lo ordena. */
+  noAccount?: boolean
 }
 
 /** El sujeto de cada reloj. Un contador sin sujeto es un cronómetro. */
@@ -68,6 +70,7 @@ export function TrackingHero({
   countdown = null,
   pasoVisible = true,
   proofInDoubt = false,
+  noAccount = false,
 }: TrackingHeroProps) {
   const isDelivered = step.key === 'delivered'
   // `null` = no hay base para dar un número. Antes se inventaba uno.
@@ -87,7 +90,9 @@ export function TrackingHero({
         <div className="mt-3 font-display text-[30px] font-bold leading-tight tracking-tight">
           {step.label}
         </div>
-        <div className="mt-1 text-[14px] text-white/70">{getStepSub(step, data, proofInDoubt)}</div>
+        <div className="mt-1 text-[14px] text-white/70">
+          {getStepSub(step, data, proofInDoubt, noAccount)}
+        </div>
         <div className="mt-[18px] h-2 overflow-hidden rounded-full bg-white/15">
           <div
             className="h-full w-[var(--progress)] rounded-full bg-gradient-to-r from-brand to-brand-light transition-[width] duration-500"

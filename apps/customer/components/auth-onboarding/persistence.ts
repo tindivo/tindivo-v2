@@ -1,7 +1,7 @@
 'use client'
 
 import { saveAddressRow } from '@/lib/address-save'
-import { api } from '@/lib/api'
+import { apiFor } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export const TERMS_VERSION = '2026-05'
@@ -26,8 +26,8 @@ function authErrorMessage(message: string): string {
 }
 
 /** Registra la aceptación desde el servidor; repetir la versión conserva la fecha. */
-async function acceptTerms() {
-  await api.post('/customer/terms-acceptance', { version: TERMS_VERSION })
+async function acceptTerms(userId: string) {
+  await apiFor(userId).post('/customer/terms-acceptance', { version: TERMS_VERSION })
 }
 
 export async function signInWithEmail(input: { email: string; password: string }) {
@@ -59,12 +59,12 @@ export async function signInWithGoogle() {
 
 /** El servidor crea el perfil o cambia solo el nombre; nunca se manda el teléfono. */
 export async function upsertProfile(input: { userId: string; fullName: string }) {
-  await api.put('/customer/profile', { fullName: input.fullName })
+  await apiFor(input.userId).put('/customer/profile', { fullName: input.fullName })
 }
 
 /** Camino Google: confirma el nombre visible y registra la aceptación de términos. */
 export async function saveGoogleName(input: { userId: string; fullName: string }) {
-  await acceptTerms()
+  await acceptTerms(input.userId)
   await upsertProfile(input)
 }
 

@@ -3,14 +3,17 @@
 import { UpdateCustomerProfileRequestSchema } from '@tindivo/contracts'
 import { BottomSheet, Button, ScreenHeader } from '@tindivo/ui'
 import { useState } from 'react'
+import { SwitchAccount } from '@/components/switch-account'
+import { NOT_SENT } from '@/lib/api'
 
 interface ProfileEditSheetProps {
+  owner: string | null
   name: string
   onClose: () => void
   onSave: (name: string) => void | Promise<void>
 }
 
-export function ProfileEditSheet({ name, onClose, onSave }: ProfileEditSheetProps) {
+export function ProfileEditSheet({ owner, name, onClose, onSave }: ProfileEditSheetProps) {
   const [value, setValue] = useState(name)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -57,15 +60,25 @@ export function ProfileEditSheet({ name, onClose, onSave }: ProfileEditSheetProp
           />
         </label>
         <p className="mt-1.5 text-[12px] text-ink-muted">Mínimo 2 caracteres, solo letras.</p>
-        {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
-        <Button
-          type="submit"
-          variant="brand"
-          className="mt-5 w-full"
-          disabled={busy || !valid || value.trim() === name}
-        >
-          {busy ? 'Guardando…' : 'Guardar cambios'}
-        </Button>
+        {error && (
+          <p role="alert" className="mt-3 text-[13px] text-danger">
+            {error}
+          </p>
+        )}
+        <div className="mt-5">
+          {error === NOT_SENT ? (
+            <SwitchAccount owner={owner} />
+          ) : (
+            <Button
+              type="submit"
+              variant="brand"
+              className="w-full"
+              disabled={busy || !valid || value.trim() === name}
+            >
+              {busy ? 'Guardando…' : 'Guardar cambios'}
+            </Button>
+          )}
+        </div>
       </form>
     </BottomSheet>
   )

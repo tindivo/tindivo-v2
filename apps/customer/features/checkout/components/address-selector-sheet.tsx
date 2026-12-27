@@ -10,12 +10,16 @@ import {
   getMissingLabel,
   isLineOk,
 } from '@/components/address-fields'
+import { SwitchAccount } from '@/components/switch-account'
 import { type Address, addressIcon } from '@/features/checkout/types'
 import { frameFallback, toAddressValue } from '@/lib/address-record'
 import { saveAddressRow } from '@/lib/address-save'
+import { NOT_SENT } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface AddressSelectorSheetProps {
+  /** De quién son estas direcciones: la cuenta de la pantalla que abrió la hoja. */
+  owner: string | null
   open: boolean
   onClose: () => void
   addresses: Address[]
@@ -33,6 +37,7 @@ interface AddressSelectorSheetProps {
 }
 
 export function AddressSelectorSheet({
+  owner,
   open,
   onClose,
   addresses,
@@ -92,15 +97,14 @@ export function AddressSelectorSheet({
     setError(null)
     const supabase = getSupabaseBrowser()
     const { data: session } = await supabase.auth.getSession()
-    const userId = session.session?.user.id
-    if (!userId) {
+    if (!session.session || !owner) {
       setBusy(false)
       setError('Se cerró tu sesión. Vuelve a entrar para guardar la dirección.')
       return
     }
 
     const res = await saveAddressRow({
-      userId,
+      userId: owner,
       previous: editando,
       value: manualAddr,
       // Un alta que no pregunta manda solo si no hay nadie mandando; una
@@ -235,28 +239,36 @@ export function AddressSelectorSheet({
               onValidityChange={setManualInside}
               frameAt={frameFallback(addresses)}
             />
-            {error && (
-              <p role="alert" className="-mt-1 text-danger text-sm">
-                {error}
-              </p>
-            )}
             {/* Anclado abajo por lo mismo que en el perfil: el botón tiene que
                 estar a la vista Y decir qué falta. */}
-            <div className="-mx-4 -mb-6 sticky bottom-0 flex gap-2 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-              <Button type="button" variant="ghost" onClick={volverALista}>
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                variant="brand"
-                onClick={guardar}
-                disabled={busy || !canSave}
-                className="flex-1"
-              >
-                {busy
-                  ? 'Guardando…'
-                  : (falta ?? (editando ? 'Guardar cambios' : 'Guardar dirección'))}
-              </Button>
+            <div className="-mx-4 -mb-6 sticky bottom-0 flex flex-wrap gap-2 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+              {error && (
+                <p role="alert" className="w-full text-danger text-sm">
+                  {error}
+                </p>
+              )}
+              {error === NOT_SENT ? (
+                <div className="flex-1">
+                  <SwitchAccount owner={owner} />
+                </div>
+              ) : (
+                <>
+                  <Button type="button" variant="ghost" onClick={volverALista}>
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="brand"
+                    onClick={guardar}
+                    disabled={busy || !canSave}
+                    className="flex-1"
+                  >
+                    {busy
+                      ? 'Guardando…'
+                      : (falta ?? (editando ? 'Guardar cambios' : 'Guardar dirección'))}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         )}

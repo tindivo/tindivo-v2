@@ -4,6 +4,7 @@ import { Button, cn, Icon, IconButton } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { OtpVerificationSheet } from '@/components/otp-verification-sheet'
+import { SwitchAccount } from '@/components/switch-account'
 import { CartValidationBanner } from '@/features/cart/components/cart-validation-banner'
 import { CashSelector } from '@/features/checkout/components/cash-selector'
 import { DeliveryCard } from '@/features/checkout/components/delivery-card'
@@ -11,9 +12,12 @@ import { GeoBlockSheet } from '@/features/checkout/components/geo-block-sheet'
 import { OrderDetail } from '@/features/checkout/components/order-detail'
 import { PaymentMethodList } from '@/features/checkout/components/payment-method-list'
 import { PrepayExplainer } from '@/features/checkout/components/prepay-explainer'
-import { SwitchAccount } from '@/features/checkout/components/switch-account'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
-import { NOT_SENT } from '@/features/checkout/hooks/use-checkout-actions'
+import {
+  ANOTHER_ORDER,
+  leadsToOrders,
+  UNKNOWN_BY_OTHER,
+} from '@/features/checkout/hooks/use-checkout-actions'
 import type { UseCheckoutValidationReturn } from '@/features/checkout/hooks/use-checkout-validation'
 import { soles } from '@/features/checkout/lib/format'
 import {
@@ -22,6 +26,7 @@ import {
   paymentOptionsFor,
   promoAviso,
 } from '@/features/checkout/types'
+import { NOT_SENT } from '@/lib/api'
 import { AddressSelectorSheet } from './address-selector-sheet'
 import { NameEditSheet } from './name-edit-sheet'
 
@@ -70,6 +75,8 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
     showOtpSheet,
     setShowOtpSheet,
     placeOrder,
+    seeOrders,
+    allowAnother,
     selectedAddress,
     cartHydrated,
     reloadAddresses,
@@ -552,8 +559,28 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
             {error}
           </p>
         )}
-        {error === NOT_SENT ? (
+        {error === NOT_SENT || error === UNKNOWN_BY_OTHER ? (
           <SwitchAccount owner={userId} next="/checkout" />
+        ) : leadsToOrders(error) ? (
+          <div className="flex flex-col gap-2">
+            <Button type="button" variant="brand" size="lg" className="w-full" onClick={seeOrders}>
+              Ver mis pedidos
+            </Button>
+            {error === ANOTHER_ORDER && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                className="w-full"
+                onClick={() => {
+                  allowAnother()
+                  handleCta()
+                }}
+              >
+                Ya revisé, hacer este pedido
+              </Button>
+            )}
+          </div>
         ) : (
           <>
             <Button
@@ -585,6 +612,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
       />
 
       <AddressSelectorSheet
+        owner={userId}
         open={showAddressSelector}
         startAdding={addressSheetStartsAdding}
         onClose={() => setShowAddressSelector(false)}
@@ -612,6 +640,7 @@ export function UnifiedCheckout({ checkout, validation }: UnifiedCheckoutProps) 
       />
 
       <OtpVerificationSheet
+        owner={userId}
         open={showOtpSheet}
         phone={phone}
         onVerified={() => {

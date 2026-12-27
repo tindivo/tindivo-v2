@@ -13,10 +13,13 @@ export const api = createApiClient({
   },
 })
 
+/** Lo que se lee cuando entró otra cuenta en este navegador. Va con «Cambiar de cuenta» (`components/switch-account.tsx`). */
+export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+
 /** Entró otra cuenta en este navegador y la petición NO se envió. No es un `ApiError`: el servidor no dijo nada. */
 export class SessionChangedError extends Error {
   constructor() {
-    super('La sesión cambió antes de enviar')
+    super(NOT_SENT)
     this.name = 'SessionChangedError'
   }
 }
@@ -29,9 +32,8 @@ export function isOtherAccountIn(account: string | null): boolean {
 
 /**
  * Cliente que solo firma como `account`: el token sale de la misma lectura que dice de quién es la sesión, y si ya es
- * de otra cuenta no se envía nada. Lo usan el envío del pedido, borrar la cuenta y los cierres de
- * sesión, que esperan antes de llamar. `isBlocked` mira esa misma
- * lectura: con `true` tampoco se envía.
+ * de otra cuenta no se envía nada. Lo usan el envío del pedido, lo que se guarda en el perfil, borrar la cuenta y los
+ * cierres de sesión. `isBlocked` mira esa misma lectura: con `true` tampoco se envía.
  */
 export function apiFor(
   account: string | null,

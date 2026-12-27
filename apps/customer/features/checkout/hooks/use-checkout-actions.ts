@@ -1,25 +1,70 @@
 'use client'
 
-import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
-import type { PaymentIntent } from '@tindivo/contracts'
+import { type ApiClient, type ApiEnvelope, ApiError, ApiHttpError } from '@tindivo/api-client'
+import { type PaymentIntent, TERMINAL_STATUSES } from '@tindivo/contracts'
 import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
 import { cashError, payingAmount } from '@/features/checkout/lib/cash'
+import { soles } from '@/features/checkout/lib/format'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
+import {
+  type CheckoutQuote,
+  deliveryCoordinates,
+  quoteRequest,
+} from '@/features/checkout/lib/quote'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
-import { api, apiFor, isOtherAccountIn, SessionChangedError } from '@/lib/api'
-import { clearSentCart, useCart } from '@/lib/cart'
+import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
+import { bagFingerprint, clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
+import {
+  type Answer,
+  type Found,
+  type Next,
+  type OrderServer,
+  type PlacedOrder,
+  readAttempt,
+  releaseAttempt,
+  resumeOrder,
+  sendOrder,
+} from '@/lib/order-attempt'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
 
-/** Entró otra cuenta en este navegador. Los dos van con «Cambiar de cuenta» (`switch-account.tsx`). */
-export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+/** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
 export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
+
+/** Lo mismo, cuando de un envío anterior no se supo la respuesta: ni salió ni no salió. Texto de Android. */
+export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
+
+/** No hubo respuesta. El siguiente toque va con la misma clave, así que no duplica. Texto de la app de negocios. */
+const UNKNOWN =
+  'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
+
+/** El pedido de antes existe y no se sabe cuál es. Va con «Ver mis pedidos». */
+export const ALREADY_SENT = 'Tu pedido sí se envió.'
+
+/** Lo mismo, y además no se sabe si es lo que hay en la bolsa. Otro sale solo si la persona lo dice. Texto de Android. */
+export const ANOTHER_ORDER = 'Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?'
+
+/** Con estos avisos, confirmar otra vez no sirve: lo que toca es ver sus pedidos. */
+export const leadsToOrders = (error: string | null): boolean =>
+  error === ALREADY_SENT ||
+  error === ANOTHER_ORDER ||
+  // El rechazo del servidor, que no trae un código propio.
+  /^ya tienes un pedido activo/i.test(error ?? '')
+
+/** La clave ya creó un pedido con otro cuerpo. */
+function isKeyConflict(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.code === 'idempotency_conflict' ||
+      (err.status === 409 && err.message.toLowerCase().includes('idempotency')))
+  )
+}
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -28,8 +73,6 @@ interface PlaceOrderOptions {
 }
 
 export interface CheckoutActions {
-  getIdempotencyKey: () => string
-  regenerateIdempotencyKey: () => string
   collectGpsValidation: (
     selectedPayment: PaymentIntent,
     skipGps: boolean,
@@ -39,6 +82,10 @@ export interface CheckoutActions {
     skipGps?: boolean
     verifiedPhone?: string
   }) => Promise<void>
+  /** «Ver mis pedidos», cuando `leadsToOrders`. */
+  seeOrders: () => void
+  /** «Ya revisé, hacer este pedido», con `ANOTHER_ORDER`: el siguiente envío es otro pedido. */
+  allowAnother: () => void
 }
 
 /**
@@ -92,21 +139,10 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     customerNote,
     hasDeliveryHistory,
     takePrefetchedGpsFix,
+    acceptQuote,
   } = state
 
-  const idempotencyKeyRef = useRef<string>(crypto.randomUUID())
-
-  function getIdempotencyKey(): string {
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = crypto.randomUUID()
-    }
-    return idempotencyKeyRef.current
-  }
-
-  function regenerateIdempotencyKey(): string {
-    idempotencyKeyRef.current = crypto.randomUUID()
-    return idempotencyKeyRef.current
-  }
+  const account = userId ?? ''
 
   async function collectGpsValidation(
     selectedPayment: PaymentIntent,
@@ -205,21 +241,133 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     await runExclusive(placingRef, () => placeOrderOnce(options))
   }
 
+  /** El pedido de antes que existe y no se abrió, mientras se enseña su aviso. */
+  const existing = useRef<{ key: string; bag: string | null } | null>(null)
+
+  /** Entró otra cuenta y este toque no envió nada. Con un envío anterior sin respuesta no se dice «No se envió». */
+  function stopForOther() {
+    setError(readAttempt(account) ? UNKNOWN_BY_OTHER : NOT_SENT)
+    setLoading(false)
+  }
+
+  function stop(message: string) {
+    if (isOtherAccountIn(userId)) {
+      stopForOther()
+      return
+    }
+    setError(message)
+    setLoading(false)
+  }
+
   /**
    * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
    * salió se vacía igual: llena, se podía volver a enviar con otra clave.
    */
-  function openOrder(order: OrderResult) {
+  function openOrder(order: PlacedOrder, bag: string) {
     setConfirmed(order)
+    clearSentCart(bag)
     if (isOtherAccountIn(userId)) {
       setError(SENT_BY_OTHER)
       setLoading(false)
-      clearSentCart({ businessId: cart.businessId, lines: cart.lines })
       return
     }
-    cart.clear()
-    regenerateIdempotencyKey()
     router.replace(`/pedido/${order.shortId}`)
+  }
+
+  /** Lo ve en su lista. Si consta de qué bolsa es, se vacía y queda resuelto; si no, confirmar vuelve a preguntar. */
+  function seeOrders() {
+    if (isOtherAccountIn(userId)) {
+      stopForOther()
+      return
+    }
+    setConfirmed({ shortId: null })
+    const { key, bag } = existing.current ?? {}
+    if (key && bag) {
+      releaseAttempt(account, key)
+      clearSentCart(bag)
+    }
+    router.replace('/pedidos')
+  }
+
+  function allowAnother() {
+    if (existing.current) releaseAttempt(account, existing.current.key)
+    existing.current = null
+  }
+
+  /** El servidor no aceptó el pedido, o no salió. */
+  async function tell(error: unknown) {
+    if (!(error instanceof ApiError)) {
+      stopForOther()
+      return
+    }
+    if (/bloquead/i.test(error.problem.detail ?? '')) {
+      setLoading(false)
+      setBlocked(true)
+      return
+    }
+    setError(error.problem.detail ?? error.message)
+    if (error.status === 422 && error.code === 'validation_error') {
+      await refreshCartValidation(
+        (businessId) => api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
+        useCart.getState,
+        { businessId: cart.businessId, lines: cart.lines },
+      )
+    }
+    setLoading(false)
+  }
+
+  /** Hace lo que decidió `order-attempt`. `true`: hay que mandar el pedido. */
+  async function follow(next: Next): Promise<boolean> {
+    if (next.do === 'open') openOrder(next.order, next.bag)
+    if (next.do === 'orders') {
+      existing.current = next
+      stop(next.bag ? ALREADY_SENT : ANOTHER_ORDER)
+    }
+    if (next.do === 'wait') stop(UNKNOWN)
+    if (next.do === 'tell') await tell(next.error)
+    return next.do === 'send'
+  }
+
+  /** Las preguntas y el envío de `order-attempt`, con la API. */
+  function orderServer(ownApi: ApiClient, body?: unknown): OrderServer {
+    async function isClosed(order: PlacedOrder & { status?: string }): Promise<boolean | null> {
+      try {
+        const status =
+          order.status ??
+          (await ownApi.get<{ status: string }>(`/public/orders/${order.shortId}`)).status
+        return TERMINAL_STATUSES.some((terminal) => terminal === status)
+      } catch {
+        return null
+      }
+    }
+    async function ask(key: string): Promise<Found> {
+      try {
+        const { data } = await ownApi.get<{
+          data: { state: string; order: (PlacedOrder & { status?: string }) | null }
+        }>(`/customer/orders/attempts/${key}`)
+        if (data.order) {
+          return { is: 'order', order: data.order, closed: await isClosed(data.order) }
+        }
+        return { is: data.state === 'unknown' ? 'unreachable' : 'no-record' }
+      } catch (err) {
+        const missing =
+          (err instanceof ApiError || err instanceof ApiHttpError) && err.status === 404
+        return { is: missing ? 'no-record' : 'unreachable' }
+      }
+    }
+    async function post(key: string): Promise<Answer> {
+      try {
+        const { data } = await ownApi.post<{ data: OrderResult }>('/customer/orders', body, key)
+        // Sin su `status`: si es una repetición, es el de cuando se creó.
+        return { is: 'created', order: { id: data.id, shortId: data.shortId } }
+      } catch (error) {
+        if (isKeyConflict(error)) return { is: 'conflict' }
+        const refused = error instanceof ApiError && error.status < 500
+        if (refused || error instanceof SessionChangedError) return { is: 'rejected', error }
+        return { is: 'lost' }
+      }
+    }
+    return { ask, isClosed, post }
   }
 
   async function placeOrderOnce(options?: PlaceOrderOptions) {
@@ -229,6 +377,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     const selectedPayment = options?.paymentIntent ?? payment
     const paying = payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange })
     setError(null)
+    existing.current = null
 
     // Validar cambio de teléfono.
     //
@@ -248,6 +397,9 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     // Ocupado desde aquí, antes de cualquier espera: `loading` apaga las opciones de la pantalla. Sin eso, quien tocaba
     // Yape mientras se consultaba el vuelto o el GPS veía Yape marcado y el pedido salía en efectivo.
     setLoading(true)
+
+    // Antes de calcular el total: un pedido anterior pudo gastar la promo, y se avisaría de un cambio que no hay.
+    if (!(await follow(await resumeOrder(account, orderServer(ownApi))))) return
 
     // `deliveryMethod !== 'pickup'`: en recojo no se pregunta el billete ni se
     // manda, así que este techo —que es el del sencillo del motorizado— no
@@ -307,7 +459,41 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     }
 
     if (isOtherAccountIn(userId)) {
-      setError(NOT_SENT)
+      stopForOther()
+      return
+    }
+
+    // El total que se confirma es el del botón. Se pregunta aquí, lo más cerca posible del envío: los montos de la
+    // pantalla se leyeron al abrirla, y una promo que se acabó o una tarifa nueva cobraban otra cosa sin avisar.
+    const coordinates = deliveryCoordinates(deliveryMethod, selectedAddress, manualAddr)
+    const request = quoteRequest({
+      businessId: cart.businessId,
+      deliveryMethod,
+      coordinates,
+      pickupTiming,
+      lines: cart.lines,
+    })
+    try {
+      const { data: fresh } = await ownApi.post<{ data: CheckoutQuote }>(
+        '/customer/checkout/quote',
+        request,
+      )
+      if (Math.round(Number(fresh.total) * 100) !== Math.round(total * 100)) {
+        acceptQuote(request, fresh)
+        setError(`El total cambió a ${soles(Number(fresh.total))}. Revísalo y vuelve a confirmar.`)
+        setLoading(false)
+        return
+      }
+    } catch (err) {
+      if (err instanceof SessionChangedError) {
+        stopForOther()
+        return
+      }
+      setError(
+        err instanceof ApiError && err.status < 500
+          ? (err.problem.detail ?? err.message)
+          : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
+      )
       setLoading(false)
       return
     }
@@ -371,17 +557,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       ...(deliveryMethod === 'delivery'
         ? deliveryPointQuality(selectedAddress, manualAddr, new Date().toISOString())
         : {}),
-      coordinates:
-        deliveryMethod !== 'delivery'
-          ? undefined
-          : selectedAddress?.coordinates_lat != null
-            ? {
-                lat: Number(selectedAddress.coordinates_lat),
-                lng: Number(selectedAddress.coordinates_lng),
-              }
-            : manualAddr.coords
-              ? { lat: manualAddr.coords.lat, lng: manualAddr.coords.lng }
-              : undefined,
+      coordinates,
       gpsValidation: gpsPayload,
       // Obligatorio en recojo por contrato, prohibido en delivery. `null` (la
       // pregunta sin contestar) no llega aqui: `useCheckoutValidation` corta
@@ -403,102 +579,16 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
 
     if (!enPantalla.current) return
 
-    const currentKey = getIdempotencyKey()
-
-    try {
-      const res = await ownApi.post<{ data: OrderResult }>(
-        '/customer/orders',
-        orderPayload,
-        currentKey,
-      )
-      triggerSubmittedSound()
-      openOrder(res.data)
-    } catch (err) {
-      if (err instanceof SessionChangedError) {
-        setError(NOT_SENT)
-        setLoading(false)
-        return
-      }
-      if (err instanceof ApiError) {
-        if (
-          err.code === 'idempotency_conflict' ||
-          (err.status === 409 && err.message.toLowerCase().includes('idempotency'))
-        ) {
-          const freshKey = regenerateIdempotencyKey()
-          try {
-            const res = await ownApi.post<{ data: OrderResult }>(
-              '/customer/orders',
-              orderPayload,
-              freshKey,
-            )
-            openOrder(res.data)
-            return
-          } catch (retryErr) {
-            if (retryErr instanceof SessionChangedError) {
-              setError(NOT_SENT)
-              setLoading(false)
-              return
-            }
-            if (retryErr instanceof ApiError && retryErr.status >= 400 && retryErr.status < 500) {
-              regenerateIdempotencyKey()
-            }
-            if (retryErr instanceof ApiError && /bloquead/i.test(retryErr.problem.detail ?? '')) {
-              setLoading(false)
-              setBlocked(true)
-              return
-            }
-            setError(
-              retryErr instanceof ApiError
-                ? (retryErr.problem.detail ?? retryErr.message)
-                : 'No se pudo crear el pedido',
-            )
-            if (
-              retryErr instanceof ApiError &&
-              retryErr.status === 422 &&
-              retryErr.code === 'validation_error'
-            ) {
-              await refreshCartValidation(
-                (businessId) =>
-                  api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
-                useCart.getState,
-                { businessId: cart.businessId, lines: cart.lines },
-              )
-            }
-            setLoading(false)
-            return
-          }
-        }
-        if (err.status >= 400 && err.status < 500) {
-          // 4xx error (400, 403, 409 validation, 422) -> regenerar clave porque el servidor no creó nada
-          regenerateIdempotencyKey()
-        }
-        if (/bloquead/i.test(err.problem.detail ?? '')) {
-          setLoading(false)
-          setBlocked(true)
-          return
-        }
-      }
-      // 5xx / error de red -> conservar la clave (resultado desconocido)
-      setError(
-        err instanceof ApiError
-          ? (err.problem.detail ?? err.message)
-          : 'No se pudo crear el pedido',
-      )
-      if (err instanceof ApiError && err.status === 422 && err.code === 'validation_error') {
-        await refreshCartValidation(
-          (businessId) => api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
-          useCart.getState,
-          { businessId: cart.businessId, lines: cart.lines },
-        )
-      }
-      setLoading(false)
-    }
+    const next = await sendOrder(account, bagFingerprint(cart), orderServer(ownApi, orderPayload))
+    if (next.do === 'open') triggerSubmittedSound()
+    // `send`: el de antes ya había terminado, y este toque es un pedido nuevo.
+    if (await follow(next)) await placeOrderOnce(options)
   }
 
   return {
-    getIdempotencyKey,
-    regenerateIdempotencyKey,
     collectGpsValidation,
     placeOrder,
+    seeOrders,
+    allowAnother,
   }
 }

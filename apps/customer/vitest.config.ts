@@ -17,6 +17,8 @@ import { defineConfig } from 'vitest/config'
  * El JSX automático es solo para las pruebas, igual que en `apps/negocios/vitest.config.ts` (allí está el porqué).
  */
 export default defineConfig({
+  // La primera prueba de cada pantalla la carga entera: con la PC ocupada pasa de los 5 s de fábrica.
+  test: { testTimeout: 20_000 },
   oxc: { jsx: { runtime: 'automatic' } },
   resolve: {
     alias: {

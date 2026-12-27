@@ -116,6 +116,7 @@ beforeEach(() => {
       Response.json({ data: { business: { id: 'otro', accepts_web_delivery: true } } }),
     '/rest/v1/customer_profiles': () => Response.json([PERFIL]),
     '/rest/v1/customer_addresses': () => Response.json([CASA]),
+    '/customer/checkout/quote': () => Response.json({ data: { total: '22.00' } }),
     [PEDIDOS]: creado,
   }
   vi.spyOn(console, 'error').mockImplementation(() => {})

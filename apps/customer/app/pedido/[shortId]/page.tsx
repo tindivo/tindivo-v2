@@ -28,6 +28,7 @@ import { useWakeLock } from '@/features/tracking/hooks/use-wake-lock'
 import { isCancellable, stepsFor } from '@/features/tracking/lib/format'
 import { prepayStage } from '@/features/tracking/lib/prepay-stage'
 import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
+import { usePrepayInfo } from '@/lib/use-prepay-info'
 import { usePushOffer } from '@/lib/use-push-offer'
 
 /**
@@ -89,10 +90,11 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
    * a pedir que pague: ni la tarjeta, ni el hero, ni el aviso de «ya puedes pagar».
    */
   const captura = useProofNote(shortId)
-  const capturaEnDuda =
-    data?.paymentIntent === 'prepaid' &&
-    data.status === 'awaiting_payment' &&
-    isProofInDoubt(captura.note, data.proofUrl)
+  const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
+  const capturaEnDuda = esperaPago && isProofInDoubt(captura.note, data.proofUrl)
+  const cobro = usePrepayInfo(esperaPago ? ownedId : null)
+  /** Le toca pagar y todavía no se sabe a quién: tampoco se le manda. */
+  const sinCuenta = esperaPago && !cobro.info
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -125,9 +127,9 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       right={<TrackingSoundToggle activo={sonidoActivo} onToggle={alternarSonido} />}
       // La barra fija de «subir captura» solo existe mientras el cliente tiene
       // que pagar; solo entonces hace falta reservarle sitio al final.
-      pieFijo={data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'}
+      pieFijo={esperaPago}
     >
-      <TrackingAlertToast alerta={capturaEnDuda ? null : alerta} onClose={descartar} />
+      <TrackingAlertToast alerta={capturaEnDuda || sinCuenta ? null : alerta} onClose={descartar} />
       {data && (
         <PushPermissionSheet
           open={ofertaPush.abierta}
@@ -151,6 +153,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   countdown={plazoHuerfano ? countdown : null}
                   pasoVisible={!etapaPrepago}
                   proofInDoubt={capturaEnDuda}
+                  noAccount={sinCuenta}
                 />
 
                 {/* De quién es el turno con el dinero. Va pegado al hero y sin
@@ -184,6 +187,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   proofSending={captura.sending}
                   countdown={countdown}
                   onProofUploaded={load}
+                  prepayInfo={cobro}
                 />
 
                 {/* 3 · Referencia
@@ -216,6 +220,8 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               current={current}
               cancellable={cancellable}
               proofInDoubt={capturaEnDuda}
+              noAccount={sinCuenta}
+              paymentExpired={countdown?.kind === 'grace' && countdown.deadlineKind === 'payment'}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>

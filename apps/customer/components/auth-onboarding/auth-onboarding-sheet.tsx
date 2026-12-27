@@ -51,13 +51,16 @@ export function AuthOnboardingSheet() {
    */
   const recoge = useCart((s) => s.deliveryMethod) === 'pickup'
 
-  // Mantener el userId al día mientras el sheet está abierto (signup/login lo crean).
+  // De quién es lo que se escribe aquí: la cuenta con la que se abrió, o la que se acaba de crear o abrir en los dos
+  // primeros pasos. Desde el nombre ya no cambia aunque otra entre en este navegador.
   useEffect(() => {
     if (!ob.open) return
+    setUserId(null)
     const supabase = getSupabaseBrowser()
     supabase.auth.getSession().then(({ data }) => setUserId(data.session?.user.id ?? null))
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user.id ?? null)
+      const entrando = ['method', 'login'].includes(useOnboarding.getState().step)
+      setUserId((prev) => (prev && !entrando ? prev : (session?.user.id ?? null)))
     })
     return () => sub.subscription.unsubscribe()
   }, [ob.open])

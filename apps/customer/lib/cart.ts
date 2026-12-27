@@ -7,6 +7,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CartValidationResult } from '@/lib/cart-validation'
 import { validateCartAgainstCatalog } from '@/lib/cart-validation'
+import { dropExpiredAttempts } from '@/lib/order-attempt'
 
 /**
  * Cómo se recibe un pedido nuevo mientras nadie diga lo contrario.
@@ -330,29 +331,46 @@ export const useCart = create<CartState>()(
 )
 
 /**
- * Vacía la bolsa que se acaba de enviar, y solo esa. La guardada es una para todas las pestañas: si en otra ya pusieron
- * algo distinto, se deja y es la que pasa a verse aquí.
+ * La huella de una bolsa: mismo negocio, mismos platos con sus opciones y notas, mismas cantidades. Ni el precio ni la
+ * foto, que se leen del menú. Es un resumen (cyrb53) porque se guarda en el teléfono, y una nota puede decir algo de la
+ * persona.
  */
-export function clearSentCart(sent: Pick<CartState, 'businessId' | 'lines'>): void {
+export function bagFingerprint(bag: Partial<Pick<CartState, 'businessId' | 'lines'>>): string {
+  const lines = (bag.lines ?? []).map((line) => `${lineSignature(line)}|${line.quantity}`).sort()
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (const char of JSON.stringify([bag.businessId, lines])) {
+    const code = char.codePointAt(0) ?? 0
+    a = Math.imul(a ^ code, 2654435761)
+    b = Math.imul(b ^ code, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
+}
+
+/**
+ * Vacía la bolsa que se acaba de enviar (`sent`, su huella), y solo esa. La guardada es una para todas las pestañas: si
+ * en otra ya pusieron algo distinto, se deja y es la que pasa a verse aquí.
+ */
+export function clearSentCart(sent: string): void {
   const now = useCart.getState()
-  if (now.businessId !== sent.businessId || now.lines !== sent.lines) return
-  // Sin la clave de cada línea: se inventa otra en cada pestaña.
-  const content = (bag: Partial<Pick<CartState, 'businessId' | 'lines'>>) =>
-    JSON.stringify([bag.businessId, bag.lines?.map((line) => ({ ...line, key: '' }))])
+  if (bagFingerprint(now) !== sent) return
   let saved: Partial<CartState> | undefined
   try {
     saved = JSON.parse(localStorage.getItem('tindivo-cart-v1') ?? 'null')?.state
   } catch {
     // Bloqueado o ilegible: solo cuenta la de esta pestaña.
   }
-  if (!saved || content(saved) === content(sent)) now.clear()
+  if (!saved || bagFingerprint(saved) === sent) now.clear()
   else void useCart.persist.rehydrate()
 }
 
-/** Monta una vez en el layout: rehidrata la bolsa desde localStorage tras el primer render. */
+/** Monta una vez en el layout: rehidrata la bolsa desde localStorage tras el primer render y quita lo vencido. */
 export function CartHydrator() {
   useEffect(() => {
     void useCart.persist.rehydrate()
+    dropExpiredAttempts()
   }, [])
   return null
 }
