@@ -14,6 +14,7 @@ import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartSerializer
@@ -44,6 +45,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 import java.math.BigDecimal
+import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -215,6 +217,9 @@ abstract class CheckoutHarness {
     /** Cuántas veces el formulario descartó la lectura adelantada (cambio o cierre de cuenta). */
     protected var gpsResets = 0
 
+    /** La hora del servidor que ve el ViewModel; por defecto, la del equipo donde corre la prueba. */
+    protected var serverClock = ServerClock(Clock.systemUTC())
+
     /** Cada llamada arma un libro nuevo sobre el mismo almacén: así se simula reabrir la pantalla o la app. */
     protected fun viewModel(ledger: OrderAttemptLedger = newLedger()): CheckoutViewModel =
         CheckoutViewModel(
@@ -226,6 +231,7 @@ abstract class CheckoutHarness {
             debounce = QuoteDebounce { },
             configService = configService,
             gps = gpsOverride ?: fakeGps(),
+            clock = serverClock,
         )
 
     /** Un libro nuevo sobre el mismo almacén; para dos pantallas a la vez (como el singleton real), se comparte uno. */

@@ -44,6 +44,7 @@ import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.BusinessMonogram
+import com.tindivo.customer.ui.closedUntilText
 
 private val LOGO = 76.dp
 
@@ -141,13 +142,11 @@ internal fun BusinessHeader(
 @Composable
 internal fun closedPillText(mode: OrderingMode.Closed?): String {
     val status = mode?.status
-    val opensAt = status?.opensAt
-    return when {
-        status == null || status.notConfirmed || opensAt == null -> stringResource(R.string.business_closed_title)
-        status.daysAhead == 0 -> stringResource(R.string.business_pill_opens_today, opensAt)
-        status.daysAhead == 1 -> stringResource(R.string.business_pill_opens_tomorrow, opensAt)
-        else -> stringResource(R.string.business_pill_opens_day, mode.opensDay.orEmpty(), opensAt)
-    }
+    return closedUntilText(
+        opensAt = status?.opensAt.takeUnless { status?.notConfirmed == true },
+        daysAhead = status?.daysAhead ?: 0,
+        opensDay = mode?.opensDay,
+    )
 }
 
 /** La «i» junto al nombre: abre la hoja con ubicación, horario y modalidades. Toque de 48 dp. */

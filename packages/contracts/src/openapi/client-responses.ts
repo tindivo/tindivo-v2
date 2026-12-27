@@ -66,10 +66,21 @@ export const OrderAttemptSchema = z.object({
     ORDER_ATTEMPT_STATES,
     '`created`: la clave creó el pedido de `order`. `not_found`: la clave NO ha creado nada TODAVÍA; solo prueba el presente, porque una petición en vuelo puede crearlo después y, pasada la retención (7 días), se pierde el rastro. `unknown`: no se sabe si el pedido existe, porque solo hay una reserva de la API anterior o no se pudo leer el registro; reintenta la consulta más tarde',
   ),
-  order: z.object({ id: uuidOut, shortId: z.string() }).nullable().meta({
-    description:
-      'El pedido que creó la clave. Null salvo en `created`. Un `created` con `order` null puede pasar: el pedido existe pero no se pudo leer su código (`id`/`shortId`)',
-  }),
+  order: z
+    .object({
+      id: uuidOut,
+      shortId: z.string(),
+      // Opcional y aditivo: una API anterior no lo manda y un cliente anterior lo ignora.
+      status: openEnum(
+        ORDER_STATUSES,
+        'En qué estado está ese pedido AHORA. `delivered` y `cancelled` son finales: el intento ya no representa un pedido en curso. Ausente si no se pudo leer: no supongas ninguno',
+      ).optional(),
+    })
+    .nullable()
+    .meta({
+      description:
+        'El pedido que creó la clave. Null salvo en `created`. Un `created` con `order` null puede pasar: el pedido existe pero no se pudo leer su código (`id`/`shortId`)',
+    }),
 })
 
 /** POST /customer/orders/{id}/cancel — `cancel_customer_order()`. */

@@ -5,6 +5,7 @@ import com.tindivo.core.network.CatalogRepository
 import com.tindivo.core.network.ClientInfo
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION
 import com.tindivo.customer.support.NO_ACCOUNT_SESSION_STORE
@@ -72,7 +73,7 @@ class CartViewModelTest {
             store,
             NO_ACCOUNT_SESSION_STORE,
             CatalogCartMenuSource(unreachableCatalog()),
-            Clock.systemUTC(),
+            ServerClock(Clock.systemUTC()),
         )
 
     private fun line(

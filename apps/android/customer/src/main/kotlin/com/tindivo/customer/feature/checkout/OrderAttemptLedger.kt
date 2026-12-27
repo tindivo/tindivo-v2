@@ -17,13 +17,16 @@ enum class AttemptOutcome {
     /** 201: el pedido existe. */
     Created,
 
-    /** 4xx: el servidor contestó que no. No prueba que un envío ANTERIOR con la misma clave no creara el pedido. */
+    /**
+     * 4xx, o un 409 `conflict` de motivo conocido: el servidor contestó que no. No prueba que un envío ANTERIOR con la
+     * misma clave no creara el pedido.
+     */
     Rejected,
 
     /** 409 `idempotency_conflict`: la clave ya se usó, es decir, el pedido con esa clave ya existe. */
     KeyConflict,
 
-    /** Error de red, 5xx, 408, 429, 409 `conflict` o respuesta ilegible: el servidor pudo crear el pedido. */
+    /** Error de red, 5xx, 408, 429, otro 409 `conflict` o respuesta ilegible: el servidor pudo crear el pedido. */
     Unknown,
 }
 
@@ -49,12 +52,10 @@ private fun AppError.Known.known(): AttemptOutcome =
     when {
         code == ApiErrorCode.IdempotencyConflict -> AttemptOutcome.KeyConflict
 
-        // PB-1 (0304): el servidor ya decidió no crear el pedido; no es una petición en vuelo.
-        reason == "payment_blocked" -> AttemptOutcome.Rejected
-
-        // 409 `conflict`: la misma petición con esa clave sigue en proceso (idempotency.ts); 429 y 408: el servidor
-        // no llegó a decidir. En los tres el pedido puede existir o estar creándose.
-        code == ApiErrorCode.Conflict -> AttemptOutcome.Unknown
+        // 409 `conflict` son dos cosas: un «no» del servidor (local cerrado, sin confirmar, pago sin resolver…) o la
+        // misma petición con esa clave aún en proceso (idempotency.ts). Solo un motivo conocido es un «no»; con
+        // cualquier otro, y con 429 y 408 (el servidor no llegó a decidir), el pedido puede existir o estar creándose.
+        code == ApiErrorCode.Conflict -> if (isKnownRefusal()) AttemptOutcome.Rejected else AttemptOutcome.Unknown
 
         code == ApiErrorCode.RateLimited || status in UNDECIDED_STATUSES -> AttemptOutcome.Unknown
 
@@ -62,6 +63,23 @@ private fun AppError.Known.known(): AttemptOutcome =
 
         else -> AttemptOutcome.Unknown
     }
+
+/**
+ * Los 409 `conflict` de `POST /customer/orders` que rechazan antes de crear nada y no llevan `reason` (el primero ya la
+ * lleva, pero un servidor anterior no la manda). Son los textos de la ruta (`customer/orders/route.ts`); si allí cambia uno,
+ * aquí vuelve a contar como duda, que es lo seguro.
+ */
+private val REFUSAL_DETAILS =
+    listOf(
+        "Este restaurante no está disponible para recibir pedidos.",
+        "El restaurante está cerrado ahora.",
+        "El restaurante todavía no ha confirmado que atiende hoy.",
+        "Este negocio no acepta pedidos con delivery.",
+        "Este negocio no acepta recojo en local.",
+    )
+
+private fun AppError.Known.isKnownRefusal(): Boolean =
+    isRejectionReason(reason) || (reason == null && REFUSAL_DETAILS.any { detail.orEmpty().startsWith(it) })
 
 private const val FIRST_CLIENT_ERROR = 400
 private const val LAST_CLIENT_ERROR = 499
@@ -97,9 +115,13 @@ const val DEFAULT_RETENTION_LIMIT_MS = 6 * MILLIS_PER_DAY
  *   cuenta espera.
  * - Un rechazo (401, 422, 426…), un cambio de bolsa o un error de red **conservan** la clave: ninguno prueba que un
  *   envío anterior no creara el pedido. Reenviar con otra bolsa es seguro solo cuando [lookup] dice `not_found`.
- * - Con un intento incierto, `place` primero consulta [lookup]: `created` devuelve [PlaceResult.AlreadyCreated] sin
- *   enviar; `not_found` reenvía con la MISMA clave, salvo que un envío anterior aún pueda estar en vuelo
- *   ([flightWindowMs]); `unknown` devuelve [PlaceResult.NeedsReconciliation].
+ * - Con un intento incierto, `place` primero consulta [lookup]. `created` depende de cómo esté ese pedido (A-1): si ya
+ *   se cerró, se olvida el intento y se envía el nuevo con una clave NUEVA, sin abrir el viejo ni tocar la bolsa; si
+ *   sigue en curso y es el de esta bolsa, [PlaceResult.AlreadyCreated] sin enviar; si es el de otra bolsa,
+ *   [PlaceResult.EarlierOrderArrived], y si no consta cómo está, [PlaceResult.NeedsReconciliation], en los dos casos
+ *   sin tocar la bolsa. `not_found` reenvía con la MISMA clave,
+ *   salvo que un envío anterior aún pueda estar en vuelo ([flightWindowMs]); `unknown` devuelve
+ *   [PlaceResult.NeedsReconciliation].
  * - Pasados [retentionLimitMs] la consulta ya no prueba nada: [PlaceResult.NeedsReconciliation].
  * - Si el archivo se pierde (corrupto, versión desconocida o una clave ilegible en CUALQUIER cuenta), `place` devuelve
  *   [PlaceResult.NeedsReconciliation] para cualquier cuenta hasta [acknowledgeReconciled]. Es la única vía para tener
@@ -107,10 +129,11 @@ const val DEFAULT_RETENTION_LIMIT_MS = 6 * MILLIS_PER_DAY
  *   explícita de la persona.
  *
  * - **El pedido creado se consume antes de olvidarse.** Cuando se sabe que el pedido existe (201, `created` de la
- *   consulta o `created` tras un `idempotency_conflict`), `place` llama a `onCreated` con la huella de la bolsa de
- *   ESE intento y solo después olvida el intento, ambos sin poder cancelarse. Si `onCreated` lanza `IOException`, el
- *   intento NO se olvida y la excepción sale de `place`: el siguiente `place` consulta, recibe `created` y reintenta
- *   `onCreated`. Así nunca queda una bolsa viva sin constancia de que ya generó un pedido.
+ *   consulta o `created` tras un `idempotency_conflict`), `place` llama a `onCreated` con la huella de la bolsa que lo
+ *   creó, y solo si consta que fue la de ahora ([Attempt.earlierFingerprints], A-2); después olvida el intento, ambos
+ *   sin poder cancelarse. Si `onCreated` lanza `IOException`, el intento NO se olvida y la excepción sale de `place`:
+ *   el siguiente `place` consulta, recibe `created` y reintenta `onCreated`. Así nunca queda una
+ *   bolsa viva sin constancia de que ya generó un pedido.
  *
  * Esto SE APARTA DE LA WEB a propósito: allí un rechazo o un `idempotency_conflict` regeneran la clave y reintentan
  * solos, y eso puede duplicar un pedido que sí se creó.
@@ -153,7 +176,7 @@ class OrderAttemptLedger(
         try {
             return when (val gate = prepare(accountId, cart, onCreated)) {
                 is Gate.Stop -> gate.result
-                is Gate.Send -> settle(accountId, gate.key, send(gate.key), cart.fingerprint(), onCreated)
+                is Gate.Send -> settle(accountId, gate, send(gate.key), cart.fingerprint(), onCreated)
             }
         } finally {
             lock.unlock()
@@ -186,6 +209,8 @@ class OrderAttemptLedger(
     private sealed interface Gate {
         data class Send(
             val key: UUID,
+            /** [Attempt.earlierFingerprints] del intento que se envía. */
+            val earlier: Set<String>,
         ) : Gate
 
         data class Stop(
@@ -229,11 +254,15 @@ class OrderAttemptLedger(
      * El único paso que deja pasar a un envío, y atómico: sobre el estado VIGENTE (no sobre la lectura de `prepare`)
      * comprueba la barrera `lost`, que la entrada de la cuenta siga siendo la esperada (`null` en un primer envío, o la
      * clave que se reconcilió) y persiste [AttemptPhase.InFlight]. Si algo no cuadra, no hay envío.
+     *
+     * Con [renewKey] el pedido de [expectedKey] existe y ya se cerró: la misma escritura olvida ese intento y estrena
+     * clave, así que si el proceso muere aquí no queda nada del viejo ni un hueco sin registro.
      */
     private suspend fun authorize(
         accountId: String,
         expectedKey: UUID?,
         cart: Cart,
+        renewKey: Boolean = false,
     ): Gate =
         storeMutex.withLock {
             val read = store.read()
@@ -243,10 +272,13 @@ class OrderAttemptLedger(
             if (blocked || current.attempts[accountId]?.key != expectedKey?.toString()) {
                 Gate.Stop(PlaceResult.NeedsReconciliation)
             } else {
-                val key = expectedKey ?: newKey()
-                val attempt = Attempt(key.toString(), cart.fingerprint(), AttemptPhase.InFlight, clock(), false)
+                val previous = current.attempts[accountId].takeUnless { renewKey }
+                val key = expectedKey?.takeUnless { renewKey } ?: newKey()
+                val earlier = previous?.possibleCreators().orEmpty()
+                val attempt =
+                    Attempt(key.toString(), cart.fingerprint(), AttemptPhase.InFlight, clock(), false, earlier)
                 store.write(current.copy(attempts = current.attempts + (accountId to attempt)))
-                Gate.Send(key)
+                Gate.Send(key, earlier)
             }
         }
 
@@ -262,9 +294,12 @@ class OrderAttemptLedger(
         if (sentAt != null && now - sentAt > retentionLimitMs) return Gate.Stop(PlaceResult.NeedsReconciliation)
         return when (val found = lookup.lookup(key, accountId)) {
             is LookupResult.Created -> {
-                // La huella guardada: el intento pudo ser de una bolsa anterior a la que se pasa ahora.
-                consumeAndForget(accountId, key, existing.cartFingerprint, onCreated)
-                Gate.Stop(PlaceResult.AlreadyCreated(found.order))
+                if (found.order.life == OrderLife.Closed) {
+                    authorize(accountId, key, cart, renewKey = true)
+                } else {
+                    val creators = existing.possibleCreators().ifEmpty { setOf(existing.cartFingerprint) }
+                    Gate.Stop(openIfSameBag(accountId, key, found.order, creators, cart.fingerprint(), onCreated))
+                }
             }
 
             LookupResult.Unknown -> {
@@ -278,13 +313,33 @@ class OrderAttemptLedger(
         }
     }
 
-    private suspend fun <T> settle(
+    /**
+     * El pedido de [key] existe. Se abre y vacía la bolsa solo si sigue en curso y consta que lo creó la bolsa de ahora:
+     * todos los envíos que pudieron crearlo ([creators]) eran de ella. Si no, la bolsa se queda, no se envía nada y la
+     * persona lo ve en «Mis pedidos» antes de decidir.
+     */
+    private suspend fun openIfSameBag(
         accountId: String,
         key: UUID,
+        order: AttemptOrder,
+        creators: Set<String>,
+        fingerprint: String,
+        onCreated: suspend (String) -> Unit,
+    ): PlaceResult<Nothing> {
+        if (order.life != OrderLife.Open) return PlaceResult.NeedsReconciliation
+        if (creators != setOf(fingerprint)) return PlaceResult.EarlierOrderArrived
+        consumeAndForget(accountId, key, fingerprint, onCreated)
+        return PlaceResult.AlreadyCreated(order)
+    }
+
+    private suspend fun <T> settle(
+        accountId: String,
+        sent: Gate.Send,
         result: ApiResult<T>,
         fingerprint: String,
         onCreated: suspend (String) -> Unit,
     ): PlaceResult<T> {
+        val key = sent.key
         if (result is ApiResult.Success) {
             consumeAndForget(accountId, key, fingerprint, onCreated)
             return PlaceResult.Created(result.data)
@@ -292,12 +347,12 @@ class OrderAttemptLedger(
         val error = (result as ApiResult.Failure).error
         return when (result.toAttemptOutcome()) {
             AttemptOutcome.Rejected -> {
-                markUncertain(accountId, key, definitive = true)
+                markUncertain(accountId, key, definitive = true, mayHaveCreated = result.afterResend)
                 PlaceResult.Failed(error)
             }
 
             AttemptOutcome.KeyConflict -> {
-                settleConflict(accountId, key, error, fingerprint, onCreated)
+                settleConflict(accountId, sent, error, fingerprint, onCreated)
             }
 
             AttemptOutcome.Unknown, AttemptOutcome.Created -> {
@@ -307,42 +362,55 @@ class OrderAttemptLedger(
         }
     }
 
-    // `idempotency_conflict`: la fila existe, así que casi seguro la consulta devuelve `created`.
+    // `idempotency_conflict`: la fila existe, así que casi seguro la consulta devuelve `created`. Quien creó el pedido fue
+    // un envío anterior con la misma clave, no este: si alguno era de otra bolsa, la de ahora no se vacía (A-2). Mientras
+    // la bolsa se quede, el intento también, y el siguiente `place` vuelve a mirar cómo está ese pedido.
     private suspend fun settleConflict(
         accountId: String,
-        key: UUID,
+        sent: Gate.Send,
         error: AppError,
         fingerprint: String,
         onCreated: suspend (String) -> Unit,
-    ): PlaceResult<Nothing> =
-        when (val found = lookup.lookup(key, accountId)) {
+    ): PlaceResult<Nothing> {
+        val key = sent.key
+        val found = lookup.lookup(key, accountId)
+        markUncertain(accountId, key, definitive = true)
+        return when (found) {
             is LookupResult.Created -> {
-                consumeAndForget(accountId, key, fingerprint, onCreated)
-                PlaceResult.AlreadyCreated(found.order)
+                val creators = sent.earlier.ifEmpty { setOf(fingerprint) }
+                openIfSameBag(accountId, key, found.order, creators, fingerprint, onCreated)
             }
 
             LookupResult.NotFound -> {
-                markUncertain(accountId, key, definitive = true)
                 PlaceResult.Failed(error)
             }
 
             LookupResult.Unknown -> {
-                markUncertain(accountId, key, definitive = true)
                 PlaceResult.NeedsReconciliation
             }
         }
+    }
 
-    // Solo si la clave guardada sigue siendo la que se envió: una respuesta atrasada no cierra otro intento.
+    // Solo si la clave guardada sigue siendo la que se envió: una respuesta atrasada no cierra otro intento. Con
+    // [mayHaveCreated] el rechazo es de un reenvío automático y una copia anterior de este mismo envío pudo seguir en curso:
+    // no se espera (la clave es la misma, así que no se duplica nada), pero su bolsa queda entre las que pudieron crearlo.
     private suspend fun markUncertain(
         accountId: String,
         key: UUID,
         definitive: Boolean,
+        mayHaveCreated: Boolean = false,
     ) = update { ledger ->
         val current = ledger.attempts[accountId]
         if (current?.key != key.toString()) {
             ledger
         } else {
-            val next = current.copy(phase = AttemptPhase.Uncertain, lastResponseDefinitive = definitive)
+            val earlier = current.earlierFingerprints
+            val next =
+                current.copy(
+                    phase = AttemptPhase.Uncertain,
+                    lastResponseDefinitive = definitive,
+                    earlierFingerprints = if (mayHaveCreated) earlier + current.cartFingerprint else earlier,
+                )
             ledger.copy(attempts = ledger.attempts + (accountId to next))
         }
     }
@@ -376,6 +444,13 @@ class OrderAttemptLedger(
         storeMutex.withLock { store.write(transform(store.read())) }
     }
 }
+
+/**
+ * Las bolsas de los envíos hechos hasta ahora con esta clave que pudieron crear el pedido. Un rechazo no crea nada,
+ * salvo que llegara tras un reenvío automático: entonces su bolsa ya está en [Attempt.earlierFingerprints].
+ */
+private fun Attempt.possibleCreators(): Set<String> =
+    if (lastResponseDefinitive) earlierFingerprints else earlierFingerprints + cartFingerprint
 
 private fun Ledger.hasInvalidKey() = attempts.values.any { it.key.toUuidOrNull() == null }
 

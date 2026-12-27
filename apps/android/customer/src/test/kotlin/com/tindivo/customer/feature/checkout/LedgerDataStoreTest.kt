@@ -92,6 +92,40 @@ class LedgerDataStoreTest {
         }
 
     @Test
+    fun `las huellas de los envios anteriores sobreviven a cerrar la app`() =
+        runTest {
+            val attempt = Attempt(UUID(0L, 9L).toString(), "y", AttemptPhase.InFlight, 5L, false, setOf("x"))
+            store().write(Ledger(attempts = mapOf("cuenta" to attempt)))
+
+            assertEquals(
+                listOf("x"),
+                file()
+                    .inputStream()
+                    .use { LedgerSerializer.readFrom(it) }
+                    .attempts
+                    .getValue("cuenta")
+                    .earlierFingerprints,
+            )
+        }
+
+    @Test
+    fun `el registro de la version anterior de la app se lee igual, no como perdido`() =
+        runTest {
+            file().writeText(
+                """{"version":1,"attempts":{"cuenta":{"key":"${UUID(0L, 9L)}","cartFingerprint":"f",""" +
+                    """"phase":"Uncertain","sentAtEpochMs":5,"lastResponseDefinitive":false}}}""",
+            )
+
+            val read = store().read()
+
+            assertFalse(read.lost)
+            assertEquals(
+                Attempt(UUID(0L, 9L).toString(), "f", AttemptPhase.Uncertain, 5L, false),
+                read.attempts["cuenta"],
+            )
+        }
+
+    @Test
     fun `CAX-005 un archivo corrupto queda como perdido y no se envia nada`() =
         runTest {
             file().writeText("{ esto no es json")

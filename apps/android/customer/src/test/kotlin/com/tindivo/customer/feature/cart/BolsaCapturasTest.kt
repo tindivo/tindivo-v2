@@ -65,7 +65,7 @@ abstract class BolsaCapturasBase(
             subtotal = "S/ 58.50",
         )
 
-    /** CA-CRT-05: el pollo agotado lleva su aviso y «Continuar» no avanza (se ve apagado, con el total). */
+    /** CA-CRT-05: el pollo agotado lleva su aviso y el botón, activo, dice qué quitar. */
     private val conLineaAgotada =
         conDosProductos.copy(
             lines = conDosProductos.lines.mapIndexed { i, l -> if (i == 0) l.copy(issue = LineIssue.SoldOut) else l },
@@ -86,8 +86,9 @@ abstract class BolsaCapturasBase(
             gate = ContinueGate.UnreadableAmount,
         )
 
-    /** CA-CRT-07: negocio cerrado. */
-    private val conNegocioCerrado = conDosProductos.copy(gate = ContinueGate.Closed)
+    /** CA-CRT-07: negocio cerrado, con su hora y la salida a otros restaurantes. */
+    private val conNegocioCerrado =
+        conDosProductos.copy(gate = ContinueGate.Closed, closed = BagClosed("19:00", daysAhead = 0, opensDay = "sáb"))
 
     private fun captura(
         nombre: String,

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.tindivo.core.network.AddressRepository
 import com.tindivo.core.network.CheckoutRepository
+import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.GeneratedJson
 import com.tindivo.core.network.PhoneRepository
 import com.tindivo.customer.BuildConfig
@@ -74,6 +75,7 @@ object CheckoutModule {
         @IoDispatcher io: CoroutineDispatcher,
         clock: Clock,
         checkout: CheckoutRepository,
+        customer: CustomerRepository,
     ): OrderAttemptLedger =
         OrderAttemptLedger(
             store =
@@ -88,7 +90,7 @@ object CheckoutModule {
                         produceFile = { File(context.filesDir, LEDGER_FILE) },
                     ),
                 ),
-            lookup = ApiAttemptLookup(checkout),
+            lookup = ApiAttemptLookup(checkout, customer),
             clock = { clock.millis() },
         )
 }

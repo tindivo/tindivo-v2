@@ -48,9 +48,10 @@ fun readPayOptions(options: List<QuoteCheckout200ResponseDataPaymentOptionsInner
     }
 
 /**
- * El método que se preselecciona (D-50): el del último pedido, si la cotización de ahora lo permite; si solo hay uno
- * disponible, ese; si no, ninguno y la persona elige. Nunca preselecciona algo que la cotización no deja usar: si el
- * cliente ya no puede pagar contra entrega, no se le pone.
+ * El método que se propone (D-50; única regla, Jesús, 2026-12-26): el del último pedido, si la cotización de ahora lo
+ * permite; si solo hay uno disponible, ese; si no, ninguno y la persona elige. Nunca propone algo que la cotización no
+ * deja usar: si el cliente ya no puede pagar contra entrega, no se le pone. Es solo el método: con cuánto se paga en
+ * efectivo ([CashChoice]) lo elige siempre la persona.
  *
  * @param lastIntent `paymentIntent` del pedido más reciente de `GET /customer/orders`, o `null` si no hay.
  */

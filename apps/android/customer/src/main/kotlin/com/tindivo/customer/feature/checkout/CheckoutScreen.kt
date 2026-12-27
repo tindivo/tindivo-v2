@@ -223,12 +223,14 @@ private fun CheckoutForm(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val paymentFocus = remember { FocusRequester() }
+    val confirm = rememberConfirmWithLocation(state, form.onConfirm)
     Scaffold(
         topBar = { CheckoutTopBar(subtitle = subtitle.takeIf { it.isNotEmpty() }, onBack = actions.onBack) },
         bottomBar = {
             CheckoutBottomBar(
                 state = state,
                 form = form,
+                confirm = confirm,
                 openSheet = openSheet,
                 goToPayment = {
                     scope.launch {
@@ -254,7 +256,7 @@ private fun CheckoutForm(
         ) {
             bagSection(state, actions.onBack)
             deliverySection(state, form, openSheet)
-            paymentSection(state, form, paymentFocus)
+            paymentSection(state, form, paymentFocus, explainLocation = confirm.showReason)
             totalsSection(state)
         }
     }

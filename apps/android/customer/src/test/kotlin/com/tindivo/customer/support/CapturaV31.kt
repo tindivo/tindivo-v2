@@ -47,6 +47,9 @@ enum class PerfilCaptura(
 
     /** `w753dp-h1205dp-xhdpi`: la tablet de pruebas; el contenido queda en la columna centrada de 600 dp. */
     Tablet("753dp"),
+
+    /** El teléfono angosto más común en Android: lo que cabe aquí, con letra grande, cabe en todos. */
+    Angosto("360dp"),
 }
 
 const val QUALIFIERS_TELEFONO = "w411dp-h891dp-xhdpi"

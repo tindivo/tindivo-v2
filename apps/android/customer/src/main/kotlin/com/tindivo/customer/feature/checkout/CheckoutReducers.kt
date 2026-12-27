@@ -68,6 +68,13 @@ internal fun CheckoutUiState.withQuote(
         }
     }
 
+/**
+ * Si ya había cómo pagar ([before]) y con la cotización nueva queda otro, lo dice con el mismo aviso que al confirmar: no
+ * se cambia en silencio. El que se propone por primera vez no avisa, y si no queda ninguno lo dice el botón.
+ */
+internal fun CheckoutUiState.warningIfPayChanged(before: PayMethod?): CheckoutUiState =
+    if (before == null || pay == null || pay == before) this else copy(message = CheckoutMessage.OptionsChanged)
+
 private val BLOCKED = Regex("bloquead", RegexOption.IGNORE_CASE)
 private const val FIRST_CLIENT_ERROR = 400
 private const val LAST_CLIENT_ERROR = 499
@@ -85,6 +92,9 @@ private enum class Reason(
     CashAmountInvalid("cash_amount_invalid"),
     PaymentBlocked("payment_blocked"),
 }
+
+/** ¿[wire] es una de las razones que conocemos? Con cualquiera de ellas el servidor ya decidió no crear el pedido. */
+internal fun isRejectionReason(wire: String?): Boolean = Reason.entries.any { it.wire == wire }
 
 /**
  * Solo un error de un `code` conocido y pertinente (el de un rechazo de pedido) puede decidir por su `reason` o por el
@@ -199,7 +209,7 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
 internal fun CheckoutUiState.withLoaded(
     data: CheckoutData,
     cart: Cart,
-    now: Instant = Instant.now(),
+    now: Instant,
 ): CheckoutUiState {
     val business = data.business
     val acceptsDelivery = business?.acceptsWebDelivery ?: true

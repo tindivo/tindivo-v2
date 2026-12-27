@@ -2,7 +2,7 @@
 canvas: [Bolsa]
 requisitos: [CUS-CRT-001, CUS-CRT-003, CUS-CRT-005, CUS-CRT-007, CUS-CRT-009, CUS-CRT-010, CUS-CRT-011, CUS-CRT-013, CUS-CRT-014, CUS-CRT-015, CUS-CRT-016]
 operaciones: [getBusiness]
-textos: [bolsa.linea.plato_eliminado, bolsa.linea.agotado, bolsa.linea.fuera_de_franja, bolsa.linea.precio_cambiado, bolsa.linea.opcion_retirada, bolsa.continuar.reintentar, bolsa.carta.no_responde, bolsa.linea.importe_no_mostrable, bolsa.importe_no_mostrable, bolsa.editar.guardar, bolsa.editar.no_disponible, bolsa.continuar.solo_whatsapp]
+textos: [bolsa.linea.plato_eliminado, bolsa.linea.agotado, bolsa.linea.fuera_de_franja, bolsa.linea.precio_cambiado, bolsa.linea.opcion_retirada, bolsa.continuar.reintentar, bolsa.carta.no_responde, bolsa.linea.importe_no_mostrable, bolsa.importe_no_mostrable, bolsa.editar.guardar, bolsa.editar.no_disponible, bolsa.continuar.solo_whatsapp, bolsa.continuar.quita_agotado, bolsa.continuar.revisa, bolsa.cerrado.guardada, bolsa.cerrado.ver_otros]
 tokens: []
 codigo:
   web: [apps/customer/features/cart/components/*.tsx]
@@ -16,7 +16,7 @@ codigo:
 |---|---|
 | **Tarea de la persona** | Revisar lo que lleva, ajustar cantidades o quitar productos, y seguir al pago. |
 | **Se llega desde** | La pastilla «Ver bolsa» del inicio o de la carta del negocio. |
-| **Se sale hacia** | «Continuar»: el checkout. «Agregar más de [negocio]»: la carta del negocio. «Editar»: el plato con lo elegido. Bolsa vacía: «Ver negocios», al inicio. Volver: de donde vino. |
+| **Se sale hacia** | «Continuar»: el checkout. «Agregar más de [negocio]»: la carta del negocio. «Editar»: el plato con lo elegido. Bolsa vacía: «Ver negocios», al inicio. Negocio cerrado: «Ver otros restaurantes», al inicio, con la bolsa guardada. Volver: de donde vino. |
 
 ## Contenido, de arriba abajo
 
@@ -35,11 +35,11 @@ codigo:
 |---|---|---|
 | Vacía | «Tu bolsa está vacía» y «Ver negocios» | CUS-CRT-003, CA-CRT-03 |
 | Validando | La bolsa se ve; «Continuar» dice «Cargando…» hasta que responde la carta | CUS-CRT-005, CUS-CRT-009 |
-| Línea inválida | Aviso en la línea con el texto de `bolsa.linea.*` (plato eliminado, agotado, precio cambiado, fuera de franja, opción retirada) y «Continuar» no avanza | CUS-CRT-005, CA-CRT-05 |
+| Línea inválida | Aviso en la línea con el texto de `bolsa.linea.*` (plato eliminado, agotado, precio cambiado, fuera de franja, opción retirada). El botón sigue activo pero no avanza: dice qué hacer y, al tocarlo, lleva al primer plato marcado y lo resalta. Dice `bolsa.continuar.quita_agotado` solo si todo lo marcado está agotado; con cualquier otra causa, o varias a la vez, `bolsa.continuar.revisa`. Mientras tanto no lleva la píldora del total (Jesús, 2026-12-26) | CUS-CRT-005, CUS-CRT-009, CA-CRT-05 |
 | Carta no responde | «Continuar» no avanza y dice «Reintentar»; al tocarlo se vuelve a pedir la carta. Aviso: `bolsa.carta.no_responde` (se anuncia al aparecer y otra vez si el reintento vuelve a fallar) | CUS-CRT-005 |
-| Importe no mostrable | Un importe roto del servidor se muestra «—» con la etiqueta hablada «Precio no disponible». Mientras haya una línea así, el «Subtotal» y la píldora de «Continuar» también muestran «—» (nunca un total parcial); la línea se puede quitar y «Continuar» no avanza. Aviso en la línea: `bolsa.linea.importe_no_mostrable`; aviso en la bolsa: `bolsa.importe_no_mostrable`. En la ficha del plato, «Agregar» y, al editar, «Guardar · —» se bloquean | CUS-CRT-005, CA-CRT-15, CA-CRT-16 |
+| Importe no mostrable | Un importe roto del servidor se muestra «—» con la etiqueta hablada «Precio no disponible». Mientras haya una línea así, el «Subtotal» y la píldora de «Continuar» también muestran «—» (nunca un total parcial); la línea se puede quitar y no se avanza: el botón dice `bolsa.continuar.revisa` y lleva a esa línea. Aviso en la línea: `bolsa.linea.importe_no_mostrable`; aviso en la bolsa: `bolsa.importe_no_mostrable`. En la ficha del plato, «Agregar» y, al editar, «Guardar · —» se bloquean | CUS-CRT-005, CA-CRT-15, CA-CRT-16 |
 | Editar un plato no disponible | Al tocar «Editar» en una línea agotada o fuera de franja, se avisa: `bolsa.editar.no_disponible` | CUS-CRT-005, CUS-CRT-014 |
-| Negocio cerrado | «Continuar» dice «El restaurante está cerrado ahora» | CUS-CRT-009, CA-CRT-07 |
+| Negocio cerrado | Encima del botón, `bolsa.cerrado.guardada` con la misma píldora que la carta del negocio: «Cerrado · abre hoy a las 19:00», «… abre mañana a las …», «… abre el sáb a las …» o, sin una hora conocida o sin confirmar la jornada, «Cerrado ahora». El botón, activo, dice `bolsa.cerrado.ver_otros` y lleva al inicio; la bolsa no se toca (Jesús, 2026-12-26). En Android, si la hora de abrir o de cerrar llega con la bolsa a la vista, cambia sola en ese momento, sin parpadeo; si al abrir la carta era de antes de que el negocio confirmara que hoy atiende, la app la lee una vez más | CUS-CRT-009, CA-CRT-07 |
 | Negocio en modo catálogo | Una bolsa guardada de un negocio que pasó a modo catálogo: «Continuar» no avanza y dice `bolsa.continuar.solo_whatsapp`; la bolsa se puede vaciar (decisión de Jesús, 2026-11-27). Va antes que «cerrado»: el modo catálogo no depende del horario | CUS-CRT-009, CUS-CAT-015 |
 | Recojo | Etiqueta «Recojo», sin la fila del envío | CUS-CRT-010, CA-CRT-08 |
 | Quitar una línea | «Quitaste "[plato]"» con «Deshacer» y una raya que se vacía en 5 s | CUS-CRT-013, CA-CRT-10 |
@@ -66,6 +66,10 @@ Los de la cabecera; el catálogo (`packages/copy`) los tomará de aquí cuando e
 | `bolsa.editar.guardar` | «Guardar · %s» |
 | `bolsa.editar.no_disponible` | «Este producto ya no está disponible» |
 | `bolsa.continuar.solo_whatsapp` | «Este restaurante solo recibe pedidos por WhatsApp» |
+| `bolsa.continuar.quita_agotado` | «Quita lo agotado para continuar» |
+| `bolsa.continuar.revisa` | «Revisa tu bolsa» |
+| `bolsa.cerrado.guardada` | «%s. Tu bolsa se queda guardada.» |
+| `bolsa.cerrado.ver_otros` | «Ver otros restaurantes» |
 
 ## Diferencias por plataforma
 
