@@ -42,7 +42,15 @@ async function entrar(correo = correos[0] as string) {
   return {
     token: data.session.access_token,
     salir: async (scope: 'local' | 'global' = 'local') => {
-      expect((await cliente.auth.signOut({ scope })).error).toBeNull()
+      const { data: actual } = await cliente.auth.getSession()
+      const r = await fetch(`${LOCAL_URL}/auth/v1/logout?scope=${scope}`, {
+        method: 'POST',
+        headers: {
+          apikey: LOCAL_ANON_KEY,
+          authorization: `Bearer ${actual.session?.access_token}`,
+        },
+      })
+      expect(r.status).toBe(204)
     },
     renovar: async () => {
       const r = await cliente.auth.refreshSession()
