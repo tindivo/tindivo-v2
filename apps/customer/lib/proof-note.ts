@@ -7,7 +7,7 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
  * petición y, mientras valga, no se le vuelve a enseñar a quién pagar. Es la `ProofDoubts` de Android, en la web.
  *
  * Guarda la marca de cada ruta enviada, `<intento>-<ms>` de `attempt-<intento>-<ms>.<ext>`. Así un rechazo solo cuenta si
- * es de una captura que salió de aquí: el de otro aparato no dice nada de esta ({@link isProofInDoubt}). No se borra
+ * es de la última captura que salió de aquí: el de otro aparato no dice nada de esta ({@link isProofInDoubt}). No se borra
  * cuando el servidor contesta, y por eso una respuesta vieja que llegue tarde no puede volver a enseñar el número.
  *
  * Va en una cookie y no en `localStorage`: la sesión ya vive en cookies, así que quien puede ver el número puede guardar
@@ -43,11 +43,9 @@ export function readProofNote(account: string | null, shortId: string): string |
 
 export function noteProof(account: string, shortId: string, tag: string): void {
   const clave = nombre(account, shortId)
-  const antes =
-    readProofNote(account, shortId)
-      ?.split('.')
-      .filter((t) => t !== tag) ?? []
-  const nota = [...antes, tag].slice(-MARCAS).join('.')
+  const antes = readProofNote(account, shortId)?.split('.') ?? []
+  // En el orden en que se enviaron por primera vez: un envío viejo que termina tarde no pasa por delante de otro.
+  const nota = (antes.includes(tag) ? antes : [...antes, tag]).slice(-MARCAS).join('.')
   escribir(clave, nota, SEGUNDOS)
   if (leerCookie(clave) === nota) sinGuardar.delete(clave)
   else sinGuardar.set(clave, nota)
@@ -64,16 +62,14 @@ export function forgetProof(account: string, shortId: string): void {
 
 /**
  * ¿Hay una captura enviada desde aquí sin respuesta? Se pregunta con el pedido esperando el pago; ahí `proofUrl` es la
- * captura que el negocio rechazó. Solo la levanta el rechazo de una de las anotadas, si después no se envió la del
- * intento siguiente. Ante cualquier otra cosa se sigue en duda: la salida es «Todavía no pagué».
+ * captura que el negocio rechazó. Solo la levanta el rechazo de la última anotada: si después se envió otra foto, aunque
+ * saliera con el mismo intento, esa sigue sin respuesta. Manda el orden de la nota, no la hora del celular. Ante
+ * cualquier otra cosa se sigue en duda: la salida es «Todavía no pagué».
  */
 export function isProofInDoubt(note: string | null, proofUrl: string | null | undefined): boolean {
   if (!note) return false
-  const marcas = note.split('.')
   const rechazada = proofUrl?.match(/attempt-(\d+-\d+)/)?.[1]
-  if (!rechazada || !marcas.includes(rechazada)) return true
-  const intento = Number.parseInt(rechazada, 10)
-  return marcas.some((t) => Number.parseInt(t, 10) > intento)
+  return !rechazada || note.split('.').at(-1) !== rechazada
 }
 
 /**

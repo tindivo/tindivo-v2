@@ -470,6 +470,58 @@ describe('el rechazo de la captura que envió otro aparato', () => {
   })
 })
 
+describe('el rechazo de una foto cuando este aparato ya envió otra después', () => {
+  /** La foto A se envió sin respuesta y el negocio la rechazó, pero esta pantalla aún no lo sabe. */
+  async function conLaPrimeraRechazada() {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    pedido = rechazada(miRuta())
+    return p
+  }
+  const sigueEnDudaConSuFoto = (p: Pestana) => {
+    noMandaPagar(p)
+    expect(p.texto()).not.toContain('Tu comprobante no fue válido.')
+    expect(p.foto()).toBe(true)
+  }
+
+  it('la segunda no sube: sigue en duda, con su foto, y al reenviarla es el segundo intento', async () => {
+    const p = await conLaPrimeraRechazada()
+    const primera = String(pedido.proofUrl)
+    red.responde[SUBIR] = sinRed
+    await enviar(p)
+    sigueEnDudaConSuFoto(p)
+    expect(await portada({ ...EN_PORTADA, proofUrl: primera })).toContain('Sube tu captura')
+    red.responde[SUBIR] = () => Response.json({ Id: 'x', Key: 'x' })
+    await p.tocar('Volver a enviar la captura')
+    expect(miRuta()).toContain('/attempt-2-')
+    // Y cuando la rechazada es la última, sí se levanta.
+    expect(await portada({ ...EN_PORTADA, proofUrl: miRuta() })).toContain('Falta tu pago')
+  })
+
+  it('la segunda recibe un 403, con la hora del celular atrasada entre las dos: sigue en duda', async () => {
+    const p = await conLaPrimeraRechazada()
+    red.responde[CONFIRMAR] = () => problema(403, 'forbidden')
+    const ahora = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(ahora - 3_600_000)
+    await enviar(p)
+    sigueEnDudaConSuFoto(p)
+    p.cerrar()
+    noMandaPagar(await abrir())
+  })
+
+  it('volver a anotar un envío viejo no lo pone por delante, y una nota vieja sin marcas deja la duda', async () => {
+    vi.resetModules()
+    const { isProofInDoubt, noteProof, readProofNote } = await import('@/lib/proof-note')
+    for (const marca of ['1-20', '1-10', '1-20']) noteProof('cliente-a', CORTO, marca)
+    const nota = readProofNote('cliente-a', CORTO)
+    expect(isProofInDoubt(nota, 'u/o/attempt-1-20.jpg')).toBe(true)
+    expect(isProofInDoubt(nota, 'u/o/attempt-1-10.jpg')).toBe(false)
+    expect(isProofInDoubt('0', 'u/o/attempt-1-20.jpg')).toBe(true)
+    expect(isProofInDoubt('0', null)).toBe(true)
+  })
+})
+
 /** La tarjeta del pedido en la portada. */
 async function portada(orden: typeof EN_PORTADA) {
   const { ActiveOrderBanner } = await import('@/features/catalog/components/active-order-banner')
