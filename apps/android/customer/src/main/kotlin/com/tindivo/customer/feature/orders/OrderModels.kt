@@ -84,12 +84,20 @@ internal data class PaymentFacts(
      * mandó captura o el negocio confirmó, ya pagó (DA-28: la cancelación registra su devolución, 0306).
      */
     val singlePay: Boolean = false,
+    /** Efectivo (`pending_cash`). Un pago mixto o un método que esta versión no conoce no lo son. */
+    val cash: Boolean = !prepaid && !singlePay,
 ) {
     /** El dinero pudo salir por Yape o Plin hacia el negocio: prepago o pago único. */
     val digital: Boolean get() = prepaid || singlePay
 
     /** Lo que la web llama `yaPago` en `cancelledCopy`, extendido al pago único. */
     val alreadyPaid: Boolean get() = digital && (proofSent || verified)
+
+    /**
+     * No consta que no se haya cobrado nada: solo consta en efectivo sin verificar. En un recojo la caja cobra al aceptar
+     * (0224), y eso no es [alreadyPaid]: pagó en el mostrador, no «envió» su pago.
+     */
+    val mayHavePaid: Boolean get() = !cash || verified
 }
 
 internal sealed interface OrderHeadline {
@@ -105,10 +113,10 @@ internal sealed interface OrderHeadline {
         val copy: CancelCopy,
         val alreadyPaid: Boolean = false,
         /**
-         * El pedido era prepago o pago único con entrega: Tindivo no ve el dinero que pudo salir por fuera, así que nunca
-         * se dice «no se cobró».
+         * No consta que no se cobró nada ([PaymentFacts.mayHavePaid]): prepago, Yape, mixto o efectivo que ya cobró la
+         * caja. Entonces nunca se dice «no se cobró».
          */
-        val prepaid: Boolean = false,
+        val mayHavePaid: Boolean = false,
     ) : OrderHeadline
 }
 

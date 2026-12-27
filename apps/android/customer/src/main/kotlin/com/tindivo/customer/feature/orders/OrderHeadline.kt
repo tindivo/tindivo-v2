@@ -10,7 +10,7 @@ internal fun headlineOf(
     when (phase) {
         is OrderPhase.Cancelled -> {
             val copy = cancelCopyOf(phase.reason, isPickup, payment)
-            OrderHeadline.Cancelled(copy, alreadyPaid = payment.alreadyPaid, prepaid = payment.digital)
+            OrderHeadline.Cancelled(copy, alreadyPaid = payment.alreadyPaid, mayHavePaid = payment.mayHavePaid)
         }
 
         OrderPhase.Delivered -> {
@@ -115,12 +115,12 @@ internal fun driverFirstName(fullName: String?): String? =
         ?.takeIf { it.isNotEmpty() }
 
 /**
- * «No se te cobró nada» solo es cierto cuando no pudo salir dinero: el pedido es de pago al recibir ([prepaid] en falso)
+ * «No se te cobró nada» solo es cierto cuando no pudo salir dinero: es efectivo que nadie cobró ([mayHavePaid] en falso)
  * y el motivo es uno de los cuatro en que la web dice «sin costo». En un prepago nunca: el Yape va directo al negocio y
  * Tindivo no sabe si ya se pagó, aunque no haya comprobante.
  */
-internal fun CancelCopy.nothingCharged(prepaid: Boolean): Boolean =
-    !prepaid &&
+internal fun CancelCopy.nothingCharged(mayHavePaid: Boolean): Boolean =
+    !mayHavePaid &&
         when (this) {
             CancelCopy.CustomerCancelled,
             CancelCopy.CouldNotConfirm,

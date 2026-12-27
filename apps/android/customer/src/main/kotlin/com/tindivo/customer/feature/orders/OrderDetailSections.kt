@@ -71,7 +71,7 @@ internal fun OrderHeadlineBlock(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
-                if (headline.copy.nothingCharged(headline.prepaid)) {
+                if (headline.copy.nothingCharged(headline.mayHavePaid)) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -87,7 +87,7 @@ internal fun OrderHeadlineBlock(
                     }
                 }
                 Text(
-                    text = stringResource(headline.copy.bodyRes(headline.alreadyPaid, headline.prepaid)),
+                    text = stringResource(headline.copy.bodyRes(headline.alreadyPaid, headline.mayHavePaid)),
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
