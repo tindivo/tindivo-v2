@@ -49,6 +49,8 @@ const servidor = {
   pierdeRespuesta: false,
   /** El pedido no llega a crearse. */
   sinLlegar: false,
+  /** Cómo va cada pedido ahora; sin nada, lo acaban de crear. */
+  estado: {} as Record<string, string>,
 }
 const gratis = () => servidor.promo || servidor.platoGratis
 const problema = (status: number, code: string, detail: string) =>
@@ -94,6 +96,11 @@ function intento(url: URL): Response {
       ? { state: 'created', order: { id: 'o1', shortId: pedido.shortId } }
       : { state: 'not_found', order: null },
   })
+}
+
+function seguimiento(url: URL): Response {
+  const shortId = url.pathname.split('/').at(-1) ?? ''
+  return Response.json({ shortId, status: servidor.estado[shortId] ?? 'pending_acceptance' })
 }
 
 let cerrar: () => void = () => {}
@@ -156,6 +163,7 @@ beforeEach(() => {
     envios: [],
     pierdeRespuesta: false,
     sinLlegar: false,
+    estado: {},
   })
   Element.prototype.scrollIntoView = () => {}
   Object.defineProperty(navigator, 'geolocation', {
@@ -193,6 +201,7 @@ beforeEach(() => {
     '/rpc/effective_max_change': () => Response.json(50),
     '/customer/checkout/quote': cotiza,
     '/customer/orders/attempts/': intento,
+    '/public/orders/': seguimiento,
     '/customer/orders': crea,
   }
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -452,18 +461,123 @@ describe('el envío sin respuesta, después de recargar', () => {
     expect(p.aviso()).toBe('Está cerrado')
     expect(Object.keys(localStorage).filter((k) => k.includes('sin-respuesta'))).toEqual([])
   })
+})
 
-  it('un servidor que no sabe buscarlo no deja atascado: recargar deja seguir', async () => {
-    servidor.sinLlegar = true
-    const p = await abrirCheckout()
-    await p.tocar('Confirmar pedido')
-    servidor.sinLlegar = false
-    red.responde['/customer/orders/attempts/'] = () => new Response('', { status: 404 })
-    await p.tocar('Confirmar pedido')
-    expect(p.aviso()).toBe(NO_SE_SABE)
-    await (await recargar()).tocar('Confirmar pedido')
-    expect(servidor.pedidos.size).toBe(1)
+/** Cada lectura del GPS es distinta, así que cada toque manda otro cuerpo. */
+function gpsQueSeMueve() {
+  let metros = 10
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition: (ok: (p: unknown) => void) => {
+        metros += 1
+        ok({
+          coords: { latitude: -9.17, longitude: -78.28, accuracy: metros },
+          timestamp: Date.now(),
+        })
+      },
+    },
   })
+}
+const claves = () => new Set(servidor.envios.map((e) => e.clave)).size
+
+describe.each([
+  ['sin la ruta de buscar un envío', true],
+  ['con ella', false],
+])('la respuesta se perdió, contra una API %s', (_api, sinRuta) => {
+  beforeEach(() => {
+    gpsQueSeMueve()
+    // La página de Next, no un error de la API.
+    if (sinRuta) {
+      red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+    }
+  })
+
+  describe.each([
+    ['en la misma pestaña', false],
+    ['tras recargar', true],
+  ])('%s', (_donde, recarga) => {
+    async function perderYVolver(corte: 'pierdeRespuesta' | 'sinLlegar', entretanto = () => {}) {
+      servidor[corte] = true
+      const p = await abrirCheckout()
+      await p.tocar('Confirmar pedido')
+      expect(p.aviso()).toBe(NO_SE_SABE)
+      servidor[corte] = false
+      entretanto()
+      const luego = recarga ? await recargar() : p
+      await luego.tocar('Confirmar pedido')
+      return luego
+    }
+
+    it('sí se había creado: se abre ese, no sale otro', async () => {
+      const p = await perderYVolver('pierdeRespuesta')
+      expect(servidor.pedidos.size).toBe(1)
+      expect(claves()).toBe(1)
+      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+      expect(p.bolsa()).toBe(0)
+    })
+
+    it('no se había creado: sale una vez, con la misma clave', async () => {
+      await perderYVolver('sinLlegar')
+      expect(servidor.pedidos.size).toBe(1)
+      expect(claves()).toBe(1)
+      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    })
+
+    it.each([
+      'delivered',
+      'cancelled',
+    ])('el de antes ya terminó (%s): este toque es otro pedido', async (estado) => {
+      await perderYVolver('pierdeRespuesta', () => {
+        servidor.estado = { PEDIDO01: estado }
+      })
+      expect(servidor.pedidos.size).toBe(2)
+      expect(claves()).toBe(2)
+      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
+    })
+
+    it('no se puede saber si terminó: ni se abre ni sale otro, y la bolsa se queda', async () => {
+      const p = await perderYVolver('pierdeRespuesta', () => {
+        red.responde['/public/orders/'] = () => new Response('', { status: 503 })
+      })
+      expect(servidor.pedidos.size).toBe(1)
+      expect(ir.replace).not.toHaveBeenCalled()
+      expect(p.bolsa()).toBe(1)
+      expect(p.aviso()).toBe(NO_SE_SABE)
+
+      red.responde['/public/orders/'] = seguimiento
+      await p.tocar('Confirmar pedido')
+      expect(servidor.pedidos.size).toBe(1)
+      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    })
+
+    it('el reintento recibe un rechazo: la clave sigue, y el que sí llegó se abre después', async () => {
+      const p = await perderYVolver('pierdeRespuesta', () => {
+        red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+        red.responde['/customer/orders'] = () => problema(401, 'unauthorized', 'Vuelve a entrar')
+      })
+      expect(p.aviso()).toBe('Vuelve a entrar')
+      red.responde['/customer/orders'] = crea
+      await p.tocar('Confirmar pedido')
+      expect(servidor.pedidos.size).toBe(1)
+      expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    })
+  })
+})
+
+it('si la API ya dice el estado, no se pregunta por otra ruta', async () => {
+  servidor.pierdeRespuesta = true
+  const p = await abrirCheckout()
+  await p.tocar('Confirmar pedido')
+  servidor.pierdeRespuesta = false
+  red.responde['/customer/orders/attempts/'] = () =>
+    Response.json({
+      data: { state: 'created', order: { id: 'o1', shortId: 'PEDIDO01', status: 'cancelled' } },
+    })
+  red.responde['/public/orders/'] = () => new Response('', { status: 503 })
+  await p.tocar('Confirmar pedido')
+  expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
+  expect(red.llegaron.some((l) => l.includes('/public/orders/'))).toBe(false)
 })
 
 describe('un envío sin respuesta y entra otra cuenta', () => {

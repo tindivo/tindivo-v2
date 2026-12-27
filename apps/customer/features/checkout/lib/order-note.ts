@@ -1,10 +1,20 @@
 import type { CartState } from '@/lib/cart'
 
-/** Un pedido que se mandó y del que no se supo la respuesta: con qué clave salió y qué llevaba. */
-export interface OrderNote {
-  key: string
+/** Un envío: la bolsa que salió y el cuerpo exacto de la petición. */
+export interface OrderSend {
   businessId: CartState['businessId']
   lines: CartState['lines']
+  body: unknown
+}
+
+/**
+ * Un pedido que se mandó y del que no se supo la respuesta: con qué clave, y cada envío que salió con ella. El cuerpo
+ * hace falta entero: cada toque lleva otra lectura del GPS, y el servidor solo devuelve el pedido de esa clave a quien le
+ * repite lo mismo.
+ */
+export interface OrderNote {
+  key: string
+  sends: OrderSend[]
 }
 
 /**
@@ -24,8 +34,8 @@ export function readOrderNote(account: string | null): OrderNote | null {
   try {
     const nota = JSON.parse(localStorage.getItem(nombre(account)) ?? 'null')
     const edad = Date.now() - nota?.at
-    if (typeof nota?.key === 'string' && Array.isArray(nota.lines) && edad >= 0 && edad < DURA_MS) {
-      return { key: nota.key, businessId: nota.businessId, lines: nota.lines }
+    if (typeof nota?.key === 'string' && Array.isArray(nota.sends) && edad >= 0 && edad < DURA_MS) {
+      return { key: nota.key, sends: nota.sends }
     }
   } catch {
     // Bloqueado o ilegible: vale lo que sepa esta pestaña.

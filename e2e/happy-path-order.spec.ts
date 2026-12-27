@@ -124,6 +124,9 @@ test.describe('camino feliz — cliente hasta el punto de pago', () => {
   const PEDIDO_PREVIO_SHORT_ID = 'HAMBRE23'
 
   test.beforeAll(async () => {
+    // Un pedido del mismo celular que otra prueba dejó hace menos de 30 min cuenta
+    // como ráfaga (`same_phone_burst`) y este nacería `validando`.
+    pnpm('db:seed:e2e:clean')
     pnpm('db:seed:e2e')
     // Con la semilla limpia el primer pedido del cliente nace `validando` (la
     // regla antifraude por teléfono: sin historial, la cajera llama). Este

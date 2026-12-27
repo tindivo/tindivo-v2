@@ -1,7 +1,7 @@
 'use client'
 
 import { type ApiClient, type ApiEnvelope, ApiError, ApiHttpError } from '@tindivo/api-client'
-import type { PaymentIntent } from '@tindivo/contracts'
+import { type PaymentIntent, TERMINAL_STATUSES } from '@tindivo/contracts'
 import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
@@ -13,6 +13,7 @@ import {
   forgetOrder,
   noteOrder,
   type OrderNote,
+  type OrderSend,
   readOrderNote,
 } from '@/features/checkout/lib/order-note'
 import {
@@ -23,7 +24,7 @@ import {
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
 import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
-import { type CartState, clearSentCart, isSameBag, useCart } from '@/lib/cart'
+import { clearSentCart, isSameBag, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
@@ -38,6 +39,15 @@ export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
 /** No hubo respuesta. El siguiente toque va con la misma clave, así que no duplica. Texto de la app de negocios. */
 const UNKNOWN =
   'No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.'
+
+/** La clave ya creó un pedido con otro cuerpo. */
+function isKeyConflict(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.code === 'idempotency_conflict' ||
+      (err.status === 409 && err.message.toLowerCase().includes('idempotency')))
+  )
+}
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -226,27 +236,74 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     await runExclusive(placingRef, () => placeOrderOnce(options))
   }
 
+  /** Consta qué pasó con esa clave: el siguiente envío lleva otra. */
+  function releaseKey() {
+    forgetOrder(userId, getIdempotencyKey())
+    unresolvedRef.current = null
+    regenerateIdempotencyKey()
+  }
+
   /**
    * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
-   * salió se vacía igual: llena, se podía volver a enviar con otra clave. `sent`: la bolsa que salió.
+   * salió se vacía igual: llena, se podía volver a enviar con otra clave. `sends`: lo que salió con esta clave. Si fueron
+   * bolsas distintas no se sabe cuál es la del pedido, y la que hay se queda.
    */
   function openOrder(
     order: Pick<OrderResult, 'id' | 'shortId'>,
-    sent: Pick<CartState, 'businessId' | 'lines'> = cart,
+    sends: Pick<OrderSend, 'businessId' | 'lines'>[],
   ) {
     setConfirmed(order)
-    forgetOrder(userId, getIdempotencyKey())
+    const [sent, ...rest] = sends
+    const onlyBag = sent && rest.every((other) => isSameBag(other, sent)) ? sent : null
+    releaseKey()
     if (isOtherAccountIn(userId)) {
       setError(SENT_BY_OTHER)
       setLoading(false)
-      clearSentCart({ businessId: sent.businessId, lines: sent.lines })
+      if (onlyBag) clearSentCart({ businessId: onlyBag.businessId, lines: onlyBag.lines })
       return
     }
     // Lo que se puso después de enviar no salió: se queda.
-    if (sent === cart || isSameBag(sent, useCart.getState())) cart.clear()
-    unresolvedRef.current = null
-    regenerateIdempotencyKey()
+    if (onlyBag && isSameBag(onlyBag, useCart.getState())) cart.clear()
     router.replace(`/pedido/${order.shortId}`)
+  }
+
+  /**
+   * El pedido de un envío anterior. Si sigue vivo, es el que la persona quiere ver. Si ya se entregó o se canceló, ese
+   * intento quedó resuelto y este toque es un pedido nuevo: `finished`, con la clave suelta y la bolsa como está. Si no
+   * se puede saber, ni se abre ni se manda otro.
+   */
+  async function settle(
+    ownApi: ApiClient,
+    order: Pick<OrderResult, 'id' | 'shortId'> & { status?: string },
+    sends: OrderSend[],
+  ): Promise<'finished' | 'stopped'> {
+    let { status } = order
+    if (!status) {
+      try {
+        status = (await ownApi.get<{ status: string }>(`/public/orders/${order.shortId}`)).status
+      } catch (err) {
+        if (!(err instanceof SessionChangedError)) {
+          stopUnknown()
+          return 'stopped'
+        }
+      }
+    }
+    if (status && TERMINAL_STATUSES.some((terminal) => terminal === status)) {
+      releaseKey()
+      return 'finished'
+    }
+    openOrder({ id: order.id, shortId: order.shortId }, sends)
+    return 'stopped'
+  }
+
+  /** No se sabe qué pasó con el envío. La clave se queda: el siguiente toque sigue con ella. */
+  function stopUnknown() {
+    if (isOtherAccountIn(userId)) {
+      stopForOther()
+      return
+    }
+    setError(UNKNOWN)
+    setLoading(false)
   }
 
   /** Entró otra cuenta y este toque no envió nada. Con un envío anterior sin respuesta no se dice «No se envió». */
@@ -256,39 +313,61 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   }
 
   /**
-   * ¿El envío anterior con esta clave llegó a crear el pedido? Si lo creó, se abre ese y no hay nada más que enviar:
-   * calcular el total otra vez diría que cambió (ese pedido gastó la promo), y mandarlo con otra clave lo duplicaría.
-   * Devuelve `true` solo si se sabe que no existe. Vale también para el que se quedó sin respuesta antes de recargar.
+   * Con esta clave ya hay un pedido, pero de otro cuerpo, y el servidor no dice cuál es. Repetir lo que salió antes no
+   * puede crear nada, porque la clave está usada: el servidor devuelve el pedido a quien le repite el cuerpo exacto.
    */
-  async function noOrderYet(ownApi: ApiClient): Promise<boolean> {
-    const sent = unresolvedRef.current ?? readOrderNote(userId)
-    if (!sent) return true
-    unresolvedRef.current = sent
-    idempotencyKeyRef.current = sent.key
-    try {
-      const { data } = await ownApi.get<{
-        data: { state: string; order: Pick<OrderResult, 'id' | 'shortId'> | null }
-      }>(`/customer/orders/attempts/${sent.key}`)
-      if (data.state === 'not_found') return true
-      if (data.order) {
-        openOrder(data.order, sent)
-        return false
-      }
-      // Se creó y ya no se puede leer cuál es: preguntar otra vez no lo va a aclarar, y recargar deja seguir.
-      if (data.state === 'created') forgetOrder(userId, sent.key)
-    } catch (err) {
-      if (err instanceof SessionChangedError) {
-        stopForOther()
-        return false
-      }
-      // Un servidor que no sabe responder a esto tampoco deja a nadie atascado: recargar deja seguir.
-      if ((err instanceof ApiError || err instanceof ApiHttpError) && err.status === 404) {
-        forgetOrder(userId, sent.key)
+  async function replay(ownApi: ApiClient, note: OrderNote): Promise<'finished' | 'stopped'> {
+    for (const send of note.sends) {
+      try {
+        const { data } = await ownApi.post<{ data: OrderResult }>(
+          '/customer/orders',
+          send.body,
+          note.key,
+        )
+        // Sin su `status`: es el de cuando se creó.
+        return await settle(ownApi, { id: data.id, shortId: data.shortId }, [send])
+      } catch (err) {
+        if (!isKeyConflict(err)) break
       }
     }
-    setError(UNKNOWN)
-    setLoading(false)
-    return false
+    stopUnknown()
+    return 'stopped'
+  }
+
+  /**
+   * ¿Qué fue del envío anterior sin respuesta? Vale también para el de antes de recargar.
+   *
+   * - `none`: no hay, o ya terminó. Este toque es un pedido nuevo.
+   * - `pending`: no consta que exista. Se sigue con la misma clave, que no puede crear dos. También cuando el servidor
+   *   no tiene esta ruta: ese 404 no dice nada del pedido.
+   * - `stopped`: se abrió, o no se pudo averiguar y ya se dijo.
+   *
+   * Se pregunta antes de calcular el total: ese pedido pudo gastar la promo, y se avisaría de un cambio que no hay.
+   */
+  async function lookUpPrevious(ownApi: ApiClient): Promise<'none' | 'pending' | 'stopped'> {
+    const previous = unresolvedRef.current ?? readOrderNote(userId)
+    if (!previous) return 'none'
+    unresolvedRef.current = previous
+    idempotencyKeyRef.current = previous.key
+    try {
+      const { data } = await ownApi.get<{
+        data: {
+          state: string
+          order: (Pick<OrderResult, 'id' | 'shortId'> & { status?: string }) | null
+        }
+      }>(`/customer/orders/attempts/${previous.key}`)
+      if (data.order) {
+        const result = await settle(ownApi, data.order, previous.sends)
+        return result === 'finished' ? 'none' : result
+      }
+      if (data.state !== 'unknown') return 'pending'
+    } catch (err) {
+      if ((err instanceof ApiError || err instanceof ApiHttpError) && err.status === 404) {
+        return 'pending'
+      }
+    }
+    stopUnknown()
+    return 'stopped'
   }
 
   async function placeOrderOnce(options?: PlaceOrderOptions) {
@@ -318,7 +397,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     // Yape mientras se consultaba el vuelto o el GPS veía Yape marcado y el pedido salía en efectivo.
     setLoading(true)
 
-    if (!(await noOrderYet(ownApi))) return
+    if ((await lookUpPrevious(ownApi)) === 'stopped') return
 
     // `deliveryMethod !== 'pickup'`: en recojo no se pregunta el billete ni se
     // manda, así que este techo —que es el del sencillo del motorizado— no
@@ -499,8 +578,15 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     if (!enPantalla.current) return
 
     const currentKey = getIdempotencyKey()
-    const note = { key: currentKey, businessId: cart.businessId, lines: cart.lines }
+    const previous = unresolvedRef.current
+    const send = { businessId: cart.businessId, lines: cart.lines, body: orderPayload }
+    const note = { key: currentKey, sends: [...(previous?.sends ?? []), send] }
     noteOrder(userId, note)
+    /** Este envío no creó nada: vuelve a constar solo el anterior, si lo hay. */
+    const discardSend = () => {
+      if (previous) noteOrder(userId, previous)
+      else forgetOrder(userId, currentKey)
+    }
 
     try {
       const res = await ownApi.post<{ data: OrderResult }>(
@@ -508,35 +594,41 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         orderPayload,
         currentKey,
       )
+      if (previous) {
+        // Con la clave de antes puede ser el pedido de antes, no este.
+        const result = await settle(
+          ownApi,
+          { id: res.data.id, shortId: res.data.shortId },
+          note.sends,
+        )
+        if (result === 'finished') await placeOrderOnce(options)
+        return
+      }
       triggerSubmittedSound()
-      openOrder(res.data)
+      openOrder(res.data, note.sends)
     } catch (err) {
       if (err instanceof SessionChangedError) {
-        // Este no salió: vuelve a constar solo el anterior, si lo hay.
-        if (unresolvedRef.current) noteOrder(userId, unresolvedRef.current)
-        else forgetOrder(userId, currentKey)
+        discardSend()
         stopForOther()
         return
       }
       if (err instanceof ApiError) {
-        if (
-          err.code === 'idempotency_conflict' ||
-          (err.status === 409 && err.message.toLowerCase().includes('idempotency'))
-        ) {
-          // Con esta clave ya hay un pedido: el del envío anterior, que llegó mientras tanto. Mandarlo con otra clave
-          // lo repetía.
-          unresolvedRef.current ??= note
-          if (await noOrderYet(ownApi)) {
-            setError(UNKNOWN)
-            setLoading(false)
+        if (isKeyConflict(err)) {
+          // Con esta clave ya hay un pedido: el de un envío anterior. Mandar este con otra clave lo repetía.
+          discardSend()
+          unresolvedRef.current = previous ?? note
+          let result = await lookUpPrevious(ownApi)
+          if (result === 'pending') {
+            result =
+              (await replay(ownApi, unresolvedRef.current)) === 'finished' ? 'none' : 'stopped'
           }
+          if (result === 'none') await placeOrderOnce(options)
           return
         }
         if (err.status >= 400 && err.status < 500) {
-          // 4xx error (400, 403, 409 validation, 422) -> regenerar clave porque el servidor no creó nada
-          forgetOrder(userId, currentKey)
-          regenerateIdempotencyKey()
-          unresolvedRef.current = null
+          // Este no creó nada. Del anterior no dice nada: con él pendiente, la clave se queda.
+          discardSend()
+          if (!previous) regenerateIdempotencyKey()
         }
         if (/bloquead/i.test(err.problem.detail ?? '')) {
           setLoading(false)
@@ -547,9 +639,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       // 5xx / error de red -> conservar la clave (resultado desconocido)
       if (!(err instanceof ApiError) || err.status >= 500) {
         unresolvedRef.current = note
-        if (isOtherAccountIn(userId)) stopForOther()
-        else setError(UNKNOWN)
-        setLoading(false)
+        stopUnknown()
         return
       }
       setError(err.problem.detail ?? err.message)

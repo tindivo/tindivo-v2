@@ -263,28 +263,74 @@ test('el nombre propio se guarda y el inicio lo saluda con el nuevo', async ({ p
   })
 })
 
-test('se cortó la señal, recargó y volvió a confirmar: se abre el pedido que sí llegó, no otro', async ({
-  page,
-}) => {
-  await entrar(page, A.email)
-  await irAlCheckout(page)
-  let envios = 0
+/** Confirma, el servidor crea el pedido y su respuesta se pierde. Devuelve las claves que salieron. */
+async function confirmarYPerderLaRespuesta(page: Page) {
+  const claves: string[] = []
+  let perder = true
   await page.route('**/api/v1/customer/orders', async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
-    envios += 1
+    claves.push(route.request().headers()['idempotency-key'] ?? '')
+    if (!perder) return route.continue()
+    perder = false
     await route.fetch()
     await route.abort('connectionreset')
   })
-  const confirmar = page.getByRole('button', { name: /Confirmar pedido/ })
-  await confirmar.click()
-  await expect(page.getByText('No sabemos si el pedido entró.')).toBeVisible()
-  await expect(page.getByText('No sabemos si el pedido entró.')).toBeInViewport()
-  await foto(page, 'pedido-sin-respuesta')
+  await entrar(page, A.email)
+  await irAlCheckout(page)
+  await page.getByRole('button', { name: /Confirmar pedido/ }).click()
+  const aviso = page.getByText('No sabemos si el pedido entró.')
+  await expect(aviso).toBeVisible()
+  await expect(aviso).toBeInViewport()
+  return claves
+}
 
-  await page.reload()
-  await confirmar.click()
-  await page.waitForURL(/\/pedido\//)
-  expect(envios).toBe(1)
-  expect(await pedidosDe(A.userId)).toHaveLength(1)
-  execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
+test.describe('se cortó la señal al confirmar', () => {
+  test.beforeEach(() => {
+    execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
+  })
+  const confirmar = (page: Page) => page.getByRole('button', { name: /Confirmar pedido/ }).click()
+
+  test('recargó y volvió a confirmar: se abre el pedido que sí llegó, no otro', async ({
+    page,
+  }) => {
+    const claves = await confirmarYPerderLaRespuesta(page)
+    await foto(page, 'pedido-sin-respuesta')
+    await page.reload()
+    await confirmar(page)
+    await page.waitForURL(/\/pedido\//)
+    expect(claves).toHaveLength(1)
+    expect(await pedidosDe(A.userId)).toHaveLength(1)
+  })
+
+  for (const recarga of [false, true]) {
+    test(`con una API sin la ruta de buscar el envío, ${recarga ? 'tras recargar' : 'en la misma pestaña'}: tampoco sale otro`, async ({
+      page,
+    }) => {
+      await page.route('**/customer/orders/attempts/**', (r) =>
+        r.fulfill({ status: 404, contentType: 'text/html', body: '<html></html>' }),
+      )
+      const claves = await confirmarYPerderLaRespuesta(page)
+      // Se movió unos metros: el cuerpo del reintento ya no es el mismo.
+      await page.context().setGeolocation({ latitude: -9.1511, longitude: -78.2801 })
+      if (recarga) await page.reload()
+      await confirmar(page)
+      await page.waitForURL(/\/pedido\//)
+      expect(new Set(claves).size).toBe(1)
+      expect(await pedidosDe(A.userId)).toHaveLength(1)
+    })
+  }
+
+  test('el pedido que sí llegó ya se canceló: el toque nuevo es otro pedido', async ({ page }) => {
+    const claves = await confirmarYPerderLaRespuesta(page)
+    bien(
+      await db
+        .from('orders')
+        .update({ status: 'cancelled', cancelled_at: new Date().toISOString() })
+        .eq('customer_user_id', A.userId),
+    )
+    await confirmar(page)
+    await page.waitForURL(/\/pedido\//)
+    expect(new Set(claves).size).toBe(2)
+    expect(await pedidosDe(A.userId)).toHaveLength(2)
+  })
 })
