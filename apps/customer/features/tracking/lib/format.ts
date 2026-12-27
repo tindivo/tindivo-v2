@@ -109,9 +109,10 @@ export function cancelledCopy(
   const yaPago =
     (opts?.paymentIntent === 'prepaid' || opts?.paymentIntent === 'pending_yape') &&
     (Boolean(opts?.proofUrl) || Boolean(opts?.paymentVerifiedAt))
-  // Solo en efectivo consta que no salió dinero. El Yape va directo al negocio: sin captura ni confirmación, aquí no se
+  // Solo en efectivo sin cobrar consta que no salió dinero: en un recojo la caja cobra al aceptar (0224), y a quien pagó
+  // ahí tampoco se le dice que «envió» su pago. El Yape va directo al negocio: sin captura ni confirmación, aquí no se
   // sabe si pagó, y no se afirma nada (textos de Android, `withoutChargeClaimRes`; Jesús, 2026-12-27).
-  const enEfectivo = opts?.paymentIntent === 'pending_cash'
+  const nadaCobrado = opts?.paymentIntent === 'pending_cash' && !opts.paymentVerifiedAt
 
   switch (reason) {
     case 'customer_cancelled':
@@ -120,7 +121,7 @@ export function cancelledCopy(
         title: 'Cancelaste tu pedido',
         body: yaPago
           ? 'Cancelaste tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : enEfectivo
+          : nadaCobrado
             ? 'Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.'
             : 'Tu pedido fue cancelado porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.',
       }
@@ -156,7 +157,7 @@ export function cancelledCopy(
         title: 'No pudimos confirmar tu pedido',
         body: yaPago
           ? 'El restaurante no respondió a tiempo, así que cancelamos tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : enEfectivo
+          : nadaCobrado
             ? 'El restaurante no respondió a tiempo, así que cancelamos tu pedido sin costo. Puedes intentarlo de nuevo.'
             : reason === 'validation_timeout'
               ? 'No pudimos confirmar tu pedido a tiempo, así que lo cancelamos. Puedes volver a pedirlo.'
@@ -168,7 +169,7 @@ export function cancelledCopy(
         title: 'El restaurante canceló tu pedido',
         body: yaPago
           ? 'Lamentablemente el restaurante no pudo tomar tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.'
-          : enEfectivo
+          : nadaCobrado
             ? 'Lamentablemente el restaurante no pudo tomar tu pedido. No se te cobró nada. Puedes pedir en otro momento.'
             : 'Lamentablemente el restaurante no pudo tomar tu pedido. Puedes pedir en otro momento.',
       }
