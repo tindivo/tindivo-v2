@@ -160,11 +160,19 @@ export async function createIdempotently(
   return { data: data as { replayed: boolean; data: unknown }, error: null }
 }
 
+interface ManualOrderResult {
+  replayed: boolean
+  data: unknown
+  /** `total` es una cadena decimal, con el envío incluido: lo que la cajera le cobra al cliente. */
+  previous?: { shortId: string; total: string }[]
+}
+
 /**
  * Igual que `createIdempotently`, para el pedido manual de la cajera
  * (`create_manual_order_idempotently`, 0311). El dueño es siempre el usuario de la sesión.
- * Con `previousShortId` NO se creó nada: ese pedido reciente del mismo cliente lo hizo la API anterior,
- * sin guardar su clave, y este envío puede ser su reintento (CAX-B-006).
+ * Con `previous` NO se creó nada: esos pedidos recientes del mismo cliente, los más parecidos primero, los hizo la API
+ * anterior, sin guardar su clave, y este envío puede ser su reintento (CAX-B-006). En `args` van también `p_session_id` y
+ * `p_previous_notice`, con los que la base decide si este envío confirma ese aviso (CAX-A-006).
  */
 export async function createManualOrderIdempotently(
   supabase: TypedSupabaseClient,
@@ -175,7 +183,7 @@ export async function createManualOrderIdempotently(
     args: Record<string, unknown>
   },
 ): Promise<{
-  data: { replayed: boolean; data: unknown; previousShortId?: string } | null
+  data: ManualOrderResult | null
   error: { code: string; message: string } | null
 }> {
   const { data, error } = await supabase.rpc('create_manual_order_idempotently', {
@@ -186,7 +194,7 @@ export async function createManualOrderIdempotently(
   })
   if (error) return { data: null, error }
   return {
-    data: data as { replayed: boolean; data: unknown; previousShortId?: string },
+    data: data as unknown as ManualOrderResult,
     error: null,
   }
 }

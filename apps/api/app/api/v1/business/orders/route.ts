@@ -1,3 +1,4 @@
+import { sessionIdOf } from '@tindivo/backend/identity'
 import { BLACKLISTED_PHONES, DeliveryMethodSchema, PaymentIntentSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import { z } from 'zod'
@@ -76,7 +77,26 @@ const Schema = z.object({
   // Y que sea del MISMO teléfono antes de copiarle las coordenadas. Un id de
   // otro cliente se ignora en vez de mandar al motorizado al GPS de otra casa.
   addressDirectoryId: z.string().uuid().optional(),
+  // CAX-A-006 · El aviso de «ya hay un pedido reciente» (409 con `previousShortId`) que recibió ESTE formulario: la
+  // `Idempotency-Key` de aquel envío y su `previousShortId`. Sin él no se crea. `null` = no vio ninguno. Si falta, es el
+  // panel anterior, que no sabe confirmar: la base lo reconoce por su sesión.
+  previousNotice: z
+    .object({ key: z.string().uuid(), shortId: z.string().min(1).max(20) })
+    .nullable()
+    .optional(),
 })
+
+/**
+ * El aviso de CAX-B-006, para leer con prisa: qué pedidos mirar y qué tocar. Los nombra todos aquí porque el panel anterior
+ * solo enseña este texto. Historial, porque un pedido terminado en otra jornada ya no sale en Pedidos. Sin datos del
+ * cliente: aquel panel busca palabras en él y lo cambiaría por otro mensaje.
+ */
+function noticeText(previous: { shortId: string; total: string }[]): string {
+  const orders = previous
+    .map((o) => `#${o.shortId} (S/ ${o.total.replace(/\.00$/, '')})`)
+    .join(', ')
+  return `¿Ya lo registraste? Mira en Pedidos o Historial: ${orders}. Si es otro, toca de nuevo.`
+}
 
 export function OPTIONS(req: Request): Response {
   return handleOptions(req)
@@ -87,12 +107,13 @@ export function OPTIONS(req: Request): Response {
  *
  * Exige `Idempotency-Key` (0311): el pedido y su clave se guardan en una transacción, así que
  * reintentar tras un corte devuelve el mismo pedido en vez de crear otro. Un pedido que creó la API
- * anterior no tiene clave: si es del mismo cliente y reciente, se avisa una vez (409) y no se crea.
+ * anterior no tiene clave: si es del mismo cliente y reciente, se avisa (409) y no se crea hasta que ese mismo envío lo
+ * confirme con `previousNotice` (CAX-A-006).
  */
 export async function POST(req: Request): Promise<Response> {
   const requestId = getRequestId(req)
   try {
-    const { user } = await requireRole(req, 'business')
+    const { user, token } = await requireRole(req, 'business')
     const key = req.headers.get('idempotency-key')
     if (!key || !isIdempotencyKey(key)) {
       return problem('validation_error', {
@@ -101,7 +122,8 @@ export async function POST(req: Request): Promise<Response> {
         headers: corsHeaders(req),
       })
     }
-    const body = Schema.parse(await req.json())
+    // La confirmación no es parte del pedido: fuera de la huella, el envío que confirma sigue siendo el que avisó.
+    const { previousNotice, ...body } = Schema.parse(await req.json())
     const { data, error } = await createManualOrderIdempotently(createServiceClient(), {
       businessUserId: user.id,
       key,
@@ -119,6 +141,8 @@ export async function POST(req: Request): Promise<Response> {
         p_yape_amount: body.yapeAmount ?? undefined,
         p_cash_amount: body.cashAmount ?? undefined,
         p_address_directory_id: body.addressDirectoryId ?? undefined,
+        p_session_id: sessionIdOf(token),
+        p_previous_notice: previousNotice,
       },
     })
     if (error) {
@@ -135,12 +159,12 @@ export async function POST(req: Request): Promise<Response> {
       if (error.code === 'P0001') throw new DomainError(error.message, 'forbidden')
       throw new Error(error.message)
     }
-    if (data?.previousShortId) {
+    if (data?.previous?.[0]) {
       // CAX-B-006: tampoco lleva la palabra «idempotency», por lo mismo de arriba. `previousShortId` lo distingue del
       // otro 409: este envío no creó ningún pedido.
       return problem('conflict', {
-        detail: `Ya hay un pedido reciente de este cliente (#${data.previousShortId}). Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.`,
-        previousShortId: data.previousShortId,
+        detail: noticeText(data.previous),
+        previousShortId: data.previous[0].shortId,
         requestId,
         headers: corsHeaders(req),
       })

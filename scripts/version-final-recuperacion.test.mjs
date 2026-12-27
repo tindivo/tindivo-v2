@@ -105,7 +105,7 @@ for (const { numero, nombre, suyo, retoque } of [
   {
     numero: '0312',
     nombre: '0312_a_push_registration_ends_with_its_session.sql',
-    suyo: /session_id/,
+    suyo: /register_push_device|column (if not exists )?session_id/i,
     retoque: 'grant update on public.push_subscriptions to authenticated;',
   },
   {
@@ -117,6 +117,7 @@ for (const { numero, nombre, suyo, retoque } of [
 ]) {
   test(`la ${numero} ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse`, () => {
     const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(sql, suyo)
     // En Windows el archivo puede llegar con saltos CRLF: es el mismo.
     for (const texto of [sql, sql.replace(/\n/g, '\r\n')]) {
       conMigraciones({ [nombre]: texto }, (raiz) => {

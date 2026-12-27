@@ -25,6 +25,10 @@
  *   K10 · el rollback de la 0307 con un permiso (de una tabla, o por defecto) que otra sesión cambia a la vez: entre la
  *        lectura y el primer DCL no entra nadie; si lo estaban cambiando ya, aborta entero o falla por su límite.
  *   K11 · la 0307 no captura una preimagen que otro cambie antes de su REVOKE.
+ *   K12 · la 0307 solo guarda lo que tomó: si mientras corre otra sesión crea, borra o renombra una tabla o una vista,
+ *        aunque no haya confirmado, aborta entera; al repetirla entra todo.
+ *   K13 · la 0307 se niega si hay permisos de escritura por columna, que no guarda, o si al terminar `anon` o
+ *        `authenticated` siguen escribiendo en algo que no es una de las diez excepciones.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -641,5 +645,209 @@ describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', (
     )
     expect(r.code).not.toBe(0)
     expect(r.stderr).toMatch(/0307: public\.k11_nueva se creó mientras se aplicaba/)
+  })
+
+  describe('K13. escritura que el REVOKE borraría sin guardar, o no podría quitar', () => {
+    const TABLA_NUEVA = 'CREATE TABLE public.k13_nueva (id int, nota text);'
+    it.each([
+      'INSERT',
+      'UPDATE',
+    ])('K13a. un permiso de %s por columna: no está en la preimagen', async (privilegio) => {
+      const r = await ensayo(
+        `${TABLA_NUEVA} GRANT ${privilegio} (nota) ON public.k13_nueva TO authenticated;`,
+        migracion('0307'),
+      )
+      expect(r.code, 'debió negarse').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: .*por columna.*public\.k13_nueva\.nota/)
+    })
+
+    it('K13b. un permiso de LECTURA por columna no estorba, y sigue', async () => {
+      const r = await ensayo(
+        `${TABLA_NUEVA} REVOKE ALL ON public.k13_nueva FROM anon; GRANT SELECT (nota) ON public.k13_nueva TO anon;`,
+        migracion('0307'),
+        `SELECT 'LEE|' || has_column_privilege('anon', 'public.k13_nueva', 'nota', 'SELECT');`,
+      )
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual(['LEE|true'])
+    })
+
+    it.each([
+      ['para PUBLIC', 'GRANT INSERT ON public.k13_nueva TO PUBLIC;'],
+      ['por columna para PUBLIC', 'GRANT UPDATE (nota) ON public.k13_nueva TO PUBLIC;'],
+    ])('K13c. un permiso %s, que el REVOKE no quita: se niega', async (_caso, permiso) => {
+      const r = await ensayo(`${TABLA_NUEVA} ${permiso}`, migracion('0307'))
+      expect(r.code, 'debió negarse').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: .*public\.k13_nueva.*siguen/)
+    })
+
+    it('K13d. una tabla de otro dueño, donde el REVOKE solo avisa: se niega', async () => {
+      const crear = `CREATE TABLE public.k13_ajena (id int); GRANT ALL ON public.k13_ajena TO anon, authenticated, postgres;`
+      expect((await psql(crear, 'supabase_admin')).code).toBe(0)
+      try {
+        const r = await ensayo(migracion('0307'))
+        expect(r.code, 'debió negarse').not.toBe(0)
+        expect(r.stderr).toMatch(/0307: .*public\.k13_ajena \(dueño supabase_admin\).*siguen/)
+      } finally {
+        expect((await psql('DROP TABLE public.k13_ajena;', 'supabase_admin')).code).toBe(0)
+      }
+    })
+  })
+
+  describe('K12. tablas y vistas que aparecen, desaparecen o cambian de nombre mientras corre la 0307', () => {
+    const SIN_PREIMAGEN = `DELETE FROM public.migration_preimages WHERE migration = '0307';`
+    const TRAS_ENUMERAR =
+      '  alter default privileges for role postgres in schema public grant select on tables to postgres;'
+    const ANTES_DEL_REVOKE = '-- 1 · Fuera la escritura directa.'
+
+    afterEach(async () => {
+      const r = await psql(`DROP VIEW IF EXISTS public.k12_vista;
+        DROP TABLE IF EXISTS public.k12_nueva, public.k12_vieja, public.k12_madre;`)
+      expect(r.code, r.stderr).toBe(0)
+    })
+
+    it.each([
+      ['una tabla', 'SELECT 1;', 'CREATE TABLE public.k12_nueva (id int);', 'k12_nueva'],
+      [
+        'una vista',
+        'SELECT 1;',
+        'CREATE VIEW public.k12_vista WITH (security_invoker = true) AS SELECT 1 AS uno;',
+        'k12_vista',
+      ],
+      [
+        'una partición',
+        // Ya con una partición: la primera de todas cambia la fila de la madre y tendría que esperar.
+        `CREATE TABLE public.k12_madre (id int) PARTITION BY LIST (id);
+         CREATE TABLE public.k12_vieja PARTITION OF public.k12_madre FOR VALUES IN (2);`,
+        'CREATE TABLE public.k12_nueva PARTITION OF public.k12_madre FOR VALUES IN (1);',
+        'k12_nueva',
+      ],
+    ])(
+      'K12a. %s creada tras enumerar, con su permiso cambiado antes del REVOKE',
+      async (_caso, antes, crear, nombre) => {
+        expect((await psql(antes)).code).toBe(0)
+        const aplicar = ensayo(
+          `SET LOCAL application_name = 'k12a-1';`,
+          SIN_PREIMAGEN,
+          conPausa(
+            conPausa(migracion('0307'), TRAS_ENUMERAR, '  perform pg_sleep(3);'),
+            ANTES_DEL_REVOKE,
+            `SET LOCAL application_name = 'k12a-2'; SELECT pg_sleep(3);`,
+          ),
+        )
+        await dormida('k12a-1')
+        const creada = await psql(`${crear} GRANT INSERT ON public.${nombre} TO authenticated;`)
+        await dormida('k12a-2')
+        const cambio = await psql(`REVOKE INSERT ON public.${nombre} FROM authenticated;`)
+        const r = await aplicar
+        expect(creada.code, creada.stderr).toBe(0)
+        expect(cambio.code, cambio.stderr).toBe(0)
+        expect(r.code, 'debió abortar entera').not.toBe(0)
+        expect(r.stderr).toContain(`0307: public.${nombre} se creó mientras se aplicaba`)
+
+        // Al repetirla entra, con el permiso que dejó la otra sesión.
+        const otra = await ensayo(
+          SIN_PREIMAGEN,
+          migracion('0307'),
+          `SELECT 'INSERT|' || EXISTS (
+           SELECT 1 FROM public.migration_preimages p, jsonb_array_elements_text(p.value) x, aclexplode(ARRAY[x::aclitem]) a
+            WHERE p.migration = '0307' AND p.item = 'relacl:public.${nombre}'
+              AND a.grantee = 'authenticated'::regrole AND a.privilege_type = 'INSERT');`,
+        )
+        expect(otra.code, otra.stderr).toBe(0)
+        expect(otra.lineas).toEqual(['INSERT|false'])
+      },
+      40_000,
+    )
+
+    it('K12b. una tabla creada y todavía sin confirmar: quedaría abierta, así que se niega', async () => {
+      const { terminado } = await sesionRetenida(
+        'k12b',
+        'CREATE TABLE public.k12_nueva (id int); SELECT pg_sleep(6);',
+      )
+      const r = await ensayo(SIN_PREIMAGEN, migracion('0307'))
+      await terminado
+      expect(r.code, 'debió abortar entera').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: otra sesión está creando algo en `public`/)
+      const otra = await ensayo(SIN_PREIMAGEN, migracion('0307'))
+      expect(otra.code, otra.stderr).toBe(0)
+    }, 40_000)
+
+    it.each([
+      ['borrada', 'DROP TABLE public.k12_nueva;', /"public\.k12_nueva" does not exist/],
+      [
+        'renombrada',
+        'ALTER TABLE public.k12_nueva RENAME TO k12_vieja;',
+        /"public\.k12_nueva" does not exist/,
+      ],
+      [
+        'renombrada, con otra nueva en su nombre',
+        'BEGIN; ALTER TABLE public.k12_nueva RENAME TO k12_vieja; CREATE TABLE public.k12_nueva (id int); COMMIT;',
+        /0307: public\.k12_nueva cambió mientras se aplicaba/,
+      ],
+    ])(
+      'K12c. una tabla ya enumerada y %s antes de tomarla: aborta entera',
+      async (_caso, cambio, motivo) => {
+        expect((await psql('CREATE TABLE public.k12_nueva (id int);')).code).toBe(0)
+        const aplicar = ensayo(
+          `SET LOCAL application_name = 'k12c';`,
+          SIN_PREIMAGEN,
+          conPausa(
+            migracion('0307'),
+            "    execute format('grant select on table %s to %s', r.rel, r.dueno);",
+            "    if r.rel = 'public.k12_nueva' then perform pg_sleep(3); end if;",
+          ),
+        )
+        await dormida('k12c')
+        const otra = await psql(cambio)
+        const r = await aplicar
+        expect(otra.code, otra.stderr).toBe(0)
+        expect(r.code, 'debió abortar entera').not.toBe(0)
+        expect(r.stderr).toMatch(motivo)
+      },
+      40_000,
+    )
+
+    it.each([
+      ['renombrar', 'ALTER TABLE public.k12_nueva RENAME TO k12_vieja;'],
+      ['borrar', 'DROP TABLE public.k12_nueva;'],
+    ])(
+      'K12d. una tabla ya tomada no se puede %s hasta que termina',
+      async (_caso, cambio) => {
+        expect((await psql('CREATE TABLE public.k12_nueva (id int);')).code).toBe(0)
+        const aplicar = ensayo(
+          `SET LOCAL application_name = 'k12d';`,
+          SIN_PREIMAGEN,
+          conPausa(migracion('0307'), ANTES_DEL_REVOKE, 'SELECT pg_sleep(3);'),
+        )
+        await dormida('k12d')
+        const otra = await psql(cambio)
+        const r = await aplicar
+        expect(r.code, r.stderr).toBe(0)
+        expect(otra.ms, 'cambió a mitad').toBeGreaterThan(1500)
+      },
+      40_000,
+    )
+
+    it('K12e. el rollback tampoco repone permisos si le cambian la tabla antes de tomarla', async () => {
+      expect((await psql('CREATE TABLE public.k12_nueva (id int);')).code).toBe(0)
+      const revertir = ensayo(
+        `SET LOCAL application_name = 'k12e';`,
+        `INSERT INTO public.migration_preimages (migration, item, existed, value)
+           VALUES ('0307', 'relacl:public.k12_nueva', true, '["anon=a/postgres"]');`,
+        conPausa(
+          rollback('0307'),
+          "    EXECUTE format('GRANT SELECT ON TABLE %s TO %s', v_rel,",
+          "    IF r.item = 'relacl:public.k12_nueva' THEN PERFORM pg_sleep(3); END IF;",
+        ),
+      )
+      await dormida('k12e')
+      const otra = await psql(
+        'BEGIN; ALTER TABLE public.k12_nueva RENAME TO k12_vieja; CREATE TABLE public.k12_nueva (id int); COMMIT;',
+      )
+      const r = await revertir
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(r.code, 'debió abortar entero').not.toBe(0)
+      expect(r.stderr).toMatch(/Rollback 0307: public\.k12_nueva cambió mientras se revertía/)
+    }, 40_000)
   })
 })

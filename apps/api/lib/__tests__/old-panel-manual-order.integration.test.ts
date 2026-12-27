@@ -44,6 +44,8 @@ let perderRespuesta = false
 /** El próximo envío lo atiende la API de 66658c34: crea el pedido y no guarda la clave (CAX-B-006). */
 let apiVieja = false
 let token = ''
+/** Otra sesión de la misma cuenta: el mismo panel antiguo en la segunda caja. */
+let tokenCaja2 = ''
 
 const requireReal = createRequire(import.meta.url)
 
@@ -76,8 +78,8 @@ const PEDIDO = {
 }
 
 /** El hook de 66658c34. React no hace falta: `useState` escribe en `pantalla` y `useRef` es un objeto. */
-function panelAntiguo() {
-  const api = apiClient.createApiClient({ baseUrl: API, getAccessToken: () => token })
+function panelAntiguo(sesion = token) {
+  const api = apiClient.createApiClient({ baseUrl: API, getAccessToken: () => sesion })
   const format = cargar('format.ts.txt', { '@tindivo/api-client': apiClient })
   const { useCreateOrder } = cargar<{
     useCreateOrder: () => { submit: (p: typeof PEDIDO, ok: boolean) => Promise<void> }
@@ -117,12 +119,16 @@ beforeAll(async () => {
   const anon = createClient(LOCAL_URL, LOCAL_ANON_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
-  const { data, error } = await anon.auth.signInWithPassword({
-    email: FIXTURES.BUSINESS_EMAIL,
-    password: FIXTURES.PASSWORD,
-  })
-  if (error || !data.session) throw new Error(`login: ${error?.message}`)
-  token = data.session.access_token
+  const entrar = async () => {
+    const { data, error } = await anon.auth.signInWithPassword({
+      email: FIXTURES.BUSINESS_EMAIL,
+      password: FIXTURES.PASSWORD,
+    })
+    if (error || !data.session) throw new Error(`login: ${error?.message}`)
+    return data.session.access_token
+  }
+  token = await entrar()
+  tokenCaja2 = await entrar()
 })
 
 beforeEach(() => {
@@ -217,10 +223,30 @@ describe('el panel de 66658c34 contra la API nueva', () => {
     await submit(PEDIDO, true)
     expect(await pedidosEnBase(), 'se duplicó').toHaveLength(1)
     expect(envios, 'el panel antiguo reenvió solo').toHaveLength(2)
-    expect(pantalla.error).toMatch(/Ya hay un pedido reciente de este cliente/)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
     expect(pantalla.navegoA).toBeNull()
 
     await submit(PEDIDO, true)
+    expect(await pedidosEnBase()).toHaveLength(2)
+    expect(pantalla.navegoA).toBe('/')
+  })
+
+  it('dos cajas con el panel antiguo reintentan el mismo pedido: cada una recibe su aviso, y ninguna se queda sin poder crear (CAX-A-006)', async () => {
+    const una = panelAntiguo()
+    apiVieja = true
+    await una.submit(PEDIDO, true)
+    await una.submit(PEDIDO, true)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
+
+    // La segunda caja no comparte la clave guardada de la primera.
+    pantalla.error = null
+    guardado.clear()
+    const otra = panelAntiguo(tokenCaja2)
+    await otra.submit(PEDIDO, true)
+    expect(await pedidosEnBase(), 'creó por el aviso de la otra caja').toHaveLength(1)
+    expect(pantalla.error).toMatch(/¿Ya lo registraste\?.*#\w{8} \(S\/ 30\)/)
+
+    await otra.submit(PEDIDO, true)
     expect(await pedidosEnBase()).toHaveLength(2)
     expect(pantalla.navegoA).toBe('/')
   })

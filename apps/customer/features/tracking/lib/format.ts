@@ -259,8 +259,15 @@ export function etaLabel(data: Tracking, now: number = Date.now()): string | nul
  * El subtítulo del paso, afinado por estado. Pide solo `key` y `sub` y no el
  * `STEPS[0]` entero: el hero construye un paso de emergencia si el índice se
  * sale de la lista, y ese no tiene por qué traer la etiqueta corta del stepper.
+ *
+ * `proofInDoubt`: quizá ya transfirió (`lib/proof-note.ts`), así que no se le dice «Paga ahora».
  */
-export function getStepSub(s: Pick<(typeof STEPS)[0], 'key' | 'sub'>, data: Tracking): string {
+export function getStepSub(
+  s: Pick<(typeof STEPS)[0], 'key' | 'sub'>,
+  data: Tracking,
+  proofInDoubt = false,
+): string {
+  if (proofInDoubt) return 'Sube tu captura'
   if (s.key === 'received' && data.paymentIntent === 'prepaid') {
     if (data.status === 'pending_acceptance' || (data.status === 'validando' && !data.proofUrl)) {
       return 'Esperando confirmación de disponibilidad'
