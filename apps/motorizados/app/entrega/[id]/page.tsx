@@ -24,6 +24,7 @@ import {
   PaymentSheet,
   ProblemSheet,
   sendStep,
+  stepErrorText,
 } from '@/components/home/courier-steps'
 import { MapSheet } from '@/components/order/map-sheet'
 import { WhatsAppGlyph } from '@/components/whatsapp-glyph'
@@ -179,7 +180,7 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       }
       return true
     } catch (err) {
-      setError(errorText(err, 'No se pudo guardar. Intenta de nuevo.'))
+      setError(stepErrorText(err, body))
       await load()
       return false
     } finally {
