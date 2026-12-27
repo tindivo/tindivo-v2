@@ -103,6 +103,8 @@ const USUARIOS_FIXTURE = [
   // account-deletion: un cliente por caso. Tras borrarse queda de lápida sin
   // nombre (su propio afterAll la quita); esto cubre la corrida que muere antes.
   'Vecino Borrado',
+  // one-active-order-race: un cliente por ronda, porque cada ronda deja un pedido activo.
+  'Vecino Doble Envío',
 ]
 
 /**

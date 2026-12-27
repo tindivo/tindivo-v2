@@ -13,9 +13,17 @@
 -- La API lo responde como 409 `conflict` con `reason: payment_blocked` y `blockingShortId`.
 --
 -- Qué hace: copia ENTERA `create_customer_order` desde 0283 (su última versión: ninguna
--- migración posterior la redefine) y añade solo ese rechazo, después del de cuenta
--- bloqueada. Firma, SECURITY DEFINER, `search_path = ''` y GRANT/REVOKE iguales a 0283.
+-- migración posterior la redefine) y añade ese rechazo, después del de cuenta bloqueada, y
+-- el candado por cliente de D-1 (abajo). Firma, SECURITY DEFINER, `search_path = ''` y GRANT/REVOKE iguales a 0283.
 -- La ventana es un parámetro operativo (invariante 10): se inserta si no existe.
+--
+-- D-1 (Fable, 2026-12-27) · DOS ENVÍOS A LA VEZ. La regla «un pedido activo por cliente y restaurante» (0105) era una
+-- lectura sin candado. Ahora un `pg_advisory_xact_lock` por cliente la precede; la regla, sus estados y su rechazo no
+-- cambian. Dura hasta el final de la transacción; dos clientes distintos no se esperan.
+-- SIN INTERBLOQUEO: solo lo toma `create_customer_order`. Quien lo espera tiene, como mucho, la fila de su propia clave en
+-- `creation_idempotency`, y quien lo tiene no pide la clave de otro. Los demás candados de la función (perfil FOR SHARE,
+-- `app_settings` de la promo, claves foráneas) van después, en el orden de siempre, así que `advance_order`, pagar,
+-- cancelar, Entregas, el cambio de celular y el borrado de la cuenta no ganan ninguna espera nueva.
 --
 -- Idempotente: CREATE OR REPLACE e insert con ON CONFLICT DO NOTHING.
 -- Toca dinero/antifraude: revisión de Jesús (invariante 9) y Codex.
@@ -188,6 +196,12 @@ begin
   if p_delivery_method = 'pickup' and p_payment_intent is distinct from 'prepaid' then
     raise exception using errcode = 'P0001', message = 'pickup_requires_prepaid';
   end if;
+
+  -- 0304 · D-1: un pedido a la vez por cliente. Sin esto, dos envíos simultáneos con claves distintas leían los dos que
+  -- no había pedido activo y creaban dos. El segundo espera aquí a que el primero confirme o se deshaga, y la lectura de
+  -- abajo, que es otra sentencia, ya lo ve. ORDEN: va después de la clave de idempotencia (la toma quien llama) y antes
+  -- que cualquier otro candado de esta función. No tomarlo en ninguna otra función.
+  perform pg_advisory_xact_lock(hashtextextended('create_customer_order:' || p_customer_user_id::text, 0));
 
   select o.id, o.short_id, o.status into v_active_id, v_active_short_id, v_active_status
   from public.orders o
