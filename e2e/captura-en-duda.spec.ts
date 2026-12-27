@@ -182,27 +182,33 @@ test.afterEach(async () => {
   while (sembrados.length) await borrar(sembrados.pop() as string)
 })
 
-test('se acaba el tiempo con la pantalla abierta: deja de enseñar a quién pagar, sin recargar', async ({
+test('manda el plazo del servidor, con el celular 20 minutos adelantado: al acabarse deja de enseñar a quién pagar, sin recargar', async ({
   page,
 }) => {
   const { id, shortId } = await pedidoEsperandoPago()
   await entrar(page)
   await page.goto(`/pedido/${shortId}`)
   await conCuenta(page)
-  // El plazo que lee la pantalla: quedan 20 segundos. La base sigue esperando el pago, así que nadie lo cancela.
-  let quedan = 20_000
-  const minutos = 15
-  const base = Date.now()
-  await page.route(`**/public/orders/${shortId}`, async (route) => {
+  // Lo que le dice el servidor a su dueño: quedan 20 segundos. La base sigue esperando el pago, así que nadie lo cancela.
+  let vence = Date.now() + 20_000
+  await page.route(`**/api/v1/customer/orders/${id}`, async (route) => {
     const response = await route.fetch()
-    const awaitingPaymentAt = new Date(base + quedan - minutos * 60_000).toISOString()
+    const { data } = await response.json()
+    expect(data.currentWait).toMatchObject({ kind: 'payment' })
+    const remainingSeconds = Math.max(0, Math.ceil((vence - Date.now()) / 1000))
     await route.fulfill({
       response,
-      json: { ...(await response.json()), awaitingPaymentAt, paymentMinutes: minutos },
+      json: { data: { ...data, currentWait: { ...data.currentWait, remainingSeconds } } },
     })
+  })
+  await page.addInitScript(() => {
+    const real = Date.now.bind(Date)
+    Date.now = () => real() + 20 * 60_000
   })
   await page.reload()
   await conCuenta(page)
+  await expect(page.getByText('Tiempo para pagar')).toBeVisible()
+  await expect(page.getByText('Procesando…')).toHaveCount(0)
 
   const vencio = page.getByRole('heading', { name: 'Se acabó el tiempo para pagar' })
   await expect(vencio).toBeVisible({ timeout: 30_000 })
@@ -214,7 +220,7 @@ test('se acaba el tiempo con la pantalla abierta: deja de enseñar a quién paga
   await foto(page, '7-vencido')
 
   // El servidor da más tiempo, y luego lo cancela.
-  quedan = 10 * 60_000
+  vence = Date.now() + 10 * 60_000
   await conCuenta(page)
   await expect(vencio).toHaveCount(0)
   await db

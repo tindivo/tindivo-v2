@@ -130,7 +130,7 @@ const GRACE_LABEL: Record<DeadlineKind, string> = {
   verification: 'Revisando…',
 }
 
-/** Se acabó el tiempo para pagar y el servidor todavía no cancela: ya no se enseña a quién pagar. */
+/** Se acabó el tiempo para pagar, según el reloj con que se hizo `view`. */
 export const paymentExpired = (view: CountdownView | null): boolean =>
   view?.kind === 'grace' && view.deadlineKind === 'payment'
 

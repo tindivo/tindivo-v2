@@ -72,8 +72,8 @@ export function ProofHold({
         </div>
       )}
       {ayuda}
-      {/* Se ofrece siempre que el servidor siga esperando el pago. Con el plazo vencido no enseña a quién pagar, sino que
-          se acabó el tiempo. */}
+      {/* Se ofrece siempre que el servidor siga esperando el pago. Si para él ya venció, lleva al aviso de que se acabó el
+          tiempo, y no a quién pagar. */}
       {!sending && (
         <button
           type="button"

@@ -40,7 +40,7 @@ interface Props {
    * para representar la ventana.
    */
   countdown: CountdownBarView | null
-  /** Ese tiempo se acabó y el servidor todavía no cancela. */
+  /** El servidor dice que ese tiempo se acabó, y todavía no cancela. */
   expired: boolean
   onProofUploaded: () => void
   /** A quién y cuánto se paga (`lib/use-prepay-info.ts`). */

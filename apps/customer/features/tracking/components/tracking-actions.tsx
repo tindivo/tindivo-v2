@@ -5,6 +5,7 @@ import { SupportLink } from '@/components/support-link'
 import { PostDeliveryExitLink } from '@/features/reviews/components/post-delivery-exit-link'
 import { getStatusMessage } from '@/features/tracking/lib/format'
 import type { Tracking } from '@/features/tracking/types'
+import { PAID_HELP } from '@/lib/support'
 
 interface TrackingActionsProps {
   data: Tracking
@@ -14,6 +15,8 @@ interface TrackingActionsProps {
   helpAbove: boolean
   /** Falta leer a quién se le paga: va la ayuda, sin «Realiza tu pago…». */
   noAccount: boolean
+  /** Venció el plazo de pago, aunque solo lo diga la hora del celular: aquí no se manda pagar, se ofrece escribir. */
+  paymentExpired: boolean
   /** Ver `PostDeliveryExitLink`: hay otra hoja modal disputando la pantalla. */
   holdReviewPopup?: boolean
 }
@@ -35,15 +38,19 @@ export function TrackingActions({
   cancellable,
   helpAbove,
   noAccount,
+  paymentExpired,
   holdReviewPopup = false,
 }: TrackingActionsProps) {
   return (
     <>
       {!helpAbove && (
         <div className="mt-5 border-t border-ink/[0.06] pt-4">
-          {cancellable || noAccount ? (
+          {cancellable || noAccount || paymentExpired ? (
             <div className="flex justify-center">
-              <SupportLink orderShortId={data.shortId} />
+              <SupportLink
+                orderShortId={data.shortId}
+                label={paymentExpired ? PAID_HELP : undefined}
+              />
             </div>
           ) : (
             <div className="flex items-start gap-2.5 rounded-[14px] border border-ink/[0.04] bg-white px-3.5 py-3 shadow-elev-1">

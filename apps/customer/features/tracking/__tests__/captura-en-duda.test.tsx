@@ -73,6 +73,26 @@ const espera = (proofAttempt = 0) => ({
   items: [],
 })
 
+/** Cuánto adelanta la hora del celular a la del servidor, en minutos. Negativo: atrasa. */
+let adelanto = 0
+/** La hora del servidor. */
+const enServidor = () => Date.now() - adelanto * 60_000
+const DETALLE = `/customer/orders/${PEDIDO}`
+/** Lo que contesta `GET /customer/orders/{id}`: el plazo, contado con la hora del servidor (`current-wait.ts`). */
+function detalle(): Record<string, unknown> {
+  const { status, proofAttempt, awaitingPaymentAt, paymentMinutes } = pedido as ReturnType<
+    typeof espera
+  >
+  const vence = Date.parse(awaitingPaymentAt) + paymentMinutes * 60_000
+  const quedan = Math.max(0, Math.ceil((vence - enServidor()) / 1000))
+  const currentWait =
+    status === 'awaiting_payment' && awaitingPaymentAt
+      ? { kind: 'payment', totalMinutes: paymentMinutes, remainingSeconds: quedan }
+      : null
+  return { id: PEDIDO, status, proofAttempt, currentWait }
+}
+const contesta = (data: unknown) => Response.json({ data })
+
 let cerrar: Array<() => void> = []
 /** Otra pestaña, o la misma tras recargar: módulos y React nuevos sobre las mismas cookies. */
 async function abrir() {
@@ -119,6 +139,7 @@ async function abrir() {
         ;(imagen?.closest('button') as HTMLButtonElement).click()
         await reposar(30)
       }),
+    pasa: (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms))),
     descansa: (ms = 60) => act(async () => void (await reposar(ms))),
     tocar: (texto: string) =>
       act(async () => {
@@ -214,7 +235,10 @@ beforeEach(() => {
       }),
     [CONFIRMAR]: () => Response.json({ data: { ok: true } }),
     [SUBIR]: () => Response.json({ Id: 'x', Key: 'x' }),
+    // La última: las de arriba también empiezan así.
+    [DETALLE]: () => contesta(detalle()),
   }
+  adelanto = 0
   entra('cliente-a')
 })
 afterEach(async () => {
@@ -389,21 +413,28 @@ describe('lo que la cierra', () => {
     expect(subidas()).toHaveLength(2)
   })
 
-  it('«Todavía no pagué» se ofrece mientras el pedido espere el pago, diga lo que diga la hora del celular', async () => {
+  it('«Todavía no pagué» vuelve a enseñar a quién pagar si queda tiempo, diga lo que diga la hora del celular', async () => {
+    const p = await conDuda()
+    p.cerrar()
+    adelanto = 20
+    pedido = { ...espera(), awaitingPaymentAt: new Date(enServidor()).toISOString() }
+    const otra = await abrir()
+    noMandaPagar(otra)
+    expect(otra.boton('Subir captura')).toBeDefined()
+    await otra.tocar(NO_PAGUE)
+    expect(otra.texto()).toContain(NUMERO)
+    expect(otra.texto()).not.toContain('Se acabó el tiempo')
+  })
+
+  it('«Todavía no pagué» con el plazo vencido en el servidor: el aviso, y no a quién pagar', async () => {
     const p = await conDuda()
     p.cerrar()
     pedido = { ...espera(), awaitingPaymentAt: new Date(Date.now() - 16 * 60_000).toISOString() }
     const otra = await abrir()
     noMandaPagar(otra)
-    expect(otra.boton('Subir captura')).toBeDefined()
-    // Vencido, quien dice que no pagó ya no ve a quién: el aviso de que se acabó el tiempo.
     await otra.tocar(NO_PAGUE)
     noMandaPagar(otra)
     expect(otra.texto()).toContain('Se acabó el tiempo para pagar')
-    // Si el servidor da más tiempo, vuelve a verlo.
-    pedido = espera()
-    await otra.volver()
-    expect(otra.texto()).toContain(NUMERO)
   })
 
   it('rechazada con la pantalla abierta: se levanta sola, y la portada vuelve a «Falta tu pago»', async () => {
@@ -626,9 +657,11 @@ describe('se acabó el tiempo para pagar', () => {
 
   /** Los de Android: `prepay_expired_title` y `prepay_expired_body`. */
   const VENCIO = 'Se acabó el tiempo para pagarEstamos revisando en qué quedó tu pedido.'
-  const hace = (minutos: number) => new Date(Date.now() - minutos * 60_000).toISOString()
+  /** Con la hora del servidor. */
+  const hace = (minutos: number) => new Date(enServidor() - minutos * 60_000).toISOString()
+  /** Cada sondeo contesta en su momento, no todos al final. */
   const avanza = async (p: Pestana, ms: number) => {
-    vi.advanceTimersByTime(ms)
+    await p.pasa(ms)
     await p.descansa()
   }
   const qr = () => document.querySelectorAll('img[src*="qr-la-florencia"]').length
@@ -649,7 +682,7 @@ describe('se acabó el tiempo para pagar', () => {
   }
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date', 'performance'] })
     // Queda un minuto.
     pedido = { ...espera(), awaitingPaymentAt: hace(14) }
   })
@@ -781,6 +814,203 @@ describe('se acabó el tiempo para pagar', () => {
     red.responde[CONFIRMAR] = () => Response.json({ data: { ok: true } })
     await p.tocar('Volver a enviar la captura')
     expect(p.texto()).toContain('Recibimos tu comprobante')
+  })
+
+  describe('manda el servidor, no la hora del celular', () => {
+    const lecturas = () => red.llegaron.filter((l) => l.endsWith(DETALLE)).length
+    /** Sin el plazo del servidor es la pantalla de siempre: a quién pagar, y el reloj del celular. */
+    function comoSiempre(p: Pestana) {
+      expect(p.texto()).toContain(NUMERO)
+      expect(p.texto()).toContain('Ahora te toca pagar')
+      expect(p.texto()).not.toContain('Se acabó el tiempo')
+      expect(p.boton('Ya pagué · Subir captura')).toBeDefined()
+    }
+
+    it.each([
+      20, -20,
+    ])('hora movida %i minutos: se paga hasta que vence de verdad', async (minutos) => {
+      adelanto = minutos
+      pedido = { ...espera(), awaitingPaymentAt: hace(5) }
+      const p = await abrir()
+      sePuedePagar(p)
+      // La cuenta regresiva sale del mismo dato.
+      expect(p.texto()).toContain('Tiempo para pagar10:00')
+      await avanza(p, 9 * 60_000)
+      sePuedePagar(p)
+      expect(p.texto()).toContain('Tiempo para pagar1:00')
+      expect(p.texto()).not.toContain('Procesando')
+      await avanza(p, 60_000)
+      vencido(p)
+    })
+
+    it.each([20, -20])('hora movida %i minutos y vencido: lo dice al abrir', async (minutos) => {
+      adelanto = minutos
+      pedido = { ...espera(), awaitingPaymentAt: hace(15) }
+      vencido(await abrir())
+    })
+
+    it('cambiar la hora con la pantalla abierta no mueve el plazo', async () => {
+      const p = await abrir()
+      adelanto = 20
+      vi.setSystemTime(Date.now() + 20 * 60_000)
+      await avanza(p, 30_000)
+      sePuedePagar(p)
+      await avanza(p, 30_000)
+      vencido(p)
+    })
+
+    it.each<[string, () => Promise<Response> | Response]>([
+      ['no se pudo leer', sinRed],
+      ['un 500', () => problema(500, 'internal')],
+      ['sin plazo', () => contesta({ ...detalle(), currentWait: null })],
+      ['una API sin ese dato', () => contesta({ status: 'awaiting_payment', proofAttempt: 0 })],
+      [
+        'el plazo es de otra cosa',
+        () =>
+          contesta({
+            ...detalle(),
+            currentWait: { kind: 'proof_review', totalMinutes: 10, remainingSeconds: 0 },
+          }),
+      ],
+      ['es de otro intento', () => contesta({ ...detalle(), proofAttempt: 1 })],
+      ['es de otro estado', () => contesta({ ...detalle(), status: 'validando' })],
+    ])('%s: no se esconde cómo pagar, y en cuanto se sabe manda el servidor', async (_n, falla) => {
+      const bien = red.responde[DETALLE]
+      red.responde[DETALLE] = falla
+      pedido = { ...espera(), awaitingPaymentAt: hace(16) }
+      const p = await abrir()
+      comoSiempre(p)
+      expect(p.texto()).toContain('Procesando…')
+      // Como antes: el pie no manda pagar y ofrece escribir.
+      expect(p.texto()).not.toContain('Realiza tu pago')
+      expect(enlace()?.href).toContain(CORTO)
+      if (bien) red.responde[DETALLE] = bien
+      await avanza(p, 8_000)
+      vencido(p)
+    })
+
+    it('si después falla la lectura, sigue contando con la última', async () => {
+      const p = await abrir()
+      red.responde[DETALLE] = sinRed
+      await avanza(p, 50_000)
+      sePuedePagar(p)
+      await avanza(p, 10_000)
+      vencido(p)
+    })
+
+    it('si el servidor deja de dar plazo, vuelve a verse cómo pagar', async () => {
+      const p = await abrir()
+      await avanza(p, 60_000)
+      vencido(p)
+      red.responde[DETALLE] = () => contesta({ ...detalle(), currentWait: null })
+      await avanza(p, 8_000)
+      comoSiempre(p)
+    })
+
+    it.each([
+      ['vencida', 'con tiempo', 0, 600, sePuedePagar],
+      ['con tiempo', 'vencida', 600, 0, vencido],
+    ])('una respuesta %s que llega tarde no pisa a la nueva, %s', async (_v, _n, vieja, nueva, queda) => {
+      const con = (remainingSeconds: number) =>
+        contesta({
+          ...detalle(),
+          currentWait: { kind: 'payment', totalMinutes: 15, remainingSeconds },
+        })
+      const { espera: colgada, soltar } = pausa<Response>()
+      red.responde[DETALLE] = () => colgada
+      const p = await abrir()
+      red.responde[DETALLE] = () => con(nueva)
+      await p.volver()
+      queda(p)
+      soltar(con(vieja))
+      await p.descansa()
+      queda(p)
+    })
+
+    it('lo que se tarda en contestar también se descuenta', async () => {
+      const { espera: colgada, soltar } = pausa<Response>()
+      const respuesta = contesta(detalle())
+      red.responde[DETALLE] = () => colgada
+      const p = await abrir()
+      red.responde[DETALLE] = sinRed
+      await avanza(p, 40_000)
+      soltar(respuesta)
+      await p.descansa()
+      expect(p.texto()).toContain('Tiempo para pagar0:20')
+      await avanza(p, 20_000)
+      vencido(p)
+    })
+
+    it('segundo intento: lo vencido del primero no cuenta, tampoco si llega tarde', async () => {
+      adelanto = 20
+      pedido = { ...pedido, awaitingPaymentAt: hace(14) }
+      const p = await abrir()
+      await avanza(p, 60_000)
+      vencido(p)
+      const delPrimero = contesta(detalle())
+      const { espera: colgada, soltar } = pausa<Response>()
+      red.responde[DETALLE] = () => colgada
+      await avanza(p, 8_000)
+      // El negocio rechazó la captura: el servidor empieza otro plazo.
+      red.responde[DETALLE] = sinRed
+      pedido = { ...rechazada(AJENA), awaitingPaymentAt: hace(0) }
+      await p.volver()
+      comoSiempre(p)
+      red.responde[DETALLE] = () => contesta(detalle())
+      await p.volver()
+      expect(p.texto()).toContain('Tiempo para pagar15:00')
+      soltar(delPrimero)
+      await p.descansa()
+      expect(p.texto()).toContain('Tiempo para pagar15:00')
+      await avanza(p, 14 * 60_000)
+      sePuedePagar(p)
+      await avanza(p, 60_000)
+      vencido(p)
+    })
+
+    it('el celular durmió y su reloj se paró: al volver a la pestaña se sabe que venció', async () => {
+      const p = await abrir()
+      sePuedePagar(p)
+      // Pasan dos minutos para el servidor y ninguno para la página.
+      adelanto = -2
+      await p.volver()
+      vencido(p)
+    })
+
+    it('en cero no parpadea si la siguiente lectura redondea un segundo de más', async () => {
+      const p = await abrir()
+      await avanza(p, 60_000)
+      vencido(p)
+      red.responde[DETALLE] = () =>
+        contesta({
+          ...detalle(),
+          currentWait: { kind: 'payment', totalMinutes: 15, remainingSeconds: 1 },
+        })
+      await p.volver()
+      vencido(p)
+    })
+
+    it('se lee solo mientras espera el pago y con la pestaña a la vista', async () => {
+      const p = await abrir()
+      expect(lecturas()).toBe(1)
+      await avanza(p, 8_000)
+      expect(lecturas()).toBe(2)
+      const oculta = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await avanza(p, 24_000)
+      expect(lecturas()).toBe(2)
+      oculta.mockRestore()
+      pedido = { ...pedido, status: 'validando', proofUrl: AJENA, validatingAt: hace(0) }
+      await avanza(p, 8_000)
+      const hasta = lecturas()
+      await avanza(p, 24_000)
+      expect(lecturas()).toBe(hasta)
+    })
+
+    it('el pedido de otra persona, por el enlace compartido: ni se pide', async () => {
+      red.responde['/rest/v1/orders'] = () => Response.json([])
+      await abrir()
+      expect(lecturas()).toBe(0)
+    })
   })
 
   it.each([

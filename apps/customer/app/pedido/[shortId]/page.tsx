@@ -22,6 +22,7 @@ import { TrackingSoundToggle } from '@/features/tracking/components/tracking-sou
 import { TrackingSteps } from '@/features/tracking/components/tracking-steps'
 import { useAlertChannel } from '@/features/tracking/hooks/use-alert-channel'
 import { useCountdown } from '@/features/tracking/hooks/use-countdown'
+import { usePaymentWait } from '@/features/tracking/hooks/use-payment-wait'
 import { useStatusAlerts } from '@/features/tracking/hooks/use-status-alerts'
 import { useTracking } from '@/features/tracking/hooks/use-tracking'
 import { useWakeLock } from '@/features/tracking/hooks/use-wake-lock'
@@ -50,7 +51,13 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const { shortId } = use(params)
   const router = useRouter()
   const { data, error, ownedId, ownNote, load, cancel } = useTracking(shortId)
-  const countdown = useCountdown(data)
+  const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
+  const plazoDePago = usePaymentWait(
+    esperaPago ? ownedId : null,
+    data?.proofAttempt ?? 0,
+    data?.awaitingPaymentAt,
+  )
+  const { view: countdown, fromServer } = useCountdown(data, plazoDePago)
   const { alerta, descartar, sonidoActivo, alternarSonido } = useStatusAlerts(data)
   const ofertaPush = usePushOffer(data, ownedId)
   /**
@@ -91,13 +98,15 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
    * a pedir que pague: ni la tarjeta, ni el hero, ni el aviso de «ya puedes pagar».
    */
   const captura = useProofNote(shortId)
-  const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
   const capturaEnDuda = esperaPago && isProofInDoubt(captura.note, data.proofUrl)
   const cobro = usePrepayInfo(esperaPago ? ownedId : null)
   /** Le toca pagar y todavía no se sabe a quién: tampoco se le manda. */
   const sinCuenta = esperaPago && !cobro.info
-  /** Se acabó el tiempo y el servidor aún no cancela: nada manda pagar. */
-  const vencido = esperaPago && paymentExpired(countdown)
+  /**
+   * Se acabó el tiempo, lo dice el servidor, y aún no cancela: nada manda pagar. Por la hora del celular no se esconde
+   * cómo pagar: puede estar adelantada.
+   */
+  const vencido = esperaPago && fromServer && paymentExpired(countdown)
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -192,6 +201,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   proofInDoubt={capturaEnDuda}
                   proofSending={captura.sending}
                   countdown={countdown}
+                  expired={vencido}
                   onProofUploaded={load}
                   prepayInfo={cobro}
                 />
@@ -227,6 +237,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               cancellable={cancellable}
               helpAbove={capturaEnDuda || vencido}
               noAccount={sinCuenta}
+              paymentExpired={paymentExpired(countdown)}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>
