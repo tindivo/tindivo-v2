@@ -4,6 +4,7 @@ import type { DriverCourierOrderView } from '@tindivo/contracts'
 import { cn, Icon } from '@tindivo/ui'
 import { hourOf } from '@/lib/format'
 import { CourierAcceptClock, CourierElapsed, CourierExpiryWarning } from './courier-accept-clock'
+import { TakeHint } from './take-hint'
 
 /**
  * Tarjeta de Tindivo Entregas en el board. MISMA PIEL QUE `OrderCard` —blanca,
@@ -228,6 +229,8 @@ export function CourierCard({
           </p>
         </div>
       )}
+
+      {variant === 'available' && !blockedReason && <TakeHint />}
     </article>
   )
 }

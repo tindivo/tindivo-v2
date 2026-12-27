@@ -34,15 +34,28 @@ Cola de pedidos por tomar, su pedido en curso, **Entregas**, rendición de **efe
 cumplir el tope al traspasar un pedido (`assignment_rules.maxOccupancySlotsPerDriver`, migración `0130`); `maxOrdersPerDriver` está
 sembrado y ninguna función lo lee.
 
+**Tomar** (2026-12-26): se toma deslizando la tarjeta a la derecha, y cada tarjeta de «En espera» que se puede tomar lo dice al pie:
+«Desliza → para tomar». La bloqueada (mochila llena, otro pedido va primero, tope de entregas) no se desliza y dice el motivo.
+
+**El cliente no salió**: se reporta desde la hoja de cobro o desde la ficha («Reportar que no apareció»), y en los dos sitios el primer
+toque no envía nada (2026-12-27): dice «Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una falta.» y se confirma con
+«Sí, el cliente no salió», que tarda un instante en activarse para que un doble toque no reporte. Con el pago ya confirmado no habla de
+falta, porque el servidor no la pone (`0306`).
+Los 5 minutos de ese texto son fijos; los que exige el servidor son `timers.noShowWaitMinutes`, contados desde «Llegué a la puerta».
+
 **Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
 tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.
 Una entrega o un «no apareció» se guarda siempre antes de enviarse (2026-12-26): si mientras tanto entra otra cuenta o se
 cierra la app, sale después a nombre de quien la tocó. Si el teléfono no puede guardarla, sale igual y se avisa. Tampoco depende
 de la pantalla que la envió: si el servidor falla (5xx, 401, sin red) queda pendiente con un aviso y sale sola; si la niega, queda
-un aviso con el motivo. Mientras una viaja o está pendiente, ninguna pantalla ofrece cobrar ni cerrar otra vez. Un «soltar»
+un aviso con el motivo. Mientras una viaja o está pendiente, ninguna pantalla ofrece cobrar ni cerrar otra vez. Si se cerró el pedido
+sin señal y el inicio no está en el teléfono (la ficha se abrió con una recarga o desde un aviso), la ficha se queda en «Falta
+confirmar» con el aviso, y va al inicio cuando vuelve la señal (2026-12-27); si el servidor la niega, se queda en la ficha para
+volver a registrar la entrega. Un «soltar»
 lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si después marcó «Llegué» o si lo soltó y lo volvió a tomar
 (`0306`), o si el pedido pasó a otro motorizado y volvió (`0313`). En Entregas los pasos no se guardan en el teléfono: sin señal
-se dice y se toca otra vez. Cada uno lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a
+se dice y se toca otra vez. Si se entregó, soltó o reportó y la señal se va antes de salir, la ficha muestra cómo quedó y va al
+inicio cuando vuelve (2026-12-27). Cada uno lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a
 aceptar (`0313`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
 - Si el reloj del teléfono salta más de 45 segundos, una acción puede no esperar a la anterior.

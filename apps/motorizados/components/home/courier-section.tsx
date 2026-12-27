@@ -4,6 +4,7 @@ import { ApiError } from '@tindivo/api-client'
 import type { CourierStatus, DriverCourierOrderView } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
+import { rememberOpened } from '@/lib/go-home'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { CourierCard, isPicked } from './courier-card'
 import { errorText, needsPayment, PaymentSheet, ProblemSheet, sendStep } from './courier-steps'
@@ -46,7 +47,10 @@ export function CourierAvailableItem({
       order={order}
       variant="available"
       blockedReason={blockedReason}
-      onOpen={() => router.push(`/entrega/${order.id}`)}
+      onOpen={() => {
+        rememberOpened(order.id)
+        router.push(`/entrega/${order.id}`)
+      }}
     />
   )
 
@@ -201,7 +205,10 @@ export function CourierMineItem({
         <CourierCard
           order={order}
           variant="mine"
-          onOpen={() => router.push(`/entrega/${order.id}`)}
+          onOpen={() => {
+            rememberOpened(order.id)
+            router.push(`/entrega/${order.id}`)
+          }}
         />
       </SwipeCard>
 

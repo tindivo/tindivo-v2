@@ -8,6 +8,7 @@ import type { OrderDetailResponse } from '@/lib/types'
 import { CollectCard } from './collect-card'
 import { CustomerCard } from './customer-card'
 import { DestinationCard } from './destination-card'
+import { NoShowConfirm } from './no-show-confirm'
 import { WhatsAppSheet } from './whatsapp-sheet'
 
 /** Momento 3 (picked_up): destino + cliente + cobro. Online = mapa; manual = referencia. */
@@ -26,6 +27,7 @@ export function MomentPickedUp({
 
   const [now, setNow] = useState(() => Date.now())
   const [whatsappOpen, setWhatsappOpen] = useState(false)
+  const [noShowArmed, setNoShowArmed] = useState(false)
 
   useEffect(() => {
     if (!order.arrivedAtCustomerAt) return
@@ -67,23 +69,34 @@ export function MomentPickedUp({
               : `Esperando respuesta del cliente (${countdownFormatted} restante).`}
           </p>
 
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!canNoShow || busy}
-            onClick={onNoShow}
-            className="mt-3 w-full border border-amber-900/25 bg-white/60 text-amber-900 hover:bg-white disabled:opacity-100 disabled:text-amber-900/70"
-          >
-            <Icon name={canNoShow ? 'person_off' : 'schedule'} size={18} />
-            {canNoShow ? (
-              'Reportar que no apareció'
-            ) : (
-              <>
-                Cliente no responde{' '}
-                <span className="font-mono tabular-nums">{countdownFormatted}</span>
-              </>
-            )}
-          </Button>
+          {noShowArmed && canNoShow ? (
+            <div className="mt-3">
+              <NoShowConfirm
+                order={order}
+                busy={busy}
+                onConfirm={onNoShow}
+                onCancel={() => setNoShowArmed(false)}
+              />
+            </div>
+          ) : (
+            <Button
+              size="lg"
+              variant="ghost"
+              disabled={!canNoShow || busy}
+              onClick={() => setNoShowArmed(true)}
+              className="mt-3 w-full border border-amber-900/25 bg-white/60 text-body text-amber-900 hover:bg-white disabled:opacity-100 disabled:text-amber-900/70"
+            >
+              <Icon name={canNoShow ? 'person_off' : 'schedule'} size={18} />
+              {canNoShow ? (
+                'Reportar que no apareció'
+              ) : (
+                <>
+                  Cliente no responde{' '}
+                  <span className="font-mono tabular-nums">{countdownFormatted}</span>
+                </>
+              )}
+            </Button>
+          )}
         </Card>
       )}
 

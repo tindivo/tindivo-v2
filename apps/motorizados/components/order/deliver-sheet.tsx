@@ -1,13 +1,14 @@
 'use client'
 
 import { BottomSheet, Button, cn, Icon } from '@tindivo/ui'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { soles } from '@/lib/format'
 import { needsRecheck, paymentRealForConfirmed, submitDecision } from '@/lib/orders/door-payment'
 import { moneyLine } from '@/lib/orders/presentation'
 import { useDoorPayment } from '@/lib/orders/use-door-payment'
 import { changeDue } from '@/lib/payment'
 import type { OrderDetailResponse } from '@/lib/types'
+import { NoShowConfirm } from './no-show-confirm'
 import { YapeQr } from './yape-qr'
 
 export type PaymentReal = 'paid_prepaid' | 'paid_cash' | 'paid_yape' | 'paid_mixed'
@@ -112,6 +113,12 @@ export function DeliverSheet({
   const [yapePart, setYapePart] = useState(order.yapeAmount?.toFixed(2) ?? '')
   const [paysWith, setPaysWith] = useState('')
   const [noShowArmed, setNoShowArmed] = useState(false)
+  // Con la hoja llena la confirmación crece por debajo de lo que se ve. Al final del todo se ve entera, y «Cancelar»
+  // queda donde estaba el dedo.
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (noShowArmed && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
+  }, [noShowArmed])
 
   const num = (raw: string) => {
     const n = Number.parseFloat(raw.replace(',', '.').replace(/[^0-9.]/g, ''))
@@ -192,7 +199,7 @@ export function DeliverSheet({
 
   return (
     <BottomSheet open label={titulo} onClose={onClose}>
-      <div className="max-h-[85vh] overflow-y-auto p-5 pb-7">
+      <div ref={scroller} className="max-h-[85vh] overflow-y-auto p-5 pb-7">
         <h2 className="font-display text-title font-bold tracking-tight">{titulo}</h2>
 
         {justConfirmed && confirmedByBusiness && (
@@ -351,33 +358,20 @@ export function DeliverSheet({
             // alarma permanente en una pantalla que casi siempre acaba bien.
             <Button
               variant="ghost"
-              size="sm"
-              className="w-full text-ink-muted"
+              size="lg"
+              className="w-full text-body text-ink-muted"
               onClick={() => setNoShowArmed(true)}
             >
               <Icon name="person_off" size={20} />
               El cliente no apareció
             </Button>
           ) : (
-            <div>
-              {/* Misma regla que `advance_order` (0306): sin falta solo con
-                  `payment_verified_at`; un prepago manual no lo tiene. Vale
-                  también la confirmación que trajo la relectura aunque las
-                  props sigan viejas (D-003): es el mismo `payment_verified_at`. */}
-              <p className="text-caption text-ink-muted">
-                {order.paymentVerifiedAt || confirmedByBusiness
-                  ? 'Espera 5 min e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.'
-                  : 'Espera 5 min e intenta contactar. Reportar genera un strike al cliente.'}
-              </p>
-              <div className="mt-2 flex gap-2">
-                <Button variant="danger" className="flex-1" disabled={busy} onClick={onNoShow}>
-                  Sí, reportar no-show
-                </Button>
-                <Button variant="outline" className="flex-1" onClick={() => setNoShowArmed(false)}>
-                  Cancelar
-                </Button>
-              </div>
-            </div>
+            <NoShowConfirm
+              order={order}
+              busy={busy}
+              onConfirm={onNoShow}
+              onCancel={() => setNoShowArmed(false)}
+            />
           )}
         </div>
       </div>

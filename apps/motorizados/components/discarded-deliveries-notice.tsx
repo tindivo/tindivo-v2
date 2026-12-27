@@ -46,13 +46,14 @@ function noticeText(d: DiscardedDeliveryNotice): string {
       : `No se soltó el pedido${number}: sigue a tu cargo. Suéltalo otra vez si aún quieres.`
   }
   const noShow = d.action === 'no_show'
-  const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${number && ` de${number}`}`
+  const of = number && ` de${number}`
+  const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${of}`
   const dontCharge = noShow ? '' : ' No vuelvas a cobrar.'
   if (d.unsaved) {
     return `No sabemos si tu ${what} se registró y el teléfono no pudo guardar el intento. Mira el pedido antes de registrarlo otra vez.${dontCharge}`
   }
   return d.pending
-    ? `Tu ${what} aún no se confirma. La app lo seguirá enviando.${dontCharge}`
+    ? `Tu ${noShow ? 'reporte' : 'entrega'}${of} aún no se confirma. La app lo seguirá enviando.${dontCharge}`
     : `Tu ${what} no se registró: ${d.detail}`
 }
 
