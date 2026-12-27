@@ -39,9 +39,12 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
-### 0.2 La versión final (`0302`–`0311`): qué mirar antes y después
+### 0.2 La versión final (`0272`–`0313`): qué mirar antes y después
 
-**Antes del push**, solo lectura. Si devuelve filas, la `0307` se niega y no cambia nada: decide cada una antes.
+La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
+guía**. Aquí queda el detalle de la `0307`.
+
+**Antes del push de la `0307`**, solo lectura. Si devuelve filas, se niega y no cambia nada: decide cada una antes.
 
 ```sql
 -- Tablas o vistas de otro dueño, y permisos de escritura por columna de anon o authenticated.
@@ -74,7 +77,7 @@ select c.oid::regclass as cual, c.relowner::regrole as duenio,
                     where p.migration = '0307' and p.item = format('relacl:public.%I', c.relname));
 ```
 
-**El mismo día, al publicar el panel de negocios:** llama a cada negocio y que **recargue todas las pestañas del panel**, en
+**El mismo día, al publicar el panel de negocios** (después de que cada motorizado recargó su app): llama a cada negocio y que **recargue todas las pestañas del panel**, en
 todas sus computadoras y tablets. Una pestaña sin recargar crea pedidos igual, pero ahí un aviso de «¿ya lo
 registraste?» puede valer para otra pestaña del mismo navegador (DA-34).
 
@@ -128,8 +131,8 @@ development), `apps/api` exige además **`OTP_PHONE_HMAC_SECRET`**, **`UPSTASH_R
   **apagado por defecto**: poner Upstash NO lo activa. Si algún día se configura Upstash y se quiere el límite
   público, hay que poner **también** `RATE_LIMIT_PUBLIC_ENABLED=true`. El límite por número de OTP no depende de
   este flag.
-- **Build Command en Vercel (confirmar en el panel, [tú]).** El repo no tiene `vercel.json` ni sobrescribe el
-  comando de build; la puerta vive en el script `build` de `apps/api/package.json` (`node
+- **Build Command en Vercel (confirmar en el panel, [tú]).** Los `vercel.json` del repo no sobrescriben el
+  comando de build (solo deciden qué ramas se construyen); la puerta vive en el script `build` de `apps/api/package.json` (`node
   scripts/check-sms-config.mjs && next build`). En el proyecto `tindivo-api`, Settings > Build & Development >
   **Build Command** debe estar **sin sobrescribir** (o ser `pnpm build` / `turbo build`), **no** `next build` a
   secas: con eso la puerta no corre.
@@ -285,11 +288,13 @@ Nace **apagado**: sin `push_retry.since` el cron no hace nada. Orden (no lo camb
 
 1. `supabase db push` (la 0272 es aditiva; la función desplegada sigue funcionando, pero aún no marca el final).
 2. `supabase functions deploy send-push` (la que llama a `complete_push_event`).
-3. Enciende (SQL de escritura contra `tindivo-prod`, ejecutado por ti; `<hora UTC ISO del deploy>` = la del paso 2):
+3. **Espera al menos 1 minuto** desde el deploy, para que drenen las instancias viejas, y enciende con la hora de **ese
+   momento**, no la del deploy (SQL de escritura contra `tindivo-prod`, ejecutado por ti):
 
    ```sql
    update public.app_settings
-      set value = jsonb_set(value, '{since}', to_jsonb('<hora UTC ISO del deploy>'::text)), updated_at = now()
+      set value = jsonb_set(value, '{since}', to_jsonb(to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))),
+          updated_at = now()
     where key = 'push_retry';
    ```
 
@@ -329,7 +334,8 @@ configuración manual en dashboards:
      `http://localhost:3000/auth/callback` y `https://tindivo.com/auth/callback`.
 3. **Cuentas nuevas solo con Google (migración 0279)**. Con «Confirm email» apagado, el alta por correo
    permite preapropiar la cuenta de otra persona; el hook la cierra sin tocar la contraseña del personal.
-   - **Primero** `supabase db push` con la 0279 (crea `auth_hooks.before_user_created`). **Después**:
+   - **Primero** `supabase db push` con la 0279 (crea `auth_hooks.before_user_created`) y la web del cliente nueva publicada: la
+     anterior todavía da de alta por correo. **Después**:
      Authentication → Hooks → «Before User Created» → Postgres → esquema `auth_hooks`, función
      `before_user_created` → activar.
      Al revés, GoTrue no encuentra la función y falla TODA alta, también la de Google.
@@ -383,7 +389,7 @@ todo lo guardado. Si no se puede, la mínima es `b87e5aa1` en las dos webs:
 |---|---|---|
 | `b87e5aa1` o posterior | Sale con su dueño, y un «soltar» viejo caduca | Lo reconoce y usa la misma clave |
 | `c9479390` (motorizados), `a6aae8d4` (panel) | La entrega sale, pero **también un «soltar» de hace horas**: el pedido cambia de manos | No lo reconoce: avisa una vez y el siguiente toque lo crea con otra clave |
-| `66658c34` (la de producción hasta esta entrega) | No lo ve: no sale nada, tampoco los avisos de «no se registró» | No lo ve ni avisa: **lo duplica** |
+| `a0ef7091` (`main`, lo que hay en producción hasta esta entrega) y `66658c34` | No lo ve: no sale nada, tampoco los avisos de «no se registró» | No lo ve ni avisa: **lo duplica** |
 
 `b87e5aa1` puede enviar una entrega antes que su recojo; el servidor la niega y se avisa.
 
@@ -448,7 +454,9 @@ Apunta el apex `tindivo.com` + los CNAME `api`/`negocios`/`motorizados`/`admin` 
 
 - Sirve el endpoint `https://apiv2.tindivo.com/api/inngest`.
 - Registra la app en Inngest Cloud con la signing key. Quita `INNGEST_DEV=1` en prod.
-- Funciones: `order-acceptance-timeout`, `cash-settlement-auto-confirm`, `order-validation-timeout`, `order-prepay-timeout`.
+- Funciones: `order-acceptance-timeout`, `order-validation-timeout`, `order-prepay-timeout`,
+  entre otras (la lista completa, en `apps/api/lib/inngest/functions.ts`). La versión final añade `apply-data-retention-cron`, que borra
+  datos vencidos: **se pausa en cuanto aparece** ([`ventana-prod.md`](ventana-prod.md), paso 11).
 
 ## 6. Seeds de go-live
 

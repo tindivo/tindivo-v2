@@ -1,10 +1,14 @@
-# Revertir y recuperar la versión final (migraciones 0302–0311)
+# Revertir y recuperar el pago único de la versión final (migraciones 0302–0311)
 
 > Verificado: 2026-12-25 · base local (Supabase CLI 2.109.1, `supabase-go`), con `scripts/version-final-recuperacion.mjs ensayar` ·
 > **nunca se ha ejecutado contra un remoto**
 
 Para cuando las migraciones `0302`–`0311` ya están en producción y hay que quitarlas, o volver a ponerlas después. Las
 reglas del pago viven en `Docs/producto/pagos/capacidad.md`; aquí solo está el cómo.
+
+**No devuelve producción a como estaba.** La versión final son 34 migraciones (`0272`–`0313`,
+[`ventana-prod.md`](ventana-prod.md)) y aquí solo se deshacen de la `0302` a la `0310`. Las demás se quedan, y la `0273`–`0278`, la
+`0282`–`0287`, la `0291`, la `0293` y la `0301` no tienen archivo para revertirlas: se corrigen con una migración nueva.
 
 **Quién:** cada `supabase db push` a producción lo corre Jesús, o quien Jesús autorice para ese push exacto. Es un
 cambio de dinero: pasa antes por Codex (`Docs/operacion/codex-auditor.md`). **Cuándo:** revertir y recuperar, fuera del
@@ -37,9 +41,9 @@ la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escrib
 
 **La `0312` no se revierte.** Ata los avisos de cada navegador y de cada app a su sesión (`session_id` en
 `push_subscriptions` y `push_devices`), no toca nada de la `0302` a la `0311` y la API de esta entrega la necesita para
-activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Para
-quitarla sola, primero va la API anterior y después `supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`,
-copiado a una migración nueva: no borra ningún registro.
+activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Existe
+`supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`, pero exige antes una API que no la use, y la de
+`main` (`a0ef7091`) no sirve a las webs ni al APK nuevos: un fallo se corrige con una migración nueva.
 
 **Antes del push de la `0312`**, dos comprobaciones; si falla cualquiera, no se aplica: se mira primero.
 
@@ -67,9 +71,8 @@ ellas, los avisos: la tablet no suena con los pedidos nuevos hasta que alguien v
 **La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
 `heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la
 necesita para los pasos de Entregas. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a
-pedir. Para quitarla sola, primero va la API anterior y después
-`supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, copiado a una migración nueva: no cambia
-ningún dato. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
+pedir. Existe `supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, con el mismo límite que el de la
+`0312`: un fallo se corrige con una migración nueva. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
@@ -82,7 +85,8 @@ que la base ya se recuperó. Ojo con las tablas creadas después: la `0307` les 
 
 ## Revertir
 
-**La API y motorizados NO se bajan.** Con el APK nuevo publicado, la API de `66658c34` no sirve: ese Android exige en
+**La API y motorizados NO se bajan.** La API de `main` (`a0ef7091`) no sirve a las webs nuevas, que llaman a rutas que no tiene,
+ni al APK nuevo: ese Android exige en
 `prepay-info` `totalText`, `currency`, `proofOptional`, `canUploadProof`, `paymentProofStatus` y `paymentVerifiedAt`, y saca
 el plazo del pedido de `currentWait`. No hace falta escribir otra versión: la API de esta entrega sirve contra la base
 revertida. Lo prueba `api-contra-base-revertida.integration.test.ts` con la base revertida de verdad: cotizar, crear,
