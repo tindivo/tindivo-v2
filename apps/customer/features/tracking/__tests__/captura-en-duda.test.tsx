@@ -898,13 +898,124 @@ describe('se acabó el tiempo para pagar', () => {
       vencido(p)
     })
 
-    it('si el servidor deja de dar plazo, vuelve a verse cómo pagar', async () => {
+    it.each([
+      ['se canceló', { status: 'cancelled' }],
+      ['otro aparato mandó la captura', { status: 'validando', proofAttempt: 1 }],
+      ['el servidor no pudo leer los plazos', {}],
+    ])('vencido, y %s entre una lectura y otra: no vuelve a mandar pagar', async (_n, cambio) => {
       const p = await abrir()
       await avanza(p, 60_000)
       vencido(p)
-      red.responde[DETALLE] = () => contesta({ ...detalle(), currentWait: null })
+      // El detalle ya lo sabe; el seguimiento va atrás.
+      const bien = red.responde[DETALLE]
+      red.responde[DETALLE] = () => contesta({ ...detalle(), ...cambio, currentWait: null })
+      await p.volver()
+      vencido(p)
+      await avanza(p, 24_000)
+      vencido(p)
+      // Un plazo nuevo sí lo levanta.
+      if (bien) red.responde[DETALLE] = bien
+      pedido = { ...pedido, awaitingPaymentAt: hace(0) }
       await avanza(p, 8_000)
+      sePuedePagar(p)
+    })
+
+    it.each([
+      ['otro intento', () => rechazada(AJENA)],
+      ['otro plazo', () => pedido],
+    ])('vencido, y empieza %s del que no se sabe el plazo: se enseña cómo pagar', async (_n, otro) => {
+      const p = await abrir()
+      await avanza(p, 60_000)
+      vencido(p)
+      pedido = { ...otro(), awaitingPaymentAt: hace(0) }
+      red.responde[DETALLE] = () => contesta({ ...detalle(), currentWait: null })
+      await p.volver()
       comoSiempre(p)
+    })
+
+    it('si deja de dar el plazo antes de que venza, no se esconde cómo pagar', async () => {
+      const p = await abrir()
+      await avanza(p, 30_000)
+      red.responde[DETALLE] = () => contesta({ ...detalle(), currentWait: null })
+      await avanza(p, 40_000)
+      comoSiempre(p)
+    })
+
+    describe('al abrir, con la hora del celular pasada del plazo', () => {
+      /** Mientras no contesta: ni a quién pagar, ni la subida, ni que venció. */
+      function sinDecidir(p: Pestana) {
+        expect(p.texto()).not.toContain(NUMERO)
+        expect(p.texto()).not.toMatch(/paga ahora|te toca pagar|realiza tu pago|procesando/i)
+        expect(p.texto()).not.toMatch(/subir|se acabó el tiempo|no pudimos|si ya pagaste/i)
+        expect(cuantas(p, 'Escríbenos')).toBe(1)
+      }
+      const colgar = () => {
+        const { espera: colgada, soltar } = pausa<Response>()
+        red.responde[DETALLE] = () => colgada
+        return soltar
+      }
+
+      it.each<[string, number, () => Response, (p: Pestana) => void]>([
+        ['queda tiempo', 5, () => contesta(detalle()), sePuedePagar],
+        ['venció', 15, () => contesta(detalle()), vencido],
+        ['no se pudo leer', 5, () => problema(500, 'internal'), comoSiempre],
+      ])('espera la primera respuesta: %s', async (_n, minutos, respuesta, queda) => {
+        adelanto = 20
+        pedido = { ...espera(), awaitingPaymentAt: hace(minutos) }
+        const soltar = colgar()
+        const p = await abrir()
+        sinDecidir(p)
+        soltar(respuesta())
+        await p.descansa()
+        queda(p)
+      })
+
+      it('no espera más de tres segundos, y si después dice que venció, se esconde', async () => {
+        pedido = { ...espera(), awaitingPaymentAt: hace(16) }
+        const soltar = colgar()
+        const p = await abrir()
+        sinDecidir(p)
+        await p.descansa(3_050)
+        comoSiempre(p)
+        soltar(contesta(detalle()))
+        await p.descansa()
+        vencido(p)
+      })
+
+      it('vencido de verdad: el número no se pinta ni un instante', async () => {
+        pedido = { ...espera(), awaitingPaymentAt: hace(16) }
+        const pintado: string[] = []
+        const mira = new MutationObserver((cambios) => {
+          for (const { addedNodes, target } of cambios) {
+            for (const n of addedNodes) pintado.push(n.textContent ?? '')
+            pintado.push(target.nodeType === Node.TEXT_NODE ? (target.textContent ?? '') : '')
+          }
+        })
+        mira.observe(document.body, { childList: true, subtree: true, characterData: true })
+        const soltar = colgar()
+        const p = await abrir()
+        soltar(contesta(detalle()))
+        await p.descansa()
+        vencido(p)
+        mira.disconnect()
+        expect(pintado.join()).toContain('Se acabó el tiempo')
+        expect(pintado.join()).not.toMatch(new RegExp(`${NUMERO}|Paga ahora`))
+      })
+
+      it('con la hora sin pasar del plazo no espera a nadie', async () => {
+        colgar()
+        sePuedePagar(await abrir())
+      })
+    })
+
+    it('entró otra cuenta en el navegador: no se pide con su sesión', async () => {
+      const p = await abrir()
+      entra('cliente-b')
+      await avanza(p, 24_000)
+      expect(red.llegaron.filter((l) => l.startsWith('cliente-b') && l.endsWith(DETALLE))).toEqual(
+        [],
+      )
+      sePuedePagar(p)
     })
 
     it.each([

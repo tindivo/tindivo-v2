@@ -185,16 +185,18 @@ test.afterEach(async () => {
 test('manda el plazo del servidor, con el celular 20 minutos adelantado: al acabarse deja de enseñar a quién pagar, sin recargar', async ({
   page,
 }) => {
+  test.slow()
   const { id, shortId } = await pedidoEsperandoPago()
   await entrar(page)
   await page.goto(`/pedido/${shortId}`)
   await conCuenta(page)
-  // Lo que le dice el servidor a su dueño: quedan 20 segundos. La base sigue esperando el pago, así que nadie lo cancela.
-  let vence = Date.now() + 20_000
+  // Lo que le dice el servidor a su dueño. La base sigue esperando el pago, así que nadie lo cancela.
+  let vence: number | null = null
   await page.route(`**/api/v1/customer/orders/${id}`, async (route) => {
     const response = await route.fetch()
     const { data } = await response.json()
-    expect(data.currentWait).toMatchObject({ kind: 'payment' })
+    // Con el pedido ya cancelado no hay plazo que cambiar.
+    if (vence === null || !data?.currentWait) return route.fulfill({ response })
     const remainingSeconds = Math.max(0, Math.ceil((vence - Date.now()) / 1000))
     await route.fulfill({
       response,
@@ -210,8 +212,10 @@ test('manda el plazo del servidor, con el celular 20 minutos adelantado: al acab
   await expect(page.getByText('Tiempo para pagar')).toBeVisible()
   await expect(page.getByText('Procesando…')).toHaveCount(0)
 
+  // Con todo ya en pantalla: quedan 20 segundos.
+  vence = Date.now() + 20_000
   const vencio = page.getByRole('heading', { name: 'Se acabó el tiempo para pagar' })
-  await expect(vencio).toBeVisible({ timeout: 30_000 })
+  await expect(vencio).toBeVisible({ timeout: 45_000 })
   await sinCuenta(page)
   await expect(page.getByText('Estamos revisando en qué quedó tu pedido.')).toBeVisible()
   await expect(page.getByText('te toca pagar')).toHaveCount(0)

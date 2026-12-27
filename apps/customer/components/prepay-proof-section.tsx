@@ -42,6 +42,8 @@ interface Props {
   countdown: CountdownBarView | null
   /** El servidor dice que ese tiempo se acabó, y todavía no cancela. */
   expired: boolean
+  /** Falta que el servidor diga si está a tiempo: como mientras cargan los datos, y sin la subida. */
+  checking: boolean
   onProofUploaded: () => void
   /** A quién y cuánto se paga (`lib/use-prepay-info.ts`). */
   prepayInfo: PrepayInfoView
@@ -56,9 +58,13 @@ export function PrepayProofSection({
   sending,
   countdown,
   expired,
+  checking,
   onProofUploaded,
-  prepayInfo: { info, problem, reload },
+  prepayInfo,
 }: Props) {
+  const { reload } = prepayInfo
+  const info = checking ? null : prepayInfo.info
+  const problem = checking ? null : prepayInfo.problem
   const [uploading, setUploading] = useState(false)
   const [proof, setProof] = useState<ChosenProof | null>(null)
   /** En qué quedó el último envío de la captura elegida, y el intento que era. */
@@ -92,6 +98,7 @@ export function PrepayProofSection({
   const hold = inDoubt || busy || closed
   /** Quien ya tocó enviar sigue en lo suyo; a los demás no se les enseña a quién pagar. */
   const late = expired && !hold
+  const noOffer = late || (checking && !hold)
 
   /**
    * Se levantó la duda (rechazaron la captura enviada, o «Todavía no pagué» en cualquier pestaña): se empieza de nuevo,
@@ -387,7 +394,7 @@ export function PrepayProofSection({
           )}
           {/* La zona grande sigue estando para quien baje hasta aqui, pero ya no
               es la unica via: el boton de verdad es la barra fija. */}
-          {!previewUrl && !hold && !late && (
+          {!previewUrl && !hold && !noOffer && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -443,7 +450,7 @@ export function PrepayProofSection({
         quien sabe dónde termina la página.
       */}
       {/* Vencido solo queda para quien ya había elegido su captura: el servidor la recibe hasta que cancela. */}
-      {!closed && (!late || proof) && (
+      {!closed && (!noOffer || proof) && (
         <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-ink/[0.06] bg-white/90 backdrop-blur-md">
           <div className="mx-auto max-w-[768px] px-4 py-3">
             <Button
@@ -464,7 +471,7 @@ export function PrepayProofSection({
       )}
 
       {/* Lightbox Zoom Modal. El QR abierto en grande también se retira. */}
-      {zoomUrl && ((!hold && !late) || zoomUrl === previewUrl) && (
+      {zoomUrl && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
         <div
           role="dialog"
           aria-modal="true"

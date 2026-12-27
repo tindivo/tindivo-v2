@@ -52,8 +52,10 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const router = useRouter()
   const { data, error, ownedId, ownNote, load, cancel } = useTracking(shortId)
   const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
-  const plazoDePago = usePaymentWait(
+  const captura = useProofNote(shortId)
+  const { wait: plazoDePago, pending: preguntando } = usePaymentWait(
     esperaPago ? ownedId : null,
+    captura.account,
     data?.proofAttempt ?? 0,
     data?.awaitingPaymentAt,
   )
@@ -97,11 +99,16 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
    * Ya tocó enviar una captura y no consta qué pasó con ella: quizá ya transfirió. Nada de esta pantalla le puede volver
    * a pedir que pague: ni la tarjeta, ni el hero, ni el aviso de «ya puedes pagar».
    */
-  const captura = useProofNote(shortId)
   const capturaEnDuda = esperaPago && isProofInDoubt(captura.note, data.proofUrl)
   const cobro = usePrepayInfo(esperaPago ? ownedId : null)
-  /** Le toca pagar y todavía no se sabe a quién: tampoco se le manda. */
-  const sinCuenta = esperaPago && !cobro.info
+  /**
+   * Para la hora del celular ya venció y el servidor todavía no contesta (o contestó y el reloj aún no lo pinta): un
+   * momento como si faltaran los datos, sin decir que venció.
+   */
+  const comprobando =
+    esperaPago && !fromServer && (preguntando || plazoDePago !== null) && paymentExpired(countdown)
+  /** Le toca pagar y todavía no se sabe a quién, o si está a tiempo: tampoco se le manda. */
+  const sinCuenta = esperaPago && (!cobro.info || comprobando)
   /**
    * Se acabó el tiempo, lo dice el servidor, y aún no cancela: nada manda pagar. Por la hora del celular no se esconde
    * cómo pagar: puede estar adelantada.
@@ -202,6 +209,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   proofSending={captura.sending}
                   countdown={countdown}
                   expired={vencido}
+                  checking={comprobando}
                   onProofUploaded={load}
                   prepayInfo={cobro}
                 />
@@ -237,7 +245,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               cancellable={cancellable}
               helpAbove={capturaEnDuda || vencido}
               noAccount={sinCuenta}
-              paymentExpired={paymentExpired(countdown)}
+              paymentExpired={paymentExpired(countdown) && !comprobando}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>

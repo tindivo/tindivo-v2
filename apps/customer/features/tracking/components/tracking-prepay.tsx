@@ -26,6 +26,8 @@ interface TrackingPrepayProps {
   countdown: CountdownView | null
   /** El servidor dice que se acabó el tiempo para pagar. */
   expired: boolean
+  /** Falta que el servidor diga si está a tiempo. */
+  checking: boolean
   onProofUploaded: () => void
   /** A quién y cuánto se paga. */
   prepayInfo: PrepayInfoView
@@ -39,6 +41,7 @@ export function TrackingPrepay({
   proofSending,
   countdown,
   expired,
+  checking,
   onProofUploaded,
   prepayInfo,
 }: TrackingPrepayProps) {
@@ -136,6 +139,7 @@ export function TrackingPrepay({
             sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
             expired={expired}
+            checking={checking}
             countdown={
               countdown
                 ? {
