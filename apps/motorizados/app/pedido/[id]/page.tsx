@@ -4,7 +4,7 @@ import { ApiError } from '@tindivo/api-client'
 import { canalUnico } from '@tindivo/supabase'
 import { BottomActionBar, Button, Icon, ScreenHeader } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
-import { use, useCallback, useEffect, useState } from 'react'
+import { use, useCallback, useEffect, useRef, useState } from 'react'
 import { notifyDriverSuccess } from '@/components/driver-toast'
 import { BusinessCard } from '@/components/order/business-card'
 import { ChangeHeadsUp } from '@/components/order/change-heads-up'
@@ -23,6 +23,7 @@ import { useNow } from '@/hooks/use-now'
 import { api } from '@/lib/api'
 import { isValidPePhone, waLink } from '@/lib/deeplinks'
 import { quickPosition } from '@/lib/geo'
+import { goHome } from '@/lib/go-home'
 import { getOptimistic, paintedStatus } from '@/lib/offline-queue'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { prematureMinutes } from '@/lib/orders/phase'
@@ -44,6 +45,9 @@ type Mode =
   | 'heading'
   | 'waiting'
   | 'picked_up'
+
+/** Cada cuánto se reintenta volver al inicio, o leer el pedido, mientras no haya señal. */
+const RETRY_MS = 5000
 
 export default function PedidoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -68,27 +72,30 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
     phone: string
   } | null>(null)
 
-  const load = useCallback(async () => {
+  /** `true` si el servidor contestó y se pintó lo que dijo. */
+  const load = useCallback(async (): Promise<boolean> => {
     // Una lectura que sale con una sesión y responde en otra no se pinta, ni su error (revisión ajena del lote D,
     // punto 3): la nueva sesión ya pidió la suya.
     const epoch = sessionEpoch()
     try {
       const res = await api.get<{ data: OrderDetailResponse }>(`/driver/orders/${id}`)
-      if (sessionEpoch() !== epoch) return
+      if (sessionEpoch() !== epoch) return false
       markReadEpoch(res.data.order, epoch)
       setDetail(res.data)
       setGone(false)
       setLoadError(null)
+      return true
     } catch (err) {
-      if (sessionEpoch() !== epoch) return
+      if (sessionEpoch() !== epoch) return false
       if (err instanceof ApiError && err.status === 404) {
         // Transferido a otro driver, cancelado o inexistente: ya no es nuestro.
         setGone(true)
-        return
+        return true
       }
       setLoadError(
         err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo cargar',
       )
+      return false
     }
   }, [id])
 
@@ -142,8 +149,53 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   // Estado efectivo (cola offline puede ir adelantada al servidor).
   const status = detail && paintedStatus(detail.order.status, getOptimistic()[detail.order.id])
 
-  /** Ya se tocó «entregado» o «no apareció» y falta que el servidor lo confirme: no se ofrece otra vez. */
-  const closing = useIsClosing(id)
+  /**
+   * Ya se tocó «entregado» o «no apareció» y falta que el servidor lo confirme: no se ofrece otra vez. Tampoco cuando ya
+   * salió de la cola y aún no se ha leído cómo quedó: el detalle de antes volvería a ofrecer el cobro.
+   */
+  const sending = useIsClosing(id)
+  const [unread, setUnread] = useState(false)
+  const closing = sending || unread
+  useEffect(() => {
+    if (sending) return setUnread(true)
+    if (!unread) return
+    let current = true
+    const read = async () => {
+      if ((await load()) && current) setUnread(false)
+    }
+    void read()
+    const retry = window.setInterval(() => void read(), RETRY_MS)
+    return () => {
+      current = false
+      window.clearInterval(retry)
+    }
+  }, [sending, unread, load])
+
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const tryHome = useCallback(() => goHome(router, id, () => mounted.current), [router, id])
+
+  /** Cerró el pedido sin señal y el inicio no está en el teléfono (M-1): espera aquí, y va en cuanto se pueda. */
+  const [stranded, setStranded] = useState(false)
+  useEffect(() => {
+    if (!stranded) return
+    const retry = () => void tryHome()
+    window.addEventListener('online', retry)
+    const timer = window.setInterval(retry, RETRY_MS)
+    return () => {
+      window.removeEventListener('online', retry)
+      window.clearInterval(timer)
+    }
+  }, [stranded, tryHome])
+  // Ya se sabe cómo quedó: la ficha vuelve a decir lo que hay.
+  useEffect(() => {
+    if (!closing) setStranded(false)
+  }, [closing])
 
   const mode: Mode = gone
     ? 'lost'
@@ -152,8 +204,8 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         ? 'error'
         : 'loading'
       : closing &&
-          status !== detail.order.status &&
-          (status === 'delivered' || status === 'cancelled')
+          (stranded ||
+            (status !== detail.order.status && (status === 'delivered' || status === 'cancelled')))
         ? 'closing'
         : status === 'delivered'
           ? 'delivered'
@@ -192,7 +244,9 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       }
       // Encolado no está hecho: lo dice el aviso de «pendiente», y no se celebra.
       if (result === 'queued' && (action === 'deliver' || action === 'no_show')) {
-        router.replace('/')
+        void tryHome().then((left) => {
+          if (!left) setStranded(true)
+        })
         return true
       }
       if (action === 'deliver') {
@@ -284,6 +338,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <LostScreen
         title="Este pedido ya no está disponible"
         body="Fue cancelado o lo tomó otro motorizado."
+        onHome={tryHome}
       />
     )
   }
@@ -294,6 +349,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         icon="schedule"
         title="Falta confirmar"
         body="La app lo seguirá enviando. No tienes que hacer nada."
+        onHome={tryHome}
       />
     )
   }
@@ -303,6 +359,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <LostScreen
         title="No pudimos cargar el pedido"
         body={loadError ?? 'Revisa tu conexión e inténtalo de nuevo.'}
+        onHome={tryHome}
       />
     )
   }
@@ -359,7 +416,10 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col bg-surface pb-48">
-      <ScreenHeader title={headerTitle} onBack={() => router.push('/')} />
+      <ScreenHeader
+        title={headerTitle}
+        onBack={() => (navigator.onLine ? router.push('/') : void tryHome())}
+      />
 
       <div className="flex-1 px-4 pt-1.5">
         {mode === 'preview' && <PreviewSection detail={detail} now={now} />}
@@ -611,7 +671,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         now={now}
         busy={busy || closing}
         onAct={run}
-        onReload={load}
+        onReload={async () => void (await load())}
         onError={setActionError}
       />
 
@@ -624,10 +684,12 @@ function LostScreen({
   title,
   body,
   icon = 'close',
+  onHome,
 }: {
   title: string
   body: string
   icon?: 'close' | 'schedule'
+  onHome: () => void
 }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center px-6 text-center">
@@ -636,7 +698,17 @@ function LostScreen({
       </span>
       <h1 className="mt-5 font-display text-[24px] font-bold tracking-tight">{title}</h1>
       <p className="mt-2 text-[14px] text-ink/55">{body}</p>
-      <Button as="a" href="/" variant="brand" className="mt-6 w-full">
+      <Button
+        as="a"
+        href="/"
+        variant="brand"
+        className="mt-6 w-full"
+        onClick={(e) => {
+          // Sin señal, seguir el enlace es la página de error del navegador.
+          e.preventDefault()
+          onHome()
+        }}
+      >
         Volver al inicio
       </Button>
     </main>

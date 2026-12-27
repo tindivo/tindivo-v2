@@ -6,6 +6,7 @@ import { SourceChip } from '@/components/source-chip'
 import { useDriverTimers } from '@/hooks/use-queue-lead'
 import { getTransferRemaining } from '@/hooks/use-team'
 import { mmss } from '@/lib/format'
+import { rememberOpened } from '@/lib/go-home'
 import {
   buildCardVM,
   type CardVariant,
@@ -212,7 +213,10 @@ export function OrderCard({
       {vm.interactive && (
         <button
           type="button"
-          onClick={() => router.push(`/pedido/${order.id}`)}
+          onClick={() => {
+            rememberOpened(order.id)
+            router.push(`/pedido/${order.id}`)
+          }}
           aria-label={`Ver pedido de ${vm.identity} · ${vm.businessName}`}
           className="absolute inset-0 z-10 cursor-pointer rounded-2xl focus-visible:outline-2 focus-visible:outline-brand focus-visible:outline-offset-2 active:scale-[0.99]"
         />
