@@ -116,7 +116,7 @@ async function salir(
   if (resultado === 'ok' || cerradaAqui) freno.signedOut()
   else if (resultado === 'error' || resultado === 'unconfirmed') freno.release()
   // El servidor contestó pasado el plazo y la cerró: los avisos que se recuperaron se sueltan.
-  if (vencido) void intento.then((tarde) => tarde === 'ok' && freno.signedOut())
+  if (vencido) void intento.then((tarde) => (tarde === 'ok' || cerradaAqui) && freno.signedOut())
   return resultado
 }
 
