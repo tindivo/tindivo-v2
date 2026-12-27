@@ -625,6 +625,28 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `con el local cerrado lo dice cada vez que se toca, nunca que todavia se esta procesando`() =
+        runTest(dispatcher) {
+            val closed = "El restaurante está cerrado ahora. Abre hoy a las 18:00."
+            handlers["POST /customer/orders"] = { reply(409, problem(409, "conflict", closed)) }
+            val vm = ready()
+
+            repeat(2) {
+                vm.confirm()
+                advanceUntilIdle()
+                assertEquals(CheckoutMessage.Server(closed), vm.state.value.message)
+            }
+
+            assertEquals(2, orders().size)
+            assertEquals(
+                "La misma clave: no se duplica nada",
+                1,
+                orders().map { it.headers["Idempotency-Key"] }.toSet().size,
+            )
+            assertNotNull(cartStore.current())
+        }
+
+    @Test
     fun `un envio anterior en vuelo pide esperar`() =
         runTest(dispatcher) {
             val attempt = Attempt(newUuid(), "x", AttemptPhase.InFlight, System.currentTimeMillis(), false)
@@ -692,6 +714,22 @@ class CheckoutViewModelTest : CheckoutHarness() {
             assertTrue(orders().isEmpty())
             assertNull(vm.state.value.createdOrderId)
             assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertTrue("Consta que llegó", vm.state.value.earlierOrderArrived)
+            assertNotNull(cartStore.current())
+        }
+
+    @Test
+    fun `si no se puede saber como esta el pedido de ayer, no se dice que llego`() =
+        runTest(dispatcher) {
+            uncertainSinceYesterday("otra-bolsa")
+            lookup.next = LookupResult.Created(liveOrder().copy(life = OrderLife.Unknown))
+            val vm = ready()
+
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertFalse(vm.state.value.earlierOrderArrived)
             assertNotNull(cartStore.current())
         }
 

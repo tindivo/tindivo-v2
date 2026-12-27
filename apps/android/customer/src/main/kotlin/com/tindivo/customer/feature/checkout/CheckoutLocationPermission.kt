@@ -34,15 +34,25 @@ private val LOCATION_PERMISSIONS =
 /** ¿Este pedido lee la ubicación? Solo el que se paga al recibir en delivery; el prepago y el recojo no la necesitan. */
 internal fun CheckoutUiState.needsLocation(): Boolean = !isPickup && (pay == PayMethod.Cash || pay == PayMethod.Yape)
 
+/**
+ * ¿De la ubicación depende que pueda pagar al recibir? Solo a esa persona se le dice que la comparta (Jesús,
+ * 2026-12-27). Lo dice el servidor: a quien ya es de confianza la cotización no le trae `prepaid` junto a las opciones al
+ * recibir, y si se lo trae porque los importes son dudosos, `GET /customer/payment-options` ya dijo que lo es
+ * ([CheckoutUiState.previousPurchase]). Sin cotización no se sabe y no se dice nada. No cambia qué se lee ni cuándo se
+ * pide el permiso: eso sigue en [needsLocation].
+ */
+internal fun CheckoutUiState.payDependsOnLocation(): Boolean =
+    needsLocation() && !previousPurchase && quote?.options.orEmpty().any { it.method == PayMethod.Prepaid }
+
 /** Qué hace un toque en «Confirmar pedido» respecto al permiso de ubicación. */
 internal enum class ConfirmStep { AskPermission, Ignore, Confirm }
 
-/** La tarjeta que explica para qué se lee la ubicación va solo antes del primer diálogo del sistema. */
+/** Lo que explica para qué se lee la ubicación va solo a quien le sirve y antes del primer diálogo del sistema. */
 internal fun confirmReasonVisible(
-    needsLocation: Boolean,
+    payDependsOnLocation: Boolean,
     asked: Boolean,
     granted: Boolean,
-): Boolean = needsLocation && !asked && !granted
+): Boolean = payDependsOnLocation && !asked && !granted
 
 /** El toque de «Confirmar pedido» y si hay que decir antes para qué se pide la ubicación (barra y sección de pago). */
 internal class ConfirmWithLocation(
@@ -104,7 +114,8 @@ internal fun rememberConfirmWithLocation(
             }
         }
     }
-    return ConfirmWithLocation(onClick, confirmReasonVisible(needsLocation, asked, hasLocationPermission(context)))
+    val showReason = confirmReasonVisible(state.payDependsOnLocation(), asked, hasLocationPermission(context))
+    return ConfirmWithLocation(onClick, showReason)
 }
 
 /**

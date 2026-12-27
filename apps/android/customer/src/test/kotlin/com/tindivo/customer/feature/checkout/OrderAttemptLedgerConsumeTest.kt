@@ -123,7 +123,7 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
 
             repeat(2) {
                 val result = ledger().place(A, cart("y"), consumer::onCreated, sender::send)
-                assertEquals(PlaceResult.NeedsReconciliation, result)
+                assertEquals(PlaceResult.EarlierOrderArrived, result)
             }
             assertTrue(consumer.fingerprints.isEmpty())
             assertTrue(sender.keys.isEmpty())
@@ -164,7 +164,7 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
             val result = ledger().place(A, cart("y"), consumer::onCreated, sender::send)
 
             assertFalse("El pedido es de x: la bolsa y se queda", cart("y").fingerprint() in consumer.fingerprints)
-            assertEquals(PlaceResult.NeedsReconciliation, result)
+            assertEquals(PlaceResult.EarlierOrderArrived, result)
             assertEquals(1, sender.keys.size)
         }
 
@@ -181,7 +181,7 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
             val result = ledger().place(A, cart("y"), consumer::onCreated, Sender()::send)
 
             assertTrue(consumer.fingerprints.isEmpty())
-            assertEquals(PlaceResult.NeedsReconciliation, result)
+            assertEquals(PlaceResult.EarlierOrderArrived, result)
         }
 
     @Test
@@ -198,7 +198,7 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
             val result = ledger().place(A, cart("y"), consumer::onCreated, Sender()::send)
 
             assertTrue(consumer.fingerprints.isEmpty())
-            assertEquals(PlaceResult.NeedsReconciliation, result)
+            assertEquals(PlaceResult.EarlierOrderArrived, result)
         }
 
     @Test
@@ -210,7 +210,7 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
             ledger().place(A, cart("y"), {}, Sender(known(ApiErrorCode.ValidationError, 422))::send)
             lookup.next = LookupResult.Created(order)
 
-            assertEquals(PlaceResult.NeedsReconciliation, ledger().place(A, cart("y"), {}, Sender()::send))
+            assertEquals(PlaceResult.EarlierOrderArrived, ledger().place(A, cart("y"), {}, Sender()::send))
             val consumer = Consumer()
             val result = ledger().place(A, cart("x"), consumer::onCreated, Sender()::send)
 

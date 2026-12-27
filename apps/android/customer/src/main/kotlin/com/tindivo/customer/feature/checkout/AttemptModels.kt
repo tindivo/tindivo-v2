@@ -145,9 +145,14 @@ sealed interface PlaceResult<out T> {
     data object StillProcessing : PlaceResult<Nothing>
 
     /**
-     * No consta si el pedido existe, o existe y sigue en curso pero no es (o no consta que sea) el de esta bolsa. No se
-     * creó nada y se conserva todo: la UI enseña «Mis pedidos» y, si la persona confirma, llama a
-     * [OrderAttemptLedger.acknowledgeReconciled].
+     * No consta si el pedido existe, o cómo está. No se creó nada y se conserva todo: la UI enseña «Mis pedidos» y, si la
+     * persona confirma, llama a [OrderAttemptLedger.acknowledgeReconciled].
      */
     data object NeedsReconciliation : PlaceResult<Nothing>
+
+    /**
+     * El pedido anterior existe y sigue en curso, pero no es (o no consta que sea) el de esta bolsa. Como
+     * [NeedsReconciliation]: no se creó nada, se conserva todo y la persona decide; pero aquí sí se sabe que llegó.
+     */
+    data object EarlierOrderArrived : PlaceResult<Nothing>
 }

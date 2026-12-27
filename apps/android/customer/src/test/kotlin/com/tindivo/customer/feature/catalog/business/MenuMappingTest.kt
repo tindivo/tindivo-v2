@@ -8,6 +8,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,7 +67,7 @@ class MenuMappingTest {
                 SavedStateHandle(mapOf("id" to "don-lucho")),
                 CatalogRepository(baseUrl, client, dispatcher),
                 configService,
-                Clock.fixed(Instant.parse("2026-10-26T17:00:00Z"), ZoneOffset.UTC),
+                ServerClock(Clock.fixed(Instant.parse("2026-10-26T17:00:00Z"), ZoneOffset.UTC)),
             )
         return viewModel.state.first { it !is BusinessUiState.Loading }
     }

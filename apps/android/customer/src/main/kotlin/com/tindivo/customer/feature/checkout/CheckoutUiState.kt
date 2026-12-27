@@ -122,6 +122,8 @@ data class CheckoutUiState(
     val blockingOrder: BlockingOrder? = null,
     /** Ya abrió «Mis pedidos» desde la vista de reconciliación: recién entonces puede decir «Ya revisé». */
     val reconcileSeen: Boolean = false,
+    /** En `Reconcile`: consta que el pedido anterior llegó y sigue en curso. Si es `false`, no se sabe. */
+    val earlierOrderArrived: Boolean = false,
     val createdOrderId: String? = null,
     /** La hoja abierta encima del checkout, o ninguna. */
     val sheet: CheckoutSheet? = null,
@@ -129,6 +131,16 @@ data class CheckoutUiState(
     val selectedAddress: AddressUi? get() = addresses.firstOrNull { it.id == selectedAddressId }
     val isPickup: Boolean get() = method == DeliveryChoice.Pickup
     val cta: Cta get() = ctaOf(this)
+
+    /**
+     * Se puede confirmar, o solo falta que vuelva la cotización que se está rehaciendo. Es para lo que acompaña al botón:
+     * así no se quita y se pone con cada cambio de dirección.
+     */
+    val canConfirmOnceQuoted: Boolean
+        get() {
+            val requoting = quoteStatus == QuoteStatus.Loading && quote != null
+            return ctaOf(if (requoting) copy(quoteStatus = QuoteStatus.Ready) else this).canConfirm
+        }
 
     /**
      * El nombre, el celular, la nota y las direcciones son datos personales: no salen en un log. De las direcciones y
@@ -145,7 +157,7 @@ data class CheckoutUiState(
             "message=$message, blockedDetail=$blockedDetail, blockedShortId=$blockedShortId, " +
             "blockedOrderId=$blockedOrderId, " +
             "blockingOrder=$blockingOrder, " +
-            "reconcileSeen=$reconcileSeen, " +
+            "reconcileSeen=$reconcileSeen, earlierOrderArrived=$earlierOrderArrived, " +
             "createdOrderId=$createdOrderId, sheet=$sheet)"
 }
 

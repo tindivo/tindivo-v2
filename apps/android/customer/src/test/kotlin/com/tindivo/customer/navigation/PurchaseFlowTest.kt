@@ -420,7 +420,7 @@ class PurchaseFlowTest {
                                 SavedStateHandle(mapOf("id" to id)),
                                 catalog,
                                 configService,
-                                Clock.systemUTC(),
+                                ServerClock(Clock.systemUTC()),
                             )
                         },
                     cartViewModel = remember { BusinessCartViewModel(cartStore, session) },

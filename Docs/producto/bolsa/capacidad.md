@@ -33,7 +33,7 @@ reglas: [CART_MAX_LINES, CART_MAX_QUANTITY, CART_MAX_MODIFIERS, checkModifierSel
   (`packages/contracts/fixtures/vectores/bolsa.json`) llega con el PR de Android (CA-CRT-06, CA-CRT-09).
 - Lo que comprueba el checkout antes de pagar (sesión, celular, dirección, pago pendiente: antes CUS-CRT-008) es de la
   capacidad checkout y migra con ella.
-- Trampa conocida: la validación contra la carta **no** se guarda; se repite al abrir la bolsa.
+- Trampa conocida: la validación contra la carta **no** se guarda; se repite al abrir la bolsa y, en Android, al volver a ella o a la app: la carta se relee una vez, sin «Cargando…», y si no responde se queda la que había.
 - iOS aún no empieza: `codigo.ios` vacío.
 
 ## Requisitos

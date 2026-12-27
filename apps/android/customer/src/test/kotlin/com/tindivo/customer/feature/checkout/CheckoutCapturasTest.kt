@@ -97,6 +97,10 @@ abstract class CheckoutCapturasDatos(
             quoteStatus = QuoteStatus.Ready,
         )
 
+    /** Sin compra previa: de la ubicación depende que pueda pagar al recibir, y solo a esta persona se le dice. */
+    protected val clienteNuevo =
+        delivery.copy(quote = cotizacion(envio = "4.00", total = "57.50", opciones = todas))
+
     protected val recojo =
         delivery.copy(
             method = DeliveryChoice.Pickup,
@@ -212,6 +216,22 @@ class CheckoutAngostoCapturasTest : CheckoutCapturasDatos(PerfilCaptura.Angosto)
     @Test
     fun `T-06 la seccion de pago con letra grande`() =
         checkout("pago", delivery, escalaDeFuente = LETRA_GRANDE, antes = alPago)
+
+    @Test
+    fun `CA-CHK-16 cliente nuevo, con la linea de la ubicacion y letra grande`() =
+        checkout("cliente_nuevo", clienteNuevo, escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `CA-CHK-16 cliente nuevo, el detalle en la seccion de pago`() =
+        checkout("cliente_nuevo_pago", clienteNuevo, escalaDeFuente = LETRA_GRANDE, antes = alPago)
+
+    @Test
+    fun `CA-CHK-15 el pedido anterior si llego`() =
+        checkout(
+            "pedido_anterior_llego",
+            delivery.copy(phase = CheckoutPhase.Reconcile, earlierOrderArrived = true),
+            escalaDeFuente = LETRA_GRANDE,
+        )
 
     @Test
     fun `CA-CHK-14 efectivo propuesto, sin ningun monto elegido`() =

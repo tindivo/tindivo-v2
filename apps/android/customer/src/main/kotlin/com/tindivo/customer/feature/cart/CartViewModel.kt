@@ -211,6 +211,7 @@ class CartViewModel
     ) : ViewModel() {
         private val menu = MutableStateFlow<MenuCheck>(MenuCheck.Loading(null))
         private var menuJob: Job? = null
+        private var rereadJob: Job? = null
 
         /** Cuántas veces se volvió a ver la pantalla ([onShown]). */
         private val shown = MutableStateFlow(0)
@@ -252,9 +253,36 @@ class CartViewModel
             }
         }
 
-        /** La pantalla se vuelve a ver: con el celular dormido la espera no corre, así que la hora se mira de nuevo. */
+        /**
+         * La pantalla se ve. Si es otra vez (se volvió a la app o a la bolsa), la carta pudo cambiar: se relee una vez, sin
+         * quitar la que se ve. Al abrirla no hace falta, que se acaba de pedir. Y con el celular dormido la espera no
+         * corre, así que la hora se mira de nuevo.
+         */
         fun onShown() {
+            if (shown.value > 0) reread()
             shown.value++
+        }
+
+        /**
+         * Vuelve a pedir la carta sin «Cargando…»: si llega, reemplaza a la que había; si no, todo se queda como estaba. Una
+         * lectura a la vez. `null` si la primera carta aún no responde: ya se está pidiendo.
+         */
+        private fun reread(): Job? {
+            rereadJob?.takeIf { it.isActive }?.let { return it }
+            val current = menu.value
+            val businessId =
+                when (current) {
+                    is MenuCheck.Loading -> return null
+                    is MenuCheck.Failed -> current.businessId
+                    is MenuCheck.Ready -> current.businessId
+                }
+            return viewModelScope
+                .launch {
+                    val fresh = menuSource.menuOf(businessId) as? CartMenuResult.Found
+                    if (fresh != null) {
+                        menu.compareAndSet(current, MenuCheck.Ready(businessId, fresh.menu, clock.instant()))
+                    }
+                }.also { rereadJob = it }
         }
 
         /**
@@ -286,9 +314,8 @@ class CartViewModel
             val waitedToOpen =
                 check.menu.closedAt(clock.instant())?.notConfirmed == true &&
                     check.menu.closedAt(check.readAt)?.notConfirmed == false
-            val fresh = if (waitedToOpen) menuSource.menuOf(check.businessId) as? CartMenuResult.Found else null
-            if (fresh != null) menu.compareAndSet(check, MenuCheck.Ready(check.businessId, fresh.menu, clock.instant()))
-            return fresh != null
+            if (waitedToOpen) reread()?.join()
+            return menu.value !== check
         }
 
         /** «Reintentar»: vuelve a pedir la carta y, al responder, la validación se repite. */
@@ -299,11 +326,13 @@ class CartViewModel
 
         private fun resetMenu() {
             menuJob?.cancel()
+            rereadJob?.cancel()
             menu.value = MenuCheck.Loading(null)
         }
 
         private fun loadMenu(businessId: String) {
             menuJob?.cancel()
+            rereadJob?.cancel()
             menu.value = MenuCheck.Loading(businessId)
             menuJob =
                 viewModelScope.launch {

@@ -631,6 +631,7 @@
     <string name="checkout_blocked_home">Volver al inicio</string>
     <string name="checkout_reconcile_title">No sabemos si tu pedido anterior llegó</string>
     <string name="checkout_reconcile_message">Se cortó la conexión mientras lo enviábamos. Revisa Mis pedidos: si ya aparece, no lo repitas. Si no aparece, puedes hacer este pedido.</string>
+    <string name="checkout_reconcile_arrived">Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?</string>
     <string name="checkout_reconcile_orders">Ver mis pedidos</string>
     <string name="checkout_reconcile_continue">Ya revisé, hacer este pedido</string>
     <string name="phone_back">Volver</string>

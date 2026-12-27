@@ -93,6 +93,9 @@ private enum class Reason(
     PaymentBlocked("payment_blocked"),
 }
 
+/** ¿[wire] es una de las razones que conocemos? Con cualquiera de ellas el servidor ya decidió no crear el pedido. */
+internal fun isRejectionReason(wire: String?): Boolean = Reason.entries.any { it.wire == wire }
+
 /**
  * Solo un error de un `code` conocido y pertinente (el de un rechazo de pedido) puede decidir por su `reason` o por el
  * respaldo de texto. Un `code` desconocido ([AppError.Unknown]) o ajeno al rechazo no decide nada: muestra su

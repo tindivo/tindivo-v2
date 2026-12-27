@@ -7,7 +7,9 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.CatalogRepository
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -15,11 +17,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
-import java.time.Clock
 import java.time.Instant
 import javax.inject.Inject
 
@@ -131,7 +132,7 @@ class BusinessViewModel
         savedStateHandle: SavedStateHandle,
         private val catalog: CatalogRepository,
         private val configService: ConfigService,
-        private val clock: Clock,
+        private val clock: ServerClock,
     ) : ViewModel() {
         // La ruta tipada `BusinessRoute(id)` guarda el argumento bajo la clave "id".
         private val id: String = checkNotNull(savedStateHandle.get<String>("id"))
@@ -145,8 +146,9 @@ class BusinessViewModel
         val state: StateFlow<BusinessUiState> = _state.asStateFlow()
 
         /**
-         * El instante, cada minuto, para resolver con [atInstant]: a las 15:00 se apaga el plato de mediodía sin
-         * recargar. Solo corre mientras alguien mira; al volver puede llegar primero el último minuto visto, que solo
+         * El instante, al cambiar cada minuto, para resolver con [atInstant]: a las 15:00 se apaga el plato de mediodía sin
+         * recargar. Es la hora del servidor, la misma de la bolsa ([ServerClock]), y si llega con la carta abierta se
+         * aplica en ese momento. Solo corre mientras alguien mira; al volver puede llegar primero el último minuto visto, que solo
          * decide qué platos se ven, nunca qué carta ni qué precio.
          */
         val now: StateFlow<Instant> =
@@ -162,11 +164,14 @@ class BusinessViewModel
             refresh()
         }
 
+        // Los turnos y las franjas cambian en minutos justos: se espera hasta el siguiente, no un minuto desde que se abrió.
+        @OptIn(ExperimentalCoroutinesApi::class)
         private fun minutes(): Flow<Instant> =
-            flow {
+            clock.corrections.transformLatest {
                 while (true) {
-                    emit(clock.instant())
-                    delay(RECHECK_MILLIS)
+                    val now = clock.instant()
+                    emit(now)
+                    delay(RECHECK_MILLIS - now.toEpochMilli().mod(RECHECK_MILLIS))
                 }
             }
 

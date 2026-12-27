@@ -124,8 +124,10 @@ internal fun BlockedView(
 }
 
 /**
- * No consta si el pedido anterior llegó. «Ya revisé» solo se habilita después de abrir «Mis pedidos»: el libro exige
- * que la persona lo vea antes de poder enviar con una clave nueva.
+ * No consta si el pedido anterior llegó, o consta que sí y sigue en curso ([CheckoutUiState.earlierOrderArrived])
+ * pero no es el de esta bolsa: entonces se dice y se pregunta si quiere otro (Jesús, 2026-12-27). «Ya revisé» solo se
+ * habilita después de abrir «Mis pedidos»: el libro exige que la persona lo vea antes de poder enviar con una clave
+ * nueva.
  */
 @Composable
 internal fun ReconcileView(
@@ -134,8 +136,12 @@ internal fun ReconcileView(
     form: CheckoutFormActions,
 ) {
     CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.checkout_reconcile_title), style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.checkout_reconcile_message))
+        if (state.earlierOrderArrived) {
+            Text(stringResource(R.string.checkout_reconcile_arrived), style = MaterialTheme.typography.titleLarge)
+        } else {
+            Text(stringResource(R.string.checkout_reconcile_title), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.checkout_reconcile_message))
+        }
         state.message?.let { Text(text = it.text(), color = MaterialTheme.colorScheme.error) }
         OutlinedButton(
             onClick = {

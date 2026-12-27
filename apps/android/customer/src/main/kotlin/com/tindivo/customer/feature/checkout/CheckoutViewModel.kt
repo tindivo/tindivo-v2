@@ -647,9 +647,14 @@ class CheckoutViewModel
                     stop(CheckoutMessage.StillProcessing)
                 }
 
-                PlaceResult.NeedsReconciliation -> {
+                PlaceResult.NeedsReconciliation, PlaceResult.EarlierOrderArrived -> {
                     mutableState.update {
-                        it.copy(phase = CheckoutPhase.Reconcile, sending = false, reconcileSeen = false)
+                        it.copy(
+                            phase = CheckoutPhase.Reconcile,
+                            sending = false,
+                            reconcileSeen = false,
+                            earlierOrderArrived = result == PlaceResult.EarlierOrderArrived,
+                        )
                     }
                 }
             }

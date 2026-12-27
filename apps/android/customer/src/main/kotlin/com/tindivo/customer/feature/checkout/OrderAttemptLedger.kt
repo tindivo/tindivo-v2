@@ -17,13 +17,16 @@ enum class AttemptOutcome {
     /** 201: el pedido existe. */
     Created,
 
-    /** 4xx: el servidor contestó que no. No prueba que un envío ANTERIOR con la misma clave no creara el pedido. */
+    /**
+     * 4xx, o un 409 `conflict` de motivo conocido: el servidor contestó que no. No prueba que un envío ANTERIOR con la
+     * misma clave no creara el pedido.
+     */
     Rejected,
 
     /** 409 `idempotency_conflict`: la clave ya se usó, es decir, el pedido con esa clave ya existe. */
     KeyConflict,
 
-    /** Error de red, 5xx, 408, 429, 409 `conflict` o respuesta ilegible: el servidor pudo crear el pedido. */
+    /** Error de red, 5xx, 408, 429, otro 409 `conflict` o respuesta ilegible: el servidor pudo crear el pedido. */
     Unknown,
 }
 
@@ -49,12 +52,10 @@ private fun AppError.Known.known(): AttemptOutcome =
     when {
         code == ApiErrorCode.IdempotencyConflict -> AttemptOutcome.KeyConflict
 
-        // PB-1 (0304): el servidor ya decidió no crear el pedido; no es una petición en vuelo.
-        reason == "payment_blocked" -> AttemptOutcome.Rejected
-
-        // 409 `conflict`: la misma petición con esa clave sigue en proceso (idempotency.ts); 429 y 408: el servidor
-        // no llegó a decidir. En los tres el pedido puede existir o estar creándose.
-        code == ApiErrorCode.Conflict -> AttemptOutcome.Unknown
+        // 409 `conflict` son dos cosas: un «no» del servidor (local cerrado, sin confirmar, pago sin resolver…) o la
+        // misma petición con esa clave aún en proceso (idempotency.ts). Solo un motivo conocido es un «no»; con
+        // cualquier otro, y con 429 y 408 (el servidor no llegó a decidir), el pedido puede existir o estar creándose.
+        code == ApiErrorCode.Conflict -> if (isKnownRefusal()) AttemptOutcome.Rejected else AttemptOutcome.Unknown
 
         code == ApiErrorCode.RateLimited || status in UNDECIDED_STATUSES -> AttemptOutcome.Unknown
 
@@ -62,6 +63,23 @@ private fun AppError.Known.known(): AttemptOutcome =
 
         else -> AttemptOutcome.Unknown
     }
+
+/**
+ * Los 409 `conflict` de `POST /customer/orders` que rechazan antes de crear nada y no llevan `reason` (el primero ya la
+ * lleva, pero un servidor anterior no la manda). Son los textos de la ruta (`customer/orders/route.ts`); si allí cambia uno,
+ * aquí vuelve a contar como duda, que es lo seguro.
+ */
+private val REFUSAL_DETAILS =
+    listOf(
+        "Este restaurante no está disponible para recibir pedidos.",
+        "El restaurante está cerrado ahora.",
+        "El restaurante todavía no ha confirmado que atiende hoy.",
+        "Este negocio no acepta pedidos con delivery.",
+        "Este negocio no acepta recojo en local.",
+    )
+
+private fun AppError.Known.isKnownRefusal(): Boolean =
+    isRejectionReason(reason) || (reason == null && REFUSAL_DETAILS.any { detail.orEmpty().startsWith(it) })
 
 private const val FIRST_CLIENT_ERROR = 400
 private const val LAST_CLIENT_ERROR = 499
@@ -99,8 +117,9 @@ const val DEFAULT_RETENTION_LIMIT_MS = 6 * MILLIS_PER_DAY
  *   envío anterior no creara el pedido. Reenviar con otra bolsa es seguro solo cuando [lookup] dice `not_found`.
  * - Con un intento incierto, `place` primero consulta [lookup]. `created` depende de cómo esté ese pedido (A-1): si ya
  *   se cerró, se olvida el intento y se envía el nuevo con una clave NUEVA, sin abrir el viejo ni tocar la bolsa; si
- *   sigue en curso y es el de esta bolsa, [PlaceResult.AlreadyCreated] sin enviar; si es el de otra bolsa o no consta
- *   cómo está, [PlaceResult.NeedsReconciliation], también sin tocar la bolsa. `not_found` reenvía con la MISMA clave,
+ *   sigue en curso y es el de esta bolsa, [PlaceResult.AlreadyCreated] sin enviar; si es el de otra bolsa,
+ *   [PlaceResult.EarlierOrderArrived], y si no consta cómo está, [PlaceResult.NeedsReconciliation], en los dos casos
+ *   sin tocar la bolsa. `not_found` reenvía con la MISMA clave,
  *   salvo que un envío anterior aún pueda estar en vuelo ([flightWindowMs]); `unknown` devuelve
  *   [PlaceResult.NeedsReconciliation].
  * - Pasados [retentionLimitMs] la consulta ya no prueba nada: [PlaceResult.NeedsReconciliation].
@@ -307,7 +326,8 @@ class OrderAttemptLedger(
         fingerprint: String,
         onCreated: suspend (String) -> Unit,
     ): PlaceResult<Nothing> {
-        if (order.life != OrderLife.Open || creators != setOf(fingerprint)) return PlaceResult.NeedsReconciliation
+        if (order.life != OrderLife.Open) return PlaceResult.NeedsReconciliation
+        if (creators != setOf(fingerprint)) return PlaceResult.EarlierOrderArrived
         consumeAndForget(accountId, key, fingerprint, onCreated)
         return PlaceResult.AlreadyCreated(order)
     }

@@ -467,6 +467,64 @@ class CartValidationViewModelTest {
             assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
         }
 
+    @Test
+    fun `al volver a la bolsa se relee la carta sin parpadeo, y al abrirla no se pide dos veces`() =
+        runTest {
+            menuBody = menu(dish(1))
+            val viewModel = openBag(line(1))
+            viewModel.onShown()
+            assertEquals(ContinueGate.Ready, viewModel.settled().gate)
+            assertEquals(1, menuRequests)
+            published.clear()
+
+            menuBody = menu(dish(1, available = false))
+            viewModel.onShown()
+            viewModel.state.first { it is CartUiState.Filled && it.gate == ContinueGate.InvalidLines }
+
+            assertEquals(2, menuRequests)
+            assertEquals(
+                "Un solo cambio, sin «Cargando…»",
+                listOf(ContinueGate.InvalidLines),
+                published.map { (it as CartUiState.Filled).gate },
+            )
+            advance(60 * 60_000L)
+            assertEquals("Una lectura por vuelta, no un bucle", 2, menuRequests)
+        }
+
+    @Test
+    fun `si al volver la carta no responde, se queda la que habia`() =
+        runTest {
+            menuBody = menu(dish(1))
+            val viewModel = openBag(line(1))
+            viewModel.onShown()
+            viewModel.settled()
+            published.clear()
+
+            menuBody = null
+            viewModel.onShown()
+            advance(1_000)
+            val requests = menuRequests
+
+            assertEquals(ContinueGate.Ready, viewModel.filledNow().gate)
+            assertEquals(emptyList<CartUiState>(), published)
+            advance(60 * 60_000L)
+            assertEquals(requests, menuRequests)
+        }
+
+    @Test
+    fun `si la carta habia fallado, al volver se intenta otra vez sin tocar Reintentar`() =
+        runTest {
+            val viewModel = openBag(line(1))
+            viewModel.onShown()
+            assertEquals(ContinueGate.Retry, viewModel.settled().gate)
+
+            menuBody = menu(dish(1))
+            viewModel.onShown()
+
+            val ready = viewModel.state.first { it is CartUiState.Filled && it.gate == ContinueGate.Ready }
+            assertEquals(ContinueGate.Ready, (ready as CartUiState.Filled).gate)
+        }
+
     private companion object {
         const val LUNES_18_A_22 =
             """[{"day_of_week":0,"is_open":true,"shift1_start":"18:00","shift1_end":"22:00",

@@ -53,6 +53,9 @@ class CheckoutPayVisibleUiTest {
             lineTotals = listOf(BigDecimal("53.50")),
         )
 
+    /** Quien no tiene compra previa: el servidor le ofrece además pagar por adelantado, que es lo que le toca sin ubicación. */
+    private val newcomer = quote.copy(options = quote.options + PayOption(PayMethod.Prepaid, true, null))
+
     private val home =
         AddressUi(
             id = "a",
@@ -123,8 +126,9 @@ class CheckoutPayVisibleUiTest {
     fun `quien vuelve ve como paga sin bajar, en la seccion y junto al boton`() {
         show(justQuoted("pending_yape"))
 
-        // La barra fija tapa la lista: lo que se ve es lo que queda por encima de su primera línea.
-        assertTrue("Las dos filas quedan sobre la barra", bounds("Yape o Plin").bottom < bounds(COMPARTE).top)
+        // La barra fija tapa la lista: lo que se ve es lo que queda por encima de su botón.
+        val button = composeRule.onNodeWithContentDescription("Confirmar pedido", substring = true).getBoundsInRoot()
+        assertTrue("Las dos filas quedan sobre la barra", bounds("Yape o Plin").bottom < button.top)
         composeRule.onNodeWithText("Incluye $ENVIO de envío · Yape o Plin al recibir").assertIsDisplayed()
     }
 
@@ -156,7 +160,7 @@ class CheckoutPayVisibleUiTest {
 
     @Test
     fun `la barra dice una sola linea de ubicacion y el resto va en la seccion de pago`() {
-        show(justQuoted("pending_yape"))
+        show(justQuoted("pending_yape", newcomer))
         composeRule.onNode(hasScrollToKeyAction()).performScrollToKey(PAYMENT_ITEM_KEY)
         composeRule.waitForIdle()
 
@@ -166,12 +170,46 @@ class CheckoutPayVisibleUiTest {
         composeRule.onNodeWithContentDescription("Confirmar pedido", substring = true).assertIsDisplayed()
     }
 
+    private fun assertNothingAboutLocation() {
+        composeRule.onAllNodesWithText(COMPARTE).assertCountEquals(0)
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey(PAYMENT_ITEM_KEY)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(DETALLE).assertCountEquals(0)
+    }
+
     @Test
     fun `quien paga por adelantado no ve nada de ubicacion`() {
         show(justQuoted(null, quote.copy(options = listOf(PayOption(PayMethod.Prepaid, true, null)))))
 
-        composeRule.onAllNodesWithText(COMPARTE).assertCountEquals(0)
-        composeRule.onAllNodesWithText(DETALLE).assertCountEquals(0)
+        assertNothingAboutLocation()
+    }
+
+    @Test
+    fun `quien ya puede pagar al recibir segun la cotizacion no ve nada de ubicacion`() {
+        show(justQuoted("pending_yape"))
+
+        assertNothingAboutLocation()
+    }
+
+    @Test
+    fun `con compra previa tampoco, aunque la cotizacion ofrezca ademas pagar por adelantado`() {
+        show(justQuoted("pending_yape", newcomer).copy(previousPurchase = true))
+
+        assertNothingAboutLocation()
+    }
+
+    @Test
+    fun `mientras no hay cotizacion no se dice nada de ubicacion`() {
+        show(justQuoted("pending_yape", newcomer).copy(quote = null, quoteStatus = QuoteStatus.Loading))
+
+        assertNothingAboutLocation()
+    }
+
+    @Test
+    fun `al volver a cotizar la linea de quien la necesita no parpadea`() {
+        show(justQuoted("pending_yape", newcomer).copy(quoteStatus = QuoteStatus.Loading))
+
+        composeRule.onNodeWithText(COMPARTE).assertIsDisplayed()
     }
 
     private companion object {
