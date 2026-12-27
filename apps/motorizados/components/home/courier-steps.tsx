@@ -33,16 +33,23 @@ const FAIL_REASONS: { value: DriverCourierFailReason; label: string }[] = [
  * token sale de una lectura de sesión que tiene que ser la de ese toque. Si entra otra cuenta antes del envío no sale
  * nada (un «Aceptar» de A firmado por B le daría la entrega a B). Si entra mientras el servidor contesta, tampoco se
  * le enseña a la nueva el resultado ni el error: `stale`, y quien llama no pinta nada.
+ *
+ * Lleva el `acceptedAt` que se veía (0313): si la soltó y la volvió a aceptar, un «soltar» o un «no se pudo» que el
+ * teléfono dio por fallido y llega tarde no vale en el viaje nuevo.
  */
 export async function sendStep(
-  id: string,
-  body: DriverCourierStepRequest,
+  order: Pick<DriverCourierOrderView, 'id' | 'acceptedAt'>,
+  step: DriverCourierStepRequest,
   touch: Touch = captureTouch(),
 ): Promise<'ok' | 'stale'> {
   const signer = await signerForTouch(touch)
   if (signer === 'stale') return 'stale'
+  const body: DriverCourierStepRequest =
+    step.step !== 'accept' && order.acceptedAt
+      ? { ...step, expectedAcceptedAt: order.acceptedAt }
+      : step
   try {
-    await apiWithToken(signer?.token ?? null).post(`/driver/courier-orders/${id}/step`, body)
+    await apiWithToken(signer?.token ?? null).post(`/driver/courier-orders/${order.id}/step`, body)
   } catch (err) {
     if (sessionEpoch() !== touch.epoch) return 'stale'
     throw err

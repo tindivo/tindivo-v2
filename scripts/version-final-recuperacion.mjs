@@ -3,10 +3,10 @@
  * Apagar, revertir, recuperar y encender la versión final (migraciones 0302–0311) por la CLI (CAX-A2-005).
  * Procedimiento: Docs/operacion/revertir-la-version-final.md.
  *
- *   node scripts/version-final-recuperacion.mjs armar apagar 0312      escribe supabase/migrations/0312_….sql
- *   node scripts/version-final-recuperacion.mjs armar revertir 0313
- *   node scripts/version-final-recuperacion.mjs armar recuperar 0314
- *   node scripts/version-final-recuperacion.mjs armar encender 0315 --motorizados-renovados --recuperada 0314
+ *   node scripts/version-final-recuperacion.mjs armar apagar 0313      escribe supabase/migrations/0313_….sql
+ *   node scripts/version-final-recuperacion.mjs armar revertir 0314
+ *   node scripts/version-final-recuperacion.mjs armar recuperar 0315
+ *   node scripts/version-final-recuperacion.mjs armar encender 0316 --motorizados-renovados --recuperada 0315
  *   node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ensayo.log
  *
  * Por qué un archivo y no diez: la CLI aplica cada archivo en su propia transacción. Con las migraciones sueltas,
@@ -21,10 +21,10 @@
  * `--recuperada <número>`: quien lo corre dice que ya comprobó las dos cosas.
  *
  * `armar` solo escribe un archivo local; no toca ninguna base. Se niega mientras haya una migración posterior a la 0311,
- * o con un número anterior que estaba libre, que nadie haya declarado revisada: el archivo repone funciones,
- * restricciones, configuración y permisos, y podría pisarla sin avisar. `ensayar` usa la base LOCAL en la 0311, bajo
- * candado, y la deja con cuatro migraciones de más: después hay que correr `pnpm db:cycle`. Va antes de `armar` y no
- * cubre lo posterior.
+ * o con un número anterior que estaba libre, que nadie haya declarado revisada (en `YA_REVISADAS` o con `--revisada`): el
+ * archivo repone funciones, restricciones, configuración y permisos, y podría pisarla sin avisar. `ensayar` usa la base
+ * LOCAL en la última migración del repo, bajo candado, y la deja con cuatro migraciones de más: después hay que correr
+ * `pnpm db:cycle`. Va antes de `armar`.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -51,6 +51,15 @@ const NUMEROS = Array.from({ length: 10 }, (_, i) => String(302 + i).padStart(4,
  * Una migración que llegue con uno de estos es nueva aunque su número sea bajo, y puede no estar aplicada.
  */
 const HUECOS = ['0091', '0257', '0288', '0289', '0294', '0296', '0297', '0298', '0299', '0300']
+/**
+ * Posteriores a la 0311 que ya se miraron en este repo y no tocan nada de lo que se repone: ninguna función,
+ * restricción, ajuste ni permiso. Se quedan puestas al revertir y al recuperar. Van con su huella (sha256 del archivo,
+ * con saltos LF): si alguien cambia el archivo, vuelve a pedirse.
+ */
+const YA_REVISADAS = {
+  // Rehace `apply_order_transfer` y `driver_courier_step`, que nada de lo repuesto define. La API de esta entrega, que no se baja, usa la segunda.
+  '0313_a_stale_release_does_not_fit_another_trip.sql': '2589f3810b8ccb21a2ee7ba1a9be609b8921e2d60e41ab82bbc2f80cafe43035',
+}
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',
   revertir: 'se_revierte_la_version_final',
@@ -125,7 +134,7 @@ const TAMBIEN_REPONE = ['app_settings', 'timers', 'validationMinutes', 'payment_
  * El SQL de un modo, o un error si hay una migración posterior a la 0311 que nadie declaró revisada. Se piden TODAS, no
  * solo las que nombran algo de lo que se repone (CAX-B-008): una configuración, un permiso o una tabla nueva se pueden
  * cambiar de formas que ningún texto delata, y mirar de más solo cuesta mirar. Las coincidencias salen en el mensaje para
- * saber por dónde empezar. Los archivos que armó este mismo script no cuentan, si nadie los retocó. `apagar` no lo
+ * saber por dónde empezar. No cuentan las de `YA_REVISADAS` ni los archivos que armó este script, si nadie los retocó. `apagar` no lo
  * comprueba: solo quita un permiso y tiene que poder salir ya.
  * @param {'apagar' | 'revertir' | 'recuperar' | 'encender'} modo
  * `encender` tampoco sale con la base sin recuperar: `db push` aplicaría los dos archivos seguidos, antes de que nadie
@@ -145,7 +154,7 @@ export function armar(modo, raiz = SUPABASE, revisadas = [], recuperada = undefi
     .filter((a) => !revisadas.includes(a.slice(0, 4)))
     .flatMap((a) => {
       const posterior = readFileSync(join(raiz, 'migrations', a), 'utf8')
-      if (propios.includes(sinCr(posterior))) return []
+      if (propios.includes(sinCr(posterior)) || YA_REVISADAS[a] === huella(posterior)) return []
       const nombra = [...new Set(repone)].filter((f) => new RegExp(`\\b${f}\\b`, 'i').test(posterior))
       return `${a} (${nombra.length > 0 ? `nombra ${nombra.join(', ')}` : 'no nombra nada de lo que se repone'})`
     })
@@ -159,6 +168,8 @@ export function armar(modo, raiz = SUPABASE, revisadas = [], recuperada = undefi
   }
   return revisadas.length > 0 ? `-- Revisadas a mano: ${revisadas.join(', ')}\n${sql}` : sql
 }
+
+const huella = (sql) => createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex')
 
 /** El último archivo de la carpeta que armó este script con ese modo; `undefined` si no hay. */
 function armada(raiz, modo) {
@@ -265,7 +276,16 @@ async function ensayar() {
     decir(`sha256 ${createHash('sha256').update(componer(modo)).digest('hex')} ${modo}`)
   }
   decir('')
-  comprobar('la base local está en la 0311', version() === '0311', version())
+  const deEsteScript = (a) =>
+    readFileSync(join(SUPABASE, 'migrations', a), 'utf8').includes('-- Generado por scripts/version-final-recuperacion.mjs')
+  const armadas = readdirSync(join(SUPABASE, 'migrations')).filter((a) => /^\d{4}_.*\.sql$/.test(a) && deEsteScript(a))
+  const ultima = readdirSync(join(SUPABASE, 'migrations'))
+    .filter((a) => /^\d{4}_.*\.sql$/.test(a) && !armadas.includes(a))
+    .map((a) => a.slice(0, 4))
+    .sort()
+    .at(-1)
+  const [N_APAGAR, N_REVERTIR, N_RECUPERAR, N_ENCENDER] = [1, 2, 3, 4].map((n) => String(Number(ultima) + n).padStart(4, '0'))
+  comprobar(`la base local está en la ${ultima}, la última del repo`, version() === ultima, version())
   // Con uno vivo la reversión se niega, como debe: suele ser el resto de una corrida de tests interrumpida.
   const vivos = consulta(`select short_id from public.orders where payment_intent = 'pending_yape'
     and payment_verified_at is not null and status not in ('delivered', 'cancelled');`).filter(Boolean)
@@ -278,10 +298,8 @@ async function ensayar() {
   for (const f of ['config.toml', 'migrations', 'templates']) {
     if (existsSync(join(SUPABASE, f))) cpSync(join(SUPABASE, f), join(copia, f), { recursive: true })
   }
-  // Solo hasta la 0311, donde está la base: con la 0312 ya armada en el repo, el ensayo no podría escribir la suya.
-  for (const a of readdirSync(join(copia, 'migrations'))) {
-    if (/^\d{4}_/.test(a) && a.slice(0, 4) > NUMEROS.at(-1)) rmSync(join(copia, 'migrations', a))
-  }
+  // Sin los archivos que este script ya hubiera dejado en el repo: el ensayo escribe los suyos.
+  for (const a of armadas) rmSync(join(copia, 'migrations', a))
   // `supabase-go` y no `supabase`: en la CLI 2.109.1 `migration up` tiene su propio motor, y `db push` delega en
   // `supabase-go`. Con este, el archivo se aplica en local como lo aplicaría un push.
   const aplicar = () => {
@@ -306,6 +324,8 @@ async function ensayar() {
   const encendida = (f) => /service_role:EXECUTE/.test(firma(f, 'confirm_delivery_payment')[0] ?? '')
 
   try {
+    // Antes de tocar nada: se niega si hay una posterior a la 0311 sin revisar.
+    armar('recuperar', copia)
     consulta(`insert into public.creation_idempotency (user_id, scope, key, request_hash, response)
       select user_id, 'create_manual_order', gen_random_uuid(), 'ensayo-0311', '{"id": "ensayo"}' from public.businesses
        where user_id is not null limit 1;`)
@@ -313,14 +333,14 @@ async function ensayar() {
     comprobar('la confirmación del pago único empieza encendida', encendida(antes))
 
     decir('\nApagar')
-    escribir('apagar', '0312', copia)
-    comprobar('entra', aplicar().code === 0 && version() === '0312')
+    escribir('apagar', N_APAGAR, copia)
+    comprobar('entra', aplicar().code === 0 && version() === N_APAGAR)
     const apagada = foto()
     comprobar('service_role ya no puede confirmar el pago', !encendida(apagada))
     iguales('y nada más cambió', sinConfirmar(antes), sinConfirmar(apagada))
 
     decir('\nRevertir')
-    const reversion = escribir('revertir', '0313', copia)
+    const reversion = escribir('revertir', N_REVERTIR, copia)
     // `orders` tomada más tiempo del que espera el rollback (10 s), contando lo que tarda la CLI en arrancar.
     const retiene = spawn('docker', PSQL, { stdio: ['pipe', 'ignore', 'ignore'] })
     const soltado = new Promise((r) => retiene.on('close', r))
@@ -329,15 +349,15 @@ async function ensayar() {
     let r = aplicar()
     comprobar('con `orders` ocupada, falla por su límite de espera', r.code !== 0 && /55P03|lock timeout/.test(r.salida), r.salida)
     iguales('y no cambió nada', apagada, foto())
-    comprobar('ni registró la versión', version() === '0312')
+    comprobar('ni registró la versión', version() === N_APAGAR)
     await soltado
     r = conFallo(reversion, 'select pg_sleep(60);', /transaction timeout/, 'si tarda más de 30 s en total, la base la corta')
     comprobar(`y no llegó a los 60 s (${r.ms} ms)`, r.ms < 50_000)
     iguales('tampoco cambió nada', apagada, foto())
-    comprobar('ni registró la versión', version() === '0312')
+    comprobar('ni registró la versión', version() === N_APAGAR)
     r = aplicar()
     comprobar('libre, la reversión entra', r.code === 0, r.salida)
-    comprobar('y queda registrada', version() === '0313')
+    comprobar('y queda registrada', version() === N_REVERTIR)
     const revertida = foto()
     comprobar('la confirmación del pago único ya no existe', firma(revertida, 'confirm_delivery_payment').length === 0)
     for (const f of [
@@ -355,37 +375,37 @@ async function ensayar() {
     decir('\nEncender sin haber recuperado')
     let negativa = ''
     try {
-      escribir('encender', '0314', copia)
+      escribir('encender', N_RECUPERAR, copia)
     } catch (error) {
       negativa = error.message
     }
     comprobar('`armar encender` se niega', /ninguna posterior la recupera/.test(negativa), negativa)
     // Aunque alguien lo escribiera a mano, la base también se niega.
-    const antesDeTiempo = join(copia, 'migrations', `0314_${NOMBRE.encender}.sql`)
+    const antesDeTiempo = join(copia, 'migrations', `${N_RECUPERAR}_${NOMBRE.encender}.sql`)
     writeFileSync(antesDeTiempo, componer('encender'))
     r = aplicar()
     comprobar('y la base también', r.code !== 0 && /No se enciende la confirmación/.test(r.salida), r.salida)
-    comprobar('ni registró la versión', version() === '0313')
+    comprobar('ni registró la versión', version() === N_REVERTIR)
     rmSync(antesDeTiempo)
 
     decir('\nRecuperar')
-    const recuperacion = escribir('recuperar', '0314', copia)
+    const recuperacion = escribir('recuperar', N_RECUPERAR, copia)
     conFallo(recuperacion, `do $$ begin raise exception 'fallo inducido'; end $$;`, /fallo inducido/, 'con un fallo en la última línea, no entra')
     iguales('y todo sigue revertido', revertida, foto())
-    comprobar('ni registró la versión', version() === '0313')
+    comprobar('ni registró la versión', version() === N_REVERTIR)
     r = aplicar()
     comprobar('sin el fallo, la recuperación entra', r.code === 0, r.salida)
-    comprobar('y queda registrada', version() === '0314')
+    comprobar('y queda registrada', version() === N_RECUPERAR)
     const recuperada = foto()
     comprobar('la confirmación del pago único existe y sigue APAGADA', firma(recuperada, 'confirm_delivery_payment').length === 1 && !encendida(recuperada))
     iguales('todo lo demás vuelve a estar igual que al empezar', sinConfirmar(antes), sinConfirmar(recuperada))
 
     decir('\nEncender')
-    escribir('encender', '0315', copia, [], '0314')
-    comprobar('entra', aplicar().code === 0 && version() === '0315')
+    escribir('encender', N_ENCENDER, copia, [], N_RECUPERAR)
+    comprobar('entra', aplicar().code === 0 && version() === N_ENCENDER)
     iguales('la base queda igual que al empezar: funciones, permisos, configuración, claves y saldos', antes, foto())
     decir(`historial: ${consulta("select string_agg(version || ' ' || name, ', ' order by version) from supabase_migrations.schema_migrations where version > '0310'")[0]}`)
-    decir('\nEnsayo completo. Corre `pnpm db:cycle` para dejar la base local en la 0311.')
+    decir('\nEnsayo completo. Corre `pnpm db:cycle` para dejar la base local como estaba.')
   } finally {
     rmSync(raiz, { recursive: true, force: true })
   }

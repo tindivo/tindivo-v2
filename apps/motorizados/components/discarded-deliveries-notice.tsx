@@ -52,7 +52,7 @@ function noticeText(d: DiscardedDeliveryNotice): string {
     return `No sabemos si tu ${what} se registró y el teléfono no pudo guardar el intento. Mira el pedido antes de registrarlo otra vez.${dontCharge}`
   }
   return d.pending
-    ? `Tu ${what} sigue sin confirmarse: el servidor no responde bien. La app lo seguirá enviando.${dontCharge}`
+    ? `Tu ${what} aún no se confirma. La app lo seguirá enviando.${dontCharge}`
     : `Tu ${what} no se registró: ${d.detail}`
 }
 

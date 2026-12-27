@@ -57,6 +57,12 @@ const TransitionSchema = z
     lat: z.number().nullable().optional(),
     lng: z.number().nullable().optional(),
     accuracy_m: z.number().nullable().optional(),
+    /**
+     * Solo `release`: lo que el motorizado veía al tocar (D-R2-3). `advance_order` rechaza un «soltar» que llega
+     * después de su «Llegué», o de haberlo soltado y vuelto a tomar. Opcionales: una app anterior no los manda.
+     */
+    expectedStatus: z.enum(['heading_to_restaurant', 'waiting_at_restaurant']).optional(),
+    expectedHeadingAt: z.iso.datetime({ offset: true }).optional(),
   })
   .transform((val) => {
     if (val.action === 'cancel') {
@@ -116,6 +122,8 @@ export async function handleOrderTransition(
         lat: body.lat,
         lng: body.lng,
         accuracy_m: body.accuracy_m,
+        expectedStatus: body.expectedStatus,
+        expectedHeadingAt: body.expectedHeadingAt,
       },
     })
     if (error) {

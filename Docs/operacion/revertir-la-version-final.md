@@ -35,6 +35,13 @@ puede confirmar el pago desde aquí», sea cual sea su versión.
 la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escribe si la reversión sigue sin recuperar, ni sin
 `--motorizados-renovados`, ni sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
 
+**La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
+`heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la
+necesita para los pasos de Entregas. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a
+pedir. Para quitarla sola, primero va la API anterior y después
+`supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, copiado a una migración nueva: no cambia
+ningún dato.
+
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
 que solo cambian un ajuste o un permiso, y dice qué nombra cada una de lo que el archivo repone. Míralas: si no cambian una
@@ -144,6 +151,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 - Dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`).
 - Una sesión de admin vuelve a poder escribir tablas del servidor (`0307`).
 - El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
+- Un «soltar» que llega tarde vuelve a poder quitarle el pedido al motorizado que siguió con él (`0306`).
 - Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
 - `validationMinutes` vuelve al valor que tenía antes de la `0305`, si nadie lo cambió después: el negocio puede quedarse con
   menos de 8 minutos para validar.
@@ -177,12 +185,12 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 
 ## Ensayo local
 
-Va antes de `armar`, con la base local en la `0311` (`pnpm db:cycle` sin migraciones posteriores). No cubre ninguna
-migración posterior a la `0311`: si las hay en producción, esa combinación se ensaya aparte.
+Va antes de `armar`, con la base local en la última migración del repo (`pnpm db:cycle`). Usa todas las del repo, también las
+posteriores a la `0311`, y se niega si alguna no está revisada. No cubre las que estén en producción y no en el repo.
 
 ```bash
 node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ../ensayo-version-final.log
-pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (queda en la 0315)
+pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0313, queda en la 0317)
 ```
 
 El log es la evidencia que se adjunta a Codex: trae el commit, si había cambios sin confirmar, la versión de Postgres y de la

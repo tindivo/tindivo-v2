@@ -21,9 +21,12 @@ vi.mock('@/lib/supabase/client', () => ({
 }))
 
 const enviadas: { url: string; auth: string | null }[] = []
+const cuerpos: unknown[] = []
+const C1 = { id: 'c1', acceptedAt: '2026-12-26T20:15:30.123456+00:00' }
 let responder: () => Promise<Response> = async () => new Response('{"data":{}}')
 vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
   enviadas.push({ url, auth: new Headers(init.headers).get('authorization') })
+  cuerpos.push(JSON.parse(String(init.body)))
   return responder()
 })
 
@@ -49,6 +52,7 @@ const rechazo = () =>
 
 beforeEach(() => {
   enviadas.length = 0
+  cuerpos.length = 0
   getSession = leerSesion
   responder = async () => new Response('{"data":{}}')
   sesionActual = null
@@ -67,7 +71,7 @@ describe('D-005 · un paso de Entregas no sale a nombre de otra cuenta', () => {
         soltar = () => r({ data: { session: sesionActual } })
       })
 
-    const paso = sendStep('c1', { step: 'accept' })
+    const paso = sendStep(C1, { step: 'accept' })
     entra('driver-b')
     soltar()
 
@@ -79,7 +83,7 @@ describe('D-005 · un paso de Entregas no sale a nombre de otra cuenta', () => {
     entra('driver-a')
     sesionActual = { user: { id: 'driver-b' }, access_token: 'tok-driver-b' }
 
-    expect(await sendStep('c1', { step: 'accept' })).toBe('stale')
+    expect(await sendStep(C1, { step: 'accept' })).toBe('stale')
     expect(enviadas).toEqual([])
   })
 
@@ -94,7 +98,7 @@ describe('D-005 · un paso de Entregas no sale a nombre de otra cuenta', () => {
         soltar = () => void respuesta().then(r)
       })
 
-    const paso = sendStep('c1', { step: 'accept' })
+    const paso = sendStep(C1, { step: 'accept' })
     await vi.waitFor(() => expect(enviadas).toHaveLength(1))
     expect(enviadas[0]?.auth).toBe('Bearer tok-driver-a')
     entra('driver-b')
@@ -105,7 +109,7 @@ describe('D-005 · un paso de Entregas no sale a nombre de otra cuenta', () => {
 
   it('con la misma sesión sale con el token de A y devuelve «ok»; un rechazo se lanza (control)', async () => {
     entra('driver-a')
-    expect(await sendStep('c1', { step: 'accept' })).toBe('ok')
+    expect(await sendStep(C1, { step: 'accept' })).toBe('ok')
     expect(enviadas).toEqual([
       {
         url: expect.stringContaining('/driver/courier-orders/c1/step'),
@@ -114,6 +118,25 @@ describe('D-005 · un paso de Entregas no sale a nombre de otra cuenta', () => {
     ])
 
     responder = async () => rechazo()
-    await expect(sendStep('c1', { step: 'accept' })).rejects.toMatchObject({ status: 409 })
+    await expect(sendStep(C1, { step: 'accept' })).rejects.toMatchObject({ status: 409 })
+  })
+})
+
+describe('0313 · cada paso dice qué viaje veía', () => {
+  it.each([
+    { step: 'release' },
+    { step: 'fail', failReason: 'other' },
+    { step: 'pick_up', paymentMethod: 'cash' },
+    { step: 'deliver' },
+  ] as const)('«$step» lleva el acceptedAt tal cual llegó', async (paso) => {
+    entra('driver-a')
+    expect(await sendStep(C1, paso)).toBe('ok')
+    expect(cuerpos).toEqual([{ ...paso, expectedAcceptedAt: C1.acceptedAt }])
+  })
+
+  it('«Aceptar» no lo lleva: todavía no hay viaje', async () => {
+    entra('driver-a')
+    await sendStep(C1, { step: 'accept' })
+    expect(cuerpos).toEqual([{ step: 'accept' }])
   })
 })

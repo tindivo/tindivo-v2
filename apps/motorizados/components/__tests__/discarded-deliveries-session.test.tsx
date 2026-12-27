@@ -41,7 +41,7 @@ vi.mock('@/lib/supabase/client', async () => {
   }
 })
 
-const { flushQueue, postTransition } = await import('@/lib/transitions')
+const { flushQueue, isNoticed, postTransition } = await import('@/lib/transitions')
 const { peekAll } = await import('@/lib/offline-queue')
 const { listDiscardedDeliveries, resetDiscardedDeliveriesMemoryForTests } = await import(
   '@/lib/discarded-deliveries'
@@ -242,7 +242,7 @@ describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A qu
     act(() => bindSessionOwner(null))
     act(() => bindSessionOwner('driver-a'))
     render(<DiscardedDeliveriesNotice />)
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('aún no se confirma')
 
     pedido = order
     post.mockRejectedValueOnce(rechazoDeGuardia())
@@ -260,11 +260,14 @@ describe('revisión ajena, segunda pasada, punto 4 · la entrega directa de A qu
     expect(listDiscardedDeliveries()).toEqual([])
   })
 
-  it('el rechazo sin cambio de sesión se le dice a A en la hoja y no se duplica como aviso (control)', async () => {
-    post.mockRejectedValueOnce(rechazoDeGuardia())
+  // Antes solo lo decía la hoja: si ya no estaba, el cobro desaparecía sin aviso (CAX-D-004).
+  it('el rechazo sin cambio de sesión queda en el aviso, y a la hoja se le dice que no lo repita', async () => {
+    const rechazo = rechazoDeGuardia()
+    post.mockRejectedValueOnce(rechazo)
     await expect(
       postTransition('order-1', 'deliver', { paymentReal: 'paid_cash' }, { shortId: 'ABCD2345' }),
-    ).rejects.toBeInstanceOf(ApiError)
-    expect(listDiscardedDeliveries()).toEqual([])
+    ).rejects.toBe(rechazo)
+    expect(isNoticed(rechazo)).toBe(true)
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ detail: DETALLE_0303 })])
   })
 })
