@@ -486,7 +486,7 @@ sigue desde ahí:
 ---
 
 ### 7 · Comprobar la base
-**Quién:** Jesús, en el SQL Editor. Todo en `true`, menos la fila 21, que solo informa.
+**Quién:** Jesús, en el SQL Editor. **Debes ver:** `true` en las filas 1 a 20. La 21 solo informa: puede salir `false` y estar todo bien.
 
 ```sql
 -- ventana:post-semaforo
@@ -576,10 +576,18 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
 ) t(n, que, dio, debe) order by n;
 ```
 
-**Si algo sale `false`:** no sigas y no reviertas. Se corrige con una migración nueva, con Claude y Codex. Una excepción: si la fila
-11 falla, repara en el acto con
+**Si una fila de la 1 a la 20 sale `false`:** no sigas y no reviertas. Se corrige con una migración nueva, con Claude y Codex. Una excepción:
+si es la 11, repara en el acto con
 `update public.app_settings set value = jsonb_set(value, '{leaseSeconds}', '900'::jsonb), updated_at = now() where key = 'push_retry';`.
-Si la 21 no es 0, apunta el número: hace más importante la pausa del paso 11.
+
+**La fila 21 cuenta los datos viejos que la purga podría borrar:**
+
+| Sale | Qué es |
+|---|---|
+| `0`, con la 20 en `true` | Nada que borrar. Sigue |
+| Un número mayor que 0, en `false`, con la 20 en `true` | **No es un fallo.** Hay datos viejos. Apunta el número y sigue: hace más importante la pausa del paso 11 |
+| Vacía, o cualquier número (también `0`) con la 20 en `false` | **Es un fallo:** los plazos están mal y la cuenta no vale. No sigas |
+| La consulta entera da error | **Es un fallo:** falta algo de la base. No sigas y pásale el error a Claude |
 
 ### 8 · Avisos: función nueva y reintento
 **Quién:** Jesús. **Enseguida del 7:** hasta entonces, a un cliente cuyo pedido venció le llega «No llegó el pago a tiempo» aunque
@@ -833,8 +841,29 @@ ya le pagaron. Repítela cada 5 minutos hasta que salga vacía dos veces, y lueg
 | Al motorizado le pide cobrar un pago ya confirmado | **Que no cobre.** Que cierre la app y la abra. Llama a los negocios: que nadie pulse «Ya me llegó el pago» | Si con la app recién abierta le sigue pasando, usa el freno |
 | El dinero o el saldo no cuadran | No toques nada. Apunta el pedido | Lo decide Jesús |
 
-**El freno (`apagar`).** Antes, llama a los negocios por los pagos ya enviados, como dice «Quien ya transfirió» en
-[`revertir-la-version-final.md`](revertir-la-version-final.md). Después:
+**El freno (`apagar`).** Solo impide confirmar pagos **nuevos**. Los que ya se confirmaron siguen en la calle, y a esos también les pueden
+cobrar otra vez: hay que llamar. En este orden:
+
+1. **Llama a los negocios:** «No confirmes ningún pago hasta que te avise».
+2. **Pagos ya confirmados y sin entregar.** Corre esto y **llama a cada motorizado**: «Ese pedido ya está pagado. **No cobres.** Al entregar,
+   registra Yape, sin enseñar el QR». Si todavía no tiene motorizado, díselo al negocio y llama en cuanto alguien lo tome:
+
+```sql
+-- ventana:ya-confirmados
+select o.short_id, o.status, o.payment_verified_at,
+       b.name as negocio, b.phone as tel_negocio, o.customer_name, o.customer_phone,
+       coalesce(d.full_name, 'SIN MOTORIZADO TODAVÍA') as motorizado, d.phone as tel_motorizado
+  from public.orders o
+  join public.businesses b on b.id = o.business_id
+  left join public.drivers d on d.id = o.driver_id
+ where o.payment_intent = 'pending_yape' and o.payment_verified_at is not null
+   and o.status not in ('delivered', 'cancelled')
+ order by o.payment_verified_at;
+```
+
+3. **Pagos sin confirmar.** La otra lista está en «Quien ya transfirió», de
+   [`revertir-la-version-final.md`](revertir-la-version-final.md): sigue lo que dice ahí, sin esperar al negocio que no conteste.
+4. **Apaga:**
 
 ```bash
 cd "/d/Tinkuy Creativo/Proyectos/Tindivo/Code/tindivo-v2-apagar"
@@ -842,8 +871,11 @@ supabase db push --linked --dry-run   # solo la 0314
 supabase db push --linked
 ```
 
-**Si la lista trae otra cosa que la `0314`:** no la apliques. **Debes ver:** `Finished`. Desde ahí nadie confirma pagos por adelantado: repite
-«Quien ya transfirió» en el acto y sigue esos pedidos hasta el último. Al día siguiente, la rama `ventana/apagar` se une a `main`.
+   **Si la lista trae otra cosa que la `0314`:** no la apliques. **Debes ver:** `Finished`.
+5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban: alguien pudo confirmar mientras llamabas. Repítelas cada
+   5 minutos hasta que no quede ninguno de los pedidos creados antes de apagar.
+
+Al día siguiente, la rama `ventana/apagar` se une a `main`.
 
 Con el primer pedido entregado y cobrado bien, **la ventana está terminada**.
 
@@ -899,9 +931,9 @@ las webs y la app nuevas no sirven con la API de hoy.
 
 ## Lo que esta guía no ha podido comprobar
 
-- **`supabase db push`, nunca.** El ensayo del 2026-12-27, hecho por el revisor de esta guía, aplicó las 34 migraciones en una base local con
-  `migration up` y **datos inventados**: 2,5 s, y los pedidos, cargos, avisos y sesiones quedaron iguales. No prueba el volumen, los datos
-  reales ni la conexión de producción. No consta que incluyera el candado de la `0304` (`c7f367e4`): se repite sobre `<FIRMADO>`.
+- **`supabase db push`, nunca.** El revisor de esta guía repitió el ensayo el 2026-12-27 sobre `570348c3`, ya con el candado de la `0304`:
+  34 migraciones en 2,5 s, en una base local, con `migration up` y **datos inventados** (cinco cargos). No prueba el volumen, los datos
+  reales ni la conexión de producción. Si `<FIRMADO>` cambia alguna migración después de `570348c3`, se repite.
 - Las consultas se ejecutaron en la base local; contra producción, ninguna.
 - Que cerrar la terminal no detiene una migración, y que `pg_cancel_backend` sí, se comprobó con una tabla bloqueada en la base local, no con
   `db push` contra producción.
