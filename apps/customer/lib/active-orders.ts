@@ -13,6 +13,8 @@ export interface ActiveOrder {
   status: string
   businessId: string
   createdAt: string
+  /** La ruta de la última captura registrada; esperando el pago, la que rechazaron. */
+  proofUrl: string | null
 }
 
 /**
@@ -64,7 +66,7 @@ async function traerYAplicar(): Promise<void> {
   if (userId) {
     const { data } = await getSupabaseBrowser()
       .from('orders')
-      .select('short_id,status,business_id,created_at')
+      .select('short_id,status,business_id,created_at,comprobante_prepago_url')
       .eq('customer_user_id', userId)
       .in('status', [...ACTIVE_ORDER_STATUSES])
       .order('created_at', { ascending: false })
@@ -74,6 +76,7 @@ async function traerYAplicar(): Promise<void> {
       status: o.status,
       businessId: o.business_id,
       createdAt: o.created_at,
+      proofUrl: o.comprobante_prepago_url,
     }))
   }
 

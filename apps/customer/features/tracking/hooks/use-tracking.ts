@@ -47,7 +47,25 @@ export function useTracking(shortId: string): UseTrackingResult {
 
   useEffect(() => {
     let active = true
+    let duenoLeido = false
+    /**
+     * Solo el dueño autenticado ve «Cancelar» y puede enviar su captura. Si la lectura falla (la red), se repite con el
+     * sondeo: sin ella, quien recargó con mala señal no podría enviarla.
+     */
+    const leerDueno = async () => {
+      const { data: own, error: fallo } = await getSupabaseBrowser()
+        .from('orders')
+        .select('id,customer_notes')
+        .eq('short_id', shortId)
+        .maybeSingle()
+      if (!active || fallo) return
+      duenoLeido = true
+      if (!own) return
+      setOwnedId(own.id)
+      setOwnNote(own.customer_notes)
+    }
     load()
+    void leerDueno()
     const id = setInterval(() => {
       if (!active) return
       /**
@@ -63,18 +81,8 @@ export function useTracking(shortId: string): UseTrackingResult {
        */
       if (document.visibilityState !== 'visible') return
       load()
+      if (!duenoLeido) void leerDueno()
     }, 8000)
-    // Comprobación de propiedad (una vez): solo el dueño autenticado ve "Cancelar".
-    getSupabaseBrowser()
-      .from('orders')
-      .select('id,customer_notes')
-      .eq('short_id', shortId)
-      .maybeSingle()
-      .then(({ data: own }) => {
-        if (!active || !own) return
-        setOwnedId(own.id)
-        setOwnNote(own.customer_notes)
-      })
     return () => {
       active = false
       clearInterval(id)

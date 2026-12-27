@@ -11,6 +11,12 @@ import { getSupabaseBrowser } from '@/lib/supabase/client'
 interface TrackingPrepayProps {
   data: Tracking
   ownedId: string | null
+  /** La cuenta que abrió la pantalla. */
+  account: string | null
+  /** Ya tocó enviar una captura: quizá ya transfirió. */
+  proofInDoubt: boolean
+  /** Alguna pestaña la está enviando ahora. */
+  proofSending: boolean
   /**
    * El plazo activo, calculado una sola vez en la página. Antes este componente
    * montaba su propio `setInterval` de un segundo con el deadline escrito a
@@ -20,7 +26,15 @@ interface TrackingPrepayProps {
   onProofUploaded: () => void
 }
 
-export function TrackingPrepay({ data, ownedId, countdown, onProofUploaded }: TrackingPrepayProps) {
+export function TrackingPrepay({
+  data,
+  ownedId,
+  account,
+  proofInDoubt,
+  proofSending,
+  countdown,
+  onProofUploaded,
+}: TrackingPrepayProps) {
   const [signedUrl, setSignedUrl] = useState<string | null>(null)
   const [zoomOpen, setZoomOpen] = useState(false)
 
@@ -101,14 +115,18 @@ export function TrackingPrepay({ data, ownedId, countdown, onProofUploaded }: Tr
           preguntándose cuál de los dos es el bueno. */}
       {data.status === 'awaiting_payment' && (
         <div>
-          {data.proofAttempt === 1 && (
+          {data.proofAttempt === 1 && !proofInDoubt && (
             <div className="mt-3.5 rounded-[18px] border border-danger/20 bg-danger-soft p-3.5 text-left text-[13px] text-danger">
               <strong>Tu comprobante no fue válido.</strong> Revisa e intenta de nuevo. Te queda 1
               intento.
             </div>
           )}
           <PrepayProofSection
-            orderId={ownedId ?? data.shortId}
+            orderId={ownedId}
+            shortId={data.shortId}
+            account={account}
+            inDoubt={proofInDoubt}
+            sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
             countdown={
               countdown
