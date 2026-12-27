@@ -183,6 +183,7 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 - El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
 - Un «soltar» que llega tarde vuelve a poder quitarle el pedido al motorizado que siguió con él (`0306`).
 - Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
+- Dos envíos a la vez del mismo cliente vuelven a poder crear dos pedidos en el mismo restaurante (`0304`).
 - `validationMinutes` vuelve al valor que tenía antes de la `0305`, si nadie lo cambió después: el negocio puede quedarse con
   menos de 8 minutos para validar.
 

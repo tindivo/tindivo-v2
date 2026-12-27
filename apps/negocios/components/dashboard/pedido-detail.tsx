@@ -335,6 +335,9 @@ export function DetailScreen({
     isPrepaid && !proofUrl && !isLoadingActions && order.status === 'pending_acceptance'
   const isValidandoPrepaid =
     isPrepaid && (Boolean(proofUrl) || order.status === 'validando') && !isLoadingActions
+  // En `validando` se revisan dos cosas distintas: en un prepago, la captura; en el resto, que el cliente y el pedido
+  // sean de verdad, y eso se hace llamando (`Docs/negocio/antifraude.md`).
+  const tocaLlamar = order.status === 'validando' && !isPrepaid && !isLoadingActions
 
   const rejectReasons = isPrepaid
     ? [
@@ -993,12 +996,28 @@ export function DetailScreen({
             </>
           ) : (
             <>
+              {/* Avisa y facilita, no bloquea: la cajera puede aceptar sin haber llamado. */}
+              {tocaLlamar && (
+                <div className="mb-1 flex flex-col gap-2">
+                  <p className="text-balance text-center text-[14px] font-semibold leading-snug text-ink">
+                    Llama al cliente y confirma el pedido antes de aceptar.
+                  </p>
+                  {order.phone && (
+                    <a
+                      href={`tel:${order.phone}`}
+                      className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-[1.5px] border-ink bg-white px-5 py-2 text-[15px] font-semibold text-ink no-underline transition-transform active:scale-[0.98]"
+                    >
+                      <Icon weight={500} name="call" size={18} filled /> Llamar al cliente
+                    </a>
+                  )}
+                </div>
+              )}
               <div className="flex gap-2.5">
                 <button
                   type="button"
                   onClick={() => setModal('reject')}
                   disabled={busy}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-ink/[0.06] px-5 py-3 text-[15px] font-semibold text-danger transition-transform active:scale-[0.98] disabled:opacity-50"
+                  className="inline-flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-ink/[0.06] px-5 py-3 text-[15px] font-semibold text-danger transition-transform active:scale-[0.98] disabled:opacity-50"
                 >
                   <Icon weight={500} name="close" size={18} /> Rechazar
                 </button>
@@ -1012,7 +1031,7 @@ export function DetailScreen({
                     }
                   }}
                   disabled={acceptDisabled}
-                  className="inline-flex flex-[2] items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-[15px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
+                  className="inline-flex min-h-12 flex-[2] items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-[15px] font-semibold text-white transition-transform active:scale-[0.98] disabled:opacity-50"
                 >
                   <Icon weight={500} name="check" size={18} filled />
                   {/* EL BOTON ES EL MISMO; LO QUE CAMBIA ES LO QUE SE CONFIRMA.

@@ -1,7 +1,8 @@
 -- Rollback de 0304: vuelve a `create_customer_order` de la 0283 (sin el bloqueo por un pago rechazado sin
 -- resolver) y deja `payment_block_window_hours` como estaba antes de la 0304.
 -- Reabre: una cuenta con el 2.º comprobante rechazado puede pedir de nuevo en el acto (la web lo frenaba en su
--- pantalla; Android no). Misma firma y mismos permisos.
+-- pantalla; Android no), y dos envíos a la vez del mismo cliente vuelven a poder crear dos pedidos (D-1).
+-- Misma firma y mismos permisos.
 --
 -- CONFIGURACIÓN (CAX-004): la 0304 guardó en `public.migration_preimages` si la clave ya existía.
 --   · La preimagen dice que no existía y sigue valiendo 24 → se borra la clave (la puso la 0304).
