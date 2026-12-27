@@ -157,27 +157,28 @@ async function foto(page: Page, nombre: string) {
   await page.screenshot({ path: `${carpeta}/web-captura-${nombre}.png` })
 }
 
-let qr: string | null = null
+/** La cuenta de cobro del local, con QR; la que hubiera se repone al terminar. */
+const COBRO = { business_id: E2E.BUSINESS_ID, slot: 1 }
+let cobroPrevio: Record<string, unknown> | null = null
 test.beforeEach(async () => {
-  const { data, error } = await db
-    .from('business_payment_qrs')
-    .insert({
-      business_id: E2E.BUSINESS_ID,
-      slot: 1,
+  const previo = await db.from('business_payment_qrs').select().match(COBRO).maybeSingle()
+  cobroPrevio = previo.data
+  const { error } = await db.from('business_payment_qrs').upsert(
+    {
+      ...COBRO,
       wallet: 'yape',
       account_number: NUMERO,
       account_name: 'La Florencia',
       qr_url: '/icon-192x192.png',
-    })
-    .select('id')
-    .single()
+    },
+    { onConflict: 'business_id,slot' },
+  )
   if (error) throw new Error(`no se pudo sembrar el QR: ${error.message}`)
-  qr = data.id
 })
 
 test.afterEach(async () => {
-  if (qr) await db.from('business_payment_qrs').delete().eq('id', qr)
-  qr = null
+  if (cobroPrevio) await db.from('business_payment_qrs').upsert(cobroPrevio)
+  else await db.from('business_payment_qrs').delete().match(COBRO)
   while (sembrados.length) await borrar(sembrados.pop() as string)
 })
 
@@ -199,7 +200,7 @@ test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el 
   await expect(page.getByText('No sabemos si llegó tu captura')).toBeVisible()
   // También con la foto elegida.
   await salidaALaVista(page, 'Volver a enviar la captura')
-  await expect(page.getByText('Escríbenos')).toHaveCount(1)
+  await expect(page.getByRole('link', { name: /Escríbenos/ })).toHaveCount(1)
   await foto(page, '2-respuesta-perdida')
   await sinCuenta(otraPestana)
 
