@@ -419,11 +419,11 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `en el archivo solo van la cuenta, el pedido, el intento, si se perdio y si falto anotar una`() =
+    fun `en el archivo solo van la cuenta, el pedido, el intento, si se perdio y si se quiso mandar una`() =
         runTest(dispatcher) {
             val file = ByteArrayOutputStream()
             val settled = listOf(SettledOrder(PREPAY_ACCOUNT, "otro"))
-            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero"))
+            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero", attempt = 1))
             val snapshot = ProofDoubtsSnapshot(1, listOf(doubt), lost = true, settled, checks = 2, unsaved)
 
             ProofDoubtsSerializer.writeTo(snapshot, file)
@@ -431,7 +431,7 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
             assertEquals(
                 """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0}],""" +
                     """"lost":true,"settled":[{"accountId":"$PREPAY_ACCOUNT","orderId":"otro"}],"checks":2,""" +
-                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero"}]}""",
+                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero","attempt":1}]}""",
                 file.toString(Charsets.UTF_8.name()),
             )
             assertEquals(snapshot, ProofDoubtsSerializer.readFrom(file.toByteArray().inputStream()))

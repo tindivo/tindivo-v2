@@ -56,7 +56,11 @@ import javax.inject.Inject
  * Una respuesta sobre un intento que ya se conocía no aclara nada, venga de donde venga ([knownAttempt]): el detalle puede
  * llegar tarde y hablar todavía de la captura anterior.
  *
- * Sin constancia en disco no se confirma nada ([SendProblem.NotSaved]). Y si el registro no se puede leer ni escribir, o se
+ * Que se quiso mandar una captura se anota antes de la primera petición ([noteTry]): quien toca enviar quizá ya transfirió,
+ * llegue o no la captura. Un fallo, o un «no» del servidor, no lo borra: se puede reintentar, pero no se enseña a quién pagar
+ * ([PrepayUiState.recordUnknown]) hasta lo mismo que cierra una duda o hasta que la persona diga que no pagó.
+ *
+ * Sin constancia en disco no se manda nada ([SendProblem.NotSaved]). Y si el registro no se puede leer ni escribir, o se
  * perdió (C1D-005), no se sabe si hay una duda ([PrepayUiState.recordUnknown]): no se enseña a quién pagar hasta que el
  * servidor lo aclare, se pueda anotar un envío o la persona diga que todavía no pagó ([onNotPaidYet]) y eso quede guardado.
  *
@@ -129,6 +133,7 @@ internal class PrepayViewModel
         /** La duda que anotó el envío en curso. */
         private var noted: ProofDoubt? = null
         private var recordJob: Job? = null
+        private var recordChanges: Job? = null
         private var loadJob: Job? = null
         private var sendJob: Job? = null
         private var countdownJob: Job? = null
@@ -272,8 +277,9 @@ internal class PrepayViewModel
         /**
          * Sin esperar a otro [load], al volver a la pantalla y con cada lectura del servidor: si el celular no pudo leer el
          * registro, se intenta otra vez (un tropiezo del disco pasa solo, y lo que quedó sin anotar se guarda); si pudo, se mira
-         * si otra pantalla del pedido dejó una captura incierta. Una de un intento que el servidor ya contestó no cuenta: si la
-         * lectura que falló la tapaba, se vuelve a cargar todo.
+         * si otra pantalla del pedido dejó una captura incierta; también en cuanto lo anota ([watchRecord]). Una de un intento
+         * que el servidor ya contestó no cuenta: si la lectura que falló la tapaba, se vuelve a cargar todo. Y si lo que había
+         * lo aclaró otra pantalla, igual: los datos de esta son de antes y no saben que la captura llegó.
          */
         private fun refreshRecord() {
             val account = accountId
@@ -295,12 +301,19 @@ internal class PrepayViewModel
                         }
                     if (record == null || !isCurrent(started, account) || asked != recordSeq) return@launch
                     val answered = record is ProofRecord.InDoubt && record.doubt.attempt < knownAttempt
-                    if (!answered) {
-                        applyRecord(record)
-                    } else if (unread) {
-                        load()
+                    val clearedElsewhere =
+                        !unread && record == ProofRecord.Clear && mutableState.value.recordUnknown
+                    when {
+                        clearedElsewhere || (answered && unread) -> load()
+                        !answered -> applyRecord(record)
                     }
                 }
+        }
+
+        /** Otra pantalla del mismo pedido anotó o aclaró algo: se mira ya, sin esperar a la siguiente lectura del servidor. */
+        private fun watchRecord(account: String) {
+            val id = orderId ?: return
+            recordChanges = viewModelScope.launch { proofRecord.changes(account, id).collect { refreshRecord() } }
         }
 
         /**
@@ -331,6 +344,22 @@ internal class PrepayViewModel
         }
 
         /**
+         * Anota que se quiere mandar una captura, con [known] intentos hechos, antes de la primera petición. Desde ya no se
+         * enseña a quién pagar. `false`: no quedó en disco, así que no se manda nada.
+         */
+        private suspend fun noteTry(
+            started: Int,
+            account: String,
+            id: UUID,
+            known: Int,
+        ): Boolean {
+            val noted = proofRecord.markTried(UnsavedOrder(account, "$id", known), whileSignedInAs(account))
+            if (!noted || !isCurrent(started, account)) return false
+            mutableState.update { it.copy(recordUnknown = true, proofUnsaved = true) }
+            return true
+        }
+
+        /**
          * La anota antes de confirmar [path]. `false`: no quedó constancia en disco, así que no se puede confirmar. La ruta dice
          * qué intento es: si el servidor ya rechazó una captura que aquí seguía incierta, lo que quede en duda es la siguiente.
          */
@@ -344,13 +373,12 @@ internal class PrepayViewModel
             noted = doubt
             knownAttempt = doubt.attempt
             recordUnread = false
-            mutableState.update { it.copy(proofUnsaved = false) }
             return true
         }
 
         /**
-         * La captura del envío no salió, o el servidor contestó que no: se retira su nota y se vuelve a lo que había, que puede
-         * ser una duda anterior que esta pantalla no conocía.
+         * La captura del envío no salió, o el servidor contestó que no: ya no está en duda, y se vuelve a lo que quede anotado:
+         * que se quiso mandar ([noteTry]), o una duda anterior que esta pantalla no conocía.
          */
         private suspend fun takeBackNote(
             started: Int,
@@ -372,7 +400,7 @@ internal class PrepayViewModel
             val account = accountId ?: return
             val id = orderId ?: return
             val current = whileSignedInAs(account)
-            proofRecord.unmark()
+            proofRecord.unmark(seen)
             viewModelScope.launch {
                 withContext(NonCancellable) { proofRecord.settle(account, id, seen, current) }
             }
@@ -471,8 +499,12 @@ internal class PrepayViewModel
             sendJob =
                 viewModelScope.launch {
                     val step =
-                        sender.deliver(account, id, photo, { path -> noteDoubt(account, id, path) }) {
-                            isCurrent(started, account) && !rejectedSince(turn, known)
+                        if (noteTry(started, account, id, known)) {
+                            sender.deliver(account, id, photo, { path -> noteDoubt(account, id, path) }) {
+                                isCurrent(started, account) && !rejectedSince(turn, known)
+                            }
+                        } else {
+                            SendStep.Stopped(SendProblem.NotSaved)
                         }
                     // Contestó que no a esta, o no salió: solo sigue la duda de una anterior, si la había.
                     val refused = step is SendStep.ApiFailed && step.confirming && !step.mayHaveArrived
@@ -495,6 +527,7 @@ internal class PrepayViewModel
             if ((sessionStore.state.value as? SessionState.SignedIn)?.userId != account) return
             accountSignIns = signIns
             accountId = account
+            watchRecord(account)
             if (wanted) startLoad(account)
         }
 
@@ -946,6 +979,7 @@ internal class PrepayViewModel
             sendJob?.cancel()
             countdownJob?.cancel()
             pollJob?.cancel()
+            recordChanges?.cancel()
             sender.forget()
             paymentWait = null
             accountId = null

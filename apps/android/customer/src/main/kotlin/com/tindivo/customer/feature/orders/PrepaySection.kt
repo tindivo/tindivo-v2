@@ -79,7 +79,8 @@ internal fun PrepaySection(
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
-            // Quizá ya se mandó una captura y el celular perdió la constancia: no se enseña a quién pagar (C1D-005).
+            // Se quiso mandar una captura y no consta que llegara (C1D-003), o el celular perdió la constancia (C1D-005):
+            // quizá ya transfirió, así que no se enseña a quién pagar.
             if (state.recordUnknown && state.info !is PrepayInfoState.NotAwaiting) {
                 RecordUnknown(state = state, actions = actions)
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
@@ -295,9 +296,9 @@ private fun UncertainProof(
 }
 
 /**
- * No se sabe si ya se mandó una captura de este pedido. Quien ya transfirió puede subirla o escribir; quien no, lo dice y ve
- * cómo pagar: sin esa salida, un registro perdido se lo impediría para siempre. Si eso no se pudo guardar se dice por qué:
- * tampoco se podría mandar después la captura.
+ * Se quiso mandar una captura que no llegó, o no se sabe si ya se mandó una de este pedido. Quien ya transfirió puede subirla
+ * o escribir; quien no, lo dice y ve cómo pagar: sin esa salida, un registro perdido se lo impediría para siempre. Si eso no
+ * se pudo guardar se dice por qué: tampoco se podría mandar después la captura.
  */
 @Composable
 private fun RecordUnknown(

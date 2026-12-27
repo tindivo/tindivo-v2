@@ -1,11 +1,16 @@
 package com.tindivo.customer.feature.orders
 
 import androidx.lifecycle.SavedStateHandle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import java.io.IOException
 import java.util.UUID
 
 /** La cuenta que quiso mandar una captura sin poder anotarla: a otra no se le aplica. */
 private const val UNSAVED_PROOF = "unsavedProof"
+
+/** Los intentos que había entonces ([UnsavedOrder.attempt]). */
+private const val UNSAVED_ATTEMPT = "unsavedAttempt"
 
 /**
  * El registro de capturas inciertas ([ProofDoubts]) visto desde la pantalla de un pedido. Nunca lanza: `null` es que el
@@ -24,11 +29,11 @@ internal class OrderProofRecord(
         orderId: UUID,
         stillCurrent: () -> Boolean,
     ): ProofRecord? {
-        val unsaved = saved.get<String>(UNSAVED_PROOF) == account
+        val unsaved = (saved.get<Int>(UNSAVED_ATTEMPT) ?: 0).takeIf { saved.get<String>(UNSAVED_PROOF) == account }
         var written = false
         val record =
             orNull { doubts.open(account, orderId, unsaved) { stillCurrent().also { current -> written = current } } }
-        if (unsaved && written && record != null) unmark()
+        if (unsaved != null && written && record != null) unmark()
         return record
     }
 
@@ -39,13 +44,30 @@ internal class OrderProofRecord(
         stillCurrent: () -> Boolean,
     ): ProofRecord? = orNull { doubts.look(account, orderId, stillCurrent) }
 
+    /** Ver [ProofDoubts.changes]. Si el celular no lo puede leer, deja de avisar: queda mirarlo con cada lectura. */
+    fun changes(
+        account: String,
+        orderId: UUID,
+    ): Flow<ProofRecord> = doubts.changes(account, orderId).catch { if (it !is IOException) throw it }
+
+    /** Ver [ProofDoubts.markTried]. `false`: no quedó constancia en disco, así que no se manda nada. */
+    suspend fun markTried(
+        order: UnsavedOrder,
+        stillCurrent: () -> Boolean,
+    ): Boolean {
+        val noted = orNull { doubts.markTried(order, stillCurrent) }
+        if (noted == null) mark(order.accountId, order.attempt)
+        if (noted == true) unmark()
+        return noted == true
+    }
+
     /** Ver [ProofDoubts.remember]. `false`: no quedó constancia en disco, así que no se puede confirmar. */
     suspend fun remember(
         doubt: ProofDoubt,
         stillCurrent: () -> Boolean,
     ): Boolean {
         val noted = orNull { doubts.remember(doubt, stillCurrent) }
-        if (noted == null) saved[UNSAVED_PROOF] = doubt.accountId
+        if (noted == null) mark(doubt.accountId, doubt.attempt)
         if (noted == true) unmark()
         return noted == true
     }
@@ -70,9 +92,19 @@ internal class OrderProofRecord(
         orNull { doubts.settle(account, orderId, seen, stillCurrent) }
     }
 
-    /** El servidor aclaró el pedido: la captura sin anotar ya no importa. */
-    fun unmark() {
+    /** El servidor aclaró el pedido hasta el intento [seen]: la captura sin anotar ya no importa. */
+    fun unmark(seen: Int = ALL_ATTEMPTS) {
+        if ((saved.get<Int>(UNSAVED_ATTEMPT) ?: 0) >= seen) return
         saved.remove<String>(UNSAVED_PROOF)
+        saved.remove<Int>(UNSAVED_ATTEMPT)
+    }
+
+    private fun mark(
+        account: String,
+        attempt: Int,
+    ) {
+        saved[UNSAVED_PROOF] = account
+        saved[UNSAVED_ATTEMPT] = attempt
     }
 
     private inline fun <T> orNull(block: () -> T): T? =

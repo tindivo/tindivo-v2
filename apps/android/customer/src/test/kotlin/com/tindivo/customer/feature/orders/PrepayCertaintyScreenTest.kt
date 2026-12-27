@@ -451,7 +451,7 @@ class PrepayCertaintyScreenTest {
     }
 
     @Test
-    fun `C1D-003 una captura que no llego a subirse no es incierta`() {
+    fun `C1D-003 una captura que no llego a subirse no es incierta, pero tampoco se manda pagar otra vez`() {
         mount(awaitingPayment(paymentWait()))
         gateway.slotResults += ApiResult.Failure(AppError.Network(IOException("sin red")))
         compose.runOnUiThread {
@@ -462,7 +462,12 @@ class PrepayCertaintyScreenTest {
 
         count("No sabemos si llegó tu captura").assertCountEquals(0)
         count("No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.").assertCountEquals(1)
-        assertPayable()
+        assertRecordUnknown(canSayNotPaid = false)
+        count("Reintentar").assertCountEquals(1)
+
+        compose.runOnUiThread { viewModel.send() }
+        compose.waitForIdle()
+        count("Captura enviada").assertCountEquals(1)
     }
 
     @Test

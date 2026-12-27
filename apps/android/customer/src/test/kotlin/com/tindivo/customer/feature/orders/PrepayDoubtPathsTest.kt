@@ -380,9 +380,12 @@ class PrepayDoubtPathsTest : PrepayHarness() {
             env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
             // El rechazo de la primera llega entre la nota y la confirmación de la segunda.
             afterWrite = {
-                afterWrite = {}
-                assertEquals(listOf(doubt.copy(attempt = 1)), memory.data.value.doubts)
-                env.detail(awaiting.copy(proofAttempts = 1))
+                val noted = memory.data.value.doubts
+                if (noted.isNotEmpty()) {
+                    afterWrite = {}
+                    assertEquals(listOf(doubt.copy(attempt = 1)), noted)
+                    env.detail(awaiting.copy(proofAttempts = 1))
+                }
             }
             env.viewModel.onPhotoPicked(PHOTO_A)
             env.viewModel.send()

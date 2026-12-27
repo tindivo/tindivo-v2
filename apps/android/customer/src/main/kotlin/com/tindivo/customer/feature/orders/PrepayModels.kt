@@ -147,16 +147,16 @@ internal data class PrepayUiState(
      */
     val resendRefused: Boolean = false,
     /**
-     * El registro de capturas inciertas de este celular se perdió, o no se puede leer o escribir: no se sabe si ya se mandó
-     * una de este pedido, así que no se enseña a quién pagar (C1D-005). Lo levanta el servidor, o la persona si dice que
-     * todavía no pagó.
+     * Quizá ya se transfirió, así que no se enseña a quién pagar: se quiso mandar una captura y no consta que llegara
+     * (C1D-003), o el registro de este celular se perdió, o no se puede leer o escribir (C1D-005). Lo levanta el servidor, o
+     * la persona si dice que todavía no pagó.
      */
     val recordUnknown: Boolean = false,
     /** Todavía no se leyó ese registro: no se dice «Paga», porque puede constar una captura incierta (C1D-003). */
     val recordPending: Boolean = false,
     /** Con [recordUnknown], la persona dijo que no pagó y el celular no lo pudo guardar: le falta espacio. */
     val recordBlocked: Boolean = false,
-    /** Se acaba de intentar mandar una captura y el celular no la pudo anotar: quien la eligió dice que ya pagó. */
+    /** Se acaba de intentar mandar una captura, y no llegó o no se pudo anotar: quien la eligió dice que ya pagó. */
     val proofUnsaved: Boolean = false,
 ) {
     /** Hay una captura incierta, o no se sabe si la hay. */

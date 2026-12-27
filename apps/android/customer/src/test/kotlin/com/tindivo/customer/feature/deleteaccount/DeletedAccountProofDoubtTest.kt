@@ -103,7 +103,7 @@ internal class DeletedAccountProofDoubtTest : DeleteAccountHarness() {
 
             doubts.settle(A, UUID.randomUUID()) { false }
             doubts.notPaidYet(A, UUID.randomUUID()) { false }
-            doubts.open(A, UUID.randomUUID(), unsaved = true) { false }
+            doubts.open(A, UUID.randomUUID(), unsaved = 0) { false }
 
             assertEquals(emptyList<UnsavedOrder>(), proofDoubts.data.value.unsaved)
             assertEquals(emptyList<SettledOrder>(), proofDoubts.data.value.settled)
