@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Tracking } from '@/features/tracking/types'
-import { activeDeadline, countdownView } from '../deadline'
+import { activeDeadline, countdownView, paymentExpired } from '../deadline'
 
 /**
  * `activeDeadline` decide qué contador ve el cliente, y **tiene que coincidir
@@ -271,5 +271,17 @@ describe('countdownView', () => {
     expect(
       countdownView({ kind: 'verification', at: T0, totalMs: 10 * 60_000 }, T0 + 1).label,
     ).toBe('Revisando…')
+  })
+})
+
+describe('paymentExpired', () => {
+  it('solo el plazo de pago, y solo vencido', () => {
+    const vista = (kind: 'acceptance' | 'payment' | 'verification', at: number) =>
+      paymentExpired(countdownView({ kind, at, totalMs: 900_000 }, 1_000_000))
+    expect(vista('payment', 1_000_001)).toBe(false)
+    expect(vista('payment', 1_000_000)).toBe(true)
+    expect(vista('acceptance', 0)).toBe(false)
+    expect(vista('verification', 0)).toBe(false)
+    expect(paymentExpired(null)).toBe(false)
   })
 })

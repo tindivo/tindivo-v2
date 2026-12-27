@@ -6,10 +6,12 @@ import { useEffect, useRef, useState } from 'react'
 import { forgetProof, noteProof, whileSending } from '@/lib/proof-note'
 import { type ChosenProof, type ProofSendResult, sendProof, tagProof } from '@/lib/proof-send'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
+import { PAID_HELP } from '@/lib/support'
 import type { PrepayInfoView } from '@/lib/use-prepay-info'
 import { CountdownBar, type CountdownBarView } from './countdown-bar'
 import { PaymentAccountCard } from './payment-account-card'
 import { ProofHold, SIGN_IN } from './proof-hold'
+import { SupportLink } from './support-link'
 
 interface Props {
   /** `null` mientras no se pudo leer que el pedido es de esta cuenta. */
@@ -38,6 +40,10 @@ interface Props {
    * para representar la ventana.
    */
   countdown: CountdownBarView | null
+  /** El servidor dice que ese tiempo se acabó, y todavía no cancela. */
+  expired: boolean
+  /** Falta que el servidor diga si está a tiempo: como mientras cargan los datos, y sin la subida. */
+  checking: boolean
   onProofUploaded: () => void
   /** A quién y cuánto se paga (`lib/use-prepay-info.ts`). */
   prepayInfo: PrepayInfoView
@@ -51,9 +57,14 @@ export function PrepayProofSection({
   inDoubt,
   sending,
   countdown,
+  expired,
+  checking,
   onProofUploaded,
-  prepayInfo: { info, problem, reload },
+  prepayInfo,
 }: Props) {
+  const { reload } = prepayInfo
+  const info = checking ? null : prepayInfo.info
+  const problem = checking ? null : prepayInfo.problem
   const [uploading, setUploading] = useState(false)
   const [proof, setProof] = useState<ChosenProof | null>(null)
   /** En qué quedó el último envío de la captura elegida, y el intento que era. */
@@ -85,6 +96,9 @@ export function PrepayProofSection({
   const closed = result === 'sent' || result === 'notAwaiting'
   const busy = uploading || sending
   const hold = inDoubt || busy || closed
+  /** Quien ya tocó enviar sigue en lo suyo; a los demás no se les enseña a quién pagar. */
+  const late = expired && !hold
+  const noOffer = late || (checking && !hold)
 
   /**
    * Se levantó la duda (rechazaron la captura enviada, o «Todavía no pagué» en cualquier pestaña): se empieza de nuevo,
@@ -224,6 +238,17 @@ export function PrepayProofSection({
             shortId={shortId}
             onNotPaid={() => account && forgetProof(account, shortId)}
           />
+        ) : late ? (
+          // Los textos de Android (`prepay_expired_*`). No se sabe si pagó, y no se afirma nada.
+          <div role="status">
+            <h3 className="font-display text-[18px] font-bold leading-snug tracking-tight text-danger">
+              Se acabó el tiempo para pagar
+            </h3>
+            <p className="mt-1.5 text-[14px] leading-relaxed text-ink-muted">
+              Estamos revisando en qué quedó tu pedido.
+            </p>
+            <SupportLink orderShortId={shortId} label={PAID_HELP} />
+          </div>
         ) : (
           <>
             {proofAttempt === 1 && (
@@ -369,7 +394,7 @@ export function PrepayProofSection({
           )}
           {/* La zona grande sigue estando para quien baje hasta aqui, pero ya no
               es la unica via: el boton de verdad es la barra fija. */}
-          {!previewUrl && !hold && (
+          {!previewUrl && !hold && !noOffer && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -424,7 +449,8 @@ export function PrepayProofSection({
         agujero entre dos tarjetas. Lo pone `TrackingShell` con `pieFijo`, que es
         quien sabe dónde termina la página.
       */}
-      {!closed && (
+      {/* Vencido solo queda para quien ya había elegido su captura: el servidor la recibe hasta que cancela. */}
+      {!closed && (!noOffer || proof) && (
         <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-ink/[0.06] bg-white/90 backdrop-blur-md">
           <div className="mx-auto max-w-[768px] px-4 py-3">
             <Button
@@ -445,7 +471,7 @@ export function PrepayProofSection({
       )}
 
       {/* Lightbox Zoom Modal. El QR abierto en grande también se retira. */}
-      {zoomUrl && (!hold || zoomUrl === previewUrl) && (
+      {zoomUrl && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
         <div
           role="dialog"
           aria-modal="true"

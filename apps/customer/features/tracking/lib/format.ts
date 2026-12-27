@@ -1,5 +1,6 @@
 import type { TrackingStep } from '@tindivo/contracts'
 import type { Tracking } from '@/features/tracking/types'
+import { PAID_HELP } from '@/lib/support'
 
 export { soles } from '@/lib/format'
 
@@ -54,9 +55,6 @@ export function stepsFor(deliveryMethod: string): typeof STEPS {
       : s,
   )
 }
-
-/** Venció el plazo de pago: quien ya transfirió tiene que escribir, no pagar otro pedido. Texto de Android. */
-export const PAID_HELP = 'Si ya pagaste, escríbenos'
 
 /**
  * Copy de la pantalla de cancelado (DECISIONS §estados / prototipo).

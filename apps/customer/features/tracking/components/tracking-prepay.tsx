@@ -24,6 +24,10 @@ interface TrackingPrepayProps {
    * mano; ahora los tres relojes salen de `activeDeadline` y solo late uno.
    */
   countdown: CountdownView | null
+  /** El servidor dice que se acabó el tiempo para pagar. */
+  expired: boolean
+  /** Falta que el servidor diga si está a tiempo. */
+  checking: boolean
   onProofUploaded: () => void
   /** A quién y cuánto se paga. */
   prepayInfo: PrepayInfoView
@@ -36,6 +40,8 @@ export function TrackingPrepay({
   proofInDoubt,
   proofSending,
   countdown,
+  expired,
+  checking,
   onProofUploaded,
   prepayInfo,
 }: TrackingPrepayProps) {
@@ -119,7 +125,7 @@ export function TrackingPrepay({
           preguntándose cuál de los dos es el bueno. */}
       {data.status === 'awaiting_payment' && (
         <div>
-          {data.proofAttempt === 1 && !proofInDoubt && (
+          {data.proofAttempt === 1 && !proofInDoubt && !expired && (
             <div className="mt-3.5 rounded-[18px] border border-danger/20 bg-danger-soft p-3.5 text-left text-[13px] text-danger">
               <strong>Tu comprobante no fue válido.</strong> Revisa e intenta de nuevo. Te queda 1
               intento.
@@ -132,6 +138,8 @@ export function TrackingPrepay({
             inDoubt={proofInDoubt}
             sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
+            expired={expired}
+            checking={checking}
             countdown={
               countdown
                 ? {

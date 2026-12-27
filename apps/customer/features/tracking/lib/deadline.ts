@@ -130,6 +130,10 @@ const GRACE_LABEL: Record<DeadlineKind, string> = {
   verification: 'Revisando…',
 }
 
+/** Se acabó el tiempo para pagar, según el reloj con que se hizo `view`. */
+export const paymentExpired = (view: CountdownView | null): boolean =>
+  view?.kind === 'grace' && view.deadlineKind === 'payment'
+
 /** Cuándo el contador se pone rojo: el último tercio, con tope de 3 minutos. */
 function urgentThresholdMs(totalMs: number): number {
   return Math.min(totalMs / 3, 180_000)

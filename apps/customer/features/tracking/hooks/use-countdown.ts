@@ -1,7 +1,12 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { activeDeadline, type CountdownView, countdownView } from '@/features/tracking/lib/deadline'
+import {
+  activeDeadline,
+  type CountdownView,
+  countdownView,
+  type Deadline,
+} from '@/features/tracking/lib/deadline'
 import type { Tracking } from '@/features/tracking/types'
 
 /**
@@ -15,9 +20,16 @@ import type { Tracking } from '@/features/tracking/types'
  * `useMemo` sobre los tres campos del plazo, y no sobre `data`, porque
  * `useTracking` reemplaza el objeto entero cada 8 segundos con su poll: sin esto
  * el intervalo se desmontaría y volvería a montarse a ese ritmo.
+ *
+ * `payment`: el plazo de pago del servidor (`use-payment-wait.ts`). Si consta, manda sobre el que se calcula con la hora
+ * del celular, y `fromServer` lo dice: solo ese puede esconder cómo pagar.
  */
-export function useCountdown(data: Tracking | null): CountdownView | null {
-  const raw = data ? activeDeadline(data) : null
+export function useCountdown(
+  data: Tracking | null,
+  payment: Deadline | null,
+): { view: CountdownView | null; fromServer: boolean } {
+  const fromServer = payment !== null
+  const raw = payment ?? (data ? activeDeadline(data) : null)
   const kind = raw?.kind ?? null
   const at = raw?.at ?? null
   const totalMs = raw?.totalMs ?? null
@@ -27,18 +39,23 @@ export function useCountdown(data: Tracking | null): CountdownView | null {
     [kind, at, totalMs],
   )
 
-  const [view, setView] = useState<CountdownView | null>(null)
+  const [shown, setShown] = useState<{ view: CountdownView | null; fromServer: boolean }>({
+    view: null,
+    fromServer: false,
+  })
 
   useEffect(() => {
     if (!deadline) {
-      setView(null)
+      setShown({ view: null, fromServer })
       return
     }
-    setView(countdownView(deadline))
-    if (deadline.at <= Date.now()) return
-    const id = setInterval(() => setView(countdownView(deadline)), 1000)
+    const now = () => (fromServer ? performance.now() : Date.now())
+    const show = () => setShown({ view: countdownView(deadline, now()), fromServer })
+    show()
+    if (deadline.at <= now()) return
+    const id = setInterval(show, 1000)
     return () => clearInterval(id)
-  }, [deadline])
+  }, [deadline, fromServer])
 
-  return view
+  return shown
 }

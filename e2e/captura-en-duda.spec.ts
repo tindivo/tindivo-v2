@@ -182,6 +182,64 @@ test.afterEach(async () => {
   while (sembrados.length) await borrar(sembrados.pop() as string)
 })
 
+test('manda el plazo del servidor, con el celular 20 minutos adelantado: al acabarse deja de enseñar a quién pagar, sin recargar', async ({
+  page,
+}) => {
+  test.slow()
+  const { id, shortId } = await pedidoEsperandoPago()
+  await entrar(page)
+  await page.goto(`/pedido/${shortId}`)
+  await conCuenta(page)
+  // Lo que le dice el servidor a su dueño. La base sigue esperando el pago, así que nadie lo cancela.
+  let vence: number | null = null
+  await page.route(`**/api/v1/customer/orders/${id}`, async (route) => {
+    const response = await route.fetch()
+    const { data } = await response.json()
+    // Con el pedido ya cancelado no hay plazo que cambiar.
+    if (vence === null || !data?.currentWait) return route.fulfill({ response })
+    const remainingSeconds = Math.max(0, Math.ceil((vence - Date.now()) / 1000))
+    await route.fulfill({
+      response,
+      json: { data: { ...data, currentWait: { ...data.currentWait, remainingSeconds } } },
+    })
+  })
+  await page.addInitScript(() => {
+    const real = Date.now.bind(Date)
+    Date.now = () => real() + 20 * 60_000
+  })
+  await page.reload()
+  await conCuenta(page)
+  await expect(page.getByText('Tiempo para pagar')).toBeVisible()
+  await expect(page.getByText('Procesando…')).toHaveCount(0)
+
+  // Con todo ya en pantalla: quedan 20 segundos.
+  vence = Date.now() + 20_000
+  const vencio = page.getByRole('heading', { name: 'Se acabó el tiempo para pagar' })
+  await expect(vencio).toBeVisible({ timeout: 45_000 })
+  await sinCuenta(page)
+  await expect(page.getByText('Estamos revisando en qué quedó tu pedido.')).toBeVisible()
+  await expect(page.getByText('te toca pagar')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /subir/i })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Si ya pagaste, escríbenos' })).toBeVisible()
+  await foto(page, '7-vencido')
+
+  // El servidor da más tiempo, y luego lo cancela.
+  vence = Date.now() + 10 * 60_000
+  await conCuenta(page)
+  await expect(vencio).toHaveCount(0)
+  await db
+    .from('orders')
+    .update({
+      status: 'cancelled',
+      cancel_reason: 'prepay_timeout',
+      cancelled_at: new Date().toISOString(),
+    })
+    .eq('id', id)
+  await expect(page.getByText('no recibimos tu comprobante a tiempo')).toBeVisible({
+    timeout: 15_000,
+  })
+})
+
 test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el reintento entra', async ({
   page,
   context,
