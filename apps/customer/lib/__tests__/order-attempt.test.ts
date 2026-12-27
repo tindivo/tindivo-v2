@@ -451,5 +451,18 @@ describe('lo guardado', () => {
     const ask = async (): Promise<Found> => ({ is: 'order', order, closed: false })
     expect(await resumeOrder(A, { ask })).toEqual({ do: 'open', order, bag: 'X' })
     expect(readAttempt(A)).toBeNull()
+    // Si lo creó X y ahora se manda Y, el envío de Y se quita también de la memoria: se vacía X.
+    await sendOrder(A, 'X', corte)
+    const conflicto = { ...corte, ask, post: async (): Promise<Answer> => ({ is: 'conflict' }) }
+    expect(await sendOrder(A, 'Y', conflicto)).toEqual({ do: 'open', order, bag: 'X' })
+  })
+
+  it('otra pestaña ya resolvió lo que mandó esta: se pregunta, no sale otro pedido sin avisar', async () => {
+    await sendOrder(A, 'X', corte)
+    const { key } = readAttempt(A) ?? {}
+    localStorage.removeItem(CLAVE)
+    const order = { id: 'o1', shortId: 'PEDIDO01' }
+    const ask = async (): Promise<Found> => ({ is: 'order', order, closed: false })
+    expect(await resumeOrder(A, { ask })).toEqual({ do: 'orders', key, bag: null })
   })
 })
