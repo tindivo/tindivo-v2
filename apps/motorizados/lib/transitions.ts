@@ -35,6 +35,7 @@ import {
   unhold,
   updateQueued,
 } from './offline-queue'
+import { isCollectedAtDoor } from './orders/already-charged'
 import { reconcileWithOrder } from './reconcile'
 import { sessionEpoch, sessionOwner } from './session-scope'
 import { getSupabaseBrowser } from './supabase/client'
@@ -228,13 +229,14 @@ function dismissSettledNotices({ orderId, action }: { orderId: string; action: s
 }
 
 /**
- * Deja el aviso de una acción que cierra el pedido, o de un «soltar». Las demás no avisan. Sin `unknown`, no quedó y
- * `detail` es el motivo; con él, aún no se sabe: sigue en la cola (`pending`) o no se pudo guardar (`unsaved`).
+ * Deja el aviso de una acción que cierra el pedido, o de un «soltar». Las demás no avisan. Con `pending` (sigue en la
+ * cola) o `unsaved` (no se pudo guardar) aún no se sabe. Si no, no quedó y `detail` es el motivo; `atDoor`, si es una
+ * entrega que se cobra en la puerta.
  */
 function leaveNotice(
   item: Omit<QueuedTransition, 'params' | 'ts'>,
   detail: string,
-  unknown?: 'pending' | 'unsaved',
+  flag?: 'pending' | 'unsaved' | 'atDoor' | false,
 ): void {
   const { action } = item
   if (!(CLOSES_ORDER.has(action) || action === 'release') || !item.ownerId) return
@@ -246,7 +248,7 @@ function leaveNotice(
     at: Date.now(),
     ownerId: item.ownerId,
     ...(action === 'no_show' || action === 'release' ? { action } : {}),
-    ...(unknown ? { [unknown]: true as const } : {}),
+    ...(flag ? { [flag]: true as const } : {}),
   })
 }
 
@@ -401,6 +403,7 @@ async function sendDirect({
     // abajo y se encola como un corte de red.
     let rejected = err instanceof ApiError && !(isUndecided(err) && (closes || stale()))
     let reason = rejectionText(err)
+    let atDoor = false
     // Puede que ya estuviera hecho (otro teléfono, o un envío anterior que sí entró): se pregunta antes de decir que no se
     // registró, igual que la cola. Si no se puede preguntar, sigue pendiente. Con la época de AHORA: aunque ya haya otra
     // cuenta, se lee con el token de quien tocó y no se le enseña nada a nadie.
@@ -414,15 +417,17 @@ async function sendDirect({
         retire(key)
         return stale() ? 'stale' : 'ok'
       }
-      if (after.outcome === 'discard') reason = after.detail ?? reason
-      else rejected = false
+      if (after.outcome === 'discard') {
+        reason = after.detail ?? reason
+        atDoor = after.atDoor
+      } else rejected = false
     }
     if (rejected) {
       // Una entrega que el servidor niega no puede quedar sin rastro: es dinero cobrado (o no) en la puerta. Queda el
       // mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005) y ANTES de retirar la copia: la
       // pantalla que la envió puede no estar ya. Un «soltar» no: al volver ve el pedido como está.
       if (closes && owner) {
-        leaveNotice({ key, orderId, action, shortId, ownerId: owner }, reason)
+        leaveNotice({ key, orderId, action, shortId, ownerId: owner }, reason, atDoor && 'atDoor')
         if (err instanceof Error) noticed.add(err)
         remove(key)
       }
@@ -483,7 +488,7 @@ function keepAfterFailure(item: QueuedTransition): void {
  * Contestaron, pero nadie juzgó la acción: sesión por renovar, demasiadas peticiones, caída, o un error que no viene de
  * la API (`ApiHttpError`, con cualquier estado: el 404 del enrutador mientras se despliega no dice nada del pedido).
  */
-function isUndecided(err: unknown): boolean {
+export function isUndecided(err: unknown): boolean {
   if (err instanceof ApiHttpError) return true
   if (!(err instanceof ApiError)) return false
   const { status } = err
@@ -496,7 +501,7 @@ function rejectionText(err: unknown): string {
 
 type AfterRejection =
   | { outcome: 'done' | 'retry' | 'stop' }
-  | { outcome: 'discard'; detail?: string }
+  | { outcome: 'discard'; detail?: string; atDoor: boolean }
 
 /**
  * El servidor negó un reenvío, o es un «soltar» caducado que ya no se envía: ¿cómo está el pedido? Puede que ya lo
@@ -505,7 +510,7 @@ type AfterRejection =
  *
  * - `done`: ya está como pedía la acción, o es un «soltar» de un pedido que ya no lleva o ya recogió.
  * - `discard`: no lo está, o no como se pidió, o el pedido ya no es suyo. `detail` sustituye al texto del rechazo si es
- *   más preciso.
+ *   más preciso, y `atDoor` dice si es una entrega que se cobra en la puerta.
  * - `retry`: el servidor falló de forma pasajera al preguntarle.
  * - `stop`: no hay red, cambió la sesión o el turno ya es de otra pestaña.
  */
@@ -516,19 +521,25 @@ async function afterRejection(
   turn: Turn,
 ): Promise<AfterRejection> {
   if (!turn.keep()) return { outcome: 'stop' }
-  const notMine = { outcome: item.action === 'release' ? 'done' : 'discard' } as const
+  const discard = (order?: OrderDetailResponse['order'], detail?: string): AfterRejection => ({
+    outcome: 'discard',
+    detail,
+    atDoor: item.action === 'deliver' && isCollectedAtDoor(item.params, order),
+  })
   try {
     const { data } = await apiWithToken(token).get<{ data: OrderDetailResponse }>(
       `/driver/orders/${item.orderId}`,
     )
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
     const result = reconcileWithOrder(item, data)
-    if (result.verdict === 'different') return { outcome: 'discard', detail: result.detail }
-    return result.verdict === 'done' ? { outcome: 'done' } : notMine
+    if (result.verdict === 'different') return discard(data.order, result.detail)
+    if (result.verdict === 'done' || item.action === 'release') return { outcome: 'done' }
+    return discard(data.order)
   } catch (err) {
     if (sessionEpoch() !== epoch) return { outcome: 'stop' }
     if (isUndecided(err)) return { outcome: 'retry' }
-    return err instanceof ApiError ? notMine : { outcome: 'stop' }
+    if (!(err instanceof ApiError)) return { outcome: 'stop' }
+    return item.action === 'release' ? { outcome: 'done' } : discard()
   }
 }
 
@@ -645,7 +656,7 @@ async function flushOwned(owner: string, epoch: number, turn: Turn): Promise<voi
     // El aviso va ANTES de retirarla de la cola, y queda en memoria aunque no se pueda guardar (D-004). Es de quien la
     // encoló, no de quien tenga la sesión cuando llega la respuesta (D-005).
     if (after.outcome === 'discard') {
-      leaveNotice(item, after.detail ?? reason)
+      leaveNotice(item, after.detail ?? reason, after.atDoor && 'atDoor')
       remove(item.key)
       continue
     }
@@ -693,7 +704,11 @@ async function resolveLegacy(owner: string, epoch: number, turn: Turn): Promise<
     const result = reconcileWithOrder(item, detail)
     if (result.verdict === 'different') {
       // El aviso va ANTES de retirarla, como en el vaciado (D-004). El servidor acaba de confirmar que el pedido es suyo.
-      leaveNotice({ ...item, ownerId: owner, shortId: detail.order.shortId }, result.detail)
+      leaveNotice(
+        { ...item, ownerId: owner, shortId: detail.order.shortId },
+        result.detail,
+        item.action === 'deliver' && isCollectedAtDoor(item.params, detail.order) && 'atDoor',
+      )
       remove(item.key)
     } else if (result.verdict === 'done') remove(item.key)
     else if (result.verdict === 'adopt') {

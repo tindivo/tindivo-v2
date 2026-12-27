@@ -7,7 +7,14 @@ import { useState } from 'react'
 import { rememberOpened } from '@/lib/go-home'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { CourierCard, isPicked } from './courier-card'
-import { errorText, needsPayment, PaymentSheet, ProblemSheet, sendStep } from './courier-steps'
+import {
+  errorText,
+  needsPayment,
+  PaymentSheet,
+  ProblemSheet,
+  sendStep,
+  stepErrorText,
+} from './courier-steps'
 import { type LeftAction, type RightAction, SwipeCard } from './swipe-card'
 
 /**
@@ -140,7 +147,7 @@ export function CourierMineItem({
       // La sesión cambió: la hoja no se cierra como si hubiera salido bien.
       return (await sendStep(order, body)) === 'ok'
     } catch (err) {
-      setError(errorText(err, 'No se pudo guardar. Intenta de nuevo.'))
+      setError(stepErrorText(err, body))
       // El servidor la negó: lo que se ve ya no es lo que hay.
       if (err instanceof ApiError) void onChanged()
       return false
