@@ -36,7 +36,7 @@ Es la pantalla de la **captura obligatoria**: la del cliente no confiable, o la 
 | Estado | Qué se ve | Requisito |
 |---|---|---|
 | Cargando datos de pago | Esqueletos de monto y cuenta; botón deshabilitado | CUS-PAY-002 |
-| Error al cargar | «No pudimos cargar los datos para pagar.» y «Reintentar» | CUS-PAY-002 |
+| Error al cargar | «No pudimos cargar los datos para pagar.» y «Reintentar». En la web, además, se vuelve a leer sola cada 8 segundos y al volver a la pestaña; hasta tener la cuenta no se dice «Paga ahora» ni corre el reloj, y quien ya pagó puede subir su captura | CUS-PAY-002 |
 | Sin captura | «Subir captura»; botón gris con «Adjunta la captura para enviar» | CUS-PAY-003 |
 | Captura lista | Miniatura, «Captura lista», «Cambiar»; botón habilitado | CUS-PAY-003 |
 | Quedan menos de 2 min | Reloj rojo | CUS-PAY-001 |

@@ -84,14 +84,17 @@ export function cancelledCopy(
     proofUrl?: string | null
     paymentVerifiedAt?: string | null
     deliveryMethod?: string
+    awaitingPaymentAt?: string | null
+    validatingAt?: string | null
   },
 ): {
   eyebrow: string
   title: string
   body: string
 } {
-  // Pagó de verdad: prepago con comprobante subido, O con el negocio dando el
-  // pago por recibido en su cuenta sin captura de por medio (0181).
+  // Pagó de verdad: prepago o pago único (`pending_yape`, 0302) con comprobante
+  // subido, O con el negocio dando el pago por recibido en su cuenta sin captura
+  // de por medio (0181).
   //
   // La segunda mitad NO es un caso raro y tiene que estar: el trigger de
   // devolución (0124) decide por `payment_proof_status = 'verified'`, así que
@@ -99,7 +102,7 @@ export function cancelledCopy(
   // esta pantalla —si mirase solo la captura— le dice al cliente que no se le
   // cobró nada. Las dos frases sobre el mismo dinero, y opuestas.
   const yaPago =
-    opts?.paymentIntent === 'prepaid' &&
+    (opts?.paymentIntent === 'prepaid' || opts?.paymentIntent === 'pending_yape') &&
     (Boolean(opts?.proofUrl) || Boolean(opts?.paymentVerifiedAt))
 
   switch (reason) {
@@ -112,6 +115,24 @@ export function cancelledCopy(
           : 'Tu pedido fue cancelado sin costo porque aún no estaba confirmado por el restaurante. Puedes volver a pedir cuando quieras.',
       }
     case 'prepay_timeout':
+      // También vence el plazo de la cajera para revisar la captura (0287), y a
+      // quien la mandó no se le dice que no llegó. Rechazada, el pedido volvió a
+      // esperar el pago después de haberla recibido. Textos de Android.
+      if (yaPago) {
+        const rechazada =
+          Date.parse(opts?.awaitingPaymentAt ?? '') > Date.parse(opts?.validatingAt ?? '')
+        return rechazada
+          ? {
+              eyebrow: 'Pedido cancelado',
+              title: 'No pudimos validar tu pago',
+              body: 'El negocio no pudo confirmar tu comprobante y se acabó el tiempo para pagar, así que cancelamos tu pedido. Si crees que hubo un error, escríbenos por WhatsApp y revisamos tu caso.',
+            }
+          : {
+              eyebrow: 'Pedido cancelado',
+              title: 'No se revisó tu pago a tiempo',
+              body: 'No se pudo revisar tu pago a tiempo. Comunícate con Tindivo y revisamos tu caso.',
+            }
+      }
       return {
         eyebrow: 'Pedido cancelado',
         title: 'Se acabó el tiempo para pagar',
@@ -260,19 +281,23 @@ export function etaLabel(data: Tracking, now: number = Date.now()): string | nul
  * `STEPS[0]` entero: el hero construye un paso de emergencia si el índice se
  * sale de la lista, y ese no tiene por qué traer la etiqueta corta del stepper.
  *
- * `proofInDoubt`: quizá ya transfirió (`lib/proof-note.ts`), así que no se le dice «Paga ahora».
+ * `proofInDoubt`: quizá ya transfirió (`lib/proof-note.ts`), así que no se le dice «Paga ahora». `noAccount`: tampoco,
+ * mientras no se sepa a quién.
  */
 export function getStepSub(
   s: Pick<(typeof STEPS)[0], 'key' | 'sub'>,
   data: Tracking,
   proofInDoubt = false,
+  noAccount = false,
 ): string {
   if (proofInDoubt) return 'Sube tu captura'
   if (s.key === 'received' && data.paymentIntent === 'prepaid') {
     if (data.status === 'pending_acceptance' || (data.status === 'validando' && !data.proofUrl)) {
       return 'Esperando confirmación de disponibilidad'
     }
-    if (data.status === 'awaiting_payment') return 'Restaurante confirmó. Paga ahora'
+    if (data.status === 'awaiting_payment') {
+      return noAccount ? 'Restaurante confirmó' : 'Restaurante confirmó. Paga ahora'
+    }
     if (data.status === 'validando' && data.proofUrl) return 'Verificando tu comprobante de pago'
     if (data.status === 'confirmed') return 'Pago verificado. En preparación'
   }

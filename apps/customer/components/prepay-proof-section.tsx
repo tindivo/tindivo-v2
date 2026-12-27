@@ -1,29 +1,15 @@
 'use client'
 
-import type { PaymentQrView } from '@tindivo/contracts'
 import { compressImage, validateImageInput } from '@tindivo/images'
 import { Button, Icon } from '@tindivo/ui'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/api'
+import { useEffect, useRef, useState } from 'react'
 import { forgetProof, noteProof, whileSending } from '@/lib/proof-note'
 import { type ChosenProof, type ProofSendResult, sendProof, tagProof } from '@/lib/proof-send'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
+import type { PrepayInfoView } from '@/lib/use-prepay-info'
 import { CountdownBar, type CountdownBarView } from './countdown-bar'
 import { PaymentAccountCard } from './payment-account-card'
 import { ProofHold, SIGN_IN } from './proof-hold'
-
-interface PrepayInfo {
-  businessName: string
-  yapeNumber: string | null
-  qrUrl: string | null
-  /** La cuenta de cobro principal del local (Yape/Plin), la única que ve el cliente (0184). */
-  paymentQr: PaymentQrView | null
-  total: number
-  status: string
-  hasProof: boolean
-  proofAttempt: number
-  comprobantePrepagoUrl: string | null
-}
 
 interface Props {
   /** `null` mientras no se pudo leer que el pedido es de esta cuenta. */
@@ -53,6 +39,8 @@ interface Props {
    */
   countdown: CountdownBarView | null
   onProofUploaded: () => void
+  /** A quién y cuánto se paga (`lib/use-prepay-info.ts`). */
+  prepayInfo: PrepayInfoView
 }
 
 export function PrepayProofSection({
@@ -64,8 +52,8 @@ export function PrepayProofSection({
   sending,
   countdown,
   onProofUploaded,
+  prepayInfo: { info, problem, reload },
 }: Props) {
-  const [info, setInfo] = useState<PrepayInfo | null>(null)
   const [uploading, setUploading] = useState(false)
   const [proof, setProof] = useState<ChosenProof | null>(null)
   /** En qué quedó el último envío de la captura elegida, y el intento que era. */
@@ -98,20 +86,6 @@ export function PrepayProofSection({
   const busy = uploading || sending
   const hold = inDoubt || busy || closed
 
-  const loadInfo = useCallback(async () => {
-    if (!orderId) return
-    try {
-      const res = await api.get<{ data: PrepayInfo }>(`/customer/orders/${orderId}/prepay-info`)
-      setInfo(res.data)
-    } catch {
-      // Ignorar error perezoso si aún no está listo
-    }
-  }, [orderId])
-
-  useEffect(() => {
-    loadInfo()
-  }, [loadInfo])
-
   /**
    * Se levantó la duda (rechazaron la captura enviada, o «Todavía no pagué» en cualquier pestaña): se empieza de nuevo,
    * sin la foto ni el resultado de antes. Una subida en curso no se interrumpe; se mira al terminar.
@@ -125,10 +99,10 @@ export function PrepayProofSection({
       setZoomUrl(null)
       setLast(null)
       setError(null)
-      loadInfo()
+      void reload()
     }
     wasInDoubt.current = inDoubt
-  }, [inDoubt, uploading, loadInfo])
+  }, [inDoubt, uploading, reload])
 
   // Ida y vuelta a la billetera. Solo cuenta el viaje completo —oculta y luego
   // visible—, no un `visibilitychange` suelto: bloquear la pantalla un segundo
@@ -276,17 +250,38 @@ export function PrepayProofSection({
                 <h3 className="font-display text-[15px] font-bold tracking-tight text-emerald-900">
                   {info?.businessName ?? 'El restaurante'} confirmó tu pedido
                 </h3>
-                <p className="text-[12px] leading-snug text-emerald-800/80">
-                  Ahora te toca pagar para que entre a cocina.
-                </p>
+                {info && (
+                  <p className="text-[12px] leading-snug text-emerald-800/80">
+                    Ahora te toca pagar para que entre a cocina.
+                  </p>
+                )}
               </div>
             </div>
+
+            {/* Sin a quién pagar no se manda pagar ni corre el reloj. Se vuelve a leer solo. Textos de Android. */}
+            {problem && (
+              <div role="status" className="mt-3 text-center">
+                <p className="text-[14px] text-ink">
+                  {problem === 'no-account'
+                    ? 'Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.'
+                    : 'No pudimos cargar los datos para pagar.'}
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="mt-2 min-h-12 w-full"
+                  onClick={() => void reload()}
+                >
+                  Reintentar
+                </Button>
+              </div>
+            )}
 
             {/* El reloj, a ancho completo y con la barra. Antes era una pildora de 11
               px en la esquina, mas pequena incluso que la del pill compartido: el
               plazo con consecuencias mas duras del flujo —si vence, el pedido se
               cancela solo— era el dato mas discreto de la pantalla. */}
-            {countdown && (
+            {info && countdown && (
               <div className="mt-2.5">
                 <CountdownBar view={countdown} titulo="Tiempo para pagar" />
               </div>
@@ -296,12 +291,14 @@ export function PrepayProofSection({
               El monto vivía en un recuadro aparte, encima: son los dos datos que el
               cliente se lleva a la otra app, y separarlos era pedirle que memorizara
               en dos viajes. */}
-            <PaymentAccountCard
-              method={info?.paymentQr ?? null}
-              fallbackNumber={info?.yapeNumber ?? null}
-              total={info?.total ?? 0}
-              onZoom={setZoomUrl}
-            />
+            {info && (
+              <PaymentAccountCard
+                method={info.paymentQr}
+                fallbackNumber={info.yapeNumber}
+                total={info.total}
+                onZoom={setZoomUrl}
+              />
+            )}
 
             {/* Comprobante ya enviado. Se muestra para que el cliente pueda comprobar
               que mandó la captura correcta mientras la cajera la revisa. */}

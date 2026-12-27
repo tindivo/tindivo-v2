@@ -606,3 +606,82 @@ describe('otras pestañas, otras cuentas y un navegador que no guarda', () => {
     vi.useRealTimers()
   })
 })
+
+describe('no se pudo leer a quién pagar', () => {
+  const FALLO = 'No pudimos cargar los datos para pagar.'
+  const DATOS = '/prepay-info'
+  let bien: typeof red.responde
+  beforeEach(() => {
+    bien = { ...red.responde }
+  })
+  afterEach(() => vi.useRealTimers())
+
+  /** Todo lo que ordena pagar, menos el riel y el reloj, que solo dicen en qué va. */
+  function noOrdenaPagar(p: Pestana) {
+    for (const orden of ['Paga ahora', 'te toca pagar', 'Realiza tu pago', 'Ya puedes pagar']) {
+      expect(p.texto()).not.toContain(orden)
+    }
+  }
+
+  it.each([
+    ['sin red', sinRed, FALLO],
+    ['un 500', () => problema(500, 'internal'), FALLO],
+    [
+      'contesta sin cuenta',
+      () =>
+        Response.json({
+          data: { businessName: 'La Florencia', yapeNumber: null, paymentQr: null, total: 53 },
+        }),
+      'Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.',
+    ],
+  ])('%s: se le dice, no se le manda pagar, y al volver los datos aparecen', async (_n, falla, aviso) => {
+    red.responde = { ...bien, [DATOS]: falla }
+    const p = await abrir()
+    expect(p.texto()).toContain(aviso)
+    noOrdenaPagar(p)
+    // Quien ya pagó la puede subir igual, y pedir ayuda.
+    expect(p.boton('Ya pagué · Subir captura')).toBeDefined()
+    expect(p.texto()).toContain('Escríbenos')
+
+    red.responde = bien
+    await p.volver()
+    expect(p.texto()).toContain(NUMERO)
+    expect(p.texto()).toContain('Paga ahora')
+    expect(p.texto()).not.toContain(aviso)
+  })
+
+  it('se reintenta solo con el sondeo, y para al tenerlos', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    red.responde = { ...bien, [DATOS]: sinRed }
+    const p = await abrir()
+    const pasan = async (ms: number) => {
+      vi.advanceTimersByTime(ms)
+      await p.descansa()
+    }
+    const lecturas = () => red.llegaron.filter((l) => l.includes(DATOS)).length
+    await pasan(8_000)
+    expect(p.texto()).toContain(FALLO)
+    expect(lecturas()).toBe(2)
+    red.responde = bien
+    await pasan(8_000)
+    expect(p.texto()).toContain(NUMERO)
+    await pasan(24_000)
+    expect(lecturas()).toBe(3)
+  })
+
+  it('«Reintentar» no espera al sondeo', async () => {
+    red.responde = { ...bien, [DATOS]: sinRed }
+    const p = await abrir()
+    red.responde = bien
+    await p.tocar('Reintentar')
+    expect(p.texto()).toContain(NUMERO)
+  })
+
+  it('mientras se leen tampoco se manda pagar, ni se dice que falló', async () => {
+    const lectura = pausa<Response>()
+    red.responde = { ...bien, [DATOS]: () => lectura.espera }
+    const p = await abrir()
+    noOrdenaPagar(p)
+    expect(p.texto()).not.toContain(FALLO)
+  })
+})

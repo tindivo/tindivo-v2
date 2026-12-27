@@ -16,6 +16,8 @@ export function CancelledView({ data }: CancelledViewProps) {
     // `no_show` significa dos cosas distintas según el método, y sin esto un
     // recojo que nadie recogió recibía la frase del motorizado en la puerta.
     deliveryMethod: data.deliveryMethod,
+    awaitingPaymentAt: data.awaitingPaymentAt,
+    validatingAt: data.validatingAt,
   })
   // `schedule` se reserva para los vencimientos por tiempo. Todo lo demás —
   // cancelación de una de las partes, comprobante rechazado, no-show — es un

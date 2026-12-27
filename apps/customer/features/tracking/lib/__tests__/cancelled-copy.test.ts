@@ -1,3 +1,4 @@
+import { CANCEL_REASONS } from '@tindivo/contracts'
 import { describe, expect, it } from 'vitest'
 import { cancelledCopy } from '../format'
 
@@ -73,5 +74,85 @@ describe('cancelledCopy · qué se dice sobre el dinero', () => {
       })
       expect(c.body).toContain('No se te cobró nada')
     })
+  })
+})
+
+/** Todos los motivos, con y sin pago, con y sin captura. Las frases son las de Android (`order_cancel_*`). */
+describe('cancelledCopy · la tabla entera', () => {
+  const ANTES = '2026-12-27T01:00:00Z'
+  const DESPUES = '2026-12-27T01:05:00Z'
+  const CAPTURAS = {
+    'sin captura': { proofUrl: null, awaitingPaymentAt: ANTES, validatingAt: null },
+    'sin revisar': { proofUrl: 'a/1.jpg', awaitingPaymentAt: ANTES, validatingAt: DESPUES },
+    // Al rechazarla, el pedido vuelve a esperar el pago.
+    rechazada: { proofUrl: 'a/1.jpg', awaitingPaymentAt: DESPUES, validatingAt: ANTES },
+  }
+  type Captura = keyof typeof CAPTURAS
+  const filas = [...CANCEL_REASONS, 'uno_nuevo', null].flatMap((motivo) =>
+    ['pending_cash', 'pending_yape', 'prepaid'].flatMap((paymentIntent) =>
+      [null, DESPUES].flatMap((paymentVerifiedAt) =>
+        (Object.keys(CAPTURAS) as Captura[]).flatMap((captura) =>
+          ['delivery', 'pickup'].map((deliveryMethod) => ({
+            motivo,
+            paymentIntent,
+            paymentVerifiedAt,
+            captura,
+            deliveryMethod,
+          })),
+        ),
+      ),
+    ),
+  )
+
+  it.each(
+    filas,
+  )('$motivo · $paymentIntent · confirmado $paymentVerifiedAt · $captura · $deliveryMethod', (fila) => {
+    const { title, body } = cancelledCopy(fila.motivo, { ...fila, ...CAPTURAS[fila.captura] })
+    const pago =
+      fila.paymentIntent !== 'pending_cash' &&
+      (fila.paymentVerifiedAt !== null || fila.captura !== 'sin captura')
+    if (!pago) return
+    expect(body).not.toMatch(/no se te cobró|sin costo|no recibimos tu comprobante/i)
+    expect(title).not.toBe('Se acabó el tiempo para pagar')
+    // A quien pagó se le dice a dónde ir, y no que pida (y pague) otra vez.
+    expect(body).toMatch(/WhatsApp|Comunícate con Tindivo/)
+    expect(body).not.toMatch(/volver a pedir|otro momento|intentarlo de nuevo/i)
+  })
+
+  it('pago único confirmado y cancelado por el restaurante', () => {
+    const c = cancelledCopy('business_cancelled', {
+      paymentIntent: 'pending_yape',
+      paymentVerifiedAt: DESPUES,
+    })
+    expect(c).toMatchObject({
+      title: 'El restaurante canceló tu pedido',
+      body: 'Lamentablemente el restaurante no pudo tomar tu pedido. Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo.',
+    })
+  })
+
+  it('pago único sin confirmar ni captura: como antes', () => {
+    const c = cancelledCopy('business_cancelled', { paymentIntent: 'pending_yape' })
+    expect(c.body).toContain('No se te cobró nada')
+  })
+
+  it.each<[Captura, string, string]>([
+    [
+      'sin captura',
+      'Se acabó el tiempo para pagar',
+      'Tu pedido fue cancelado porque no recibimos tu comprobante a tiempo. Puedes volver a pedir cuando quieras.',
+    ],
+    [
+      'sin revisar',
+      'No se revisó tu pago a tiempo',
+      'No se pudo revisar tu pago a tiempo. Comunícate con Tindivo y revisamos tu caso.',
+    ],
+    [
+      'rechazada',
+      'No pudimos validar tu pago',
+      'El negocio no pudo confirmar tu comprobante y se acabó el tiempo para pagar, así que cancelamos tu pedido. Si crees que hubo un error, escríbenos por WhatsApp y revisamos tu caso.',
+    ],
+  ])('se venció el plazo del prepago, %s', (captura, title, body) => {
+    const c = cancelledCopy('prepay_timeout', { paymentIntent: 'prepaid', ...CAPTURAS[captura] })
+    expect(c).toMatchObject({ title, body })
   })
 })

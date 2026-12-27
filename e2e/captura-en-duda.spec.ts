@@ -351,3 +351,60 @@ test('el rechazo de la captura que envió otro aparato no levanta la duda de est
     await otro.close()
   }
 })
+
+test('la primera lectura de a quién pagar falla: no manda pagar, y aparece sola', async ({
+  page,
+}) => {
+  const { shortId } = await pedidoEsperandoPago()
+  await entrar(page)
+  let sinRed = true
+  await page.route('**/customer/orders/*/prepay-info', (r) => (sinRed ? cortar(r) : r.continue()))
+  await page.goto(`/pedido/${shortId}`)
+  await expect(page.getByText('No pudimos cargar los datos para pagar.')).toBeVisible()
+  await sinCuenta(page)
+  await expect(page.getByRole('link', { name: /Escríbenos/ })).toHaveCount(1)
+  await foto(page, '5-sin-datos-para-pagar')
+  sinRed = false
+  await conCuenta(page)
+  await expect(page.getByText('No pudimos cargar los datos para pagar.')).toHaveCount(0)
+})
+
+for (const { caso, cambio, titulo, cuerpo } of [
+  {
+    caso: 'pago único confirmado y cancelado por el restaurante',
+    cambio: {
+      payment_intent: 'pending_yape',
+      payment_verified_at: '2026-12-27T01:00:00Z',
+      cancel_reason: 'business_cancelled',
+    },
+    titulo: 'El restaurante canceló tu pedido',
+    cuerpo: /Como ya habías enviado tu pago, escríbenos por WhatsApp para coordinarlo\./,
+  },
+  {
+    caso: 'captura enviada que nadie revisó a tiempo',
+    cambio: {
+      comprobante_prepago_url: 'x/y/attempt-1-1.jpg',
+      proof_attempt: 1,
+      payment_proof_status: 'pending',
+      validating_at: new Date(Date.now() + 60_000).toISOString(),
+      cancel_reason: 'prepay_timeout',
+    },
+    titulo: 'No se revisó tu pago a tiempo',
+    cuerpo: /No se pudo revisar tu pago a tiempo\. Comunícate con Tindivo y revisamos tu caso\./,
+  },
+]) {
+  test(`cancelado: ${caso}`, async ({ page }) => {
+    const { id, shortId } = await pedidoEsperandoPago()
+    const { error } = await db
+      .from('orders')
+      .update({ ...cambio, status: 'cancelled', cancelled_at: new Date().toISOString() })
+      .eq('id', id)
+    expect(error).toBeNull()
+    await entrar(page)
+    await page.goto(`/pedido/${shortId}`)
+    await expect(page.getByText(titulo)).toBeVisible()
+    await expect(page.getByText(cuerpo)).toBeVisible()
+    await expect(page.getByText('No se te cobró nada')).toHaveCount(0)
+    await foto(page, `6-cancelado-${cambio.cancel_reason}`)
+  })
+}
