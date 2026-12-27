@@ -26,7 +26,7 @@ class TrackingArrivalTest {
     ): Boolean {
         val headline = headlineOf(OrderPhase.Cancelled(reason), "cancelled", payment, isPickup = false)
         val cancelled = headline as OrderHeadline.Cancelled
-        return cancelled.copy.nothingCharged(cancelled.prepaid)
+        return cancelled.copy.nothingCharged(cancelled.mayHavePaid)
     }
 
     private val cashOnDelivery = PaymentFacts(prepaid = false, proofSent = false, verified = false)

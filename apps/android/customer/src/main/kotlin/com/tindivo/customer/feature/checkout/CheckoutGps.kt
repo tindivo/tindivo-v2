@@ -149,7 +149,8 @@ internal fun gpsBlocks(
 /**
  * Quien tiene compra previa ([CheckoutUiState.previousPurchase]) paga al recibir sin hoja de GPS; para que el pedido
  * guarde la misma evidencia que en la web, la falta de ubicación (sin permiso, `null`) viaja como `failed`, igual que
- * la falta de señal. Solo en un delivery que se paga al recibir; una lectura real no se toca.
+ * la falta de señal. Es también lo que sale cuando no se le pide ([asksForLocation]). Solo en un delivery que se paga al
+ * recibir; una lectura real no se toca.
  */
 internal fun withTrustedFallback(
     form: CheckoutUiState,

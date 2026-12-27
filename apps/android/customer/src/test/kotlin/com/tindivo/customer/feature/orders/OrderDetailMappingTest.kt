@@ -153,20 +153,20 @@ class OrderDetailMappingTest {
 
         val verified = "2026-10-26T15:10:00Z"
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.CustomerCancelled, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.CustomerCancelled, alreadyPaid = true, mayHavePaid = true),
             cancelled("customer_cancelled", proofAttempt = 1),
         )
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, mayHavePaid = true),
             cancelled("business_cancelled", verifiedAt = verified),
         )
         // Un comprobante rechazado cuenta: pudo haber pagado, así que tampoco se le dice «sin costo».
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.AdminCancelled, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.AdminCancelled, alreadyPaid = true, mayHavePaid = true),
             cancelled("admin_cancelled", proofAttempt = 2),
         )
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.CouldNotConfirm, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.CouldNotConfirm, mayHavePaid = true),
             cancelled("validation_timeout"),
         )
         // Solo el prepago: en efectivo no hay pago adelantado aunque llegue un dato de pago.
@@ -180,39 +180,39 @@ class OrderDetailMappingTest {
     fun `cada motivo con pago ya enviado elige la frase de coordinar el pago`() {
         assertEquals(
             R.string.order_cancel_customer_paid_body,
-            CancelCopy.CustomerCancelled.bodyRes(alreadyPaid = true, prepaid = false),
+            CancelCopy.CustomerCancelled.bodyRes(alreadyPaid = true, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_unconfirmed_paid_body,
-            CancelCopy.CouldNotConfirm.bodyRes(alreadyPaid = true, prepaid = false),
+            CancelCopy.CouldNotConfirm.bodyRes(alreadyPaid = true, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_business_paid_body,
-            CancelCopy.BusinessCancelled.bodyRes(alreadyPaid = true, prepaid = false),
+            CancelCopy.BusinessCancelled.bodyRes(alreadyPaid = true, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_admin_paid_body,
-            CancelCopy.AdminCancelled.bodyRes(alreadyPaid = true, prepaid = false),
+            CancelCopy.AdminCancelled.bodyRes(alreadyPaid = true, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_customer_body,
-            CancelCopy.CustomerCancelled.bodyRes(alreadyPaid = false, prepaid = false),
+            CancelCopy.CustomerCancelled.bodyRes(alreadyPaid = false, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_prepay_body,
-            CancelCopy.PrepayTimeout.bodyRes(alreadyPaid = true, prepaid = true),
+            CancelCopy.PrepayTimeout.bodyRes(alreadyPaid = true, mayHavePaid = true),
         )
         assertEquals(
             R.string.order_cancel_prepay_unreviewed_body,
-            CancelCopy.PrepayProofNotReviewed.bodyRes(alreadyPaid = true, prepaid = true),
+            CancelCopy.PrepayProofNotReviewed.bodyRes(alreadyPaid = true, mayHavePaid = true),
         )
         assertEquals(
             R.string.order_cancel_no_response_paid_body,
-            CancelCopy.BusinessNoResponse.bodyRes(alreadyPaid = true, prepaid = false),
+            CancelCopy.BusinessNoResponse.bodyRes(alreadyPaid = true, mayHavePaid = false),
         )
         assertEquals(
             R.string.order_cancel_no_response_body,
-            CancelCopy.BusinessNoResponse.bodyRes(alreadyPaid = false, prepaid = false),
+            CancelCopy.BusinessNoResponse.bodyRes(alreadyPaid = false, mayHavePaid = false),
         )
     }
 
@@ -225,14 +225,17 @@ class OrderDetailMappingTest {
                 ?.headline as OrderHeadline.Cancelled
         assertEquals(CancelCopy.BusinessCancelled, headline.copy)
         assertEquals(false, headline.alreadyPaid)
-        assertEquals(true, headline.prepaid)
-        assertEquals(false, headline.copy.nothingCharged(headline.prepaid))
+        assertEquals(true, headline.mayHavePaid)
+        assertEquals(false, headline.copy.nothingCharged(headline.mayHavePaid))
         assertEquals(
             R.string.order_cancel_business_prepay_body,
-            headline.copy.bodyRes(headline.alreadyPaid, headline.prepaid),
+            headline.copy.bodyRes(headline.alreadyPaid, headline.mayHavePaid),
         )
         // Mismo caso en efectivo: sigue diciendo que no se cobró nada (es cierto: no pudo salir dinero).
-        assertEquals(R.string.order_cancel_business_body, CancelCopy.BusinessCancelled.bodyRes(false, prepaid = false))
+        assertEquals(
+            R.string.order_cancel_business_body,
+            CancelCopy.BusinessCancelled.bodyRes(false, mayHavePaid = false),
+        )
         // Los otros tres motivos con la misma frase siguen la misma regla; los demás no cambian.
         assertEquals(R.string.order_cancel_customer_prepay_body, CancelCopy.CustomerCancelled.bodyRes(false, true))
         assertEquals(R.string.order_cancel_unconfirmed_prepay_body, CancelCopy.CouldNotConfirm.bodyRes(false, true))
@@ -253,17 +256,17 @@ class OrderDetailMappingTest {
                 paymentVerifiedAt = verified,
             ).toDetailUi()
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, mayHavePaid = true),
             pagado?.headline,
         )
         assertEquals(true, pagado?.totalPaid)
         val h = pagado?.headline as OrderHeadline.Cancelled
-        assertEquals(false, h.copy.nothingCharged(h.prepaid))
-        assertEquals(R.string.order_cancel_business_paid_body, h.copy.bodyRes(h.alreadyPaid, h.prepaid))
+        assertEquals(false, h.copy.nothingCharged(h.mayHavePaid))
+        assertEquals(R.string.order_cancel_business_paid_body, h.copy.bodyRes(h.alreadyPaid, h.mayHavePaid))
 
         // Captura enviada sin revisar: pudo haber pagado.
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = true, mayHavePaid = true),
             detail(
                 status = "cancelled",
                 cancelReason = "business_cancelled",
@@ -277,7 +280,7 @@ class OrderDetailMappingTest {
             detail(status = "cancelled", cancelReason = "business_cancelled", paymentIntent = "pending_yape")
                 .toDetailUi()
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = false, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.BusinessCancelled, alreadyPaid = false, mayHavePaid = true),
             sinDatos?.headline,
         )
         assertEquals(false, sinDatos?.totalPaid)
@@ -308,7 +311,7 @@ class OrderDetailMappingTest {
         assertEquals(R.string.order_cancel_prepay_rejected_title, CancelCopy.PrepayProofRejected.titleRes())
         assertEquals(
             R.string.order_cancel_prepay_rejected_body,
-            CancelCopy.PrepayProofRejected.bodyRes(alreadyPaid = true, prepaid = true),
+            CancelCopy.PrepayProofRejected.bodyRes(alreadyPaid = true, mayHavePaid = true),
         )
     }
 
@@ -323,15 +326,15 @@ class OrderDetailMappingTest {
             ?.headline
 
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.PrepayTimeout, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.PrepayTimeout, mayHavePaid = true),
             cancelled("prepay_timeout", proofAttempt = 0),
         )
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.PrepayProofNotReviewed, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.PrepayProofNotReviewed, alreadyPaid = true, mayHavePaid = true),
             cancelled("prepay_timeout", proofAttempt = 1),
         )
         assertEquals(
-            OrderHeadline.Cancelled(CancelCopy.BusinessNoResponse, alreadyPaid = true, prepaid = true),
+            OrderHeadline.Cancelled(CancelCopy.BusinessNoResponse, alreadyPaid = true, mayHavePaid = true),
             cancelled("pending_acceptance_timeout", proofAttempt = 1),
         )
         assertEquals(

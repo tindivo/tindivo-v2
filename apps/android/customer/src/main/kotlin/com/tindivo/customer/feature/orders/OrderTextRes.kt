@@ -76,13 +76,14 @@ internal fun CancelCopy.titleRes(): Int =
  */
 internal fun CancelCopy.bodyRes(
     alreadyPaid: Boolean,
-    prepaid: Boolean,
-): Int = (if (prepaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
+    mayHavePaid: Boolean,
+): Int = (if (mayHavePaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
 
 /**
- * En un prepago no se afirma nada sobre el cobro (igual que la pastilla, ver [nothingCharged]): el Yape va directo al
- * negocio y Tindivo no sabe si ya se pagó. Los cuatro motivos cuyo cuerpo dice «sin costo» o «no se te cobró nada» usan
- * el mismo texto sin esa frase; el resto no la lleva y devuelve `null`.
+ * Si pudo pagar no se afirma nada sobre el cobro (igual que la pastilla, ver [nothingCharged]): el Yape va directo al
+ * negocio y Tindivo no sabe si ya se pagó, y el efectivo de un recojo pudo cobrarlo la caja. Los cuatro motivos cuyo
+ * cuerpo dice «sin costo» o «no se te cobró nada» usan el mismo texto sin esa frase; el resto no la lleva y devuelve
+ * `null`.
  */
 private fun CancelCopy.withoutChargeClaimRes(): Int? =
     when (this) {

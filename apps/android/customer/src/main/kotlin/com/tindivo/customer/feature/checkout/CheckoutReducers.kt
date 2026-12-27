@@ -195,6 +195,8 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
             base.copy(
                 pay = prepaid?.method,
                 cash = CashChoice.None,
+                // Ya no consta como de confianza: desde aquí se le trata como a cualquiera (CA-CHK-19).
+                previousPurchase = false,
                 message = error.rejectionMessage(),
             )
         }

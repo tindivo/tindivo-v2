@@ -24,6 +24,8 @@ reglas: [ORDER_TRANSITIONS, TERMINAL_STATUSES, STATUS_TO_TRACKING, toTrackingSte
   los cuatro pasos, el tiempo estimado, el motorizado, la cancelación y el motivo de un cancelado.
 - `dinero: true`: muestra totales, vuelto y si ya pagó, y la cancelación decide si se dice «sin costo». Todo cambio pasa
   por Codex. Los montos son solo para mostrar: el servidor manda el importe y la app no suma ni redondea.
+- En Android, «No se te cobró nada» y «sin costo» salen de `PaymentFacts.mayHavePaid`: solo en efectivo sin verificar. El que
+  ya cobró la caja, el mixto y un método desconocido llevan el texto neutro. Prueba: `OrderCancelledCashTest`.
 - Estados, transiciones y proyección a cuatro pasos viven en `packages/contracts` (`order-status.ts`): la app los cita.
   `delivered` es terminal: ninguna pantalla lo reabre ni sigue consultándolo.
 - El pago dentro del seguimiento es de `pagos`; «Ayuda con este pedido», de `soporte`; la oferta de activar avisos,

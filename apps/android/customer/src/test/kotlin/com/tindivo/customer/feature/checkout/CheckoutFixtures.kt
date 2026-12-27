@@ -112,7 +112,7 @@ private fun quoteBody(
     "freeDelivery":{"applies":false,"reason":null},"total":"$total","maxChange":"50.00","prepayThreshold":"80.00",
     "exceedsPrepayThreshold":false,"payment":{"options":[$options],"cash":$cash}}}"""
 
-/** La cotización de un delivery: efectivo, Yape al motorizado y prepago, todos disponibles. */
+/** La cotización de un delivery, todo disponible. A un cliente de confianza el servidor no le manda [prepaid]. */
 fun quoteJson(
     total: String = "30.00",
     subtotal: String = "25.00",
@@ -120,15 +120,16 @@ fun quoteJson(
     cashAvailable: Boolean = true,
     cashReason: String? = null,
     subtotalText: String = subtotal,
+    prepaid: Boolean = true,
 ) = quoteBody(
     "delivery",
     subtotalText,
     fee,
     total,
-    listOf(
+    listOfNotNull(
         option("pending_cash", cashAvailable, cashReason),
         option("pending_yape", cashAvailable, cashReason),
-        option("prepaid", true),
+        option("prepaid", true).takeIf { prepaid },
     ).joinToString(","),
     if (cashAvailable) cashJson() else "null",
 )

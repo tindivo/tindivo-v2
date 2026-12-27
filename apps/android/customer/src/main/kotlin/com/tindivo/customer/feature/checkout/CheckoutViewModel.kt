@@ -79,6 +79,9 @@ class CheckoutViewModel
          */
         private var gpsCapture: GpsCapture? = null
 
+        /** El servidor dijo que es de confianza: la lectura no se adelanta mientras la cotización no lo desmienta. */
+        private var prefetchWaitsForQuote = false
+
         /**
          * Cambia con cada cierre o cambio de cuenta. La carga, las cotizaciones y el envío anotan la que vieron al
          * empezar y, antes de publicar cualquier resultado, comprueban que sigue siendo la misma cuenta: si no, lo
@@ -401,13 +404,34 @@ class CheckoutViewModel
                             val now = clock.instant()
                             mutableState.update { it.withLoaded(outcome.data, current, now).preferring(prefer) }
                             if (mutableState.value.phase == CheckoutPhase.Form) {
-                                // Como la web: la ubicación se lee al abrir el checkout, no al confirmar.
-                                gps.prefetch(viewModelScope)
+                                prefetchLocation(trusted = outcome.data.previousPurchase)
                                 requote(debounced = false)
                             }
                         }
                     }
                 }
+        }
+
+        /**
+         * Como la web: la ubicación se lee al abrir el checkout, no al confirmar. A quien el servidor dice que es de
+         * confianza no se le adelanta nada (y se suelta lo que hubiera) hasta que la cotización lo desmienta
+         * ([prefetchIfNotTrusted]).
+         */
+        private fun prefetchLocation(trusted: Boolean) {
+            prefetchWaitsForQuote = trusted
+            if (trusted) forgetLocation() else gps.prefetch(viewModelScope)
+        }
+
+        /** Llegó la cotización de un delivery y no confirma que sea de confianza: se adelanta la lectura, como a cualquiera. */
+        private fun prefetchIfNotTrusted(quote: QuoteView) {
+            if (!prefetchWaitsForQuote || mutableState.value.isPickup || quote.confirmsTrust()) return
+            prefetchWaitsForQuote = false
+            gps.prefetch(viewModelScope)
+        }
+
+        private fun forgetLocation() {
+            gpsCapture = null
+            gps.reset()
         }
 
         /** Mientras se envía, lo que se cotizó y se compara es lo que sale: el formulario no se edita. */
@@ -481,7 +505,10 @@ class CheckoutViewModel
                     mutableState.update {
                         it.withQuote(outcome, lastIntent).warningIfPayChanged(before = it.pay ?: switchedFrom)
                     }
-                    if (outcome is QuoteOutcome.Ok) payBeforeSwitch = null
+                    if (outcome is QuoteOutcome.Ok) {
+                        payBeforeSwitch = null
+                        prefetchIfNotTrusted(outcome.view)
+                    }
                 }
         }
 
@@ -607,7 +634,7 @@ class CheckoutViewModel
             afterRetry: Boolean,
         ) {
             // La ubicación es evidencia, nunca un requisito: sin permiso o sin señal el pedido sale igual (CUS-CHK-009).
-            val fix = if (current == null) null else evidenceFor(account, current, form.pay)
+            val fix = if (current == null) null else evidenceFor(account, current, form)
             // Una lectura que venció mientras se esperaba (la configuración) cuenta como sin señal (CAX-223-001).
             val evidence = fix?.let(::freshOrFailed)
             // Sin ubicación en un pedido a domicilio que se paga al recibir: se abre la hoja y no sale nada.
@@ -666,13 +693,15 @@ class CheckoutViewModel
         private suspend fun evidenceFor(
             account: String,
             bag: Cart,
-            pay: PayMethod?,
+            form: CheckoutUiState,
         ): CapturedFix {
+            val pay = form.pay
             val key = GpsKey(account, bag.fingerprint(), pay)
-            // El permiso VIGENTE manda sobre cualquier evidencia ya leída (guardada o adelantada): sin él no sale nada.
-            if (pay != PayMethod.Prepaid && !gps.permissionGranted()) {
-                gpsCapture = null
-                gps.reset()
+            // Al cliente de confianza no se le lee aunque haya permiso (CA-CHK-19). El permiso VIGENTE manda sobre
+            // cualquier evidencia ya leída (guardada o adelantada): sin él no sale nada.
+            val trusted = form.needsLocation() && !form.asksForLocation()
+            if (trusted || (pay != PayMethod.Prepaid && !gps.permissionGranted())) {
+                forgetLocation()
                 return CapturedFix(null, gps.elapsedMs())
             }
             // La captura guardada caduca con la misma regla de la lectura adelantada (ENC-d): 2 minutos.
@@ -799,6 +828,9 @@ class CheckoutViewModel
 
         private fun failed(result: PlaceResult.Failed) {
             mutableState.update { it.withRejection(result.error) }
+            // El servidor pide pagar por adelantado: es lo que se propone cuando la cotización nueva lo traiga (la de un
+            // cliente que era de confianza no lo traía, y se quedaría sin la opción que el aviso le dice que elija).
+            if (result.error.isPrepayRequired()) lastIntent = PayMethod.Prepaid.wire
             val rejected = result.error.clientDetail() != null
             if (rejected && mutableState.value.phase == CheckoutPhase.Form) requote(debounced = false)
         }

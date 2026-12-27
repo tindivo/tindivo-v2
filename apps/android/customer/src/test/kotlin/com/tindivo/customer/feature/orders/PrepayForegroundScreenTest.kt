@@ -249,7 +249,7 @@ class PrepayForegroundScreenTest {
         val order =
             awaitingPayment(CurrentWait(WaitKind.Payment, PAYMENT_TOTAL_MINUTES, 0, nanos)).copy(
                 phase = OrderPhase.Cancelled("prepay_timeout"),
-                headline = OrderHeadline.Cancelled(copy, prepaid = true),
+                headline = OrderHeadline.Cancelled(copy, mayHavePaid = true),
                 awaitingPrepayment = false,
                 currentWait = null,
             )

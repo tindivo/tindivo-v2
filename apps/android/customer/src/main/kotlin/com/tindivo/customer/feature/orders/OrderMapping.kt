@@ -95,6 +95,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): Orde
             verified = paymentVerifiedAt != null,
             proofStatus = ProofStatus.fromApi(paymentProofStatus),
             singlePay = paymentIntent == PENDING_YAPE && !pickup,
+            cash = paymentIntent == PENDING_CASH,
         )
     return OrderDetailUi(
         id = id,
