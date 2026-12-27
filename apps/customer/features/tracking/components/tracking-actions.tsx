@@ -10,6 +10,8 @@ interface TrackingActionsProps {
   data: Tracking
   current: TrackingStep | null
   cancellable: boolean
+  /** Quizá ya transfirió: el mensaje de estado («Realiza tu pago…») no se pinta. */
+  proofInDoubt: boolean
   /** Ver `PostDeliveryExitLink`: hay otra hoja modal disputando la pantalla. */
   holdReviewPopup?: boolean
 }
@@ -29,12 +31,13 @@ export function TrackingActions({
   data,
   current,
   cancellable,
+  proofInDoubt,
   holdReviewPopup = false,
 }: TrackingActionsProps) {
   return (
     <>
       <div className="mt-5 border-t border-ink/[0.06] pt-4">
-        {cancellable ? (
+        {cancellable || proofInDoubt ? (
           <div className="flex justify-center">
             <SupportLink orderShortId={data.shortId} />
           </div>

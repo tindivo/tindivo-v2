@@ -1,0 +1,441 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  cambios,
+  entra,
+  montarNavegador,
+  pausa,
+  red,
+  reposar,
+  sinSesion,
+} from '@/lib/__tests__/navegador'
+
+/**
+ * La captura del pago adelantado cuya respuesta se pierde, con la pantalla del pedido entera: quien tocó enviarla quizá ya
+ * transfirió, y nada de la pantalla puede volver a pedirle que pague.
+ */
+
+vi.mock('@supabase/ssr', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@supabase/ssr')>()
+  const build = real.createBrowserClient as (url: string, key: string, options: object) => unknown
+  return {
+    ...real,
+    createBrowserClient: (url: string, key: string, options: object) =>
+      build(url, key, { ...options, isSingleton: false }),
+  }
+})
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ back: () => {}, push: () => {}, replace: () => {} }),
+  usePathname: () => '/pedido/ABCD2345',
+}))
+vi.mock('@tindivo/images', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tindivo/images')>()),
+  compressImage: async (f: File) => f,
+}))
+// Fuera de lo que se prueba, y piden cosas que jsdom no tiene.
+vi.mock('@/components/push-permission-sheet', () => ({ PushPermissionSheet: () => null }))
+vi.mock('@/features/tracking/components/tracking-alert-channel', () => ({
+  TrackingAlertChannel: () => null,
+}))
+
+const CORTO = 'ABCD2345'
+const PEDIDO = '11111111-1111-4111-8111-111111111111'
+const NUMERO = '999888777'
+const EN_PORTADA = {
+  shortId: CORTO,
+  status: 'awaiting_payment',
+  businessId: 'b',
+  createdAt: new Date().toISOString(),
+}
+const NO_PAGUE = 'Todavía no pagué'
+const YA_NO = 'Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.'
+
+/** Lo que diría el servidor del pedido. */
+let pedido: Record<string, unknown>
+const espera = (proofAttempt = 0) => ({
+  shortId: CORTO,
+  orderNumber: 1,
+  businessName: 'La Florencia',
+  status: 'awaiting_payment',
+  deliveryMethod: 'delivery',
+  paymentIntent: 'prepaid',
+  cancelReason: null,
+  estimatedReadyAt: null,
+  driverName: null,
+  amount: 50,
+  deliveryFee: 3,
+  total: 53,
+  awaitingPaymentAt: new Date().toISOString(),
+  paymentMinutes: 15,
+  proofAttempt,
+  proofUrl: null,
+  items: [],
+})
+
+let cerrar: Array<() => void> = []
+/** Otra pestaña, o la misma tras recargar: módulos y React nuevos sobre las mismas cookies. */
+async function abrir() {
+  vi.resetModules()
+  const { act, Suspense } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { default: TrackingPage } = await import('@/app/pedido/[shortId]/page')
+  const caja = document.createElement('div')
+  document.body.append(caja)
+  const raiz = createRoot(caja)
+  const params = Promise.resolve({ shortId: CORTO })
+  await act(async () => {
+    raiz.render(
+      <Suspense>
+        <TrackingPage params={params} />
+      </Suspense>,
+    )
+    await reposar(60)
+  })
+  const cierra = () => {
+    act(() => raiz.unmount())
+    caja.remove()
+  }
+  cerrar.push(cierra)
+  const boton = (texto: string) =>
+    [...caja.querySelectorAll('button')].find((b) => b.textContent?.trim() === texto)
+  return {
+    texto: () => caja.textContent ?? '',
+    boton,
+    cerrar: () => {
+      cerrar = cerrar.filter((c) => c !== cierra)
+      cierra()
+    },
+    descansa: (ms = 60) => act(async () => void (await reposar(ms))),
+    tocar: (texto: string) =>
+      act(async () => {
+        const b = boton(texto)
+        if (!b) throw new Error(`no hay botón «${texto}»: ${caja.textContent}`)
+        b.click()
+        await reposar(60)
+      }),
+    elegir: (tipo = 'image/png') =>
+      act(async () => {
+        const campo = caja.querySelector('input[type=file]') as HTMLInputElement
+        Object.defineProperty(campo, 'files', {
+          configurable: true,
+          value: [new File(['yape'], 'yape', { type: tipo })],
+        })
+        campo.dispatchEvent(new Event('change', { bubbles: true }))
+        await reposar(30)
+      }),
+  }
+}
+type Pestana = Awaited<ReturnType<typeof abrir>>
+
+/** Nada en la pantalla enseña a quién pagar ni manda pagar. */
+function noMandaPagar(p: Pestana) {
+  for (const orden of [
+    NUMERO,
+    'Transfiere exacto',
+    'Paga ahora',
+    'te toca pagar',
+    'Realiza tu pago',
+    'Tiempo para pagar',
+    'Pagas tú',
+    'Ya puedes pagar',
+  ]) {
+    expect(p.texto()).not.toContain(orden)
+  }
+}
+const subidas = () => cambios().filter((l) => l.includes('/storage/v1/object/payment-proofs/'))
+const confirmadas = () => cambios().filter((l) => l.includes('/prepay-proof'))
+const CONFIRMAR = '/prepay-proof'
+const SUBIR = '/storage/v1/object/payment-proofs/'
+const sinRed = () => Promise.reject(new TypeError('Failed to fetch'))
+const problema = (status: number, code: string) =>
+  Response.json({ type: 'about:blank', title: code, status, code }, { status })
+
+async function enviar(p: Pestana) {
+  await p.elegir()
+  await p.tocar('Enviar mi comprobante')
+}
+
+beforeEach(() => {
+  montarNavegador()
+  for (const c of document.cookie.split('; ')) {
+    // biome-ignore lint/suspicious/noDocumentCookie: ahí queda la nota.
+    document.cookie = `${c.split('=')[0]}=; path=/; max-age=0`
+  }
+  pedido = espera()
+  const conTexto = URL as unknown as { createObjectURL: unknown; revokeObjectURL: unknown }
+  conTexto.createObjectURL = () => 'blob:captura'
+  conTexto.revokeObjectURL = () => {}
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      close() {}
+      send() {}
+    },
+  )
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  red.responde = {
+    [`/public/orders/${CORTO}`]: () => Response.json(pedido),
+    '/rest/v1/orders': () => Response.json({ id: PEDIDO, customer_notes: null }),
+    '/prepay-info': () =>
+      Response.json({
+        data: {
+          businessName: 'La Florencia',
+          yapeNumber: NUMERO,
+          qrUrl: null,
+          paymentQr: null,
+          total: 53,
+          status: 'awaiting_payment',
+          hasProof: false,
+          proofAttempt: pedido.proofAttempt,
+          comprobantePrepagoUrl: null,
+        },
+      }),
+    [CONFIRMAR]: () => Response.json({ data: { ok: true } }),
+    [SUBIR]: () => Response.json({ Id: 'x', Key: 'x' }),
+  }
+  entra('cliente-a')
+})
+afterEach(async () => {
+  for (const c of cerrar) c()
+  cerrar = []
+  await reposar()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+
+describe('la captura cuya respuesta se pierde', () => {
+  it('antes de enviarla se ve a quién pagar, como hasta hoy', async () => {
+    const p = await abrir()
+    await p.elegir()
+    expect(p.texto()).toContain(NUMERO)
+    expect(p.texto()).toContain('Paga ahora')
+    expect(p.boton('Enviar mi comprobante')).toBeDefined()
+    expect(p.boton(NO_PAGUE)).toBeUndefined()
+  })
+
+  it('no vuelve a mandar pagar, ni al recargar, y se puede enviar otra vez', async () => {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    noMandaPagar(p)
+    expect(p.texto()).toContain('No sabemos si llegó tu captura')
+    expect(p.texto()).toContain(YA_NO)
+    p.cerrar()
+
+    const otra = await abrir()
+    noMandaPagar(otra)
+    expect(otra.texto()).toContain(YA_NO)
+    red.responde[CONFIRMAR] = () => Response.json({ data: { ok: true } })
+    await otra.elegir()
+    noMandaPagar(otra)
+    await otra.tocar('Enviar mi comprobante')
+    expect(otra.texto()).toContain('Recibimos tu comprobante. El negocio lo está revisando.')
+    noMandaPagar(otra)
+  })
+
+  it('tampoco lo piden el aviso de «ya puedes pagar» ni la tarjeta de la portada', async () => {
+    pedido = { ...espera(), status: 'pending_acceptance' }
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    pedido = espera()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await p.descansa()
+    expect(p.texto()).toContain('Ya puedes pagar tu pedido')
+    const { ActiveOrderBanner } = await import('@/features/catalog/components/active-order-banner')
+    const { renderToString } = await import('react-dom/server')
+    expect(renderToString(<ActiveOrderBanner orders={[EN_PORTADA]} />)).toContain('Falta tu pago')
+    await enviar(p)
+    noMandaPagar(p)
+
+    const { act } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const caja = document.createElement('div')
+    const raiz = createRoot(caja)
+    await act(async () => raiz.render(<ActiveOrderBanner orders={[EN_PORTADA]} />))
+    expect(caja.textContent).toContain('Sube tu captura')
+    expect(caja.textContent).not.toMatch(/Pagar|Falta tu pago|Pago pendiente/)
+    act(() => raiz.unmount())
+  })
+
+  it('el reintento confirma la misma ruta y no sube la foto otra vez', async () => {
+    red.responde[CONFIRMAR] = sinRed
+    const cuerpos: string[] = []
+    const real = globalThis.fetch
+    vi.stubGlobal('fetch', async (u: string | URL, init?: RequestInit) => {
+      if (String(u).includes(CONFIRMAR)) cuerpos.push(String(init?.body))
+      return real(u, init)
+    })
+    const p = await abrir()
+    await enviar(p)
+    await p.tocar('Volver a enviar la captura')
+    expect(cuerpos).toHaveLength(2)
+    expect(cuerpos[1]).toBe(cuerpos[0])
+    expect(cuerpos[0]).toContain(`cliente-a/${PEDIDO}/attempt-1-`)
+    expect(subidas()).toHaveLength(1)
+  })
+
+  it('consta desde antes de la primera petición: cerrar a mitad de la subida también cuenta', async () => {
+    const { espera: colgada, soltar } = pausa<Response>()
+    red.responde[SUBIR] = () => colgada
+    const p = await abrir()
+    await enviar(p)
+    expect(p.boton('Enviando…')).toBeDefined()
+    noMandaPagar(p)
+    expect(p.boton(NO_PAGUE)).toBeUndefined()
+    p.cerrar()
+    noMandaPagar(await abrir())
+    soltar(Response.json({}))
+  })
+
+  it('si falla la subida lo dice, y si el archivo ya estaba, sigue y la confirma', async () => {
+    red.responde[SUBIR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    expect(p.texto()).toContain('No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.')
+    expect(p.texto()).not.toContain('No sabemos si llegó')
+    expect(confirmadas()).toHaveLength(0)
+    noMandaPagar(p)
+    // La primera sí se guardó: Storage contesta que esa ruta ya existe.
+    red.responde[SUBIR] = () =>
+      Response.json(
+        { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' },
+        { status: 400 },
+      )
+    await p.tocar('Volver a enviar la captura')
+    expect(confirmadas()).toHaveLength(1)
+    expect(p.texto()).toContain('Recibimos tu comprobante')
+  })
+
+  it('«Todavía no pagué» vuelve a enseñar cómo pagar, también tras recargar', async () => {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    await p.tocar(NO_PAGUE)
+    expect(p.texto()).toContain(NUMERO)
+    expect(p.boton('Ya pagué · Subir captura')).toBeDefined()
+    p.cerrar()
+    expect((await abrir()).texto()).toContain(NUMERO)
+  })
+})
+
+describe('lo que la cierra', () => {
+  async function conDuda() {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    return p
+  }
+
+  it('si la respuesta se perdió pero la captura llegó, la pantalla pasa sola a la revisión', async () => {
+    red.responde[CONFIRMAR] = () => {
+      pedido = { ...espera(1), status: 'validando', proofUrl: 'x/y.png' }
+      return sinRed()
+    }
+    const p = await abrir()
+    await enviar(p)
+    expect(p.texto()).toContain('Verificando tu pago…')
+    expect(p.texto()).not.toContain(NUMERO)
+  })
+
+  it('rechazada por el negocio: el segundo intento enseña cómo pagar y no arrastra la foto', async () => {
+    const p = await conDuda()
+    p.cerrar()
+    pedido = espera(1)
+    const otra = await abrir()
+    expect(otra.texto()).toContain('Tu comprobante no fue válido.')
+    expect(otra.texto()).toContain(NUMERO)
+    expect(otra.boton('Ya pagué · Subir captura')).toBeDefined()
+    // Y la segunda, si se pierde, vuelve a esconderlo.
+    await enviar(otra)
+    noMandaPagar(otra)
+    expect(otra.texto()).not.toContain('Tu comprobante no fue válido.')
+  })
+
+  it('409: el pedido ya no espera el pago; ni manda pagar ni ofrece otro envío', async () => {
+    red.responde[CONFIRMAR] = () => problema(409, 'invalid_state_transition')
+    const p = await abrir()
+    await enviar(p)
+    expect(p.texto()).toContain('Tu pedido ya no está esperando el pago.')
+    noMandaPagar(p)
+    expect(p.boton(NO_PAGUE)).toBeUndefined()
+    expect(p.boton('Volver a enviar la captura')).toBeUndefined()
+  })
+
+  it('otra negativa del servidor no enseña el número, y el siguiente envío empieza de cero', async () => {
+    red.responde[CONFIRMAR] = () => problema(422, 'validation_error')
+    const p = await abrir()
+    await enviar(p)
+    expect(p.texto()).toContain('No pudimos enviar tu comprobante. Inténtalo de nuevo.')
+    noMandaPagar(p)
+    await p.tocar('Volver a enviar la captura')
+    expect(subidas()).toHaveLength(2)
+  })
+
+  it('con el plazo vencido no se ofrece «Todavía no pagué»', async () => {
+    const p = await conDuda()
+    p.cerrar()
+    pedido = { ...espera(), awaitingPaymentAt: new Date(Date.now() - 16 * 60_000).toISOString() }
+    const otra = await abrir()
+    noMandaPagar(otra)
+    expect(otra.boton(NO_PAGUE)).toBeUndefined()
+    expect(otra.boton('Subir captura')).toBeDefined()
+  })
+})
+
+describe('otras pestañas, otras cuentas y un navegador que no guarda', () => {
+  it('la otra pestaña abierta deja de enseñar el número', async () => {
+    const [a, b] = [await abrir(), await abrir()]
+    expect(b.texto()).toContain(NUMERO)
+    red.responde[CONFIRMAR] = sinRed
+    await enviar(a)
+    await b.descansa(1100)
+    noMandaPagar(b)
+  })
+
+  it('es por cuenta: vuelve a salir al entrar otra vez, y con la sesión de otra no se envía nada', async () => {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    sinSesion()
+    entra('cliente-b')
+    // Entró otra persona en otra pestaña: esta sigue siendo la de quien envió.
+    await p.descansa(1100)
+    noMandaPagar(p)
+    const antes = cambios().length
+    await p.tocar('Volver a enviar la captura')
+    expect(cambios()).toHaveLength(antes)
+    expect(p.texto()).toContain('Debes iniciar sesión para subir el comprobante')
+    p.cerrar()
+    entra('cliente-a')
+    noMandaPagar(await abrir())
+  })
+
+  it('con el almacenamiento lleno la nota sobrevive igual', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('lleno', 'QuotaExceededError')
+    })
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    p.cerrar()
+    noMandaPagar(await abrir())
+  })
+
+  it('sin poder leer de quién es el pedido no se sube a una ruta mala, y se vuelve a leer sola', async () => {
+    red.responde['/rest/v1/orders'] = sinRed
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setInterval', 'clearInterval'] })
+    const p = await abrir()
+    await enviar(p)
+    expect(subidas()).toHaveLength(0)
+    expect(p.texto()).toContain('revisa tu conexión')
+    red.responde['/rest/v1/orders'] = () => Response.json({ id: PEDIDO, customer_notes: null })
+    vi.advanceTimersByTime(8000)
+    await p.descansa()
+    await p.tocar('Volver a enviar la captura')
+    expect(p.texto()).toContain('Recibimos tu comprobante')
+    vi.useRealTimers()
+  })
+})

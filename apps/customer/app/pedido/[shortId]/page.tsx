@@ -27,6 +27,7 @@ import { useTracking } from '@/features/tracking/hooks/use-tracking'
 import { useWakeLock } from '@/features/tracking/hooks/use-wake-lock'
 import { isCancellable, stepsFor } from '@/features/tracking/lib/format'
 import { prepayStage } from '@/features/tracking/lib/prepay-stage'
+import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
 import { usePushOffer } from '@/lib/use-push-offer'
 
 /**
@@ -83,6 +84,15 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const cancellable = data ? isCancellable(data, ownedId) : false
   const enRuta = current === 'ontheway' || current === 'delivered'
   const etapaPrepago = data ? prepayStage(data) : null
+  /**
+   * Ya tocó enviar una captura y no consta qué pasó con ella: quizá ya transfirió. Nada de esta pantalla le puede volver
+   * a pedir que pague: ni la tarjeta, ni el hero, ni el aviso de «ya puedes pagar».
+   */
+  const captura = useProofNote(shortId)
+  const capturaEnDuda =
+    data?.paymentIntent === 'prepaid' &&
+    data.status === 'awaiting_payment' &&
+    isProofInDoubt(captura.note, data.proofAttempt ?? 0)
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -117,7 +127,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       // que pagar; solo entonces hace falta reservarle sitio al final.
       pieFijo={data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'}
     >
-      <TrackingAlertToast alerta={alerta} onClose={descartar} />
+      <TrackingAlertToast alerta={capturaEnDuda ? null : alerta} onClose={descartar} />
       {data && (
         <PushPermissionSheet
           open={ofertaPush.abierta}
@@ -140,13 +150,14 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   progress={progress}
                   countdown={plazoHuerfano ? countdown : null}
                   pasoVisible={!etapaPrepago}
+                  proofInDoubt={capturaEnDuda}
                 />
 
                 {/* De quién es el turno con el dinero. Va pegado al hero y sin
                     tarjeta porque es su pie, no una sección: dice lo único que
                     el hero no puede decir —«esto lo hace el negocio, no tú»— y
                     es justo lo que faltaba para que el prepago se entienda. */}
-                {etapaPrepago && <PrepayRail stage={etapaPrepago} />}
+                {etapaPrepago && !capturaEnDuda && <PrepayRail stage={etapaPrepago} />}
 
                 {/* Por dónde le va a llegar el aviso. Va pegado al estado y
                     encima de las acciones porque responde a la pregunta que
@@ -166,6 +177,8 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                 <TrackingPrepay
                   data={data}
                   ownedId={ownedId}
+                  account={captura.account}
+                  proofInDoubt={capturaEnDuda}
                   countdown={countdown}
                   onProofUploaded={load}
                 />
@@ -199,6 +212,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               data={data}
               current={current}
               cancellable={cancellable}
+              proofInDoubt={capturaEnDuda}
               holdReviewPopup={ofertaPush.abierta}
             />
           </div>

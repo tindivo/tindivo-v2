@@ -1,14 +1,16 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
 import type { PaymentQrView } from '@tindivo/contracts'
-import { compressImage, UPLOAD_CACHE_CONTROL, validateImageInput } from '@tindivo/images'
+import { compressImage, validateImageInput } from '@tindivo/images'
 import { Button, Icon } from '@tindivo/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
+import { forgetProof, noteProof } from '@/lib/proof-note'
+import { type ChosenProof, type ProofSendResult, sendProof } from '@/lib/proof-send'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { CountdownBar, type CountdownBarView } from './countdown-bar'
 import { PaymentAccountCard } from './payment-account-card'
+import { ProofHold, SIGN_IN } from './proof-hold'
 
 interface PrepayInfo {
   businessName: string
@@ -24,8 +26,14 @@ interface PrepayInfo {
 }
 
 interface Props {
-  orderId: string
+  /** `null` mientras no se pudo leer que el pedido es de esta cuenta. */
+  orderId: string | null
+  shortId: string
+  /** La cuenta que abrió la pantalla. */
+  account: string | null
   proofAttempt: number
+  /** Ya tocó enviar una captura de este intento y no consta qué pasó: quizá ya transfirió (`lib/proof-note.ts`). */
+  inDoubt: boolean
   /**
    * El tiempo que le queda al cliente para pagar, ya formateado.
    *
@@ -45,10 +53,20 @@ interface Props {
   onProofUploaded: () => void
 }
 
-export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUploaded }: Props) {
+export function PrepayProofSection({
+  orderId,
+  shortId,
+  account,
+  proofAttempt,
+  inDoubt,
+  countdown,
+  onProofUploaded,
+}: Props) {
   const [info, setInfo] = useState<PrepayInfo | null>(null)
   const [uploading, setUploading] = useState(false)
-  const [pendingFile, setPendingFile] = useState<File | null>(null)
+  const [proof, setProof] = useState<ChosenProof | null>(null)
+  /** En qué quedó el último envío de la captura elegida. */
+  const [result, setResult] = useState<ProofSendResult | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** Comprimiendo la captura recién elegida, antes de que exista preview. */
@@ -70,7 +88,12 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
    */
   const [volvioDePagar, setVolvioDePagar] = useState(false)
 
+  const closed = result === 'sent' || result === 'notAwaiting'
+  const hold = inDoubt || uploading || closed
+  const expired = countdown?.fraction === null
+
   const loadInfo = useCallback(async () => {
+    if (!orderId) return
     try {
       const res = await api.get<{ data: PrepayInfo }>(`/customer/orders/${orderId}/prepay-info`)
       setInfo(res.data)
@@ -146,7 +169,8 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
       // El cliente sube desde datos móviles: una captura de Yape sin comprimir
       // sale del celular pesando megas.
       const optimized = await compressImage(f, 'proof')
-      setPendingFile(optimized)
+      setProof({ file: optimized })
+      setResult(null)
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev)
         return URL.createObjectURL(optimized)
@@ -158,131 +182,134 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
     }
   }
 
+  /** El único botón principal cambia con el momento: subir, enviar, volver a enviar. */
+  function actionLabel(): string {
+    if (uploading) return 'Enviando…'
+    if (preparing) return 'Preparando imagen…'
+    if (proof) return result ? 'Volver a enviar la captura' : 'Enviar mi comprobante'
+    return hold ? 'Subir captura' : 'Ya pagué · Subir captura'
+  }
+
+  /** Quien toca enviar quizá ya transfirió: consta antes de la primera petición, y desde ahí no se le manda pagar. */
   async function submitProof() {
-    if (!pendingFile) return
+    if (!proof || uploading) return
+    if (!account) {
+      setError(SIGN_IN)
+      return
+    }
     setUploading(true)
     setError(null)
-    try {
-      const supabase = getSupabaseBrowser()
-      const { data: sess } = await supabase.auth.getSession()
-      const userId = sess.session?.user.id
-      if (!userId) {
-        setError('Debes iniciar sesión para subir el comprobante')
-        setUploading(false)
-        return
-      }
-      const attempt = proofAttempt + 1
-      const ts = Date.now()
-      const ext =
-        pendingFile.type === 'image/png'
-          ? 'png'
-          : pendingFile.type === 'image/jpeg'
-            ? 'jpg'
-            : pendingFile.type === 'image/webp'
-              ? 'webp'
-              : 'jpg'
-      const path = `${userId}/${orderId}/attempt-${attempt}-${ts}.${ext}`
-      const { error: upErr } = await supabase.storage
-        .from('payment-proofs')
-        .upload(path, pendingFile, {
-          contentType: pendingFile.type,
-          cacheControl: UPLOAD_CACHE_CONTROL,
-        })
+    noteProof(account, shortId, proofAttempt)
+    const sent = await sendProof(proof, { account, orderId, attempt: proofAttempt })
+    // Otra pestaña pudo borrar la nota mientras se enviaba.
+    noteProof(account, shortId, proofAttempt)
+    setResult(sent)
+    setUploading(false)
+    // También sin respuesta: quizá el servidor sí la recibió y el pedido ya lo dice.
+    onProofUploaded()
+  }
 
-      if (upErr) throw upErr
-
-      await api.post(`/customer/orders/${orderId}/prepay-proof`, { path })
-      onProofUploaded()
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? (err.problem.detail ?? err.message)
-          : err instanceof Error
-            ? err.message
-            : 'Error al subir el comprobante',
-      )
-    } finally {
-      setUploading(false)
-    }
+  function notPaidYet() {
+    if (!account) return
+    forgetProof(account, shortId)
+    setProof(null)
+    setPreviewUrl(null)
+    setZoomUrl(null)
+    setResult(null)
+    setError(null)
+    if (!info) loadInfo()
   }
 
   return (
     <>
       <div className="mt-4 rounded-[22px] border border-brand/20 bg-white p-5 text-left shadow-[0_4px_20px_rgba(0,0,0,0.04)]">
-        {proofAttempt === 1 && (
-          <div className="mb-2.5 flex justify-end">
-            <span className="rounded-full bg-danger-soft px-2.5 py-0.5 font-sans text-[11px] font-bold text-danger">
-              Reintento final (1/2)
-            </span>
-          </div>
-        )}
+        {/* Quizá ya transfirió: ni número, ni QR, ni monto. Solo enviar la captura. */}
+        {hold ? (
+          <ProofHold
+            result={result}
+            error={error}
+            uploading={uploading}
+            countdown={countdown}
+            shortId={shortId}
+          />
+        ) : (
+          <>
+            {proofAttempt === 1 && (
+              <div className="mb-2.5 flex justify-end">
+                <span className="rounded-full bg-danger-soft px-2.5 py-0.5 font-sans text-[11px] font-bold text-danger">
+                  Reintento final (1/2)
+                </span>
+              </div>
+            )}
 
-        {/* La luz verde, y por que es verde.
-          Este es el unico momento del prepago en que la pelota pasa al cliente,
-          y hasta ahora lo anunciaba un parrafo gris que empezaba por el nombre
-          del restaurante. El verde dice «adelante» de un vistazo, que es lo que
-          hace falta para alguien que no va a leer.
-          NO se usa para «ya pagaste» —eso lo dice el azul de la verificacion, en
-          `TrackingPrepay`—: el mismo color para dos cosas opuestas es como se
-          pierde la gente. */}
-        <div className="flex items-center gap-2.5 rounded-[16px] border border-success/25 bg-success-soft px-3.5 py-3">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-success text-white">
-            <Icon name="check" size={17} filled />
-          </span>
-          <div className="min-w-0">
-            <h3 className="font-display text-[15px] font-bold tracking-tight text-emerald-900">
-              {info?.businessName ?? 'El restaurante'} confirmó tu pedido
-            </h3>
-            <p className="text-[12px] leading-snug text-emerald-800/80">
-              Ahora te toca pagar para que entre a cocina.
-            </p>
-          </div>
-        </div>
-
-        {/* El reloj, a ancho completo y con la barra. Antes era una pildora de 11
-          px en la esquina, mas pequena incluso que la del pill compartido: el
-          plazo con consecuencias mas duras del flujo —si vence, el pedido se
-          cancela solo— era el dato mas discreto de la pantalla. */}
-        {countdown && (
-          <div className="mt-2.5">
-            <CountdownBar view={countdown} titulo="Tiempo para pagar" />
-          </div>
-        )}
-
-        {/* Cuánto y a quién, en UNA caja y vestida con la marca de la billetera.
-          El monto vivía en un recuadro aparte, encima: son los dos datos que el
-          cliente se lleva a la otra app, y separarlos era pedirle que memorizara
-          en dos viajes. */}
-        <PaymentAccountCard
-          method={info?.paymentQr ?? null}
-          fallbackNumber={info?.yapeNumber ?? null}
-          total={info?.total ?? 0}
-          onZoom={setZoomUrl}
-        />
-
-        {/* Comprobante ya enviado. Se muestra para que el cliente pueda comprobar
-          que mandó la captura correcta mientras la cajera la revisa. */}
-        {sentProofUrl && (
-          <div className="mt-3.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-            <div className="flex items-center justify-between pb-1.5 text-[12px] font-semibold text-emerald-900">
-              <span>Comprobante enviado</span>
-              <span className="text-[11px] font-normal text-emerald-700">
-                Toca para agrandar 🔍
+            {/* La luz verde, y por que es verde.
+              Este es el unico momento del prepago en que la pelota pasa al cliente,
+              y hasta ahora lo anunciaba un parrafo gris que empezaba por el nombre
+              del restaurante. El verde dice «adelante» de un vistazo, que es lo que
+              hace falta para alguien que no va a leer.
+              NO se usa para «ya pagaste» —eso lo dice el azul de la verificacion, en
+              `TrackingPrepay`—: el mismo color para dos cosas opuestas es como se
+              pierde la gente. */}
+            <div className="flex items-center gap-2.5 rounded-[16px] border border-success/25 bg-success-soft px-3.5 py-3">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-success text-white">
+                <Icon name="check" size={17} filled />
               </span>
+              <div className="min-w-0">
+                <h3 className="font-display text-[15px] font-bold tracking-tight text-emerald-900">
+                  {info?.businessName ?? 'El restaurante'} confirmó tu pedido
+                </h3>
+                <p className="text-[12px] leading-snug text-emerald-800/80">
+                  Ahora te toca pagar para que entre a cocina.
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setZoomUrl(sentProofUrl)}
-              className="group relative block w-full overflow-hidden rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              <img
-                src={sentProofUrl}
-                alt="Comprobante enviado"
-                decoding="async"
-                className="max-h-48 w-full object-contain p-1 transition-transform group-hover:scale-[1.02]"
-              />
-            </button>
-          </div>
+
+            {/* El reloj, a ancho completo y con la barra. Antes era una pildora de 11
+              px en la esquina, mas pequena incluso que la del pill compartido: el
+              plazo con consecuencias mas duras del flujo —si vence, el pedido se
+              cancela solo— era el dato mas discreto de la pantalla. */}
+            {countdown && (
+              <div className="mt-2.5">
+                <CountdownBar view={countdown} titulo="Tiempo para pagar" />
+              </div>
+            )}
+
+            {/* Cuánto y a quién, en UNA caja y vestida con la marca de la billetera.
+              El monto vivía en un recuadro aparte, encima: son los dos datos que el
+              cliente se lleva a la otra app, y separarlos era pedirle que memorizara
+              en dos viajes. */}
+            <PaymentAccountCard
+              method={info?.paymentQr ?? null}
+              fallbackNumber={info?.yapeNumber ?? null}
+              total={info?.total ?? 0}
+              onZoom={setZoomUrl}
+            />
+
+            {/* Comprobante ya enviado. Se muestra para que el cliente pueda comprobar
+              que mandó la captura correcta mientras la cajera la revisa. */}
+            {sentProofUrl && (
+              <div className="mt-3.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                <div className="flex items-center justify-between pb-1.5 text-[12px] font-semibold text-emerald-900">
+                  <span>Comprobante enviado</span>
+                  <span className="text-[11px] font-normal text-emerald-700">
+                    Toca para agrandar 🔍
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setZoomUrl(sentProofUrl)}
+                  className="group relative block w-full overflow-hidden rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <img
+                    src={sentProofUrl}
+                    alt="Comprobante enviado"
+                    decoding="async"
+                    className="max-h-48 w-full object-contain p-1 transition-transform group-hover:scale-[1.02]"
+                  />
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         {/* El input vive aqui, escondido y con ref, para que lo pueda disparar
@@ -297,17 +324,19 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
         />
 
         <div className="mt-3.5">
-          {previewUrl ? (
+          {previewUrl && (
             <div className="rounded-[18px] border border-ink/[0.06] bg-surface p-2.5">
               <div className="flex items-center justify-between gap-2 px-1 pb-2">
                 <span className="text-[12px] font-bold text-ink">Tu captura</span>
-                <button
-                  type="button"
-                  onClick={() => inputRef.current?.click()}
-                  className="rounded-[10px] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted shadow-elev-1"
-                >
-                  Cambiar
-                </button>
+                {!uploading && !closed && (
+                  <button
+                    type="button"
+                    onClick={() => inputRef.current?.click()}
+                    className="rounded-[10px] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted shadow-elev-1"
+                  >
+                    Cambiar
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -322,9 +351,10 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
                 />
               </button>
             </div>
-          ) : (
-            // La zona grande sigue estando para quien baje hasta aqui, pero ya no
-            // es la unica via: el boton de verdad es la barra fija.
+          )}
+          {/* La zona grande sigue estando para quien baje hasta aqui, pero ya no
+              es la unica via: el boton de verdad es la barra fija. */}
+          {!previewUrl && !hold && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
@@ -345,10 +375,21 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
           )}
         </div>
 
-        {error && (
+        {error && !hold && (
           <div className="mt-3 rounded-lg bg-danger-soft p-2.5 text-[12px] text-danger">
             {error}
           </div>
+        )}
+
+        {/* Con el plazo vencido no se ofrece: volvería a enseñar a quién pagar un pedido que ya se cancela. */}
+        {hold && !uploading && !closed && !expired && (
+          <button
+            type="button"
+            onClick={notPaidYet}
+            className="mt-3 min-h-11 w-full rounded-[14px] text-[14px] font-semibold text-ink-muted underline underline-offset-4"
+          >
+            Todavía no pagué
+          </button>
         )}
       </div>
 
@@ -379,32 +420,28 @@ export function PrepayProofSection({ orderId, proofAttempt, countdown, onProofUp
         agujero entre dos tarjetas. Lo pone `TrackingShell` con `pieFijo`, que es
         quien sabe dónde termina la página.
       */}
-      <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-ink/[0.06] bg-white/90 backdrop-blur-md">
-        <div className="mx-auto max-w-[768px] px-4 py-3">
-          <Button
-            type="button"
-            variant="brand"
-            disabled={uploading || preparing}
-            onClick={() => (pendingFile ? submitProof() : inputRef.current?.click())}
-            className={`w-full ${
-              volvioDePagar && !pendingFile
-                ? 'animate-[t-attention_1.1s_ease-in-out_infinite] ring-4 ring-brand/30'
-                : ''
-            }`}
-          >
-            {uploading
-              ? 'Enviando…'
-              : preparing
-                ? 'Preparando imagen…'
-                : pendingFile
-                  ? 'Enviar mi comprobante'
-                  : 'Ya pagué · Subir captura'}
-          </Button>
+      {!closed && (
+        <div className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-ink/[0.06] bg-white/90 backdrop-blur-md">
+          <div className="mx-auto max-w-[768px] px-4 py-3">
+            <Button
+              type="button"
+              variant="brand"
+              disabled={uploading || preparing}
+              onClick={() => (proof ? submitProof() : inputRef.current?.click())}
+              className={`w-full ${
+                volvioDePagar && !proof
+                  ? 'animate-[t-attention_1.1s_ease-in-out_infinite] ring-4 ring-brand/30'
+                  : ''
+              }`}
+            >
+              {actionLabel()}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Lightbox Zoom Modal */}
-      {zoomUrl && (
+      {/* Lightbox Zoom Modal. El QR abierto en grande también se retira. */}
+      {zoomUrl && (!hold || zoomUrl === previewUrl) && (
         <div
           role="dialog"
           aria-modal="true"

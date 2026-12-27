@@ -5,6 +5,7 @@ import { Icon } from '@tindivo/ui'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import type { ActiveOrder } from '@/features/catalog/types'
+import { useProofNote } from '@/lib/proof-note'
 
 const TRACKING_LABEL: Record<TrackingStep, string> = {
   received: 'Pedido recibido',
@@ -38,9 +39,13 @@ function ActiveOrderCard({ order }: { order: ActiveOrder }) {
 
   // `awaiting_payment` se colapsa en "Pedido recibido" para el tracking, pero
   // aquí el cliente TIENE que hacer algo: pagar antes de que el pedido expire.
-  const mustPay = order.status === 'awaiting_payment'
+  // Salvo que ya haya tocado enviar una captura: quizá ya transfirió, y «Pagar» lo invitaría a pagar dos veces.
+  const { note } = useProofNote(order.shortId)
+  const awaiting = order.status === 'awaiting_payment'
+  const mustPay = awaiting && note === null
   const step = toTrackingStep(order.status as OrderStatus)
-  const label = mustPay ? 'Falta tu pago' : TRACKING_LABEL[step]
+  const waitingLabel = mustPay ? 'Falta tu pago' : 'Sube tu captura'
+  const label = awaiting ? waitingLabel : TRACKING_LABEL[step]
 
   return (
     <Link
