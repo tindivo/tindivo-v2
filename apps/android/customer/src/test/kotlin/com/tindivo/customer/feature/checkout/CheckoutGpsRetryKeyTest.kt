@@ -86,7 +86,7 @@ class CheckoutGpsRetryKeyTest : CheckoutHarness() {
             val second = secondScreenAfterUncertainSend()
             handlers["POST /customer/orders"] = {
                 // El servidor ya tiene el pedido con esa clave: la consulta lo dirá.
-                lookup.next = LookupResult.Created(AttemptOrder(ORDER_ID, "AB23CD45"))
+                lookup.next = LookupResult.Created(AttemptOrder(ORDER_ID, "AB23CD45", OrderLife.Open))
                 reply(409, problem(409, "idempotency_conflict", "La clave ya se usó con otra petición."))
             }
 

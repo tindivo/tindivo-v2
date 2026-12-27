@@ -148,7 +148,8 @@ sigue siendo la de esa cuenta** (`signOutIf`); un cambio de cuenta a mitad de un
   hasta una respuesta definitiva. `OrderAttemptLedger` clasifica cada resultado (`AttemptOutcome`: `Created`,
   `Rejected`, `KeyConflict`, `Unknown`) y, ante `Unknown`, **consulta `GET /customer/orders/attempts/{key}` antes de
   reenviar** (`ApiAttemptLookup`). `not_found` no prueba que el pedido no exista; `unknown` nunca se trata como
-  `not_found`.
+  `not_found`. Un `created` cuyo pedido ya se entregó o se canceló olvida el intento y envía con clave nueva; uno en curso
+  solo vacía la bolsa si consta que lo creó esa misma bolsa.
 - **Dinero y fechas**: importes como cadena decimal (`"12.50"`) → `BigDecimal(String)`; `cashPayingWith` heredado
   como `number` se construye desde cadena, jamás desde `Double`. Instantes en UTC (API-8, TS-11).
 

@@ -78,7 +78,7 @@ class CheckoutReservationTest : CheckoutHarness() {
             ?.reservation
             ?.accountId
 
-    private fun createdOrder() = LookupResult.Created(AttemptOrder(ORDER_ID, "ABCD2345"))
+    private fun createdOrder() = LookupResult.Created(AttemptOrder(ORDER_ID, "ABCD2345", OrderLife.Open))
 
     /** Corre Main y espera a las llamadas reales que eso lance, hasta que no quede nada en vuelo ni pendiente. */
     private fun TestScope.settle() {

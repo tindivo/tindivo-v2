@@ -9,6 +9,7 @@ import {
   subscribeDiscardedDeliveries,
 } from '@/lib/discarded-deliveries'
 import { legacyNeedsNotice, subscribeQueue } from '@/lib/offline-queue'
+import { withAlreadyCharged } from '@/lib/orders/already-charged'
 import { sessionOwner, subscribeSessionScope } from '@/lib/session-scope'
 
 function subscribeLegacy(listener: () => void): () => void {
@@ -46,14 +47,17 @@ function noticeText(d: DiscardedDeliveryNotice): string {
       : `No se soltó el pedido${number}: sigue a tu cargo. Suéltalo otra vez si aún quieres.`
   }
   const noShow = d.action === 'no_show'
-  const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${number && ` de${number}`}`
+  const of = number && ` de${number}`
+  const what = `${noShow ? 'reporte de «no apareció»' : 'entrega'}${of}`
   const dontCharge = noShow ? '' : ' No vuelvas a cobrar.'
   if (d.unsaved) {
     return `No sabemos si tu ${what} se registró y el teléfono no pudo guardar el intento. Mira el pedido antes de registrarlo otra vez.${dontCharge}`
   }
-  return d.pending
-    ? `Tu ${what} aún no se confirma. La app lo seguirá enviando.${dontCharge}`
-    : `Tu ${what} no se registró: ${d.detail}`
+  if (d.pending) {
+    return `Tu ${noShow ? 'reporte' : 'entrega'}${of} aún no se confirma. La app lo seguirá enviando.${dontCharge}`
+  }
+  const rejected = `Tu ${what} no se registró: ${d.detail}`
+  return d.atDoor ? withAlreadyCharged(rejected) : rejected
 }
 
 /**

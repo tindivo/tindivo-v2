@@ -1,12 +1,17 @@
 'use client'
 
 import { Icon } from '@tindivo/ui'
+import { useSyncExternalStore } from 'react'
 import { useOnline } from '@/hooks/use-online'
+import { isUnreachable, subscribeUnreachable } from '@/lib/go-home'
 import { queueSize } from '@/lib/offline-queue'
 
 /** Barra superior de conectividad (HU-D-038) + contador de la cola offline. */
 export function OfflineBanner() {
-  const { online, justRestored } = useOnline()
+  const { online: hasNetwork, justRestored } = useOnline()
+  // El teléfono dice que hay red, pero la web no contestó al querer volver al inicio.
+  const unreachable = useSyncExternalStore(subscribeUnreachable, isUnreachable, () => false)
+  const online = hasNetwork && !unreachable
 
   if (online && !justRestored) return null
 

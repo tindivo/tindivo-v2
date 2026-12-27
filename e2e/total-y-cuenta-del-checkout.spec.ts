@@ -2,7 +2,7 @@
  * EL TOTAL QUE CAMBIÓ Y LA CUENTA QUE NO ES (2026-12-26).
  *
  * El botón dice «Confirmar pedido · S/ 45» y, con la página abierta, se acaba el envío gratis: no se crea un pedido de
- * S/ 47 que nadie confirmó (CA-CHK-14). Y con una hoja abierta, lo que se guarda va a la cuenta de quien la abrió o a
+ * S/ 47 que nadie confirmó (CA-CHK-18). Y con una hoja abierta, lo que se guarda va a la cuenta de quien la abrió o a
  * ninguna (CA-ACC-12).
  *
  * Con la API y la base reales. Lo único fingido es el SMS. Con `CAPTURAS=<carpeta>` guarda cómo se ve cada paso.

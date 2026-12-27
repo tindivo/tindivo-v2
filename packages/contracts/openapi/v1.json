@@ -4146,6 +4146,24 @@
                             },
                             "shortId": {
                               "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "x-known-values": [
+                                "validando",
+                                "pending_acceptance",
+                                "awaiting_payment",
+                                "confirmed",
+                                "preparing",
+                                "waiting_driver",
+                                "heading_to_restaurant",
+                                "waiting_at_restaurant",
+                                "picked_up",
+                                "ready_for_pickup",
+                                "delivered",
+                                "cancelled"
+                              ],
+                              "description": "En qué estado está ese pedido AHORA. `delivered` y `cancelled` son finales: el intento ya no representa un pedido en curso. Ausente si no se pudo leer: no supongas ninguno. Valores conocidos: validando, pending_acceptance, awaiting_payment, confirmed, preparing, waiting_driver, heading_to_restaurant, waiting_at_restaurant, picked_up, ready_for_pickup, delivered, cancelled. Puede llegar uno nuevo; trátalo como desconocido."
                             }
                           },
                           "required": [

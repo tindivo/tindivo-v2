@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.cart
 
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.catalog.business.BusinessCartViewModel
 import com.tindivo.customer.feature.catalog.home.HomeBagViewModel
 import com.tindivo.customer.session.FakeSessionStore
@@ -51,7 +52,8 @@ class CartReadFailureTest {
     private inner class Screens(
         scope: TestScope,
     ) {
-        val bag = CartViewModel(store, session, CartMenuSource { CartMenuResult.Unavailable }, Clock.systemUTC())
+        val bag =
+            CartViewModel(store, session, CartMenuSource { CartMenuResult.Unavailable }, ServerClock(Clock.systemUTC()))
         val home = HomeBagViewModel(store, session)
         val menu = BusinessCartViewModel(store, session)
 

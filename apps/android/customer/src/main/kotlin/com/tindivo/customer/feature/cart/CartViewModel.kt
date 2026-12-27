@@ -2,13 +2,18 @@ package com.tindivo.customer.feature.cart
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.session.ForAccount
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.openedFor
 import com.tindivo.customer.session.signedInAccount
 import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,9 +21,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import java.io.IOException
-import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 
@@ -46,7 +52,10 @@ data class CartLineUi(
     val minusRemoves: Boolean get() = quantity <= 1
 }
 
-/** Qué hace «Continuar» (CUS-CRT-005, CUS-CRT-009): solo avanza con [Ready]; en cualquier otro caso se dice por qué. */
+/**
+ * Qué hace el botón de la bolsa (CUS-CRT-005, CUS-CRT-009): solo avanza al pago con [Ready]; en cualquier otro caso dice
+ * por qué no y, si hay algo que hacer, lleva a hacerlo.
+ */
 enum class ContinueGate {
     Ready,
 
@@ -56,7 +65,7 @@ enum class ContinueGate {
     /** La carta no respondió: «Reintentar». */
     Retry,
 
-    /** Hay líneas que ya no se pueden pedir: se avisa en cada una y no se avanza hasta quitarlas. */
+    /** Hay líneas que ya no se pueden pedir: el botón lleva a la primera y no se avanza hasta quitarlas. */
     InvalidLines,
 
     /** Hay una línea con un importe que no se puede mostrar: «—» y no se avanza hasta quitarla. */
@@ -65,7 +74,7 @@ enum class ContinueGate {
     /** El negocio pasó a modo catálogo: solo recibe pedidos por WhatsApp. */
     CatalogOnly,
 
-    /** El negocio está cerrado ahora. */
+    /** El negocio está cerrado ahora: se dice cuándo abre y se ofrecen otros, con la bolsa guardada. */
     Closed,
 }
 
@@ -93,7 +102,17 @@ sealed interface CartUiState {
         val lines: List<CartLineUi>,
         val subtotal: String,
         val gate: ContinueGate = ContinueGate.Ready,
-    ) : CartUiState
+        /** Con [ContinueGate.Closed]: cuándo abre. */
+        val closed: BagClosed? = null,
+    ) : CartUiState {
+        /** Todo lo que impide pedir es un plato agotado: solo entonces «quita lo agotado» es toda la verdad. */
+        val onlySoldOut: Boolean
+            get() =
+                lines.mapNotNull { it.issue }.let {
+                    it.isNotEmpty() &&
+                        it.all { issue -> issue == LineIssue.SoldOut }
+                }
+    }
 }
 
 /** La bolsa para enseñársela a [viewer], la cuenta para la que se abrió (`null`, un invitado). */
@@ -133,6 +152,8 @@ internal sealed interface MenuCheck {
     data class Ready(
         val businessId: String,
         val menu: CartMenu,
+        /** Cuándo se leyó. */
+        val readAt: Instant,
     ) : MenuCheck
 }
 
@@ -162,16 +183,21 @@ internal fun CartUiState.checkedAgainst(
             )
         }
     val unreadable = issues.values.any { it == LineIssue.PriceUnavailable }
-    val closed = !ready.menu.isOpenAt(now)
+    val closed = ready.menu.closedAt(now)
     val gate =
         when {
             ready.menu.catalogOnly -> ContinueGate.CatalogOnly
-            closed -> ContinueGate.Closed
+            closed != null -> ContinueGate.Closed
             unreadable -> ContinueGate.UnreadableAmount
             issues.isNotEmpty() -> ContinueGate.InvalidLines
             else -> ContinueGate.Ready
         }
-    return copy(lines = checkedLines, subtotal = if (unreadable) UNAVAILABLE_AMOUNT else subtotal, gate = gate)
+    return copy(
+        lines = checkedLines,
+        subtotal = if (unreadable) UNAVAILABLE_AMOUNT else subtotal,
+        gate = gate,
+        closed = closed,
+    )
 }
 
 @HiltViewModel
@@ -181,16 +207,29 @@ class CartViewModel
         private val store: CartStore,
         private val sessionStore: SessionStore,
         private val menuSource: CartMenuSource,
-        private val clock: Clock,
+        private val clock: ServerClock,
     ) : ViewModel() {
         private val menu = MutableStateFlow<MenuCheck>(MenuCheck.Loading(null))
         private var menuJob: Job? = null
+        private var rereadJob: Job? = null
+
+        /** Cuántas veces se volvió a ver la pantalla ([onShown]). */
+        private val shown = MutableStateFlow(0)
+
+        // La carta con la que se valida, otra vez cada vez que la hora puede cambiar lo que dice. Solo corre con la
+        // pantalla a la vista: es parte de lo que [cached] observa.
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val checks: Flow<MenuCheck> =
+            combine(menu, clock.corrections, shown) { check, _, _ -> check }.transformLatest { check ->
+                emit(check)
+                if (check is MenuCheck.Ready) followClock(check)
+            }
 
         // Lo que se guarda en caché lleva el sello de la cuenta, y `replayExpirationMillis = 0` suelta la copia al quedarse
         // sin suscriptores. Lo que se publica ([state]) abre el sello con la cuenta vigente en cada entrega, también la
         // repetición al volver a suscribirse dentro de los 5 s.
         private val cached: StateFlow<ForAccount<CartUiState>?> =
-            combine(store.cart, menu) { sealed, check ->
+            combine(store.cart, checks) { sealed, check ->
                 sealed.mapWithViewer { viewer, cart ->
                     cart.toUi(viewer).checkedAgainst(cart, check, clock.instant())
                 }
@@ -214,6 +253,71 @@ class CartViewModel
             }
         }
 
+        /**
+         * La pantalla se ve. Si es otra vez (se volvió a la app o a la bolsa), la carta pudo cambiar: se relee una vez, sin
+         * quitar la que se ve. Al abrirla no hace falta, que se acaba de pedir. Y con el celular dormido la espera no
+         * corre, así que la hora se mira de nuevo.
+         */
+        fun onShown() {
+            if (shown.value > 0) reread()
+            shown.value++
+        }
+
+        /**
+         * Vuelve a pedir la carta sin «Cargando…»: si llega, reemplaza a la que había; si no, todo se queda como estaba. Una
+         * lectura a la vez. `null` si la primera carta aún no responde: ya se está pidiendo.
+         */
+        private fun reread(): Job? {
+            rereadJob?.takeIf { it.isActive }?.let { return it }
+            val current = menu.value
+            val businessId =
+                when (current) {
+                    is MenuCheck.Loading -> return null
+                    is MenuCheck.Failed -> current.businessId
+                    is MenuCheck.Ready -> current.businessId
+                }
+            return viewModelScope
+                .launch {
+                    val fresh = menuSource.menuOf(businessId) as? CartMenuResult.Found
+                    if (fresh != null) {
+                        menu.compareAndSet(current, MenuCheck.Ready(businessId, fresh.menu, clock.instant()))
+                    }
+                }.also { rereadJob = it }
+        }
+
+        /**
+         * Espera hasta la próxima apertura, cierre o franja de [check] y la vuelve a emitir justo entonces. Es una sola
+         * espera hasta ese momento, no un sondeo; si lo que se ve no cambia, no se publica nada.
+         */
+        private suspend fun FlowCollector<MenuCheck>.followClock(check: MenuCheck.Ready) {
+            var replaced = rereadAtOpening(check)
+            var wait = millisUntilChange(check.menu)
+            while (!replaced && wait != null) {
+                delay(wait)
+                replaced = rereadAtOpening(check)
+                if (!replaced) emit(check)
+                wait = millisUntilChange(check.menu)
+            }
+        }
+
+        // Hacia arriba: despertar un instante antes de la hora no serviría de nada.
+        private fun millisUntilChange(menu: CartMenu): Long? {
+            val now = clock.instant()
+            return menu.nextChange(now)?.let { Duration.between(now, it).plusNanos(NANOS_ROUND_UP).toMillis() }
+        }
+
+        /**
+         * Ya es hora de abrir y la carta es de antes, cuando nadie había confirmado que hoy atiende: se lee una vez más,
+         * sin mostrar «Cargando…», para saber si ya lo confirmaron. Dice si llegó otra; con esa se vuelve a empezar.
+         */
+        private suspend fun rereadAtOpening(check: MenuCheck.Ready): Boolean {
+            val waitedToOpen =
+                check.menu.closedAt(clock.instant())?.notConfirmed == true &&
+                    check.menu.closedAt(check.readAt)?.notConfirmed == false
+            if (waitedToOpen) reread()?.join()
+            return menu.value !== check
+        }
+
         /** «Reintentar»: vuelve a pedir la carta y, al responder, la validación se repite. */
         fun retry() {
             val failed = menu.value as? MenuCheck.Failed ?: return
@@ -222,17 +326,19 @@ class CartViewModel
 
         private fun resetMenu() {
             menuJob?.cancel()
+            rereadJob?.cancel()
             menu.value = MenuCheck.Loading(null)
         }
 
         private fun loadMenu(businessId: String) {
             menuJob?.cancel()
+            rereadJob?.cancel()
             menu.value = MenuCheck.Loading(businessId)
             menuJob =
                 viewModelScope.launch {
                     menu.value =
                         when (val result = menuSource.menuOf(businessId)) {
-                            is CartMenuResult.Found -> MenuCheck.Ready(businessId, result.menu)
+                            is CartMenuResult.Found -> MenuCheck.Ready(businessId, result.menu, clock.instant())
                             CartMenuResult.Unavailable -> MenuCheck.Failed(businessId)
                         }
                 }
@@ -266,5 +372,6 @@ class CartViewModel
 
         private companion object {
             const val STOP_TIMEOUT_MILLIS = 5_000L
+            const val NANOS_ROUND_UP = 999_999L
         }
     }

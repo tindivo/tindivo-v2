@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import java.io.IOException
+import java.time.Instant
 
 /**
  * PB-1: el pedido que bloquea solo se nombra mientras el último rechazo sea ese caso, y el WhatsApp de su vista lleva el
@@ -96,7 +97,7 @@ class CheckoutBlockedCaseTest {
         assertEquals(BLOCKED_BY_TEXT, byText.blockedDetail)
         for (blocked in listOf(true, false)) {
             for (before in listOf(byPayment, byText)) {
-                val after = before.withLoaded(loaded(blocked), Cart("n", "Pollería", emptyList()))
+                val after = before.withLoaded(loaded(blocked), Cart("n", "Pollería", emptyList()), Instant.EPOCH)
 
                 assertEquals(if (blocked) CheckoutPhase.Blocked else CheckoutPhase.Form, after.phase)
                 assertNull(after.blockedShortId)
@@ -168,7 +169,8 @@ class CheckoutBlockedCaseTest {
      */
     @Test
     fun `la cuenta en pausa no atribuye incidentes`() {
-        val byProfile = CheckoutUiState().withLoaded(loaded(blocked = true), Cart("n", "Pollería", emptyList()))
+        val bag = Cart("n", "Pollería", emptyList())
+        val byProfile = CheckoutUiState().withLoaded(loaded(blocked = true), bag, Instant.EPOCH)
         val byRejection = CheckoutUiState().withRejection(rejection("account_blocked", "Por incidentes reiterados."))
         var state by mutableStateOf(byProfile)
         show(state = { state })

@@ -36,14 +36,14 @@ class ConfirmLocationStepTest {
     }
 }
 
-/** La línea «Para que el motorizado llegue a tu puerta» sale solo antes del primer diálogo del sistema. */
+/** La línea sobre la ubicación sale solo antes del primer diálogo del sistema. */
 class ConfirmLocationReasonTest {
     @Test
-    fun `se explica solo si el pedido lee ubicacion, no hay permiso y aun no se ha preguntado`() {
-        assertEquals(true, confirmReasonVisible(needsLocation = true, asked = false, granted = false))
-        assertEquals(false, confirmReasonVisible(needsLocation = true, asked = true, granted = false))
-        assertEquals(false, confirmReasonVisible(needsLocation = true, asked = false, granted = true))
-        assertEquals(false, confirmReasonVisible(needsLocation = false, asked = false, granted = false))
+    fun `se explica solo si de ella depende pagar al recibir, no hay permiso y aun no se ha preguntado`() {
+        assertEquals(true, confirmReasonVisible(payDependsOnLocation = true, asked = false, granted = false))
+        assertEquals(false, confirmReasonVisible(payDependsOnLocation = true, asked = true, granted = false))
+        assertEquals(false, confirmReasonVisible(payDependsOnLocation = true, asked = false, granted = true))
+        assertEquals(false, confirmReasonVisible(payDependsOnLocation = false, asked = false, granted = false))
     }
 }
 

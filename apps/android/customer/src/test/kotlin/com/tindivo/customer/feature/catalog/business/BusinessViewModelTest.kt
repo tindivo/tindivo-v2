@@ -10,6 +10,7 @@ import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.config.ConfigState
+import com.tindivo.customer.config.ServerClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,6 +73,9 @@ class BusinessViewModelTest {
         .build()
 
     private fun newViewModel(clock: Clock = Clock.fixed(LUNES_MEDIODIA, ZoneOffset.UTC)) =
+        newViewModel(ServerClock(clock))
+
+    private fun newViewModel(clock: ServerClock) =
         BusinessViewModel(SavedStateHandle(mapOf("id" to "don-lucho")), catalog, configService, clock)
 
     /** Un reloj que el test mueve a mano. */
@@ -342,6 +346,40 @@ class BusinessViewModelTest {
             assertTrue(seen.last() is BusinessUiState.Loaded)
             assertEquals(listOf("Solo de 11:00 a 15:00"), seen.last().dishes().map { it.outsideWindow })
             assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `con la hora del celular mal puesta manda la del servidor, apenas llega y sin recargar`() =
+        runTest {
+            server.enqueue(response(200, menu(dish(1, "Ceviche", from = "11:00", to = "15:00"))))
+            // El celular dice 12:00 en Lima; para el servidor ya son las 16:00.
+            val clock = ServerClock(Clock.fixed(LUNES_MEDIODIA, ZoneOffset.UTC), nanos = { 0L })
+            val viewModel = newViewModel(clock)
+            val seen = mutableListOf<BusinessUiState>()
+            backgroundScope.launch(dispatcher) { viewModel.screen().collect { seen += it } }
+            assertEquals(listOf(null), seen.last().dishes().map { it.outsideWindow })
+
+            clock.sync("2026-10-26T21:00:00.000Z")
+
+            assertEquals(listOf("Solo de 11:00 a 15:00"), seen.last().dishes().map { it.outsideWindow })
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun `el cierre se ve al cambiar el minuto, no hasta un minuto despues`() =
+        runTest {
+            server.enqueue(response(200, menu(dish(1, "Ceviche", from = "11:00", to = "15:00"))))
+            // Se abre a las 14:59:30 en Lima.
+            val start = Instant.parse("2026-10-26T19:59:30Z")
+            val clock = MutableClock(start)
+            val viewModel = newViewModel(clock)
+            val seen = mutableListOf<BusinessUiState>()
+            backgroundScope.launch(dispatcher) { viewModel.screen().collect { seen += it } }
+
+            clock.now = start.plusSeconds(30)
+            dispatcher.scheduler.advanceTimeBy(30_001L)
+
+            assertEquals(listOf("Solo de 11:00 a 15:00"), seen.last().dishes().map { it.outsideWindow })
         }
 
     @Test

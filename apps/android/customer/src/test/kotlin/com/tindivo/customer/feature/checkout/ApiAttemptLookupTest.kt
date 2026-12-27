@@ -3,8 +3,10 @@ package com.tindivo.customer.feature.checkout
 import com.tindivo.core.network.BearerAuthInterceptor
 import com.tindivo.core.network.CheckoutRepository
 import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.feature.orders.detailJson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -32,19 +34,22 @@ class ApiAttemptLookupTest {
 
     private val tokens = SessionTokens(token = sessionJwt(A))
 
-    private fun lookup() =
-        ApiAttemptLookup(
-            CheckoutRepository(
-                baseUrl = server.url("/api/v1").toString().trimEnd('/'),
-                client =
-                    createOkHttpClient(
-                        ClientInfo("customer", "0.1.0", "1"),
-                        RetryInterceptor(sleeper = { _, _ -> }),
-                        auth = BearerAuthInterceptor(server.url("/"), tokens),
-                    ),
-                ioDispatcher = UnconfinedTestDispatcher(),
-            ),
-        )
+    private fun lookup(): ApiAttemptLookup {
+        val baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        val client =
+            createOkHttpClient(
+                ClientInfo("customer", "0.1.0", "1"),
+                RetryInterceptor(sleeper = { _, _ -> }),
+                auth = BearerAuthInterceptor(server.url("/"), tokens),
+            )
+        val io = UnconfinedTestDispatcher()
+        return ApiAttemptLookup(CheckoutRepository(baseUrl, client, io), CustomerRepository(baseUrl, client, io))
+    }
+
+    private fun createdAs(status: String) =
+        state("created", """{"id":"$ORDER_ID","shortId":"ABCD2345","status":"$status"}""")
+
+    private fun created(life: OrderLife) = LookupResult.Created(AttemptOrder(ORDER_ID.toString(), "ABCD2345", life))
 
     private fun reply(
         code: Int,
@@ -72,9 +77,38 @@ class ApiAttemptLookupTest {
     @Test
     fun `created con pedido devuelve Created con su id y su codigo`() =
         runTest {
-            reply(200, state("created", """{"id":"$ORDER_ID","shortId":"ABCD2345"}"""))
+            reply(200, createdAs("preparing"))
 
-            assertEquals(LookupResult.Created(AttemptOrder(ORDER_ID.toString(), "ABCD2345")), lookup().lookup(KEY, A))
+            assertEquals(created(OrderLife.Open), lookup().lookup(KEY, A))
+            assertEquals("Con el estado en la respuesta no hace falta otra consulta", 1, server.requestCount)
+        }
+
+    @Test
+    fun `entregado y cancelado son pedidos cerrados, y un estado nuevo no se supone`() =
+        runTest {
+            reply(200, createdAs("delivered"))
+            reply(200, createdAs("cancelled"))
+            reply(200, createdAs("en_dron"))
+
+            assertEquals(created(OrderLife.Closed), lookup().lookup(KEY, A))
+            assertEquals(created(OrderLife.Closed), lookup().lookup(KEY, A))
+            assertEquals(created(OrderLife.Unknown), lookup().lookup(KEY, A))
+        }
+
+    @Test
+    fun `una API que aun no manda el estado se completa leyendo el pedido, y si no se puede queda sin saber`() =
+        runTest {
+            val old = state("created", """{"id":"$ORDER_ID","shortId":"ABCD2345"}""")
+            reply(200, old)
+            reply(200, detailJson("delivered"))
+            reply(200, old)
+            reply(404, problem(404, "not_found"), "application/problem+json")
+
+            assertEquals(created(OrderLife.Closed), lookup().lookup(KEY, A))
+            assertEquals(created(OrderLife.Unknown), lookup().lookup(KEY, A))
+
+            server.takeRequest()
+            assertEquals("/api/v1/customer/orders/$ORDER_ID", server.takeRequest().url.encodedPath)
         }
 
     @Test
@@ -131,13 +165,13 @@ class ApiAttemptLookupTest {
     fun `un GET reintentado tras un 503 lee la respuesta final`() =
         runTest {
             reply(503, PROBLEM_503, "application/problem+json")
-            reply(200, state("created", """{"id":"$ORDER_ID","shortId":"ABCD2345"}"""))
+            reply(200, createdAs("confirmed"))
             reply(503, PROBLEM_503, "application/problem+json")
             reply(200, state("not_found"))
             reply(503, PROBLEM_503, "application/problem+json")
             reply(200, state("pending_x"))
 
-            assertEquals(LookupResult.Created(AttemptOrder(ORDER_ID.toString(), "ABCD2345")), lookup().lookup(KEY, A))
+            assertEquals(created(OrderLife.Open), lookup().lookup(KEY, A))
             assertEquals(LookupResult.NotFound, lookup().lookup(KEY, A))
             assertEquals(LookupResult.Unknown, lookup().lookup(KEY, A))
             assertEquals(6, server.requestCount)

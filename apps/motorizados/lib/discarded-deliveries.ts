@@ -45,6 +45,8 @@ export interface DiscardedDelivery {
   pending?: true
   /** No se sabe si quedó y el teléfono no pudo guardarla para reenviarla: nadie la va a comprobar solo. */
   unsaved?: true
+  /** Una entrega negada de un pedido que se cobra en la puerta: puede que ya lo haya cobrado. */
+  atDoor?: true
   /** Presente solo si no fue una entrega, sino «el cliente no apareció» o «soltar». */
   action?: 'no_show' | 'release'
   /** El `user.id` del motorizado que encoló la entrega. `null`: no se sabe, y no se le enseña a nadie. */

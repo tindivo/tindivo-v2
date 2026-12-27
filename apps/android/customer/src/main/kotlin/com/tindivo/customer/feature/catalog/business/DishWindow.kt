@@ -59,6 +59,12 @@ data class DishWindow(
         return if (daysText != null && hours != null) "Solo $daysText, $hours" else "Solo ${daysText ?: hours}"
     }
 
+    /** Los minutos del día en que esta franja puede abrir o cerrar; vacío si no restringe nada. */
+    internal fun clockMinutes(): Set<Int> {
+        val span = timeSpan(from, to)?.let { (start, length) -> setOf(start, (start + length) % DAY_MIN) }.orEmpty()
+        return if (effectiveDays(days) == null) span else span + 0
+    }
+
     private companion object {
         const val MIN_RUN = 3
         val DAY_LABELS = listOf("lun", "mar", "mié", "jue", "vie", "sáb", "dom")

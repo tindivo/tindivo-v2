@@ -116,6 +116,12 @@ private fun shiftsOf(row: ScheduleDayUi?): List<Shift> {
     }
 }
 
+/** Los minutos del día en que el horario cambia algo: cada inicio y fin de turno y la medianoche. Vacío sin horario. */
+internal fun scheduleMinutes(days: List<ScheduleDayUi>): Set<Int> {
+    val shifts = days.flatMap(::shiftsOf)
+    return if (shifts.isEmpty()) emptySet() else shifts.flatMap { listOf(it.start, it.end) }.toSet() + 0
+}
+
 private val HHMM = Regex("""^(\d{2}):(\d{2})(?::\d{2})?$""")
 
 private fun minutesOf(value: String?): Int? {

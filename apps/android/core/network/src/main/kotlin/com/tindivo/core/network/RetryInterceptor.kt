@@ -8,7 +8,20 @@ import java.io.InterruptedIOException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
+
+/**
+ * Etiqueta de una petición: [RetryInterceptor] anota en ella que la reenvió. Va en la petición y no en la respuesta para
+ * que siga ahí aunque [BearerAuthInterceptor] la repita después con otro token.
+ */
+internal class ResendMark {
+    private val marked = AtomicBoolean(false)
+
+    val resent: Boolean get() = marked.get()
+
+    fun mark() = marked.set(true)
+}
 
 /**
  * Reintentos de CLI-10: solo `GET` y `POST` con `Idempotency-Key` no vacía (repetirlo no duplica nada), solo ante
@@ -18,6 +31,9 @@ import kotlin.random.Random
  * La espera es exponencial con aleatorio completo (el intento `n` espera entre 0 y 0,5 s por 2^n) para que muchas
  * apps que fallan a la vez no vuelvan juntas. Si la respuesta trae `Retry-After` (segundos o fecha HTTP), manda ese
  * valor; si pide más de [MAX_RETRY_AFTER_MILLIS], se devuelve la respuesta sin esperar.
+ *
+ * Cada reenvío se anota en el [ResendMark] de la petición, si lo lleva: el envío anterior pudo quedarse en curso, y quien
+ * recibe la respuesta del último tiene que saberlo ([ApiResult.Failure.afterResend]).
  *
  * @param sleeper cómo se espera, en milisegundos; recibe un `isCanceled` para cortar la espera si la llamada se
  *   cancela o vence su plazo. Se inyecta para que los tests no duerman.
@@ -42,6 +58,7 @@ class RetryInterceptor(
                 } catch (e: IOException) {
                     if (retries >= MAX_RETRIES || chain.call().isCanceled()) throw e
                     sleeper(backoffMillis(retries), isCanceled)
+                    request.markResent()
                     retries++
                     continue
                 }
@@ -56,8 +73,13 @@ class RetryInterceptor(
             // Se descarta la respuesta: su cuerpo se cierra para no filtrar la conexión.
             response.close()
             sleeper(wait, isCanceled)
+            request.markResent()
             retries++
         }
+    }
+
+    private fun Request.markResent() {
+        tag(ResendMark::class.java)?.mark()
     }
 
     private fun isRetryable(request: Request): Boolean =

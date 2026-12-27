@@ -208,6 +208,32 @@ class CheckoutRepositoryTest : HttpClientTestBase() {
         }
 
     @Test
+    fun `un rechazo tras un reenvio automatico lo dice, tambien si en medio se refresco el token`() =
+        runTest {
+            tokens.onRefresh = testJwt(ACCOUNT) + "2"
+            server.enqueue(problem(503, "internal_error"))
+            server.enqueue(problem(401, "unauthorized"))
+            server.enqueue(problem(409, "conflict"))
+
+            val result = checkout().createOrder(orderRequest(), KEY, ACCOUNT) as ApiResult.Failure
+
+            assertEquals(3, server.requestCount)
+            assertEquals(ApiErrorCode.Conflict, (result.error as AppError.Known).code)
+            assertTrue(result.afterResend)
+        }
+
+    @Test
+    fun `un rechazo al primer envio no cuenta como reenviado`() =
+        runTest {
+            server.enqueue(problem(409, "conflict"))
+
+            val result = checkout().createOrder(orderRequest(), KEY, ACCOUNT) as ApiResult.Failure
+
+            assertEquals(1, server.requestCount)
+            assertFalse(result.afterResend)
+        }
+
+    @Test
     fun `quote es un POST sin Idempotency-Key y un 503 NO se reintenta`() =
         runTest {
             server.enqueue(problem(503, "internal_error"))

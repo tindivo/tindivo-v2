@@ -3,11 +3,15 @@ package com.tindivo.customer.feature.checkout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -24,15 +28,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoCard
@@ -81,30 +89,48 @@ internal fun SectionTitle(
 
 /**
  * Delivery o recojo: dos baldosas con su icono. La elegida va sobre crema, con borde naranja y el visto, para que se
- * note cuál es sin leer el color de un chip. Para TalkBack son botones de radio de un mismo grupo.
+ * note cuál es sin leer el color de un chip. Para TalkBack son botones de radio de un mismo grupo. Si con la letra grande
+ * el nombre no cabe entero junto al icono y el visto, en las dos baja a su propia línea: ni se parte ni se achica.
  */
 @Composable
 private fun MethodSwitch(
     state: CheckoutUiState,
     form: CheckoutFormActions,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        MethodTile(
-            selected = !state.isPickup,
-            icon = TindivoIcons.LocalShipping,
-            text = stringResource(R.string.checkout_method_delivery),
-            onClick = { form.onSetMethod(DeliveryChoice.Delivery) },
-        )
-        MethodTile(
-            selected = state.isPickup,
-            icon = TindivoIcons.Storefront,
-            text = stringResource(R.string.checkout_method_pickup),
-            onClick = { form.onSetMethod(DeliveryChoice.Pickup) },
-        )
+    val delivery = stringResource(R.string.checkout_method_delivery)
+    val pickup = stringResource(R.string.checkout_method_pickup)
+    val oneRowWidth = oneRowTileWidth(delivery, pickup)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val textBelow = (maxWidth - TILE_GAP) / 2 < oneRowWidth
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(TILE_GAP),
+        ) {
+            MethodTile(
+                selected = !state.isPickup,
+                icon = TindivoIcons.LocalShipping,
+                text = delivery,
+                textBelow = textBelow,
+                onClick = { form.onSetMethod(DeliveryChoice.Delivery) },
+            )
+            MethodTile(
+                selected = state.isPickup,
+                icon = TindivoIcons.Storefront,
+                text = pickup,
+                textBelow = textBelow,
+                onClick = { form.onSetMethod(DeliveryChoice.Pickup) },
+            )
+        }
     }
+}
+
+/** Lo que mide una baldosa con el icono, el nombre más largo entero y el visto en una sola fila. */
+@Composable
+private fun oneRowTileWidth(vararg names: String): Dp {
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.titleMedium
+    val widest = names.maxOf { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width }
+    return with(LocalDensity.current) { widest.toDp() } + (TILE_PADDING + TILE_ICON + TILE_SPACING) * 2
 }
 
 @Composable
@@ -112,11 +138,12 @@ private fun RowScope.MethodTile(
     selected: Boolean,
     icon: ImageVector,
     text: String,
+    textBelow: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
-    Row(
+    Box(
         modifier =
             Modifier
                 .weight(1f)
@@ -125,37 +152,55 @@ private fun RowScope.MethodTile(
                 .background(if (selected) scheme.primaryContainer else scheme.surfaceContainerLowest)
                 .border(if (selected) TindivoBorder.selected else TindivoBorder.subtle, shape)
                 .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-                .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = TILE_PADDING, vertical = if (textBelow) TILE_SPACING else 0.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (selected) TindivoColors.brandText else scheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        if (selected) {
-            Box(
-                modifier = Modifier.size(22.dp).background(scheme.primary, CircleShape),
-                contentAlignment = Alignment.Center,
+        val name: @Composable (Modifier) -> Unit = { modifier ->
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                modifier = modifier,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(TILE_SPACING),
             ) {
                 Icon(
-                    TindivoIcons.Check,
+                    icon,
                     contentDescription = null,
-                    tint = scheme.onPrimary,
-                    modifier = Modifier.size(14.dp),
+                    tint = if (selected) TindivoColors.brandText else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(TILE_ICON),
                 )
+                if (textBelow) Spacer(Modifier.weight(1f)) else name(Modifier.weight(1f))
+                if (selected) SelectedCheck()
             }
+            if (textBelow) name(Modifier)
         }
     }
 }
+
+@Composable
+private fun SelectedCheck() {
+    Box(
+        modifier = Modifier.size(TILE_ICON).background(MaterialTheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            TindivoIcons.Check,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+private val TILE_GAP = 8.dp
+private val TILE_PADDING = 14.dp
+private val TILE_SPACING = 10.dp
+private val TILE_ICON = 22.dp
 
 @Composable
 private fun PickupPoint(state: CheckoutUiState) {
@@ -278,6 +323,11 @@ private fun DriverNote(
     state: CheckoutUiState,
     form: CheckoutFormActions,
 ) {
+    // La ayuda sale al escribir: vacía y sin foco, solo empujaba «¿Cómo pagas?» fuera de la vista.
+    val interaction = remember { MutableInteractionSource() }
+    val writing = interaction.collectIsFocusedAsState().value || state.note.isNotEmpty()
+    val support: (@Composable () -> Unit)? =
+        if (writing) ({ Text(stringResource(R.string.checkout_note_support)) }) else null
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -288,7 +338,8 @@ private fun DriverNote(
             onValueChange = form.onNote,
             label = { Text(stringResource(R.string.checkout_note_label)) },
             placeholder = { Text(stringResource(R.string.checkout_note_hint)) },
-            supportingText = { Text(stringResource(R.string.checkout_note_support)) },
+            supportingText = support,
+            interactionSource = interaction,
             modifier = Modifier.weight(1f),
         )
     }

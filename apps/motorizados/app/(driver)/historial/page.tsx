@@ -7,6 +7,7 @@ import { OrderCard } from '@/components/home/order-card'
 import { useCourierHistory } from '@/hooks/use-courier-history'
 import { useDriverOrders } from '@/hooks/use-driver-orders'
 import { useNow } from '@/hooks/use-now'
+import { rememberOpened } from '@/lib/go-home'
 
 /**
  * Lo entregado hoy: la comida y las Entregas en UNA lista, la más reciente
@@ -30,7 +31,10 @@ export default function HistorialPage() {
           key={o.id}
           order={o}
           variant="delivered"
-          onOpen={() => router.push(`/entrega/${o.id}`)}
+          onOpen={() => {
+            rememberOpened(o.id, 'history')
+            router.push(`/entrega/${o.id}`)
+          }}
         />
       ),
     })),

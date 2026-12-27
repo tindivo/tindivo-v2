@@ -53,56 +53,40 @@ private fun BagCard(
     val hint = stringResource(if (open) R.string.checkout_bag_close else R.string.checkout_bag_open)
     TindivoCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
+            // Un solo botón de dos líneas, no dos filas de 48 dp: lo que se ahorra deja «¿Cómo pagas?» a la vista.
+            Column(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .semantics { stateDescription = hint }
                         .clickable { open = !open },
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.checkout_bag_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        text =
+                            state.quote
+                                ?.subtotal
+                                ?.soles()
+                                .orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = pluralStringResource(R.plurals.checkout_products, units, units),
                         style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
                     )
+                    ToggleHint(open)
                 }
-                Text(
-                    text =
-                        state.quote
-                            ?.subtotal
-                            ?.soles()
-                            .orEmpty(),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable { open = !open }
-                        .clearAndSetSemantics {},
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(if (open) R.string.checkout_bag_hide else R.string.checkout_bag_show),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TindivoColors.brandText,
-                )
-                Icon(
-                    TindivoIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = TindivoColors.brandText,
-                    modifier = Modifier.size(18.dp).rotate(if (open) CHEVRON_OPEN_DEGREES else 0f),
-                )
             }
             if (open) {
                 state.lines.forEachIndexed { index, line ->
@@ -120,6 +104,25 @@ private fun BagCard(
                 }
             }
         }
+    }
+}
+
+/** «Ver detalle ›»: se ve, pero TalkBack ya oye qué hace el botón por su estado. */
+@Composable
+private fun ToggleHint(open: Boolean) {
+    Row(modifier = Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = stringResource(if (open) R.string.checkout_bag_hide else R.string.checkout_bag_show),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = TindivoColors.brandText,
+        )
+        Icon(
+            TindivoIcons.ChevronRight,
+            contentDescription = null,
+            tint = TindivoColors.brandText,
+            modifier = Modifier.size(18.dp).rotate(if (open) CHEVRON_OPEN_DEGREES else 0f),
+        )
     }
 }
 

@@ -38,6 +38,7 @@ import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.SystemRepository
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.di.CatalogCartMenuSource
 import com.tindivo.customer.feature.cart.CartDestination
 import com.tindivo.customer.feature.cart.CartSerializer
@@ -419,7 +420,7 @@ class PurchaseFlowTest {
                                 SavedStateHandle(mapOf("id" to id)),
                                 catalog,
                                 configService,
-                                Clock.systemUTC(),
+                                ServerClock(Clock.systemUTC()),
                             )
                         },
                     cartViewModel = remember { BusinessCartViewModel(cartStore, session) },
@@ -437,7 +438,7 @@ class PurchaseFlowTest {
                                 cartStore,
                                 session,
                                 CatalogCartMenuSource(catalog),
-                                Clock.systemUTC(),
+                                ServerClock(Clock.systemUTC()),
                             )
                         },
                 )
@@ -497,6 +498,7 @@ class PurchaseFlowTest {
             configService = configService,
             // El pago adelantado no lee ubicación; sin lectura, el pedido no la manda.
             gps = CheckoutGps { null },
+            clock = ServerClock(Clock.systemUTC()),
         )
 
     private companion object {

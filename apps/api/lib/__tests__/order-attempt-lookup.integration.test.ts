@@ -133,7 +133,7 @@ afterAll(async () => {
 })
 
 describe('GET /customer/orders/attempts/{key}', () => {
-  it('una clave que creó un pedido responde created con id y shortId correctos, sin caché', async () => {
+  it('una clave que creó un pedido responde created con id, shortId y su estado, sin caché', async () => {
     const c = await crearCliente()
     const key = crypto.randomUUID()
     const creado = await crearPedido(c, key)
@@ -142,7 +142,39 @@ describe('GET /customer/orders/attempts/{key}', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toContain('no-store')
     expect(await res.json()).toEqual({
-      data: { state: 'created', order: { id: creado.id, shortId: creado.shortId } },
+      data: {
+        state: 'created',
+        order: { id: creado.id, shortId: creado.shortId, status: 'pending_acceptance' },
+      },
+    })
+  })
+
+  it.each(['cancelled', 'delivered'])('si el pedido ya está %s, lo dice', async (status) => {
+    const c = await crearCliente()
+    const key = crypto.randomUUID()
+    const creado = await crearPedido(c, key)
+    const { error } = await db.from('orders').update({ status }).eq('id', creado.id)
+    expect(error, error?.message).toBeNull()
+
+    const res = await consultar(key, c.token)
+    expect((await res.json()).data.order).toEqual({
+      id: creado.id,
+      shortId: creado.shortId,
+      status,
+    })
+  })
+
+  it('si el pedido ya no es de ese cliente, no se dice su estado', async () => {
+    const a = await crearCliente()
+    const b = await crearCliente()
+    const key = crypto.randomUUID()
+    const creado = await crearPedido(a, key)
+    await db.from('orders').update({ customer_user_id: b.id }).eq('id', creado.id)
+
+    const res = await consultar(key, a.token)
+    expect((await res.json()).data).toEqual({
+      state: 'created',
+      order: { id: creado.id, shortId: creado.shortId },
     })
   })
 
@@ -160,7 +192,7 @@ describe('GET /customer/orders/attempts/{key}', () => {
     const res = await consultar(key, c.token)
     expect((await res.json()).data).toEqual({
       state: 'created',
-      order: { id: creado.id, shortId: pedido?.short_id },
+      order: { id: creado.id, shortId: pedido?.short_id, status: 'pending_acceptance' },
     })
   })
 

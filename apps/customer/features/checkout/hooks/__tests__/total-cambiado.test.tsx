@@ -4,7 +4,7 @@ import { entra, montarNavegador, pausa, red, reposar } from '@/lib/__tests__/nav
 import type { PaymentChoice } from '@/lib/cart'
 
 /**
- * El total del botón es el que se confirma (CA-CHK-14), con la página del checkout de verdad. El servidor de la prueba
+ * El total del botón es el que se confirma (CA-CHK-18), con la página del checkout de verdad. El servidor de la prueba
  * hace lo que hace el real: cobra lo suyo, guarda cada pedido con su clave en la misma operación y devuelve el mismo si
  * se repite la clave con lo mismo dentro.
  */

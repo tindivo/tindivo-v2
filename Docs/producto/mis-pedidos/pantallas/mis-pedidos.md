@@ -15,7 +15,7 @@ codigo:
 | | |
 |---|---|
 | **Tarea de la persona** | Ver lo que tiene en curso, revisar los anteriores y volver a pedir. |
-| **Se llega desde** | La barra inferior, «Pedidos» · la pastilla del pedido en curso del Inicio · el aviso «No sabemos si tu pedido anterior llegó» del checkout. |
+| **Se llega desde** | La barra inferior, «Pedidos» · la pastilla del pedido en curso del Inicio · el aviso «No sabemos si tu pedido anterior llegó» o «Tu pedido anterior sí llegó al restaurante…» del checkout. |
 | **Se sale hacia** | La tarjeta en curso o «Ver seguimiento»: `seguimiento/seguimiento`. Una fila anterior: su hoja de detalle. «Volver a pedir»: la carta del negocio o la bolsa repuesta (capacidad `bolsa`). El vacío «Hacer un pedido»: el Inicio. Una entrega: su seguimiento de Entregas. |
 
 Es la pestaña «Pedidos» de la barra inferior (la barra la define `catalogo`).

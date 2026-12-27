@@ -161,7 +161,9 @@ async function cierra(accion: string) {
     fireEvent.click(screen.getByRole('button', { name: /Confirmar entrega/ }))
   } else {
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
-    fireEvent.click(screen.getByRole('button', { name: /Sí, reportar/ }))
+    const si = screen.getByRole('button', { name: 'Sí, el cliente no salió' }) as HTMLButtonElement
+    await waitFor(() => expect(si.disabled).toBe(false))
+    fireEvent.click(si)
   }
   await waitFor(() => expect(envios).toHaveLength(1))
 }
@@ -201,7 +203,11 @@ describe.each(CASOS)('%s · «%s»', (pantalla, accion) => {
     await responde(status)
 
     expect(peekAll()).toHaveLength(1)
-    expect(aviso()).toMatch(/#ABCD2345 aún no se confirma/)
+    expect(aviso()).toContain(
+      accion === 'deliver'
+        ? 'Tu entrega de #ABCD2345 aún no se confirma. La app lo seguirá enviando. No vuelvas a cobrar.'
+        : 'Tu reporte de #ABCD2345 aún no se confirma. La app lo seguirá enviando.',
+    )
     expect(celebra).not.toHaveBeenCalled()
 
     const vaciado = flushQueue()
@@ -270,7 +276,7 @@ describe('mientras una viaja o está pendiente, no se ofrece cerrar otra vez', (
     })
     expect(vista.container.querySelector('[data-swipe-card]')).toBeNull()
     expect(screen.getByRole('status').textContent).toMatch(/Enviando/)
-    // La niega: se puede volver a cobrar.
+    // La niega: se puede volver a registrar la entrega.
     await waitFor(() => expect(envios).toHaveLength(1))
     fin.catch(() => {})
     await responde(409)

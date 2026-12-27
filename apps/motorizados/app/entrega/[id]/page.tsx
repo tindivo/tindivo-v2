@@ -8,7 +8,6 @@ import type {
   DriverCourierStepRequest,
 } from '@tindivo/contracts'
 import { BottomActionBar, Button, Card, cn, Icon, ScreenHeader } from '@tindivo/ui'
-import { useRouter } from 'next/navigation'
 import { use, useCallback, useEffect, useState } from 'react'
 import { notifyDriverSuccess } from '@/components/driver-toast'
 import { CourierWhatsAppSheet } from '@/components/entrega/courier-whatsapp-sheet'
@@ -25,9 +24,11 @@ import {
   PaymentSheet,
   ProblemSheet,
   sendStep,
+  stepErrorText,
 } from '@/components/home/courier-steps'
 import { MapSheet } from '@/components/order/map-sheet'
 import { WhatsAppGlyph } from '@/components/whatsapp-glyph'
+import { useAutoHome, useLeaveHome } from '@/hooks/use-leave-home'
 import { api } from '@/lib/api'
 import { courierCategory } from '@/lib/courier-category'
 import { isValidPePhone, telLink } from '@/lib/deeplinks'
@@ -54,8 +55,13 @@ type Sheet =
 
 export default function EntregaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
-  const router = useRouter()
-  const [detail, setDetail] = useState<DriverCourierDetail | null>(null)
+  const [fetched, setDetail] = useState<DriverCourierDetail | null>(null)
+  /**
+   * Cómo quedó tras entregarla, soltarla o reportarla desde aquí. Manda sobre lo leído: sin señal para salir, el detalle
+   * viejo volvería a ofrecer cobrar y entregar.
+   */
+  const [finished, setFinished] = useState<DriverCourierDetail | null>(null)
+  const detail = finished ?? fetched
   const [gone, setGone] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -96,18 +102,22 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
     }
   }, [load])
 
-  const back = () => (window.history.length > 1 ? router.back() : router.push('/'))
+  const leave = useLeaveHome(id)
+  const back = useLeaveHome(id, { previous: true })
+  useAutoHome(id, finished != null && !busy)
 
   if (gone || (detail && detail.order.status === 'cancelled')) {
     return (
       <Lost
         title="Esta entrega ya no está disponible"
         body="Se canceló o la aceptó otro motorizado."
+        onHome={leave}
       />
     )
   }
   if (!detail) {
-    if (loadError) return <Lost title="No pudimos cargar la entrega" body={loadError} />
+    if (loadError)
+      return <Lost title="No pudimos cargar la entrega" body={loadError} onHome={leave} />
     return (
       <main className="mx-auto max-w-[480px] px-4 pt-6">
         <div className="h-[140px] animate-pulse rounded-2xl bg-surface-low" />
@@ -136,15 +146,41 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       sound?.()
       if (body.step === 'deliver') {
         notifyDriverSuccess('Entrega completada')
-        router.replace('/')
-      } else if (body.step === 'release' || body.step === 'fail') {
-        router.replace('/')
+        setSheet(null)
+        setFinished({
+          mine,
+          order: {
+            ...order,
+            status: 'delivered',
+            deliveredAt: new Date().toISOString(),
+            transportCollected: true,
+            paymentMethod: body.paymentMethod ?? order.paymentMethod,
+          },
+        })
+      } else if (body.step === 'fail') {
+        setSheet(null)
+        setFinished({ mine, order: { ...order, status: 'cancelled' } })
+      } else if (body.step === 'release') {
+        // Vuelve a la bandeja: como la vería cualquiera, sin celulares.
+        setSheet(null)
+        setFinished({
+          mine: false,
+          order: {
+            ...order,
+            status: 'requested',
+            acceptedAt: null,
+            origin: { ...order.origin, phone: null },
+            destination: { ...order.destination, phone: null },
+          },
+        })
       } else {
         await load()
+        // La soltó y la volvió a aceptar: es suya de nuevo.
+        setFinished(null)
       }
       return true
     } catch (err) {
-      setError(errorText(err, 'No se pudo guardar. Intenta de nuevo.'))
+      setError(stepErrorText(err, body))
       await load()
       return false
     } finally {
@@ -628,7 +664,7 @@ function StopActions({
   )
 }
 
-function Lost({ title, body }: { title: string; body: string }) {
+function Lost({ title, body, onHome }: { title: string; body: string; onHome: () => void }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center px-6 text-center">
       <span className="flex h-20 w-20 items-center justify-center rounded-full bg-ink/[0.08] text-ink-subtle">
@@ -636,7 +672,17 @@ function Lost({ title, body }: { title: string; body: string }) {
       </span>
       <h1 className="mt-5 font-display text-[24px] font-bold tracking-tight">{title}</h1>
       <p className="mt-2 text-[14px] text-ink/55">{body}</p>
-      <Button as="a" href="/" variant="brand" className="mt-6 w-full">
+      <Button
+        as="a"
+        href="/"
+        variant="brand"
+        className="mt-6 w-full"
+        onClick={(e) => {
+          // Sin señal, seguir el enlace es la página de error del navegador.
+          e.preventDefault()
+          onHome()
+        }}
+      >
         Volver al inicio
       </Button>
     </main>

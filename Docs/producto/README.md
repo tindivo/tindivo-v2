@@ -12,9 +12,9 @@
 | [acceso](acceso/capacidad.md) | Acceso, términos y celular | CUS | pedidos-restaurante, entregas | — | no | 3 | 24 | 25 |
 | [bolsa](bolsa/capacidad.md) | Bolsa | CUS | pedidos-restaurante | — | sí | 1 | 15 | 16 |
 | [catalogo](catalogo/capacidad.md) | Catálogo y negocio | CUS | pedidos-restaurante | bolsa, direcciones | sí | 3 | 31 | 7 |
-| [checkout](checkout/capacidad.md) | Confirmar pedido | CUS | pedidos-restaurante | bolsa, direcciones, pagos | sí | 1 | 31 | 12 |
-| [cuenta](cuenta/capacidad.md) | Cuenta y borrado de cuenta | CUS | pedidos-restaurante, entregas | acceso, direcciones | no | 1 | 12 | 14 |
-| [direcciones](direcciones/capacidad.md) | Direcciones y mapa | CUS | pedidos-restaurante, entregas | — | no | 2 | 14 | 7 |
+| [checkout](checkout/capacidad.md) | Confirmar pedido | CUS | pedidos-restaurante | bolsa, direcciones, pagos | sí | 1 | 32 | 18 |
+| [cuenta](cuenta/capacidad.md) | Cuenta y borrado de cuenta | CUS | pedidos-restaurante, entregas | acceso, direcciones | no | 1 | 12 | 15 |
+| [direcciones](direcciones/capacidad.md) | Direcciones y mapa | CUS | pedidos-restaurante, entregas | — | no | 2 | 14 | 8 |
 | [entregas](entregas/capacidad.md) | Tindivo Entregas | CUS | entregas | direcciones | sí | 3 | 21 | 11 |
 | [libro-reclamaciones](libro-reclamaciones/capacidad.md) | Libro de Reclamaciones virtual | CUS, ADM | pedidos-restaurante, entregas, store | web-publica | no | 0 | 16 | 13 |
 | [mis-pedidos](mis-pedidos/capacidad.md) | Mis pedidos | CUS | pedidos-restaurante, entregas | seguimiento | sí | 1 | 10 | 10 |

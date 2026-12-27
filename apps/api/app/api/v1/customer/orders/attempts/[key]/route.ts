@@ -77,22 +77,26 @@ export async function GET(
     let id = typeof saved.id === 'string' ? saved.id : (record.resourceId ?? null)
     let shortId = typeof saved.shortId === 'string' ? saved.shortId : null
     if (id && !UUID_RE.test(id)) id = null
-    if (id && !shortId) {
-      // La respuesta guardada no trae el código corto: se lee del pedido, siempre del cliente.
+    let status: string | undefined
+    if (id) {
+      // El estado de AHORA (y el código corto, si la respuesta guardada no lo trae) sale del pedido,
+      // siempre del cliente del token. Sin poder leerlo, `status` no se manda: nunca se supone uno.
       const { data: order } = await service
         .from('orders')
-        .select('id,short_id')
+        .select('short_id,status')
         .eq('id', id)
         .eq('customer_user_id', user.id)
         .maybeSingle()
-      if (order) {
-        id = order.id
-        shortId = order.short_id
-      } else {
-        id = null
-      }
+      shortId = shortId ?? order?.short_id ?? null
+      status = order?.status
     }
-    return ok({ state: 'created', order: id && shortId ? { id, shortId } : null }, { headers })
+    return ok(
+      {
+        state: 'created',
+        order: id && shortId ? { id, shortId, ...(status ? { status } : {}) } : null,
+      },
+      { headers },
+    )
   } catch (err) {
     return handleError(err, requestId, req)
   }

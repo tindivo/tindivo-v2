@@ -6,6 +6,7 @@ import com.tindivo.core.network.AppError
 import com.tindivo.core.network.BearerAuthInterceptor
 import com.tindivo.core.network.CheckoutRepository
 import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.core.network.generated.model.CreateOrderRequest
@@ -45,25 +46,26 @@ class LedgerAccountSwitchTest : LedgerTestBase() {
         server.close()
     }
 
-    private val checkout by lazy {
-        CheckoutRepository(
-            baseUrl = server.url("/api/v1").toString().trimEnd('/'),
-            client =
-                createOkHttpClient(
-                    ClientInfo("customer", "0.1.0", "1"),
-                    RetryInterceptor(sleeper = { _, _ -> }),
-                    auth = BearerAuthInterceptor(server.url("/"), tokens),
-                ).newBuilder()
-                    .addNetworkInterceptor { chain -> chain.proceed(chain.request()).also { afterResponse?.invoke() } }
-                    .build(),
-            ioDispatcher = UnconfinedTestDispatcher(),
-        )
+    private val baseUrl by lazy { server.url("/api/v1").toString().trimEnd('/') }
+
+    private val client by lazy {
+        createOkHttpClient(
+            ClientInfo("customer", "0.1.0", "1"),
+            RetryInterceptor(sleeper = { _, _ -> }),
+            auth = BearerAuthInterceptor(server.url("/"), tokens),
+        ).newBuilder()
+            .addNetworkInterceptor { chain -> chain.proceed(chain.request()).also { afterResponse?.invoke() } }
+            .build()
     }
+
+    private val checkout by lazy { CheckoutRepository(baseUrl, client, UnconfinedTestDispatcher()) }
+
+    private val customer by lazy { CustomerRepository(baseUrl, client, UnconfinedTestDispatcher()) }
 
     private fun realLedger() =
         OrderAttemptLedger(
             store = store,
-            lookup = ApiAttemptLookup(checkout),
+            lookup = ApiAttemptLookup(checkout, customer),
             clock = { now },
             newKey = { key(++counter) },
             flightWindowMs = WINDOW,

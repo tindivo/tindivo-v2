@@ -9,6 +9,7 @@ import com.tindivo.core.network.generated.model.CreateOrder201ResponseData
 import com.tindivo.core.network.generated.model.CreateOrderRequest
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.ReserveResult
@@ -51,6 +52,7 @@ class CheckoutViewModel
         private val debounce: QuoteDebounce,
         private val configService: ConfigService,
         private val gps: CheckoutGps,
+        private val clock: ServerClock,
     ) : ViewModel() {
         private val mutableState = MutableStateFlow(CheckoutUiState())
         val state: StateFlow<CheckoutUiState> = mutableState.asStateFlow()
@@ -63,6 +65,12 @@ class CheckoutViewModel
         private var lastIntent: String? = null
         private var loadedFor: String? = null
         private var lastFingerprint: String? = null
+
+        /**
+         * Cómo se iba a pagar antes de pasar de delivery a recojo (o al revés): el cambio lo suelta a la espera de la
+         * cotización nueva, y si con ella queda otro, se avisa.
+         */
+        private var payBeforeSwitch: PayMethod? = null
 
         /**
          * La evidencia de ubicación ya leída para un intento. Un reintento del mismo pedido (misma cuenta, misma bolsa,
@@ -148,6 +156,7 @@ class CheckoutViewModel
             loadJob?.cancel()
             loadJob = null
             lastIntent = null
+            payBeforeSwitch = null
             loadedFor = null
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
@@ -389,7 +398,8 @@ class CheckoutViewModel
 
                         is LoadOutcome.Loaded -> {
                             lastIntent = outcome.data.lastIntent
-                            mutableState.update { it.withLoaded(outcome.data, current).preferring(prefer) }
+                            val now = clock.instant()
+                            mutableState.update { it.withLoaded(outcome.data, current, now).preferring(prefer) }
                             if (mutableState.value.phase == CheckoutPhase.Form) {
                                 // Como la web: la ubicación se lee al abrir el checkout, no al confirmar.
                                 gps.prefetch(viewModelScope)
@@ -408,6 +418,7 @@ class CheckoutViewModel
             val current = mutableState.value
             val allowed = if (method == DeliveryChoice.Pickup) current.acceptsPickup else current.acceptsDelivery
             if (!allowed || current.method == method) return
+            payBeforeSwitch = current.pay ?: payBeforeSwitch
             // La cotización del otro método no vale para este: no se enseña como elegible mientras llega la nueva.
             edit {
                 copy(
@@ -466,7 +477,11 @@ class CheckoutViewModel
                     if (debounced) debounce.await()
                     val outcome = fetchQuote(cart, account)
                     if (!isCurrent(started, account)) return@launch
-                    mutableState.update { it.withQuote(outcome, lastIntent) }
+                    val switchedFrom = payBeforeSwitch
+                    mutableState.update {
+                        it.withQuote(outcome, lastIntent).warningIfPayChanged(before = it.pay ?: switchedFrom)
+                    }
+                    if (outcome is QuoteOutcome.Ok) payBeforeSwitch = null
                 }
         }
 
@@ -635,9 +650,14 @@ class CheckoutViewModel
                     stop(CheckoutMessage.StillProcessing)
                 }
 
-                PlaceResult.NeedsReconciliation -> {
+                PlaceResult.NeedsReconciliation, PlaceResult.EarlierOrderArrived -> {
                     mutableState.update {
-                        it.copy(phase = CheckoutPhase.Reconcile, sending = false, reconcileSeen = false)
+                        it.copy(
+                            phase = CheckoutPhase.Reconcile,
+                            sending = false,
+                            reconcileSeen = false,
+                            earlierOrderArrived = result == PlaceResult.EarlierOrderArrived,
+                        )
                     }
                 }
             }
@@ -834,7 +854,7 @@ class CheckoutViewModel
             // La bolsa tambien se captura UNA vez: es la que se cotiza, la que se compara y la que se envia.
             val bag = cart
             val started = generation
-            if (account == null || !mutableState.value.reconcileSeen || mutableState.value.sending) return
+            if (account == null || !mutableState.value.canOrderAnother) return
             mutableState.update { it.copy(phase = CheckoutPhase.Form, sending = true, message = null) }
             viewModelScope.launch {
                 val forgotten =

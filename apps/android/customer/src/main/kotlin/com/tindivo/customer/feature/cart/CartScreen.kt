@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.cart
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -38,10 +43,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
@@ -62,6 +71,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoCard
@@ -74,6 +84,9 @@ import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.customer.R
 import com.tindivo.customer.feature.catalog.business.DishPhoto
 import com.tindivo.customer.support.UNAVAILABLE_AMOUNT
+import com.tindivo.customer.ui.closedUntilText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** Une el ViewModel con la pantalla. [onAddMore] vuelve a la carta del negocio de la bolsa. */
 @Composable
@@ -85,6 +98,10 @@ fun CartDestination(
     viewModel: CartViewModel = hiltViewModel(),
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onShown()
+        onPauseOrDispose {}
+    }
     CartScreen(
         state = state,
         actions =
@@ -127,6 +144,7 @@ fun CartScreen(
     val bag = (state as? CartUiState.Filled)?.bag
     var confirmingClear by rememberSaveable(bag?.viewer) { mutableStateOf<String?>(null) }
     LaunchedEffect(bag) { if (confirmingClear != bag?.fingerprint) confirmingClear = null }
+    val issueSpot = rememberIssueSpot()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -137,12 +155,7 @@ fun CartScreen(
         },
         bottomBar = {
             if (state is CartUiState.Filled) {
-                ContinueBar(
-                    subtotal = state.subtotal,
-                    gate = state.gate,
-                    onContinue = actions.onCheckout,
-                    onRetry = actions.onRetry,
-                )
+                ContinueBar(state = state, actions = actions, onGoToIssue = { issueSpot.goTo(state.lines) })
             }
         },
     ) { innerPadding ->
@@ -157,7 +170,12 @@ fun CartScreen(
                 }
 
                 is CartUiState.Filled -> {
-                    FilledBag(state = state, actions = actions, onClear = { confirmingClear = state.bag.fingerprint })
+                    FilledBag(
+                        state = state,
+                        actions = actions,
+                        issueSpot = issueSpot,
+                        onClear = { confirmingClear = state.bag.fingerprint },
+                    )
                 }
             }
         }
@@ -219,10 +237,47 @@ private fun CartTopBar(
     }
 }
 
-/** El texto de «Continuar» según el estado: lo que dice cuando no avanza (CUS-CRT-009). */
+/**
+ * A dónde lleva el botón cuando hay platos que no se pueden pedir: el primero marcado. Baja (o sube) hasta él, lo resalta
+ * para que el toque se note aunque ya estuviera a la vista, y le pasa el foco para TalkBack.
+ */
+private class IssueSpot(
+    val list: LazyListState,
+    private val scope: CoroutineScope,
+) {
+    val view = BringIntoViewRequester()
+    val focus = FocusRequester()
+    var highlighted by mutableStateOf<String?>(null)
+        private set
+
+    fun goTo(lines: List<CartLineUi>) {
+        val first = lines.firstIssue() ?: return
+        highlighted = first.signature
+        scope.launch {
+            // La tarjeta de los platos puede haber salido de la lista (bolsa larga, al final): entonces no hay a qué bajar.
+            if (list.layoutInfo.visibleItemsInfo.none { it.index == LINES_ITEM }) list.animateScrollToItem(LINES_ITEM)
+            view.bringIntoView()
+            runCatching { focus.requestFocus() }
+        }
+    }
+}
+
 @Composable
-private fun ContinueGate.label(): String =
-    when (this) {
+private fun rememberIssueSpot(): IssueSpot {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    return remember(list, scope) { IssueSpot(list, scope) }
+}
+
+private fun List<CartLineUi>.firstIssue(): CartLineUi? = firstOrNull { it.issue != null }
+
+/** Los platos son el segundo ítem de la lista de [FilledBag], debajo del nombre del negocio. */
+private const val LINES_ITEM = 1
+
+/** El texto del botón según el estado: lo que dice cuando no avanza (CUS-CRT-009). */
+@Composable
+private fun CartUiState.Filled.buttonLabel(): String =
+    when (gate) {
         ContinueGate.Validating -> {
             stringResource(R.string.cart_continue_loading)
         }
@@ -232,108 +287,161 @@ private fun ContinueGate.label(): String =
         }
 
         ContinueGate.Closed -> {
-            stringResource(R.string.cart_continue_closed)
+            stringResource(R.string.cart_see_other_businesses)
         }
 
         ContinueGate.CatalogOnly -> {
             stringResource(R.string.cart_continue_catalog_only)
         }
 
-        ContinueGate.Ready, ContinueGate.InvalidLines, ContinueGate.UnreadableAmount -> {
+        // «Quita lo agotado» solo si eso basta; un precio que cambió o un plato retirado no están agotados.
+        ContinueGate.InvalidLines, ContinueGate.UnreadableAmount -> {
+            stringResource(if (onlySoldOut) R.string.cart_continue_remove_sold_out else R.string.cart_continue_review)
+        }
+
+        ContinueGate.Ready -> {
             stringResource(R.string.cart_continue)
         }
     }
 
+/** Lo que hace el botón, o `null` si no hay nada que hacer aún (cargando) o desde aquí (pedidos por WhatsApp). */
+private fun buttonAction(
+    gate: ContinueGate,
+    actions: CartActions,
+    onGoToIssue: () -> Unit,
+): (() -> Unit)? =
+    when (gate) {
+        ContinueGate.Ready -> actions.onCheckout
+        ContinueGate.Retry -> actions.onRetry
+        ContinueGate.InvalidLines, ContinueGate.UnreadableAmount -> onGoToIssue
+        ContinueGate.Closed -> actions.onSeeBusinesses
+        ContinueGate.Validating, ContinueGate.CatalogOnly -> null
+    }
+
 /**
- * La píldora de abajo: «Continuar →» y el subtotal en su cápsula oscura, sobre una barra blanca redondeada. Solo avanza
- * con [ContinueGate.Ready]; en los demás casos dice por qué (o «Reintentar», que vuelve a pedir la carta). La cápsula del
- * total solo sale cuando hay un total que mostrar; con un importe roto dice «—», nunca un total parcial.
+ * La barra de abajo: con el negocio cerrado, cuándo abre y que la bolsa se queda; y el botón, que siempre dice qué hacer
+ * ([buttonLabel], [buttonAction]).
  */
 @Composable
 private fun ContinueBar(
-    subtotal: String,
-    gate: ContinueGate,
-    onContinue: () -> Unit,
-    onRetry: () -> Unit,
+    state: CartUiState.Filled,
+    actions: CartActions,
+    onGoToIssue: () -> Unit,
 ) {
-    val label = gate.label()
-    val enabled = gate == ContinueGate.Ready || gate == ContinueGate.Retry
-    val showsTotal =
-        gate == ContinueGate.Ready || gate == ContinueGate.InvalidLines || gate == ContinueGate.UnreadableAmount
-    val unavailable = stringResource(R.string.cart_price_unavailable_a11y)
-    val invalidReason = stringResource(R.string.cart_continue_invalid_a11y)
-    val description =
-        when {
-            !showsTotal -> label
-            gate == ContinueGate.InvalidLines -> "$label, $subtotal, $invalidReason"
-            else -> "$label, ${if (subtotal == UNAVAILABLE_AMOUNT) unavailable else subtotal}"
-        }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Surface(
-            onClick = if (gate == ContinueGate.Retry) onRetry else onContinue,
-            enabled = enabled,
-            shape = CircleShape,
-            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-            contentColor =
-                if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        Column(
             modifier =
                 Modifier
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)
-                    .fillMaxWidth()
-                    .heightIn(min = TindivoSpacing.primaryButtonHeight)
-                    .clearAndSetSemantics {
-                        contentDescription = description
-                        role = Role.Button
-                        if (!enabled) disabled()
-                    },
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(start = 24.dp, end = if (showsTotal) 8.dp else 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // «Continuar →» toma lo que deja el subtotal: el monto nunca se corta; con letra grande, el texto sí («…»).
-                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = if (showsTotal) 1 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+            if (state.gate == ContinueGate.Closed) ClosedNotice(state.closed)
+            ContinuePill(
+                label = state.buttonLabel(),
+                subtotal = state.subtotal,
+                gate = state.gate,
+                onClick = buttonAction(state.gate, actions, onGoToIssue),
+            )
+        }
+    }
+}
+
+/** «Cerrado · abre hoy a las 19:00. Tu bolsa se queda guardada.»: la misma hora y el mismo texto que la carta. */
+@Composable
+private fun ClosedNotice(closed: BagClosed?) {
+    val pill = closedUntilText(closed?.opensAt, closed?.daysAhead ?: 0, closed?.opensDay)
+    Text(
+        text = stringResource(R.string.cart_closed_saved, pill),
+        style = MaterialTheme.typography.bodyLarge,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * La píldora: «Continuar →» y el subtotal en su cápsula oscura. La cápsula solo sale cuando se puede continuar; con un
+ * importe roto dice «—», nunca un total parcial.
+ */
+@Composable
+private fun ContinuePill(
+    label: String,
+    subtotal: String,
+    gate: ContinueGate,
+    onClick: (() -> Unit)?,
+) {
+    val enabled = onClick != null
+    val showsTotal = gate == ContinueGate.Ready || gate == ContinueGate.UnreadableAmount
+    val unavailable = stringResource(R.string.cart_price_unavailable_a11y)
+    val description =
+        if (showsTotal) "$label, ${if (subtotal == UNAVAILABLE_AMOUNT) unavailable else subtotal}" else label
+    Surface(
+        onClick = onClick ?: {},
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor =
+            if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TindivoSpacing.primaryButtonHeight)
+                .clearAndSetSemantics {
+                    contentDescription = description
+                    role = Role.Button
+                    if (!enabled) disabled()
+                },
+    ) {
+        Row(
+            // Con letra grande el texto usa dos líneas: el margen evita que toque el borde de la píldora.
+            modifier =
+                Modifier.padding(
+                    start = 24.dp,
+                    end = if (showsTotal) 8.dp else 24.dp,
+                    top = 6.dp,
+                    bottom = 6.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // «Continuar →» toma lo que deja el subtotal: el monto nunca se corta; con letra grande, el texto sí («…»).
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = if (gate == ContinueGate.Ready) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (gate == ContinueGate.Ready) {
+                    Icon(
+                        imageVector = TindivoIcons.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.padding(start = 8.dp).size(20.dp),
                     )
-                    if (gate == ContinueGate.Ready) {
-                        Icon(
-                            imageVector = TindivoIcons.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.padding(start = 8.dp).size(20.dp),
-                        )
-                    }
-                }
-                if (showsTotal) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .padding(start = 8.dp)
-                                .heightIn(min = 40.dp)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), CircleShape)
-                                .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = subtotal,
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
                 }
             }
+            if (showsTotal) SubtotalCapsule(subtotal)
         }
+    }
+}
+
+@Composable
+private fun SubtotalCapsule(subtotal: String) {
+    Box(
+        modifier =
+            Modifier
+                .padding(start = 8.dp)
+                .heightIn(min = 40.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f), CircleShape)
+                .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = subtotal, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false)
     }
 }
 
@@ -364,9 +472,12 @@ private fun EmptyBag(onSeeBusinesses: () -> Unit) {
 private fun FilledBag(
     state: CartUiState.Filled,
     actions: CartActions,
+    issueSpot: IssueSpot,
     onClear: () -> Unit,
 ) {
+    val firstIssue = state.lines.firstIssue()?.signature
     LazyColumn(
+        state = issueSpot.list,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(TindivoSpacing.screen),
         verticalArrangement = Arrangement.spacedBy(TindivoSpacing.screen),
@@ -384,7 +495,21 @@ private fun FilledBag(
                                 color = MaterialTheme.colorScheme.outlineVariant,
                             )
                         }
-                        CartLineRow(line = line, bag = state.bag, actions = actions)
+                        CartLineRow(
+                            line = line,
+                            bag = state.bag,
+                            actions = actions,
+                            highlighted = line.issue != null && line.signature == issueSpot.highlighted,
+                            modifier =
+                                if (line.signature == firstIssue) {
+                                    Modifier
+                                        .bringIntoViewRequester(issueSpot.view)
+                                        .focusRequester(issueSpot.focus)
+                                        .focusable()
+                                } else {
+                                    Modifier
+                                },
+                        )
                     }
                 }
             }
@@ -445,9 +570,13 @@ private fun CartLineRow(
     line: CartLineUi,
     bag: BagRef,
     actions: CartActions,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
 ) {
+    val background =
+        if (highlighted) MaterialTheme.colorScheme.error.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent
     Row(
-        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        modifier = modifier.fillMaxWidth().background(background).padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
     ) {
         // La foto que se guardó al agregar el plato; sin ella (o mientras carga) va el isotipo sobre crema.
@@ -500,6 +629,9 @@ private fun CartLineRow(
         }
     }
 }
+
+/** El plato al que llevó el botón: un fondo rojo muy suave, para que su aviso se siga leyendo. */
+private const val HIGHLIGHT_ALPHA = 0.08f
 
 @Composable
 private fun Chip(
@@ -601,7 +733,7 @@ private fun AddMorePill(
     }
 }
 
-/** El aviso de la bolsa que acompaña a un «Continuar» bloqueado por la carta, o `null` si no hay. */
+/** El aviso de la bolsa cuando no se puede continuar por culpa de la carta, o `null` si no hay. */
 private fun bagNotice(gate: ContinueGate): Int? =
     when (gate) {
         ContinueGate.Retry -> R.string.cart_notice_menu_unavailable

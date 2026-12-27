@@ -21,6 +21,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConfigServiceTest {
@@ -37,7 +40,10 @@ class ConfigServiceTest {
         server.close()
     }
 
-    private fun TestScope.serviceFor(appVersion: String = "1.0.0"): ConfigService {
+    private fun TestScope.serviceFor(
+        appVersion: String = "1.0.0",
+        serverClock: ServerClock = ServerClock(Clock.systemUTC()),
+    ): ConfigService {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repository =
             SystemRepository(
@@ -45,7 +51,7 @@ class ConfigServiceTest {
                 client = createOkHttpClient(ClientInfo("customer", appVersion, "1"), retry = noSleep),
                 ioDispatcher = dispatcher,
             )
-        return ConfigService(repository, appVersion, CoroutineScope(dispatcher))
+        return ConfigService(repository, appVersion, CoroutineScope(dispatcher), serverClock)
     }
 
     private fun TestScope.refreshAndSettle(service: ConfigService) {
@@ -236,6 +242,29 @@ class ConfigServiceTest {
             assertTrue(service.isEnabled("promos", default = false))
             assertNull(service.message("promos"))
             assertNull(service.message("otra"))
+        }
+
+    @Test
+    fun `la hora del servidor que trae la configuracion se queda, y desde ahi la cuenta el reloj monotono`() =
+        runTest {
+            val phone = Clock.fixed(Instant.parse("2020-01-01T00:00:00Z"), ZoneOffset.UTC)
+            var nanos = 5_000_000_000L
+            val serverClock = ServerClock(phone, nanos = { nanos })
+            server.enqueue(ok(min = "1.0.0"))
+            assertEquals("Sin hora del servidor, la del celular", phone.instant(), serverClock.instant())
+
+            refreshAndSettle(serviceFor(serverClock = serverClock))
+            assertEquals(Instant.parse("2026-10-23T02:19:13.528Z"), serverClock.instant())
+
+            nanos += 60_000_000_000L
+            assertEquals(Instant.parse("2026-10-23T02:20:13.528Z"), serverClock.instant())
+
+            serverClock.sync("ayer")
+            assertEquals(
+                "Una hora ilegible no cambia nada",
+                Instant.parse("2026-10-23T02:20:13.528Z"),
+                serverClock.instant(),
+            )
         }
 
     private fun config(

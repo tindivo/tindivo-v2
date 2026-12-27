@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchOrderDetail } from '@/lib/orders/detail-cache'
 import { resetDoorConfirmationsForTests } from '@/lib/orders/door-confirmations'
@@ -68,10 +68,11 @@ afterEach(() => {
 
 function hoja(order: Order) {
   const onConfirm = vi.fn()
-  const props = { busy: false, onConfirm, onNoShow: vi.fn(), onClose: vi.fn() }
+  const onNoShow = vi.fn()
+  const props = { busy: false, onConfirm, onNoShow, onClose: vi.fn() }
   const ui = (o: Order) => <DeliverSheet detail={detalle(o)} {...props} />
   const view = render(ui(order))
-  return { ...view, onConfirm, ui }
+  return { ...view, onConfirm, onNoShow, ui }
 }
 
 const flush = () => act(async () => {})
@@ -232,6 +233,8 @@ describe('DeliverSheet (cobro en la puerta)', () => {
   })
 })
 
+const AVISO_FALTA = 'Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una falta.'
+
 describe('DeliverSheet (el cliente no apareció)', () => {
   const armar = () =>
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
@@ -240,7 +243,7 @@ describe('DeliverSheet (el cliente no apareció)', () => {
     hoja(confirmada())
     await flush()
     armar()
-    expect(screen.queryByText(/genera un strike/)).toBeNull()
+    expect(screen.queryByText(/le queda una falta/)).toBeNull()
     expect(screen.getByText(/ya está pagado, así que no le queda ninguna falta/)).toBeTruthy()
   })
 
@@ -248,21 +251,32 @@ describe('DeliverSheet (el cliente no apareció)', () => {
     hoja(orden({ paymentIntent: 'prepaid', isManual: true }))
     await flush()
     armar()
-    expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+    expect(screen.getByText(AVISO_FALTA)).toBeTruthy()
   })
 
   it('un prepago verificado tampoco', async () => {
     hoja(orden({ paymentIntent: 'prepaid', paymentVerifiedAt: '2026-11-27T20:00:00Z' }))
     await flush()
     armar()
-    expect(screen.queryByText(/genera un strike/)).toBeNull()
+    expect(screen.queryByText(/le queda una falta/)).toBeNull()
   })
 
   it('sin pago confirmado sigue avisando la falta', async () => {
     hoja(orden())
     await flush()
     armar()
-    expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+    expect(screen.getByText(AVISO_FALTA)).toBeTruthy()
+  })
+
+  it('ni «strike» ni «no-show»: el botón dice lo que pasó, y es el que reporta', async () => {
+    const { onNoShow } = hoja(orden())
+    await flush()
+    armar()
+    expect(document.body.textContent).not.toMatch(/strike|no-show/i)
+    const si = screen.getByRole('button', { name: 'Sí, el cliente no salió' }) as HTMLButtonElement
+    await waitFor(() => expect(si.disabled).toBe(false))
+    fireEvent.click(si)
+    expect(onNoShow).toHaveBeenCalledTimes(1)
   })
 })
 

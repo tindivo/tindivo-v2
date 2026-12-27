@@ -51,13 +51,16 @@ internal suspend fun <A, T : Any> apiCall(
                 }
             }
         try {
-            work.await()
+            work.await().afterResendIf(tracker.resent)
         } catch (e: CancellationException) {
             tracker.cancelAll()
             throw e
         }
     }
 }
+
+private fun <T> ApiResult<T>.afterResendIf(resent: Boolean): ApiResult<T> =
+    if (resent && this is ApiResult.Failure) copy(afterResend = true) else this
 
 /** Transforma el dato de un éxito; un fallo pasa tal cual. */
 inline fun <T, R> ApiResult<T>.map(transform: (T) -> R): ApiResult<R> =
@@ -76,15 +79,21 @@ private fun <T : Any> ApiResponse<T?>.toResult(): ApiResult<T> =
 
 private fun unreadable(status: Int) = AppError.Unknown(code = null, detail = "HTTP $status")
 
-/** Registra las `Call` que crea para poder cancelarlas todas; una creada después de [cancelAll] nace cancelada. */
+/**
+ * Registra las `Call` que crea para poder cancelarlas todas; una creada después de [cancelAll] nace cancelada. Con
+ * [resent] se sabe si alguna se reenvió.
+ */
 internal class CallTracker(
     private val delegate: Call.Factory,
 ) : Call.Factory {
     private val calls = ConcurrentLinkedQueue<Call>()
     private val cancelled = AtomicBoolean(false)
+    private val mark = ResendMark()
+
+    val resent: Boolean get() = mark.resent
 
     override fun newCall(request: Request): Call {
-        val call = delegate.newCall(request)
+        val call = delegate.newCall(request.newBuilder().tag(ResendMark::class.java, mark).build())
         calls.add(call)
         if (cancelled.get()) call.cancel()
         return call
