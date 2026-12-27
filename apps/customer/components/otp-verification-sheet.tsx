@@ -3,16 +3,20 @@
 import { ApiError } from '@tindivo/api-client'
 import { BottomSheet, Button } from '@tindivo/ui'
 import { useEffect, useRef, useState } from 'react'
-import { api } from '@/lib/api'
+import { SwitchAccount } from '@/components/switch-account'
+import { apiFor, NOT_SENT } from '@/lib/api'
 
 type Props = {
+  /** De quién es el celular que se verifica: la cuenta de la pantalla que abrió la hoja. */
+  owner: string | null
   open: boolean
   phone: string
   onVerified: () => void
   onClose: () => void
 }
 
-export function OtpVerificationSheet({ open, phone, onVerified, onClose }: Props) {
+export function OtpVerificationSheet({ owner, open, phone, onVerified, onClose }: Props) {
+  const ownApi = apiFor(owner)
   const [phase, setPhase] = useState<'sending' | 'verify'>('sending')
   const [code, setCode] = useState('')
   const [cooldown, setCooldown] = useState(0)
@@ -66,10 +70,9 @@ export function OtpVerificationSheet({ open, phone, onVerified, onClose }: Props
     setError(null)
 
     try {
-      const res = await api.post<{ data: { sent: boolean; channel: string; verified?: boolean } }>(
-        '/customer/phone/send-code',
-        { phone },
-      )
+      const res = await ownApi.post<{
+        data: { sent: boolean; channel: string; verified?: boolean }
+      }>('/customer/phone/send-code', { phone })
       // Solo el simulacro local responde `verified`: ahí el API ya selló el
       // teléfono y no hay código que pedir. Con Twilio nunca viene.
       if (res.data.verified) {
@@ -103,7 +106,7 @@ export function OtpVerificationSheet({ open, phone, onVerified, onClose }: Props
     setError(null)
 
     try {
-      await api.post<{ verified: boolean; phone: string }>('/customer/phone/verify', {
+      await ownApi.post<{ verified: boolean; phone: string }>('/customer/phone/verify', {
         phone,
         code,
       })
@@ -135,11 +138,26 @@ export function OtpVerificationSheet({ open, phone, onVerified, onClose }: Props
             <div className="h-10 w-10 animate-spin rounded-full border-4 border-brand border-t-transparent" />
             <p className="mt-4 text-[15px] font-semibold">Enviando código de verificación…</p>
             <p className="mt-1 text-[13px] text-ink/50">Espera un momento, por favor.</p>
-            {error && <p className="mt-4 text-[13px] text-danger">{error}</p>}
             {error && (
-              <Button type="button" variant="secondary" className="mt-4 w-full" onClick={sendCode}>
-                Reintentar envío
-              </Button>
+              <p role="alert" className="mt-4 text-[13px] text-danger">
+                {error}
+              </p>
+            )}
+            {error === NOT_SENT ? (
+              <div className="mt-4 w-full">
+                <SwitchAccount owner={owner} />
+              </div>
+            ) : (
+              error && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="mt-4 w-full"
+                  onClick={sendCode}
+                >
+                  Reintentar envío
+                </Button>
+              )
             )}
           </div>
         ) : (
@@ -188,18 +206,26 @@ export function OtpVerificationSheet({ open, phone, onVerified, onClose }: Props
               )}
             </div>
 
-            {error && <p className="mt-4 text-[13px] text-danger">{error}</p>}
+            {error && (
+              <p role="alert" className="mt-4 text-[13px] text-danger">
+                {error}
+              </p>
+            )}
 
             <div className="mt-auto pt-6">
-              <Button
-                type="button"
-                variant="brand"
-                className="w-full"
-                disabled={!isCodeValid || busy}
-                onClick={() => verifyCode()}
-              >
-                {busy ? 'Verificando…' : 'Confirmar código'}
-              </Button>
+              {error === NOT_SENT ? (
+                <SwitchAccount owner={owner} />
+              ) : (
+                <Button
+                  type="button"
+                  variant="brand"
+                  className="w-full"
+                  disabled={!isCodeValid || busy}
+                  onClick={() => verifyCode()}
+                >
+                  {busy ? 'Verificando…' : 'Confirmar código'}
+                </Button>
+              )}
             </div>
           </div>
         )}

@@ -12,6 +12,13 @@ import type { AddressValue } from '@/components/address-fields'
 import { EMPTY_ADDRESS } from '@/components/address-fields'
 import { maxDeclarable as maxDeclarableCash } from '@/features/checkout/lib/cash'
 import { effectivePayment } from '@/features/checkout/lib/payment-choice'
+import { fetchLaunchPromo } from '@/features/checkout/lib/promo'
+import {
+  type CheckoutQuote,
+  deliveryCoordinates,
+  type QuoteRequest,
+  quoteRequest,
+} from '@/features/checkout/lib/quote'
 import {
   type Address,
   type CashChoice,
@@ -135,8 +142,8 @@ export interface CheckoutState {
   setLoading: (v: boolean) => void
   error: string | null
   setError: (v: string | null) => void
-  confirmed: OrderResult | null
-  setConfirmed: (v: OrderResult | null) => void
+  confirmed: Pick<OrderResult, 'id' | 'shortId'> | null
+  setConfirmed: (v: Pick<OrderResult, 'id' | 'shortId'> | null) => void
   blocked: boolean
   setBlocked: (v: boolean) => void
   geoBlock: GeoBlockKind | null
@@ -158,6 +165,8 @@ export interface CheckoutState {
   itemPromoApplies: boolean
   distanceBand: DistanceBand
   total: number
+  /** El servidor dio otro total para ese pedido: desde aquí se enseñan sus montos, y no los calculados al abrir. */
+  acceptQuote: (request: QuoteRequest, quote: CheckoutQuote) => void
   isNewUser: boolean
   exceedsCashCap: boolean
   isBlocked: boolean
@@ -266,7 +275,7 @@ export function useCheckoutState(): CheckoutState {
   const [locating, setLocating] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmed, setConfirmed] = useState<OrderResult | null>(null)
+  const [confirmed, setConfirmed] = useState<CheckoutState['confirmed']>(null)
   const [blocked, setBlocked] = useState(false)
   const [showOtpSheet, setShowOtpSheet] = useState(false)
   const [bands, setBands] = useState<DeliveryBands>({ near: 2.0, far: 2.5 })
@@ -393,11 +402,38 @@ export function useCheckoutState(): CheckoutState {
     return bandForPoint(coords, farZones)
   }, [selectedAddress, manualAddr.coords, farZones])
 
-  const subtotal = cart.subtotal()
+  // Los montos del servidor, mientras el pedido sea el que él calculó.
+  const [quoted, setQuoted] = useState<{ key: string; quote: CheckoutQuote } | null>(null)
+  const quoteKey = JSON.stringify(
+    quoteRequest({
+      businessId: cart.businessId,
+      deliveryMethod,
+      coordinates: deliveryCoordinates(deliveryMethod, selectedAddress, manualAddr),
+      pickupTiming,
+      lines: cart.lines,
+    }),
+  )
+  const quote = quoted?.key === quoteKey ? quoted.quote : null
+
+  const acceptQuote = useCallback((request: QuoteRequest, fresh: CheckoutQuote) => {
+    setQuoted({ key: JSON.stringify(request), quote: fresh })
+    // Lo que se leyó al abrir ya no vale: si no, al tocar la bolsa volvería el total de antes.
+    const { applies, reason } = fresh.freeDelivery
+    setItemPromoApplies(applies && reason === 'dish')
+    setPromo((prev) => ({ ...prev, eligible: applies && reason === 'launch_promo' }))
+    void fetchLaunchPromo().then((now) => now && setPromo(now))
+  }, [])
+
+  const subtotal = quote ? Number(quote.subtotal) : cart.subtotal()
 
   /** Tarifa que corresponde al pin, ANTES de la promo. Se pinta tachada. */
-  const nominalDeliveryFee =
-    deliveryMethod === 'pickup' ? 0 : distanceBand === 'far' ? bands.far : bands.near
+  const nominalDeliveryFee = quote
+    ? Number(quote.nominalDeliveryFee)
+    : deliveryMethod === 'pickup'
+      ? 0
+      : distanceBand === 'far'
+        ? bands.far
+        : bands.near
 
   /**
    * Promo de lanzamiento (0187): el envío va por cuenta de Tindivo.
@@ -406,8 +442,11 @@ export function useCheckoutState(): CheckoutState {
    * gratis quemaría el cupo del cliente — el servidor lo excluye igual, esto es
    * para que la pantalla no diga "GRATIS por la promo" cuando no lo es.
    */
-  const promoApplies =
-    (promo.eligible || itemPromoApplies) && deliveryMethod === 'delivery' && nominalDeliveryFee > 0
+  const promoApplies = quote
+    ? quote.freeDelivery.applies
+    : (promo.eligible || itemPromoApplies) &&
+      deliveryMethod === 'delivery' &&
+      nominalDeliveryFee > 0
   const deliveryFee = promoApplies ? 0 : nominalDeliveryFee
   const total = useMemo(
     () => Math.round((subtotal + deliveryFee) * 100) / 100,
@@ -690,6 +729,7 @@ export function useCheckoutState(): CheckoutState {
     promoApplies,
     distanceBand,
     total,
+    acceptQuote,
     isNewUser,
     exceedsCashCap,
     isBlocked,

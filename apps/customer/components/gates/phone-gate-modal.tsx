@@ -2,17 +2,21 @@
 
 import { BottomSheet } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
+import { SwitchAccount } from '@/components/switch-account'
+import { NOT_SENT } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { GoogleNameStep } from '../auth-onboarding/steps/google-name-step'
 import { PhoneStep } from '../auth-onboarding/steps/phone-step'
 
 type Props = {
+  /** La cuenta que enseña la pantalla. Sin ella, la que hay al abrir la hoja. */
+  owner?: string | null
   onComplete: () => void
   onClose: () => void
 }
 
-export function PhoneGateModal({ onComplete, onClose }: Props) {
-  const [userId, setUserId] = useState<string | null>(null)
+export function PhoneGateModal({ owner = null, onComplete, onClose }: Props) {
+  const [userId, setUserId] = useState(owner)
   const [profile, setProfile] = useState<{
     fullName: string | null
     email: string | null
@@ -26,6 +30,10 @@ export function PhoneGateModal({ onComplete, onClose }: Props) {
       const u = data.user
       if (!u) {
         setError('No pudimos consultar tu sesión. Cierra esta ventana e intenta de nuevo.')
+        return
+      }
+      if (owner && u.id !== owner) {
+        setError(NOT_SENT)
         return
       }
       setUserId(u.id)
@@ -59,7 +67,12 @@ export function PhoneGateModal({ onComplete, onClose }: Props) {
        */}
       <div className="h-[min(500px,70dvh)]">
         {error ? (
-          <p className="px-5 text-[13px] text-danger">{error}</p>
+          <div className="px-5">
+            <p role="alert" className="mb-3 text-[13px] text-danger">
+              {error}
+            </p>
+            {error === NOT_SENT && <SwitchAccount owner={owner} />}
+          </div>
         ) : profile && !profile.hasProfile ? (
           <GoogleNameStep
             active

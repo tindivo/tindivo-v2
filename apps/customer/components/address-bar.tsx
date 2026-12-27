@@ -5,7 +5,10 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { labelEmoji } from '@/components/address-fields'
 import { AddressSheet } from '@/components/address-sheet'
+import { SwitchAccount } from '@/components/switch-account'
 import { pickDefaultAddress } from '@/lib/address-record'
+import { setDefaultAddress } from '@/lib/address-save'
+import { NOT_SENT } from '@/lib/api'
 import { useOnboarding } from '@/lib/onboarding-store'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
@@ -29,6 +32,9 @@ export function AddressBar() {
   const [addresses, setAddresses] = useState<Addr[]>([])
   const [refreshTick, setRefreshTick] = useState(0)
   const [open, setOpen] = useState(false)
+  /** La cuenta con la que se abrió la hoja: es la única a la que se le escribe. */
+  const [owner, setOwner] = useState<string | null>(null)
+  const [notSent, setNotSent] = useState(false)
   const [addingNew, setAddingNew] = useState(false)
   const onboardingOpen = useOnboarding((s) => s.open)
 
@@ -74,11 +80,16 @@ export function AddressBar() {
   const selected = pickDefaultAddress(addresses)
 
   async function choose(id: string) {
-    if (!userId) return
-    const supabase = getSupabaseBrowser()
-    setAddresses((prev) => prev.map((a) => ({ ...a, is_default: a.id === id })))
-    await supabase.from('customer_addresses').update({ is_default: false }).eq('user_id', userId)
-    await supabase.from('customer_addresses').update({ is_default: true }).eq('id', id)
+    if (!owner) return
+    const before = addresses
+    setAddresses(before.map((a) => ({ ...a, is_default: a.id === id })))
+    const result = await setDefaultAddress(owner, id)
+    if (!result.ok && result.error === NOT_SENT) {
+      setAddresses(before)
+      setNotSent(true)
+      return
+    }
+    setRefreshTick((t) => t + 1)
     setOpen(false)
   }
 
@@ -94,7 +105,11 @@ export function AddressBar() {
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOwner(userId)
+          setNotSent(false)
+          setOpen(true)
+        }}
         className="flex w-full min-w-0 items-center gap-1.5 text-left group"
         aria-label="Cambiar dirección de entrega"
       >
@@ -119,7 +134,19 @@ export function AddressBar() {
         </span>
       </button>
 
-      {open && (
+      {open && notSent && (
+        <BottomSheet open label="Entregar en" onClose={() => setOpen(false)}>
+          <ScreenHeader title="Entregar en" onBack={() => setOpen(false)} as="h2" />
+          <div className="px-4 pt-1 pb-6">
+            <p role="alert" className="mb-4 font-semibold text-[15px] text-ink leading-snug">
+              {NOT_SENT}
+            </p>
+            <SwitchAccount owner={owner} />
+          </div>
+        </BottomSheet>
+      )}
+
+      {open && !notSent && (
         <BottomSheet open label="Entregar en" onClose={() => setOpen(false)}>
           <ScreenHeader title="Entregar en" onBack={() => setOpen(false)} as="h2" />
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">
@@ -197,6 +224,7 @@ export function AddressBar() {
 
       {addingNew && (
         <AddressSheet
+          owner={owner}
           address={null}
           isFirst={addresses.length === 0}
           onClose={() => setAddingNew(false)}

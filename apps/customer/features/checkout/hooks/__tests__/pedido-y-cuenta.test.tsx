@@ -38,6 +38,8 @@ const PEDIDOS = '/customer/orders'
 const DIRECCION = 'POST /rest/v1/customer_addresses'
 /** Otro negocio: la bolsa se da por no comprobada y el pedido sigue, sin montar un menú entero. */
 const menuAjeno = () => Response.json({ data: { business: { id: 'otro' } } })
+/** El total de la pantalla de abajo. */
+const calculado = () => Response.json({ data: { total: '22.00' } })
 const creado = () =>
   Response.json({ data: { id: 'o1', shortId: 'ABCD2345', status: 'x', total: 20 } })
 
@@ -108,7 +110,7 @@ async function abrirCheckout() {
 
 beforeEach(() => {
   montarNavegador()
-  red.responde = { [MENU]: menuAjeno, [PEDIDOS]: creado }
+  red.responde = { [MENU]: menuAjeno, '/customer/checkout/quote': calculado, [PEDIDOS]: creado }
   vi.spyOn(console, 'error').mockImplementation(() => {})
   entra('cliente-a')
 })
@@ -169,7 +171,7 @@ describe('el pedido es de la cuenta que lo armó', () => {
     expect(c.visto).toMatchObject({ error: NO_SE_ENVIO, cargando: false, ruta: null })
   })
 
-  it('B entra antes del reintento por clave repetida: el segundo envío no sale', async () => {
+  it('B entra cuando el servidor dice que la clave ya se usó: no se manda otro', async () => {
     const c = await abrirCheckout()
     const primero = pausa<Response>()
     red.responde[PEDIDOS] = () => primero.espera

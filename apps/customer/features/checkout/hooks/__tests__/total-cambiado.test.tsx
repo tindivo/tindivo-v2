@@ -1,0 +1,379 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { entra, montarNavegador, pausa, red, reposar } from '@/lib/__tests__/navegador'
+import type { PaymentChoice } from '@/lib/cart'
+
+/**
+ * El total del botón es el que se confirma (CA-CHK-14), con la página del checkout de verdad. El servidor de la prueba
+ * hace lo que hace el real: cobra lo suyo, guarda cada pedido con su clave en la misma operación y devuelve el mismo si
+ * se repite la clave con lo mismo dentro.
+ */
+vi.mock('@supabase/ssr', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@supabase/ssr')>()
+  const build = real.createBrowserClient as (url: string, key: string, options: object) => unknown
+  return {
+    ...real,
+    createBrowserClient: (url: string, key: string, options: object) =>
+      build(url, key, { ...options, isSingleton: false }),
+  }
+})
+const ir = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn(), back: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ir, usePathname: () => '/checkout' }))
+vi.mock('@/components/otp-verification-sheet', () => ({ OtpVerificationSheet: () => null }))
+vi.mock('@/features/checkout/components/address-selector-sheet', () => ({
+  AddressSelectorSheet: () => null,
+}))
+
+// La primera prueba carga toda la página.
+vi.setConfig({ testTimeout: 20_000 })
+
+const CAMBIO = 'El total cambió a S/ 22.00. Revísalo y vuelve a confirmar.'
+const PLATO = {
+  itemId: 'plato-1',
+  name: 'Ceviche',
+  unitPrice: 20,
+  quantity: 1,
+  modifiers: [],
+  note: null,
+  hue: 0,
+  imageUrl: null,
+}
+
+/** Lo que decide el servidor en este momento. */
+const servidor = {
+  promo: false,
+  platoGratis: false,
+  pedidos: new Map<string, { cuerpo: string; shortId: string }>(),
+  /** Lo que llegó a `POST /customer/orders`. */
+  envios: [] as { clave: string; cuerpo: Record<string, unknown> }[],
+  /** El pedido se crea, pero su respuesta no llega. */
+  pierdeRespuesta: false,
+  /** El pedido no llega a crearse. */
+  sinLlegar: false,
+}
+const gratis = () => servidor.promo || servidor.platoGratis
+const problema = (status: number, code: string, detail: string) =>
+  Response.json({ code, title: 'x', status, detail }, { status })
+
+function cotiza(_url: URL, init: RequestInit): Response {
+  const { items } = JSON.parse(String(init.body)) as { items: { quantity: number }[] }
+  const subtotal = 20 * items.reduce((n, i) => n + i.quantity, 0)
+  const envio = gratis() ? 0 : 2
+  return Response.json({
+    data: {
+      subtotal: subtotal.toFixed(2),
+      deliveryBand: 'near',
+      nominalDeliveryFee: '2.00',
+      deliveryFee: envio.toFixed(2),
+      freeDelivery: { applies: gratis(), reason: servidor.promo ? 'launch_promo' : null },
+      total: (subtotal + envio).toFixed(2),
+    },
+  })
+}
+
+function crea(_url: URL, init: RequestInit): Promise<Response> | Response {
+  const clave = new Headers(init.headers).get('idempotency-key') ?? ''
+  const cuerpo = String(init.body)
+  servidor.envios.push({ clave, cuerpo: JSON.parse(cuerpo) })
+  if (servidor.sinLlegar) return Promise.reject(new TypeError('Failed to fetch'))
+  const previo = servidor.pedidos.get(clave)
+  if (previo && previo.cuerpo !== cuerpo) {
+    return problema(409, 'idempotency_conflict', 'Idempotency-Key reutilizada')
+  }
+  const pedido = previo ?? { cuerpo, shortId: `PEDIDO0${servidor.pedidos.size + 1}` }
+  servidor.pedidos.set(clave, pedido)
+  // La promo de lanzamiento es de una sola vez.
+  servidor.promo = false
+  if (servidor.pierdeRespuesta) return Promise.reject(new TypeError('Failed to fetch'))
+  return Response.json({ data: { id: 'o1', shortId: pedido.shortId, status: 'x', total: 0 } })
+}
+
+function intento(url: URL): Response {
+  const pedido = servidor.pedidos.get(url.pathname.split('/').at(-1) ?? '')
+  return Response.json({
+    data: pedido
+      ? { state: 'created', order: { id: 'o1', shortId: pedido.shortId } }
+      : { state: 'not_found', order: null },
+  })
+}
+
+let cerrar: () => void = () => {}
+
+async function abrirCheckout(pago: Partial<PaymentChoice> = { intent: 'pending_yape' }) {
+  vi.resetModules()
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { useCart } = await import('@/lib/cart')
+  await useCart.persist.rehydrate()
+  useCart.getState().addLine('negocio-1', 'Al Punto', PLATO)
+  useCart.getState().setPaymentChoice(pago)
+  const { default: CheckoutPage } = await import('@/app/checkout/page')
+
+  const caja = document.createElement('div')
+  document.body.append(caja)
+  const raiz = createRoot(caja)
+  await act(async () => {
+    raiz.render(<CheckoutPage />)
+    await reposar(80)
+  })
+  cerrar = () => {
+    act(() => raiz.unmount())
+    caja.remove()
+  }
+  const botones = () => [...caja.querySelectorAll('button')].map((b) => b.textContent ?? '')
+  return {
+    caja,
+    botones,
+    aviso: () => [...caja.querySelectorAll('[role=alert]')].at(-1)?.textContent ?? null,
+    bolsa: () => useCart.getState().count(),
+    agregar: () =>
+      act(async () => {
+        useCart.getState().addLine('negocio-1', 'Al Punto', { ...PLATO, itemId: 'plato-2' })
+        await reposar(60)
+      }),
+    espera: () => act(async () => void (await reposar(60))),
+    tocar: (texto: string) =>
+      act(async () => {
+        const b = [...caja.querySelectorAll('button')].find((x) => x.textContent?.includes(texto))
+        if (!b) throw new Error(`no hay botón «${texto}»: ${botones().join(' | ')}`)
+        b.click()
+        await reposar(60)
+      }),
+  }
+}
+
+beforeEach(() => {
+  montarNavegador()
+  for (const f of Object.values(ir)) f.mockClear()
+  Object.assign(servidor, {
+    promo: false,
+    platoGratis: false,
+    pedidos: new Map(),
+    envios: [],
+    pierdeRespuesta: false,
+    sinLlegar: false,
+  })
+  Element.prototype.scrollIntoView = () => {}
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true,
+    value: {
+      getCurrentPosition: (ok: (p: unknown) => void) =>
+        ok({ coords: { latitude: -9.17, longitude: -78.28, accuracy: 10 }, timestamp: Date.now() }),
+    },
+  })
+  const perfil = {
+    full_name: 'Ana',
+    phone: '987654321',
+    phone_verified_at: '2026-01-01T00:00:00Z',
+    contraentrega_blocked: false,
+    blocked_until: null,
+  }
+  const casa = {
+    id: 'casa',
+    label: 'Casa',
+    line: 'Jr. Lima 123',
+    reference: 'Al frente del parque',
+    coordinates_lat: -9.17,
+    coordinates_lng: -78.28,
+    is_default: true,
+  }
+  red.responde = {
+    // Otro negocio en la respuesta: la bolsa se da por no comprobada y el pedido sigue, sin montar un menú entero.
+    '/public/businesses/negocio-1': () =>
+      Response.json({ data: { business: { id: 'otro', accepts_web_delivery: true } } }),
+    '/rest/v1/customer_profiles': () => Response.json([perfil]),
+    '/rest/v1/customer_addresses': () => Response.json([casa]),
+    '/rpc/current_customer_promo_free_delivery': () =>
+      Response.json({ eligible: servidor.promo, reason: servidor.promo ? 'active' : 'exhausted' }),
+    '/rpc/cart_item_free_delivery': () => Response.json(servidor.platoGratis),
+    '/rpc/effective_max_change': () => Response.json(50),
+    '/customer/checkout/quote': cotiza,
+    '/customer/orders/attempts/': intento,
+    '/customer/orders': crea,
+  }
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  entra('cliente-a')
+})
+afterEach(async () => {
+  cerrar()
+  cerrar = () => {}
+  await reposar()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+
+describe('el total ya no es el que mostraba el botón', () => {
+  it.each([
+    ['la promo de lanzamiento', 'promo'],
+    ['el envío gratis del plato', 'platoGratis'],
+  ] as const)('%s se acaba con la pantalla abierta: no sale, se ve el nuevo y recién ahí se confirma', async (_nombre, cual) => {
+    servidor[cual] = true
+    const p = await abrirCheckout()
+    expect(p.botones()).toContain('Confirmar pedido · S/ 20.00')
+
+    servidor[cual] = false
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toEqual([])
+    expect(p.aviso()).toBe(CAMBIO)
+    expect(p.botones()).toContain('Confirmar pedido · S/ 22.00')
+    expect(p.caja.textContent).not.toContain('GRATIS')
+    expect(p.bolsa()).toBe(1)
+
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.envios).toHaveLength(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it('si baja, también se avisa', async () => {
+    const p = await abrirCheckout()
+    servidor.platoGratis = true
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.envios).toEqual([])
+    expect(p.aviso()).toBe('El total cambió a S/ 20.00. Revísalo y vuelve a confirmar.')
+    expect(p.botones()).toContain('Confirmar pedido · S/ 20.00')
+  })
+
+  it('después de avisar, otra bolsa no vuelve a enseñar el envío gratis que ya no hay', async () => {
+    servidor.promo = true
+    const p = await abrirCheckout()
+    servidor.promo = false
+    await p.tocar('Confirmar pedido')
+    await p.agregar()
+    expect(p.botones()).toContain('Confirmar pedido · S/ 42.00')
+  })
+
+  it('en efectivo exacto, se paga el total nuevo', async () => {
+    servidor.platoGratis = true
+    const p = await abrirCheckout({ intent: 'pending_cash', cash: 'exact' })
+    servidor.platoGratis = false
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(CAMBIO)
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.envios.map((e) => e.cuerpo.cashPayingWith)).toEqual([22])
+  })
+
+  it('en efectivo con un monto que ya no alcanza: el botón pide corregirlo y no sale', async () => {
+    servidor.platoGratis = true
+    const p = await abrirCheckout({ intent: 'pending_cash', cash: 'custom', cashCustom: '21' })
+    servidor.platoGratis = false
+    await p.tocar('Confirmar pedido · S/ 20.00')
+    expect(p.aviso()).toBe(CAMBIO)
+    await p.tocar('Revisa con cuánto pagas')
+    expect(p.aviso()).toBe('El monto debe cubrir el total (S/ 22.00).')
+    expect(servidor.envios).toEqual([])
+  })
+
+  it('no se pudo calcular: no sale, se dice, y el siguiente toque sigue', async () => {
+    const p = await abrirCheckout()
+    red.responde['/customer/checkout/quote'] = () => Promise.reject(new TypeError('sin red'))
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toEqual([])
+    expect(p.aviso()).toBe('No pudimos calcular tu pedido. Inténtalo de nuevo.')
+
+    red.responde['/customer/checkout/quote'] = cotiza
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toHaveLength(1)
+  })
+
+  it('el servidor no quiso calcularlo: se lee su motivo', async () => {
+    const p = await abrirCheckout()
+    const motivo = 'Hay platos de tu bolsa que ya no están disponibles.'
+    red.responde['/customer/checkout/quote'] = () => problema(422, 'validation_error', motivo)
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toEqual([])
+    expect(p.aviso()).toBe(motivo)
+  })
+
+  it('entra otra cuenta mientras se calcula: no sale nada', async () => {
+    const p = await abrirCheckout()
+    const calculo = pausa<Response>()
+    red.responde['/customer/checkout/quote'] = () => calculo.espera
+    await p.tocar('Confirmar pedido')
+    entra('cliente-b')
+    calculo.soltar(cotiza(new URL('http://x'), { body: '{"items":[{"quantity":1}]}' }))
+    await p.espera()
+    expect(servidor.envios).toEqual([])
+    expect(p.aviso()).toBe('No se envió: entró otra cuenta. Entra con la tuya.')
+  })
+})
+
+describe('el reintento de un envío que no se sabe si llegó', () => {
+  it('sí se había creado y gastó la promo: se abre ese, sin aviso de total ni otro pedido', async () => {
+    servidor.promo = true
+    servidor.pierdeRespuesta = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido · S/ 20.00')
+    expect(p.aviso()).toBe('No se pudo crear el pedido')
+    expect(servidor.pedidos.size).toBe(1)
+
+    servidor.pierdeRespuesta = false
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+  })
+
+  it('no había llegado: sale una vez, con la misma clave', async () => {
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    servidor.sinLlegar = false
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it('no había llegado y el total cambió: se avisa y luego sale una vez', async () => {
+    servidor.platoGratis = true
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    Object.assign(servidor, { sinLlegar: false, platoGratis: false })
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(CAMBIO)
+    expect(servidor.pedidos.size).toBe(0)
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.pedidos.size).toBe(1)
+  })
+
+  it('sí se había creado y cambió la bolsa: se abre ese y lo nuevo se queda en la bolsa', async () => {
+    servidor.pierdeRespuesta = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    await p.agregar()
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(2)
+  })
+
+  it('el primero llega mientras se manda el segundo: la clave repetida abre el que hay, no crea otro', async () => {
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    const clave = servidor.envios[0]?.clave ?? ''
+    servidor.sinLlegar = false
+    // Llega justo después de averiguar que no estaba.
+    red.responde['/customer/checkout/quote'] = (url, init) => {
+      servidor.pedidos.set(clave, { cuerpo: 'el primero', shortId: 'PRIMERO1' })
+      return cotiza(url, init)
+    }
+    await p.tocar('Confirmar pedido')
+    expect([...servidor.pedidos.keys()]).toEqual([clave])
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PRIMERO1']])
+  })
+
+  it('no se puede averiguar: no se manda otro', async () => {
+    servidor.pierdeRespuesta = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    red.responde['/customer/orders/attempts/'] = () =>
+      Response.json({ data: { state: 'unknown', order: null } })
+    await p.tocar('Confirmar pedido')
+    expect(servidor.envios).toHaveLength(1)
+    expect(p.aviso()).toBe('No se pudo crear el pedido')
+  })
+})

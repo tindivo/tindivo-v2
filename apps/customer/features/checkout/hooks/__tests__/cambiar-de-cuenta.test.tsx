@@ -30,6 +30,9 @@ vi.mock('@/features/checkout/components/address-selector-sheet', () => ({
   AddressSelectorSheet: () => null,
 }))
 
+// La primera prueba carga toda la página.
+vi.setConfig({ testTimeout: 20_000 })
+
 const PEDIDOS = '/customer/orders'
 const PLATO = {
   itemId: 'plato-1',
@@ -116,6 +119,7 @@ beforeEach(() => {
       Response.json({ data: { business: { id: 'otro', accepts_web_delivery: true } } }),
     '/rest/v1/customer_profiles': () => Response.json([PERFIL]),
     '/rest/v1/customer_addresses': () => Response.json([CASA]),
+    '/customer/checkout/quote': () => Response.json({ data: { total: '22.00' } }),
     [PEDIDOS]: creado,
   }
   vi.spyOn(console, 'error').mockImplementation(() => {})

@@ -62,6 +62,7 @@ reglas: [ADDRESS_LINE_MIN, ADDRESS_LINE_MAX, ADDRESS_REFERENCE_MIN, ADDRESS_REFE
 | CA-ADR-05 | Dado dos direcciones con la segunda predeterminada, cuando se borra la predeterminada, entonces la que queda pasa a ser la predeterminada. | CUS-ADR-009 |
 | CA-ADR-06 | Dado una dirección guardada con su precisión, cuando se edita solo la referencia, entonces la precisión y la hora de confirmación no cambian. | CUS-ADR-010 |
 | CA-ADR-07 | Dado la dirección de la clienta A, cuando el cliente B la pide, la cambia o la borra por la API, entonces recibe «no encontrado» y la fila de A no cambia. Prueba: `apps/api/lib/__tests__/mv4b-customer-routes.integration.test.ts` («solo del dueño…»). | CUS-ADR-019 |
+| CA-ADR-08 | Dado la web con la libreta de la clienta A abierta, cuando otra cuenta entra en ese navegador antes de guardar, entonces la dirección no se guarda en la libreta de la otra ni en la de A, y se dice (CA-ACC-12, en `cuenta`). Prueba: `apps/customer/lib/__tests__/perfil-de-otra-cuenta.test.tsx`. | CUS-ADR-019 |
 
 ## Reglas
 

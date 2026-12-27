@@ -10,11 +10,15 @@ import {
   getMissingLabel,
 } from '@/components/address-fields'
 import type { LatLng } from '@/components/map-picker'
+import { SwitchAccount } from '@/components/switch-account'
 import { type SavedAddress, toAddressValue } from '@/lib/address-record'
 import { saveAddressRow } from '@/lib/address-save'
+import { NOT_SENT } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface AddressSheetProps {
+  /** De quién es la libreta. Vale la cuenta con la que se abrió la hoja, aunque luego entre otra. */
+  owner: string | null
   address: SavedAddress | null
   isFirst?: boolean
   /**
@@ -28,6 +32,7 @@ interface AddressSheetProps {
 }
 
 export function AddressSheet({
+  owner: openedBy,
   address,
   isFirst = false,
   frameAt = null,
@@ -35,6 +40,7 @@ export function AddressSheet({
   onSaved,
   onDelete,
 }: AddressSheetProps) {
+  const [owner] = useState(openedBy)
   const [addr, setAddr] = useState<AddressValue>(() => toAddressValue(address))
   /**
    * ANTES ESTO ERA `isFirst || true`, o sea `true` a secas: la prop `isFirst`
@@ -67,8 +73,7 @@ export function AddressSheet({
     setError(null)
     const supabase = getSupabaseBrowser()
     const { data: session } = await supabase.auth.getSession()
-    const userId = session.session?.user.id
-    if (!userId) {
+    if (!session.session || !owner) {
       setBusy(false)
       setError('Se cerró tu sesión. Vuelve a entrar para guardar la dirección.')
       return
@@ -78,7 +83,7 @@ export function AddressSheet({
     // que dejarla sin marcar produciría un usuario con direcciones y ninguna
     // predeterminada.
     const res = await saveAddressRow({
-      userId,
+      userId: owner,
       previous: address,
       value: addr,
       makeDefault: esPrimera || isDefault,
@@ -149,7 +154,11 @@ export function AddressSheet({
             </button>
           )}
 
-          {error && <p className="mt-3 text-danger text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="mt-3 text-danger text-sm">
+              {error}
+            </p>
+          )}
 
           {onDelete && (
             <button
@@ -163,9 +172,13 @@ export function AddressSheet({
         </div>
 
         <div className="shrink-0 border-ink/[0.06] border-t bg-surface px-4 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
-          <Button type="submit" variant="brand" className="w-full" disabled={!canSave || busy}>
-            {busy ? 'Guardando…' : (falta ?? (address ? 'Guardar cambios' : 'Guardar dirección'))}
-          </Button>
+          {error === NOT_SENT ? (
+            <SwitchAccount owner={owner} />
+          ) : (
+            <Button type="submit" variant="brand" className="w-full" disabled={!canSave || busy}>
+              {busy ? 'Guardando…' : (falta ?? (address ? 'Guardar cambios' : 'Guardar dirección'))}
+            </Button>
+          )}
         </div>
       </form>
     </BottomSheet>

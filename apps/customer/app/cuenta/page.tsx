@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { AddressSheet } from '@/components/address-sheet'
 import { PhoneGateModal } from '@/components/gates/phone-gate-modal'
+import { SwitchAccountScreen } from '@/components/switch-account'
 import { AccountMenu } from '@/features/account/components/account-menu'
 import { AccountSkeleton } from '@/features/account/components/account-skeleton'
 import { AccountToast } from '@/features/account/components/account-toast'
@@ -17,6 +18,7 @@ import { SecurityNotices } from '@/features/account/components/security-notices'
 import { useAccountPage } from '@/features/account/hooks/use-account-page'
 import type { Address } from '@/features/account/types'
 import { frameFallback } from '@/lib/address-record'
+import { NOT_SENT } from '@/lib/api'
 
 export default function CuentaPage() {
   const router = useRouter()
@@ -33,6 +35,8 @@ export default function CuentaPage() {
     setDefault,
     remove,
     updateName,
+    owner,
+    otherAccountIn,
     deleteHref,
     signOut,
     signOutEverywhere,
@@ -51,14 +55,16 @@ export default function CuentaPage() {
 
   async function handleDelete() {
     if (editing && editing !== 'new') {
-      await remove(editing.id)
-      setToast('Dirección eliminada')
+      if (await remove(editing.id)) setToast('Dirección eliminada')
     }
   }
 
   async function handleSetDefault(id: string) {
-    await setDefault(id)
-    setToast('Dirección predeterminada actualizada')
+    if (await setDefault(id)) setToast('Dirección predeterminada actualizada')
+  }
+
+  if (otherAccountIn) {
+    return <SwitchAccountScreen message={NOT_SENT} owner={owner} next="/cuenta" />
   }
 
   return (
@@ -104,6 +110,7 @@ export default function CuentaPage() {
 
       {editing && (
         <AddressSheet
+          owner={owner}
           address={editing === 'new' ? null : editing}
           isFirst={addresses.length === 0}
           frameAt={frameFallback(addresses)}
@@ -126,6 +133,7 @@ export default function CuentaPage() {
 
       {editingProfile && (
         <ProfileEditSheet
+          owner={owner}
           name={profile.name}
           onClose={() => setEditingProfile(false)}
           onSave={handleUpdateName}
@@ -134,6 +142,7 @@ export default function CuentaPage() {
 
       {verifyingPhone && (
         <PhoneGateModal
+          owner={owner}
           onComplete={async () => {
             setVerifyingPhone(false)
             await reloadProfile()

@@ -13,8 +13,10 @@ import type {
 } from '@/features/account/types'
 import { useActiveOrders } from '@/lib/active-orders'
 import { heirAfterRemoving, pickDefaultAddress, SAVED_ADDRESS_COLUMNS } from '@/lib/address-record'
-import { api } from '@/lib/api'
+import { removeAddress, type SaveAddressResult, setDefaultAddress } from '@/lib/address-save'
+import { NOT_SENT } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
+import { saveOwnName } from '@/lib/own-name'
 import { type SignOutResult, signOutDevice, signOutEverywhereDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
@@ -94,6 +96,7 @@ export function useAccountPage() {
   const activeOrders = useActiveOrders()
 
   const sessionRef = useRef<SessionInfo | null>(null)
+  const [otherAccountIn, setOtherAccountIn] = useState(false)
 
   /** La sesión, cacheada por carga: se pedía cuatro veces para leer lo mismo. */
   const readSession = useCallback(async (): Promise<SessionInfo | null> => {
@@ -257,9 +260,17 @@ export function useAccountPage() {
     return { total, completed, missing, steps }
   }, [profile, addresses])
 
-  async function setDefault(id: string) {
+  /** Lo que enseña esta pantalla es de una cuenta que ya no está dentro: no se vuelve a leer, que sería de la otra. */
+  async function afterWriting(result: SaveAddressResult): Promise<boolean> {
+    if (!result.ok && result.error === NOT_SENT) setOtherAccountIn(true)
+    else await loadData()
+    return result.ok
+  }
+
+  /** `true` si quedó. */
+  async function setDefault(id: string): Promise<boolean> {
     const session = await readSession()
-    if (!session) return
+    if (!session) return false
 
     setAddresses((prev) =>
       prev.map((a) => ({
@@ -267,14 +278,7 @@ export function useAccountPage() {
         is_default: a.id === id,
       })),
     )
-
-    const supabase = getSupabaseBrowser()
-    await supabase
-      .from('customer_addresses')
-      .update({ is_default: false })
-      .eq('user_id', session.userId)
-    await supabase.from('customer_addresses').update({ is_default: true }).eq('id', id)
-    await loadData()
+    return afterWriting(await setDefaultAddress(session.userId, id))
   }
 
   /**
@@ -290,22 +294,17 @@ export function useAccountPage() {
    * índice único parcial no admite dos predeterminadas a la vez, así que entre
    * las dos escrituras el orden es el que hace que quepan.
    */
-  async function remove(id: string) {
-    const supabase = getSupabaseBrowser()
+  async function remove(id: string): Promise<boolean> {
+    const session = await readSession()
+    if (!session) return false
     const heredera = heirAfterRemoving(addresses, id)
-    const { error } = await supabase.from('customer_addresses').delete().eq('id', id)
-    if (!error && heredera) {
-      await supabase.from('customer_addresses').update({ is_default: true }).eq('id', heredera.id)
-    }
-    await loadData()
+    return afterWriting(await removeAddress(session.userId, id, heredera?.id ?? null))
   }
 
   async function updateName(name: string) {
     const session = await readSession()
     if (!session) return
-    const supabase = getSupabaseBrowser()
-    await api.put('/customer/profile', { fullName: name })
-    await supabase.auth.updateUser({ data: { full_name: name } })
+    await saveOwnName(session.userId, name)
     // El nombre también vive en `user_metadata`, que es de donde sale el
     // fallback mientras no haya fila de perfil: sin refrescar la copia cacheada,
     // un `reloadProfile()` posterior lo devolvería al valor viejo.
@@ -361,6 +360,8 @@ export function useAccountPage() {
     setDefault,
     remove,
     updateName,
+    owner: shownAccount,
+    otherAccountIn,
     deleteHref: deleteAccountHref(shownAccount),
     signOut,
     signOutEverywhere,

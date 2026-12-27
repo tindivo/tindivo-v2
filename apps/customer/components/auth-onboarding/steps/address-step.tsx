@@ -9,6 +9,8 @@ import {
   EMPTY_ADDRESS,
   getMissingLabel,
 } from '@/components/address-fields'
+import { SwitchAccount } from '@/components/switch-account'
+import { NOT_SENT } from '@/lib/api'
 import { saveAddress } from '../persistence'
 
 /** Paso final: etiqueta + ubicación con pin/GPS + calle + referencia. Se guarda como predeterminada. */
@@ -80,29 +82,42 @@ export function AddressStep({
           )}
         </div>
 
-        {error && <p className="mt-3 text-[13px] text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-3 text-[13px] text-danger">
+            {error}
+          </p>
+        )}
       </div>
 
       <div className="flex gap-2.5 border-t border-ink/[0.04] px-4 pt-3.5 pb-6">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={onBack}
-          className="rounded-[14px]"
-          tabIndex={active ? 0 : -1}
-        >
-          {mode === 'gate' ? 'Cancelar' : 'Atrás'}
-        </Button>
-        <Button
-          type="submit"
-          className="flex-1"
-          disabled={!valid || busy}
-          tabIndex={active ? 0 : -1}
-        >
-          {busy
-            ? 'Guardando…'
-            : (falta ?? (mode === 'gate' ? 'Confirmar dirección' : 'Guardar y empezar a pedir'))}
-        </Button>
+        {error === NOT_SENT ? (
+          <div className="flex-1">
+            <SwitchAccount owner={userId} />
+          </div>
+        ) : (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={onBack}
+              className="rounded-[14px]"
+              tabIndex={active ? 0 : -1}
+            >
+              {mode === 'gate' ? 'Cancelar' : 'Atrás'}
+            </Button>
+            <Button
+              type="submit"
+              className="flex-1"
+              disabled={!valid || busy}
+              tabIndex={active ? 0 : -1}
+            >
+              {busy
+                ? 'Guardando…'
+                : (falta ??
+                  (mode === 'gate' ? 'Confirmar dirección' : 'Guardar y empezar a pedir'))}
+            </Button>
+          </>
+        )}
       </div>
     </form>
   )

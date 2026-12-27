@@ -1,7 +1,7 @@
 'use client'
 
+import { SwitchAccountScreen } from '@/components/switch-account'
 import { BlockedView } from '@/features/checkout/components/blocked-view'
-import { SwitchAccount } from '@/features/checkout/components/switch-account'
 import { UnifiedCheckout } from '@/features/checkout/components/unified-checkout'
 import { useCheckout } from '@/features/checkout/hooks/use-checkout'
 import { SENT_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
@@ -32,14 +32,7 @@ export default function CheckoutPage() {
   // El pedido ya existe, pero en el navegador hay otra cuenta: no se abre hasta que entre quien lo hizo.
   if (confirmed && error === SENT_BY_OTHER) {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center gap-6 px-6 text-center">
-        <p role="alert" className="font-semibold text-[17px] text-ink leading-snug">
-          {error}
-        </p>
-        <div className="w-full">
-          <SwitchAccount owner={userId} next={`/pedido/${confirmed.shortId}`} />
-        </div>
-      </main>
+      <SwitchAccountScreen message={error} owner={userId} next={`/pedido/${confirmed.shortId}`} />
     )
   }
 

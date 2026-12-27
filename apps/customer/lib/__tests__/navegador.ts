@@ -54,7 +54,7 @@ export const red = {
   /** Lo que llegó al servidor, con la cuenta que lo firmaba. */
   llegaron: [] as string[],
   /** Lo que contesta a cada ruta en vez de lo normal. */
-  responde: {} as Record<string, () => Promise<Response> | Response>,
+  responde: {} as Record<string, (url: URL, init: RequestInit) => Promise<Response> | Response>,
   /** endpoint → cuenta, como `push_subscriptions`. */
   filas: new Map<string, string>(),
   viva: null as Sub | null,
@@ -123,7 +123,7 @@ export function montarNavegador() {
     const quien = token ? (JSON.parse(stringFromBase64URL(token)).sub as string) : 'nadie'
     red.llegaron.push(`${quien} ${init.method ?? 'GET'} ${url.pathname}${url.search}`)
     const especial = Object.keys(red.responde).find((r) => url.href.includes(r))
-    if (especial) return red.responde[especial]?.()
+    if (especial) return red.responde[especial]?.(url, init)
     if (url.pathname.startsWith('/push/subscriptions')) return pushSubscriptions(quien, url, init)
     if (url.pathname.endsWith('/security-notices')) return Response.json({ data: [] })
     if (url.pathname.startsWith('/rest/')) return Response.json([])

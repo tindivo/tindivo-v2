@@ -1,24 +1,29 @@
 'use client'
 
-import { type ApiEnvelope, ApiError } from '@tindivo/api-client'
+import { type ApiClient, type ApiEnvelope, ApiError } from '@tindivo/api-client'
 import type { PaymentIntent } from '@tindivo/contracts'
 import { useEffect, useRef } from 'react'
 import { saveAddress } from '@/components/auth-onboarding/persistence'
 import type { BusinessDetail } from '@/features/catalog/types'
 import type { CheckoutState } from '@/features/checkout/hooks/use-checkout-state'
 import { cashError, payingAmount } from '@/features/checkout/lib/cash'
+import { soles } from '@/features/checkout/lib/format'
 import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
+import {
+  type CheckoutQuote,
+  deliveryCoordinates,
+  quoteRequest,
+} from '@/features/checkout/lib/quote'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
-import { api, apiFor, isOtherAccountIn, SessionChangedError } from '@/lib/api'
-import { clearSentCart, useCart } from '@/lib/cart'
+import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
+import { type CartState, clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
 
-/** Entró otra cuenta en este navegador. Los dos van con «Cambiar de cuenta» (`switch-account.tsx`). */
-export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
+/** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
 export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
 
 interface PlaceOrderOptions {
@@ -92,9 +97,12 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     customerNote,
     hasDeliveryHistory,
     takePrefetchedGpsFix,
+    acceptQuote,
   } = state
 
   const idempotencyKeyRef = useRef<string>(crypto.randomUUID())
+  /** La bolsa del último envío del que no se supo el resultado, con esta misma clave: quizá el pedido ya existe. */
+  const unresolvedRef = useRef<Pick<CartState, 'businessId' | 'lines'> | null>(null)
 
   function getIdempotencyKey(): string {
     if (!idempotencyKeyRef.current) {
@@ -207,19 +215,49 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
 
   /**
    * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
-   * salió se vacía igual: llena, se podía volver a enviar con otra clave.
+   * salió se vacía igual: llena, se podía volver a enviar con otra clave. `sent`: la bolsa que salió.
    */
-  function openOrder(order: OrderResult) {
+  function openOrder(
+    order: Pick<OrderResult, 'id' | 'shortId'>,
+    sent: Pick<CartState, 'businessId' | 'lines'> = cart,
+  ) {
     setConfirmed(order)
     if (isOtherAccountIn(userId)) {
       setError(SENT_BY_OTHER)
       setLoading(false)
-      clearSentCart({ businessId: cart.businessId, lines: cart.lines })
+      clearSentCart({ businessId: sent.businessId, lines: sent.lines })
       return
     }
-    cart.clear()
+    // Lo que se puso después de enviar no salió: se queda.
+    if (sent === cart || isCartUnchanged(sent, useCart.getState())) cart.clear()
+    unresolvedRef.current = null
     regenerateIdempotencyKey()
     router.replace(`/pedido/${order.shortId}`)
+  }
+
+  /**
+   * ¿El envío anterior con esta clave llegó a crear el pedido? Si lo creó, se abre ese y no hay nada más que enviar:
+   * calcular el total otra vez diría que cambió (ese pedido gastó la promo), y mandarlo con otra clave lo duplicaría.
+   * Devuelve `true` solo si se sabe que no existe.
+   */
+  async function noOrderYet(ownApi: ApiClient): Promise<boolean> {
+    const sent = unresolvedRef.current
+    if (!sent) return true
+    try {
+      const { data } = await ownApi.get<{
+        data: { state: string; order: Pick<OrderResult, 'id' | 'shortId'> | null }
+      }>(`/customer/orders/attempts/${getIdempotencyKey()}`)
+      if (data.state === 'not_found') return true
+      if (data.order) {
+        openOrder(data.order, sent)
+        return false
+      }
+      setError('No se pudo crear el pedido')
+    } catch (err) {
+      setError(err instanceof SessionChangedError ? NOT_SENT : 'No se pudo crear el pedido')
+    }
+    setLoading(false)
+    return false
   }
 
   async function placeOrderOnce(options?: PlaceOrderOptions) {
@@ -248,6 +286,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     // Ocupado desde aquí, antes de cualquier espera: `loading` apaga las opciones de la pantalla. Sin eso, quien tocaba
     // Yape mientras se consultaba el vuelto o el GPS veía Yape marcado y el pedido salía en efectivo.
     setLoading(true)
+
+    if (!(await noOrderYet(ownApi))) return
 
     // `deliveryMethod !== 'pickup'`: en recojo no se pregunta el billete ni se
     // manda, así que este techo —que es el del sencillo del motorizado— no
@@ -312,6 +352,39 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       return
     }
 
+    // El total que se confirma es el del botón. Se pregunta aquí, lo más cerca posible del envío: los montos de la
+    // pantalla se leyeron al abrirla, y una promo que se acabó o una tarifa nueva cobraban otra cosa sin avisar.
+    const coordinates = deliveryCoordinates(deliveryMethod, selectedAddress, manualAddr)
+    const request = quoteRequest({
+      businessId: cart.businessId,
+      deliveryMethod,
+      coordinates,
+      pickupTiming,
+      lines: cart.lines,
+    })
+    try {
+      const { data: fresh } = await ownApi.post<{ data: CheckoutQuote }>(
+        '/customer/checkout/quote',
+        request,
+      )
+      if (Math.round(Number(fresh.total) * 100) !== Math.round(total * 100)) {
+        acceptQuote(request, fresh)
+        setError(`El total cambió a ${soles(Number(fresh.total))}. Revísalo y vuelve a confirmar.`)
+        setLoading(false)
+        return
+      }
+    } catch (err) {
+      setError(
+        err instanceof SessionChangedError
+          ? NOT_SENT
+          : err instanceof ApiError && err.status < 500
+            ? (err.problem.detail ?? err.message)
+            : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
+      )
+      setLoading(false)
+      return
+    }
+
     // Sin dirección guardada: persistir la ubicación capturada (mapa + referencia)
     // como "Casa" por defecto para reutilizarla. Best-effort: no bloquea el pedido.
     if (deliveryMethod === 'delivery' && !selectedAddress && manualAddr.coords && userId) {
@@ -371,17 +444,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       ...(deliveryMethod === 'delivery'
         ? deliveryPointQuality(selectedAddress, manualAddr, new Date().toISOString())
         : {}),
-      coordinates:
-        deliveryMethod !== 'delivery'
-          ? undefined
-          : selectedAddress?.coordinates_lat != null
-            ? {
-                lat: Number(selectedAddress.coordinates_lat),
-                lng: Number(selectedAddress.coordinates_lng),
-              }
-            : manualAddr.coords
-              ? { lat: manualAddr.coords.lat, lng: manualAddr.coords.lng }
-              : undefined,
+      coordinates,
       gpsValidation: gpsPayload,
       // Obligatorio en recojo por contrato, prohibido en delivery. `null` (la
       // pregunta sin contestar) no llega aqui: `useCheckoutValidation` corta
@@ -424,53 +487,19 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
           err.code === 'idempotency_conflict' ||
           (err.status === 409 && err.message.toLowerCase().includes('idempotency'))
         ) {
-          const freshKey = regenerateIdempotencyKey()
-          try {
-            const res = await ownApi.post<{ data: OrderResult }>(
-              '/customer/orders',
-              orderPayload,
-              freshKey,
-            )
-            openOrder(res.data)
-            return
-          } catch (retryErr) {
-            if (retryErr instanceof SessionChangedError) {
-              setError(NOT_SENT)
-              setLoading(false)
-              return
-            }
-            if (retryErr instanceof ApiError && retryErr.status >= 400 && retryErr.status < 500) {
-              regenerateIdempotencyKey()
-            }
-            if (retryErr instanceof ApiError && /bloquead/i.test(retryErr.problem.detail ?? '')) {
-              setLoading(false)
-              setBlocked(true)
-              return
-            }
-            setError(
-              retryErr instanceof ApiError
-                ? (retryErr.problem.detail ?? retryErr.message)
-                : 'No se pudo crear el pedido',
-            )
-            if (
-              retryErr instanceof ApiError &&
-              retryErr.status === 422 &&
-              retryErr.code === 'validation_error'
-            ) {
-              await refreshCartValidation(
-                (businessId) =>
-                  api.get<ApiEnvelope<BusinessDetail>>(`/public/businesses/${businessId}`),
-                useCart.getState,
-                { businessId: cart.businessId, lines: cart.lines },
-              )
-            }
+          // Con esta clave ya hay un pedido: el del envío anterior, que llegó mientras tanto. Mandarlo con otra clave
+          // lo repetía.
+          unresolvedRef.current ??= { businessId: cart.businessId, lines: cart.lines }
+          if (await noOrderYet(ownApi)) {
+            setError('No se pudo crear el pedido')
             setLoading(false)
-            return
           }
+          return
         }
         if (err.status >= 400 && err.status < 500) {
           // 4xx error (400, 403, 409 validation, 422) -> regenerar clave porque el servidor no creó nada
           regenerateIdempotencyKey()
+          unresolvedRef.current = null
         }
         if (/bloquead/i.test(err.problem.detail ?? '')) {
           setLoading(false)
@@ -479,6 +508,9 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         }
       }
       // 5xx / error de red -> conservar la clave (resultado desconocido)
+      if (!(err instanceof ApiError) || err.status >= 500) {
+        unresolvedRef.current = { businessId: cart.businessId, lines: cart.lines }
+      }
       setError(
         err instanceof ApiError
           ? (err.problem.detail ?? err.message)

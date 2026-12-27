@@ -61,7 +61,8 @@ codigo:
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |
 | Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp. Android dice «Tu cuenta está en pausa por ahora.» | CUS-CHK-012 |
 | Error del servidor | Mensaje comprensible según el `code`, nunca el texto crudo | CUS-CHK-020 |
-| El total o las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
+| El total cambió (Android y web) | No se envía. Ya con los montos nuevos: «El total cambió a S/ [TOTAL]. Revísalo y vuelve a confirmar.» | CUS-CHK-007, CA-CHK-14 |
+| Las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
 | No sabemos si el pedido llegó | Aviso para revisar «Mis pedidos» antes de repetir | CUS-CHK-010 |
 
@@ -71,5 +72,5 @@ Botón: escala 0,97 al tocar. Opción elegida: se expande en 200 ms. Opciones en
 
 ## Diferencias por plataforma
 
-- La web del cliente se apaga: no recibe el rediseño.
+- La web del cliente se apaga: no recibe el rediseño. Sí recibe los arreglos que Jesús aprueba uno por uno (el total que cambió, 2026-12-26).
 - En Android el recojo hoy conserva la pregunta «¿Vas al local ahora?», y la app aún no lee el GPS (se implementará: CUS-CHK-009 y CUS-CHK-027 siguen vigentes); ambas cosas están en los defectos de la capacidad.
