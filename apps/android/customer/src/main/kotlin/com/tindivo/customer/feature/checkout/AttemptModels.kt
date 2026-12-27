@@ -16,9 +16,10 @@ enum class AttemptPhase {
  * El intento de pedido de una cuenta: su clave, la huella de la bolsa del último envío y cómo quedó.
  *
  * @param sentAtEpochMs cuándo salió el último envío; `null` solo en un registro que nunca se envió.
- * @param lastResponseDefinitive la última respuesta fue un 2xx o un 4xx: no queda ninguna petición en vuelo.
+ * @param lastResponseDefinitive la última respuesta fue un 2xx o un 4xx: no hay que esperar para reenviar.
  * @param earlierFingerprints las huellas de los envíos ANTERIORES con esta clave que quedaron sin respuesta cierta:
- *   cualquiera de ellos pudo crear el pedido, y entonces no es el de la bolsa del último envío.
+ *   cualquiera de ellos pudo crear el pedido, y entonces no es el de la bolsa del último envío. También la del último,
+ *   si su rechazo llegó tras un reenvío automático ([com.tindivo.core.network.ApiResult.Failure.afterResend]).
  */
 data class Attempt(
     val key: String,

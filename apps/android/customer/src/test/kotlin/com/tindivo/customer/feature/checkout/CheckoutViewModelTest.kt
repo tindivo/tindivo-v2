@@ -761,6 +761,39 @@ class CheckoutViewModelTest : CheckoutHarness() {
         }
 
     @Test
+    fun `si el reenvio automatico dice cerrado pero la primera copia crea el pedido, no vacia la bolsa nueva`() =
+        runTest(dispatcher) {
+            val closed = "El restaurante está cerrado ahora. Abre hoy a las 18:00."
+            val first =
+                ArrayDeque(
+                    listOf(
+                        reply(503, problem(503, "internal_error", "x")),
+                        reply(409, problem(409, "conflict", closed)),
+                    ),
+                )
+            handlers["POST /customer/orders"] = { first.removeFirst() }
+            lookup.next = LookupResult.NotFound
+            val vm = ready()
+            vm.confirm()
+            advanceUntilIdle()
+            assertEquals(2, orders().size)
+
+            // Cambia de bolsa; mientras sale, la primera copia de la anterior termina y crea su pedido.
+            fillCart(quantity = 3)
+            handlers["POST /customer/orders"] = {
+                lookup.next = LookupResult.Created(liveOrder())
+                reply(409, problem(409, "idempotency_conflict", "La clave ya se usó con otra petición."))
+            }
+            vm.confirm()
+            advanceUntilIdle()
+
+            assertEquals(3, orders().size)
+            assertNull(vm.state.value.createdOrderId)
+            assertEquals(CheckoutPhase.Reconcile, vm.state.value.phase)
+            assertEquals(cart(quantity = 3).fingerprint(), cartStore.current()?.fingerprint())
+        }
+
+    @Test
     fun `si no se puede saber como esta el pedido de ayer, no se dice que llego`() =
         runTest(dispatcher) {
             uncertainSinceYesterday("otra-bolsa")

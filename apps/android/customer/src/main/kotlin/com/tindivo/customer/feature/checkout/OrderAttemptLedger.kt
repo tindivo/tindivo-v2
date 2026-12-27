@@ -347,7 +347,7 @@ class OrderAttemptLedger(
         val error = (result as ApiResult.Failure).error
         return when (result.toAttemptOutcome()) {
             AttemptOutcome.Rejected -> {
-                markUncertain(accountId, key, definitive = true)
+                markUncertain(accountId, key, definitive = true, mayHaveCreated = result.afterResend)
                 PlaceResult.Failed(error)
             }
 
@@ -391,17 +391,26 @@ class OrderAttemptLedger(
         }
     }
 
-    // Solo si la clave guardada sigue siendo la que se envió: una respuesta atrasada no cierra otro intento.
+    // Solo si la clave guardada sigue siendo la que se envió: una respuesta atrasada no cierra otro intento. Con
+    // [mayHaveCreated] el rechazo es de un reenvío automático y una copia anterior de este mismo envío pudo seguir en curso:
+    // no se espera (la clave es la misma, así que no se duplica nada), pero su bolsa queda entre las que pudieron crearlo.
     private suspend fun markUncertain(
         accountId: String,
         key: UUID,
         definitive: Boolean,
+        mayHaveCreated: Boolean = false,
     ) = update { ledger ->
         val current = ledger.attempts[accountId]
         if (current?.key != key.toString()) {
             ledger
         } else {
-            val next = current.copy(phase = AttemptPhase.Uncertain, lastResponseDefinitive = definitive)
+            val earlier = current.earlierFingerprints
+            val next =
+                current.copy(
+                    phase = AttemptPhase.Uncertain,
+                    lastResponseDefinitive = definitive,
+                    earlierFingerprints = if (mayHaveCreated) earlier + current.cartFingerprint else earlier,
+                )
             ledger.copy(attempts = ledger.attempts + (accountId to next))
         }
     }
@@ -436,7 +445,10 @@ class OrderAttemptLedger(
     }
 }
 
-/** Las bolsas de los envíos hechos hasta ahora con esta clave que pudieron crear el pedido: un rechazo no crea nada. */
+/**
+ * Las bolsas de los envíos hechos hasta ahora con esta clave que pudieron crear el pedido. Un rechazo no crea nada,
+ * salvo que llegara tras un reenvío automático: entonces su bolsa ya está en [Attempt.earlierFingerprints].
+ */
 private fun Attempt.possibleCreators(): Set<String> =
     if (lastResponseDefinitive) earlierFingerprints else earlierFingerprints + cartFingerprint
 

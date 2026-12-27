@@ -233,6 +233,53 @@ class OrderAttemptLedgerConsumeTest : LedgerTestBase() {
             assertEquals(listOf(cart("y").fingerprint()), consumer.fingerprints)
         }
 
+    /** Un rechazo que llegó tras un reenvío automático: la primera copia pudo seguir en curso y crear el pedido. */
+    private val refusedAfterResend = known(ApiErrorCode.ValidationError, 422).copy(afterResend = true)
+
+    @Test
+    fun `A-2 si x se rechazo tras un reenvio y despues si se creo, el conflicto de y no vacia la bolsa de ahora`() =
+        runTest {
+            ledger().place(A, cart("x"), {}, Sender(refusedAfterResend)::send)
+            lookup.first += LookupResult.NotFound
+            lookup.next = LookupResult.Created(order)
+            val consumer = Consumer()
+            val sender = Sender(known(ApiErrorCode.IdempotencyConflict, 409))
+
+            val result = ledger().place(A, cart("y"), consumer::onCreated, sender::send)
+
+            assertEquals("Nadie espera: el siguiente toque se envía ya", listOf(key(1)), sender.keys)
+            assertEquals(PlaceResult.EarlierOrderArrived, result)
+            assertTrue(consumer.fingerprints.isEmpty())
+        }
+
+    @Test
+    fun `A-2 si x se rechazo tras un reenvio, un corte de y tampoco dice de cual es el pedido`() =
+        runTest {
+            ledger().place(A, cart("x"), {}, Sender(refusedAfterResend)::send)
+            lookup.next = LookupResult.NotFound
+            ledger().place(A, cart("y"), {}, Sender(network)::send)
+            lookup.next = LookupResult.Created(order)
+            val consumer = Consumer()
+
+            val result = ledger().place(A, cart("y"), consumer::onCreated, Sender()::send)
+
+            assertEquals(PlaceResult.EarlierOrderArrived, result)
+            assertTrue(consumer.fingerprints.isEmpty())
+        }
+
+    @Test
+    fun `A-2 si x se rechazo tras un reenvio y despues si se creo, con la misma bolsa se abre`() =
+        runTest {
+            ledger().place(A, cart("x"), {}, Sender(refusedAfterResend)::send)
+            lookup.next = LookupResult.Created(order)
+            val consumer = Consumer()
+
+            val result = ledger().place(A, cart("x"), consumer::onCreated, Sender()::send)
+
+            assertEquals(PlaceResult.AlreadyCreated(order), result)
+            assertEquals(listOf(cart("x").fingerprint()), consumer.fingerprints)
+        }
+
     @Test
     fun `un idempotency_conflict con created consume con la huella del intento antes de olvidar`() =
         runTest {

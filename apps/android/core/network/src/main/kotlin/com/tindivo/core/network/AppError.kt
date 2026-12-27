@@ -96,7 +96,12 @@ sealed interface ApiResult<out T> {
         val data: T,
     ) : ApiResult<T>
 
+    /**
+     * @param afterResend antes de esta respuesta, [RetryInterceptor] ya había enviado la misma petición sin respuesta cierta
+     *   (un corte, un 5xx o un 429). [error] habla del último envío: el anterior puede seguir en curso en el servidor.
+     */
     data class Failure(
         val error: AppError,
+        val afterResend: Boolean = false,
     ) : ApiResult<Nothing>
 }
