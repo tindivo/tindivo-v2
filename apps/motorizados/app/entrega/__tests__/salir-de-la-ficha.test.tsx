@@ -55,7 +55,7 @@ vi.mock('@/components/home/courier-steps', async (original) => ({
     return 'ok'
   },
   ProblemSheet: (p: { onRelease: () => void; onFail: (r: 'other') => void }) => (
-    <div role="dialog">
+    <div role="dialog" aria-label="No se pudo">
       <button type="button" onClick={() => p.onRelease()}>
         soltar
       </button>
