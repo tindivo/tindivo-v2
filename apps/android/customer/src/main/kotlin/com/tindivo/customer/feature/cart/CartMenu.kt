@@ -13,8 +13,18 @@ class CartMenu(
     val items: Map<String, CartMenuItem>,
     /** El negocio pasó a modo catálogo: solo recibe pedidos por WhatsApp. */
     val catalogOnly: Boolean,
-    /** Si el negocio atiende en el instante dado (horario de Lima y confirmación de la jornada). */
-    val isOpenAt: (Instant) -> Boolean,
+    /** Si el negocio está cerrado en el instante dado, cuándo abre; `null` si atiende (horario de Lima y jornada). */
+    val closedAt: (Instant) -> BagClosed?,
+)
+
+/** El negocio de la bolsa está cerrado. Lo mismo que dice su carta: la próxima apertura, si se sabe. */
+data class BagClosed(
+    /** `HH:MM`, o `null` si no hay próxima apertura o hoy todavía no confirmó que atiende: no se inventa una hora. */
+    val opensAt: String?,
+    /** 0 = hoy, 1 = mañana… */
+    val daysAhead: Int,
+    /** «sáb», para cuando no es hoy ni mañana. */
+    val opensDay: String?,
 )
 
 class CartMenuItem(

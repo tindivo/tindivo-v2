@@ -40,11 +40,11 @@ import com.tindivo.customer.R
 internal fun CheckoutBottomBar(
     state: CheckoutUiState,
     form: CheckoutFormActions,
+    confirm: ConfirmWithLocation,
     openSheet: (CheckoutSheet) -> Unit,
     goToPayment: () -> Unit,
 ) {
     val cta = state.cta
-    val confirm = rememberConfirmWithLocation(state, form.onConfirm)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -119,7 +119,8 @@ private fun onCta(
 /**
  * La línea bajo el botón: el envío y el medio de pago («Incluye S/ 4.00 de envío · Yape o Plin al recibir»), para que
  * el importe del botón no quede sin explicación. El envío sale de la cotización tal como la dio el servidor; sin
- * cotización (o en recojo) se dice solo el pago.
+ * cotización (o en recojo) se dice solo el pago. Con un método puesto, propuesto o elegido, su nombre sale SIEMPRE: nada
+ * se confirma sin que se lea junto al botón, y por eso el `when` no tiene `else` (Jesús, 2026-12-26).
  */
 @Composable
 private fun supportLine(state: CheckoutUiState): String? {
@@ -129,7 +130,7 @@ private fun supportLine(state: CheckoutUiState): String? {
             PayMethod.Prepaid -> stringResource(R.string.checkout_sub_pay_prepaid)
             PayMethod.Cash -> stringResource(R.string.checkout_sub_pay_cash)
             PayMethod.Yape -> stringResource(R.string.checkout_sub_pay_yape)
-            else -> null
+            null -> null
         }
     val shipping =
         when {

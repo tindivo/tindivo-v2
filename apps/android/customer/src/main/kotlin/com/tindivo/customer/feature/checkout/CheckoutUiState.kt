@@ -248,8 +248,9 @@ sealed interface Cta {
 }
 
 /**
- * Lo que falta se resuelve en la sección de pago: el botón baja hasta ella. Ningún método se preselecciona (decisión
- * de Jesús, 2026-11-23: toca dinero); la persona elige cada vez.
+ * Lo que falta se resuelve en la sección de pago: el botón baja hasta ella. El método puede venir propuesto ([defaultPayMethod],
+ * D-50: el del último pedido, si este lo permite); el monto del efectivo no, así que [Cta.NeedCash] sale siempre que se
+ * propone efectivo (decisión de Jesús, 2026-12-26, que cambia la del 2026-11-23).
  */
 val Cta.goesToPayment: Boolean get() = this == Cta.NeedPay || this == Cta.NeedCash
 

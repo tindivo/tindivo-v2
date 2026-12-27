@@ -3,6 +3,8 @@ package com.tindivo.customer.feature.checkout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -278,6 +281,11 @@ private fun DriverNote(
     state: CheckoutUiState,
     form: CheckoutFormActions,
 ) {
+    // La ayuda sale al escribir: vacía y sin foco, solo empujaba «¿Cómo pagas?» fuera de la vista.
+    val interaction = remember { MutableInteractionSource() }
+    val writing = interaction.collectIsFocusedAsState().value || state.note.isNotEmpty()
+    val support: (@Composable () -> Unit)? =
+        if (writing) ({ Text(stringResource(R.string.checkout_note_support)) }) else null
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -288,7 +296,8 @@ private fun DriverNote(
             onValueChange = form.onNote,
             label = { Text(stringResource(R.string.checkout_note_label)) },
             placeholder = { Text(stringResource(R.string.checkout_note_hint)) },
-            supportingText = { Text(stringResource(R.string.checkout_note_support)) },
+            supportingText = support,
+            interactionSource = interaction,
             modifier = Modifier.weight(1f),
         )
     }

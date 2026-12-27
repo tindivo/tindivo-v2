@@ -46,7 +46,10 @@ data class CartLineUi(
     val minusRemoves: Boolean get() = quantity <= 1
 }
 
-/** Qué hace «Continuar» (CUS-CRT-005, CUS-CRT-009): solo avanza con [Ready]; en cualquier otro caso se dice por qué. */
+/**
+ * Qué hace el botón de la bolsa (CUS-CRT-005, CUS-CRT-009): solo avanza al pago con [Ready]; en cualquier otro caso dice
+ * por qué no y, si hay algo que hacer, lleva a hacerlo.
+ */
 enum class ContinueGate {
     Ready,
 
@@ -56,7 +59,7 @@ enum class ContinueGate {
     /** La carta no respondió: «Reintentar». */
     Retry,
 
-    /** Hay líneas que ya no se pueden pedir: se avisa en cada una y no se avanza hasta quitarlas. */
+    /** Hay líneas que ya no se pueden pedir: el botón lleva a la primera y no se avanza hasta quitarlas. */
     InvalidLines,
 
     /** Hay una línea con un importe que no se puede mostrar: «—» y no se avanza hasta quitarla. */
@@ -65,7 +68,7 @@ enum class ContinueGate {
     /** El negocio pasó a modo catálogo: solo recibe pedidos por WhatsApp. */
     CatalogOnly,
 
-    /** El negocio está cerrado ahora. */
+    /** El negocio está cerrado ahora: se dice cuándo abre y se ofrecen otros, con la bolsa guardada. */
     Closed,
 }
 
@@ -93,7 +96,17 @@ sealed interface CartUiState {
         val lines: List<CartLineUi>,
         val subtotal: String,
         val gate: ContinueGate = ContinueGate.Ready,
-    ) : CartUiState
+        /** Con [ContinueGate.Closed]: cuándo abre. */
+        val closed: BagClosed? = null,
+    ) : CartUiState {
+        /** Todo lo que impide pedir es un plato agotado: solo entonces «quita lo agotado» es toda la verdad. */
+        val onlySoldOut: Boolean
+            get() =
+                lines.mapNotNull { it.issue }.let {
+                    it.isNotEmpty() &&
+                        it.all { issue -> issue == LineIssue.SoldOut }
+                }
+    }
 }
 
 /** La bolsa para enseñársela a [viewer], la cuenta para la que se abrió (`null`, un invitado). */
@@ -162,16 +175,21 @@ internal fun CartUiState.checkedAgainst(
             )
         }
     val unreadable = issues.values.any { it == LineIssue.PriceUnavailable }
-    val closed = !ready.menu.isOpenAt(now)
+    val closed = ready.menu.closedAt(now)
     val gate =
         when {
             ready.menu.catalogOnly -> ContinueGate.CatalogOnly
-            closed -> ContinueGate.Closed
+            closed != null -> ContinueGate.Closed
             unreadable -> ContinueGate.UnreadableAmount
             issues.isNotEmpty() -> ContinueGate.InvalidLines
             else -> ContinueGate.Ready
         }
-    return copy(lines = checkedLines, subtotal = if (unreadable) UNAVAILABLE_AMOUNT else subtotal, gate = gate)
+    return copy(
+        lines = checkedLines,
+        subtotal = if (unreadable) UNAVAILABLE_AMOUNT else subtotal,
+        gate = gate,
+        closed = closed,
+    )
 }
 
 @HiltViewModel

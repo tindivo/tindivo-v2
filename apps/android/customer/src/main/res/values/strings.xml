@@ -157,11 +157,13 @@
     <string name="cart_price_unavailable_a11y">Precio no disponible</string>
     <string name="cart_notice_menu_unavailable">No pudimos revisar la carta. Toca Reintentar.</string>
     <string name="cart_notice_amount_unavailable">No podemos mostrar un precio. Intenta de nuevo en un rato.</string>
-    <!-- Solo lo lee TalkBack con «Continuar» apagado por líneas inválidas: texto PENDIENTE de aprobación de Jesús -->
-    <string name="cart_continue_invalid_a11y">quita los productos marcados para continuar</string>
+    <!-- El botón de la bolsa nunca es un callejón (textos aprobados por Jesús, 2026-12-26). «Revisa tu bolsa» ya existía. -->
+    <string name="cart_continue_remove_sold_out">Quita lo agotado para continuar</string>
+    <string name="cart_continue_review">Revisa tu bolsa</string>
     <string name="cart_continue_loading">Cargando…</string>
     <string name="cart_continue_retry">Reintentar</string>
-    <string name="cart_continue_closed">El restaurante está cerrado ahora</string>
+    <string name="cart_closed_saved">%1$s. Tu bolsa se queda guardada.</string>
+    <string name="cart_see_other_businesses">Ver otros restaurantes</string>
     <string name="cart_continue_catalog_only">Este restaurante solo recibe pedidos por WhatsApp</string>
 
     <string name="error_network">Sin conexión. Revisa tu internet e inténtalo de nuevo.</string>
@@ -689,7 +691,9 @@
     <string name="checkout_gps_title">No pudimos leer tu ubicación</string>
     <string name="checkout_gps_body_permission">Sin permiso de ubicación no podemos confirmar que estás en la zona de reparto para que pagues al recibir. Actívalo en Ajustes y vuelve a intentar.</string>
     <string name="checkout_gps_open_settings">Abrir Ajustes</string>
-    <string name="checkout_location_reason">Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
+    <!-- En la barra, una sola línea (aprobada por Jesús, 2026-12-26); el resto, en la sección de pago. -->
+    <string name="checkout_location_reason">Comparte tu ubicación para poder pagar al recibir.</string>
+    <string name="checkout_location_detail">Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.</string>
     <string name="checkout_gps_body_signal">Tu teléfono no dio una ubicación a tiempo: sal al patio o acércate a una ventana.</string>
     <string name="checkout_gps_after_retry">Sigue sin ubicación o sin conexión. Puedes intentar otra vez, pagar por adelantado o continuar sin ubicación.</string>
     <string name="checkout_gps_retry">Intentar de nuevo</string>
@@ -758,7 +762,7 @@
     <string name="prepay_already_paid">¿Ya pagaste? Sube tu captura</string>
     <!-- El celular perdió el registro de capturas, o no lo puede leer ni escribir (C1D-005). Textos aprobados por Jesús el 2026-12-25. -->
     <string name="prepay_record_unknown_body">Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.</string>
-    <!-- Se quiso mandar una captura y no llegó (C1D-003): texto PENDIENTE de aprobación de Jesús -->
+    <!-- Se quiso mandar una captura y no llegó (C1D-003): texto aprobado por Jesús el 2026-12-26 -->
     <string name="prepay_not_sent_title">Tu captura no se envió</string>
     <string name="prepay_not_paid_yet">Todavía no pagué</string>
     <string name="prepay_not_paid_blocked">Tu celular no pudo guardar tu respuesta. Libera espacio e inténtalo de nuevo.</string>
@@ -796,7 +800,7 @@
     <string name="prepay_change">Cambiar</string>
     <string name="prepay_send">Enviar comprobante</string>
     <string name="prepay_sending">Subiendo…</string>
-    <!-- Salir de la pantalla corta el envío: texto PENDIENTE de aprobación de Jesús -->
+    <!-- Salir de la pantalla corta el envío: texto aprobado por Jesús el 2026-12-26 -->
     <string name="prepay_sending_stay">No salgas todavía.</string>
     <string name="prepay_sent">Recibimos tu comprobante. El negocio lo está revisando.</string>
     <string name="prepay_retry">Reintentar</string>

@@ -2,6 +2,7 @@ package com.tindivo.customer.di
 
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.CatalogRepository
+import com.tindivo.customer.feature.cart.BagClosed
 import com.tindivo.customer.feature.cart.CartMenu
 import com.tindivo.customer.feature.cart.CartMenuGroup
 import com.tindivo.customer.feature.cart.CartMenuItem
@@ -10,8 +11,8 @@ import com.tindivo.customer.feature.cart.CartMenuSource
 import com.tindivo.customer.feature.cart.ModifierGroupRule
 import com.tindivo.customer.feature.catalog.business.BusinessDetailUi
 import com.tindivo.customer.feature.catalog.business.MenuItemUi
-import com.tindivo.customer.feature.catalog.business.OpenStatus
-import com.tindivo.customer.feature.catalog.business.openStatus
+import com.tindivo.customer.feature.catalog.business.OrderingMode
+import com.tindivo.customer.feature.catalog.business.orderingModeFor
 import com.tindivo.customer.feature.catalog.business.toDetail
 import dagger.Module
 import dagger.Provides
@@ -43,7 +44,14 @@ internal fun BusinessDetailUi.toCartMenu(): CartMenu =
     CartMenu(
         items = categories.flatMap { it.items }.associate { it.id.lowercase(Locale.ROOT) to it.toCartMenuItem() },
         catalogOnly = catalogOnly,
-        isOpenAt = { now -> openStatus(schedule, now, openingConfirmed) !is OpenStatus.Closed },
+        closedAt = { now -> (orderingModeFor(this, now) as? OrderingMode.Closed)?.toBagClosed() },
+    )
+
+private fun OrderingMode.Closed.toBagClosed(): BagClosed =
+    BagClosed(
+        opensAt = status.opensAt.takeUnless { status.notConfirmed },
+        daysAhead = status.daysAhead,
+        opensDay = opensDay,
     )
 
 private fun MenuItemUi.toCartMenuItem(): CartMenuItem =

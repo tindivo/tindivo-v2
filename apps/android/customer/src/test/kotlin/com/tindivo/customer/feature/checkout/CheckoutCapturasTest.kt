@@ -18,7 +18,7 @@ import java.math.BigDecimal
  * efectivo con vuelto y pago adelantado (CHK-01, CHK-07, CHK-08, CHK-09, CHK-14). Los dos últimos se capturan con el
  * bloque «¿Cómo pagas?» arriba, que es lo que cambia.
  */
-abstract class CheckoutCapturasBase(
+abstract class CheckoutCapturasDatos(
     perfil: PerfilCaptura,
 ) : CapturaV31(perfil) {
     private val casa =
@@ -34,7 +34,7 @@ abstract class CheckoutCapturasBase(
             isDefault = true,
         )
 
-    private fun cotizacion(
+    protected fun cotizacion(
         envio: String,
         total: String,
         opciones: List<PayOption>,
@@ -60,10 +60,10 @@ abstract class CheckoutCapturasBase(
         )
 
     // Cliente nuevo: las tres a la vez; la fila digital muestra Prepaid solo si es lo elegido.
-    private val todas = confiable + PayOption(PayMethod.Prepaid, available = true, unavailableReason = null)
+    protected val todas = confiable + PayOption(PayMethod.Prepaid, available = true, unavailableReason = null)
 
     // No confiable (CA-CHK-P2): el efectivo y Yape quedan apagados con su motivo y solo queda pagar por adelantado.
-    private val soloAdelantado =
+    protected val soloAdelantado =
         listOf(
             PayOption(PayMethod.Cash, available = false, unavailableReason = "prepay_required"),
             PayOption(PayMethod.Yape, available = false, unavailableReason = "prepay_required"),
@@ -97,7 +97,7 @@ abstract class CheckoutCapturasBase(
             quoteStatus = QuoteStatus.Ready,
         )
 
-    private val recojo =
+    protected val recojo =
         delivery.copy(
             method = DeliveryChoice.Pickup,
             pay = PayMethod.Prepaid,
@@ -128,7 +128,7 @@ abstract class CheckoutCapturasBase(
             sheets = CheckoutSheetActions({}, {}, {}, {}, {}, {}, onProfileCompleted = {}),
         )
 
-    private val alPago: ComposeContentTestRule.() -> Unit = {
+    protected val alPago: ComposeContentTestRule.() -> Unit = {
         onNode(hasScrollToKeyAction()).performScrollToKey("payment")
     }
 
@@ -145,7 +145,12 @@ abstract class CheckoutCapturasBase(
             CheckoutScreen(state = estado, actions = sinAcciones, form = sinFormulario, sessionSignedIn = { true })
         }
     }
+}
 
+/** Los estados del checkout que se capturan en teléfono y en tablet. */
+abstract class CheckoutCapturasBase(
+    perfil: PerfilCaptura,
+) : CheckoutCapturasDatos(perfil) {
     @Test
     fun `CHK-01 delivery con Yape o Plin al recibir`() = checkout("delivery", delivery)
 
@@ -191,6 +196,26 @@ abstract class CheckoutCapturasBase(
 class CheckoutCapturasTelefonoTest : CheckoutCapturasBase(PerfilCaptura.Telefono) {
     @Test
     fun `T-06 checkout con letra grande`() = checkout("delivery", delivery, escalaDeFuente = LETRA_GRANDE)
+}
+
+/** El teléfono angosto: qué se ve de «¿Cómo pagas?» sin bajar y el detalle de la ubicación en la sección de pago. */
+@Config(qualifiers = "w360dp-h800dp-xhdpi")
+class CheckoutAngostoCapturasTest : CheckoutCapturasDatos(PerfilCaptura.Angosto) {
+    private val efectivoPropuesto = delivery.copy(pay = PayMethod.Cash, cash = CashChoice.None)
+
+    @Test
+    fun `CA-CHK-14 al abrir, con el metodo del ultimo pedido`() = checkout("delivery", delivery)
+
+    @Test
+    fun `T-06 al abrir, con letra grande`() = checkout("delivery", delivery, escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `T-06 la seccion de pago con letra grande`() =
+        checkout("pago", delivery, escalaDeFuente = LETRA_GRANDE, antes = alPago)
+
+    @Test
+    fun `CA-CHK-14 efectivo propuesto, sin ningun monto elegido`() =
+        checkout("efectivo_propuesto", efectivoPropuesto, antes = alPago)
 }
 
 @Config(qualifiers = QUALIFIERS_TABLET)

@@ -8,11 +8,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,7 +44,7 @@ internal fun confirmReasonVisible(
     granted: Boolean,
 ): Boolean = needsLocation && !asked && !granted
 
-/** El toque de «Confirmar pedido» y si hay que mostrar antes la línea que explica para qué se pide la ubicación. */
+/** El toque de «Confirmar pedido» y si hay que decir antes para qué se pide la ubicación (barra y sección de pago). */
 internal class ConfirmWithLocation(
     val onClick: () -> Unit,
     val showReason: Boolean,
@@ -110,31 +108,36 @@ internal fun rememberConfirmWithLocation(
 }
 
 /**
- * Para qué se usa la ubicación, en una tarjeta informativa encima del botón y hasta que se pregunta. No dice cuándo ni
- * cuántas veces se lee: con el permiso ya dado se lee al abrir el checkout, y otra vez si esa lectura caducó (C2-004). La
+ * Para qué se usa la ubicación, en una línea encima del botón y hasta que se pregunta: lo demás va en la sección de
+ * pago ([LocationDetail]), para que la barra no tape cómo se paga (Jesús, 2026-12-26). No dice cuándo ni cuántas veces se
+ * lee: con el permiso ya dado se lee al abrir el checkout, y otra vez si esa lectura caducó (C2-004). La
  * ubicación es una de las evidencias para validar el pago al recibir (`antifraude.md`), pero no la única: un cliente
- * conocido paga al recibir sin ella, y el GPS mide la distancia al punto de entrega, no una «zona». Por eso el texto
+ * conocido paga al recibir sin ella, y el GPS mide la distancia al punto de entrega, no una «zona». Por eso el detalle
  * dice que se puede pedir igual. La de direcciones ([com.tindivo.customer.feature.addresses.LocationReasonLine])
  * conserva la suya, que ahí sí es «llegar a tu puerta».
  */
 @Composable
 internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
-    Surface(
+    // Sin tarjeta: así cabe en una línea a 360 dp y la barra no tapa cómo se paga.
+    Row(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Decorativo: el texto de al lado ya lo dice todo.
-            Icon(imageVector = TindivoIcons.Place, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(text = stringResource(R.string.checkout_location_reason), style = MaterialTheme.typography.bodySmall)
-        }
+        // Decorativo: el texto de al lado ya lo dice todo.
+        Icon(imageVector = TindivoIcons.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+        Text(text = stringResource(R.string.checkout_location_reason), style = MaterialTheme.typography.bodySmall)
     }
+}
+
+/** El resto de la explicación, en la sección de pago: qué se lee y que sin ella también se puede pedir. */
+@Composable
+internal fun LocationDetail() {
+    Text(
+        text = stringResource(R.string.checkout_location_detail),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 private fun hasLocationPermission(context: Context): Boolean =

@@ -45,11 +45,15 @@ import com.tindivo.customer.support.accountErrorHelpLink
 import com.tindivo.customer.support.openSafely
 import com.tindivo.customer.ui.NumberedStep
 
-/** «¿Cómo pagas?»: dos filas como máximo, Efectivo y Yape o Plin, sin grupos (CUS-CHK-024). */
+/**
+ * «¿Cómo pagas?»: dos filas como máximo, Efectivo y Yape o Plin, sin grupos (CUS-CHK-024). [explainLocation]: aún falta
+ * pedir la ubicación para pagar al recibir, y al final se dice para qué es.
+ */
 internal fun LazyListScope.paymentSection(
     state: CheckoutUiState,
     form: CheckoutFormActions,
     titleFocus: FocusRequester = FocusRequester(),
+    explainLocation: Boolean = false,
 ) {
     item(key = PAYMENT_ITEM_KEY) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -76,6 +80,7 @@ internal fun LazyListScope.paymentSection(
                 if (state.pay == PayMethod.Cash && !state.isPickup && rules != null) {
                     CashSelector(total = quote.total, rules = rules, choice = state.cash, onChoice = form.onSelectCash)
                 }
+                if (explainLocation) LocationDetail()
             }
         }
     }
