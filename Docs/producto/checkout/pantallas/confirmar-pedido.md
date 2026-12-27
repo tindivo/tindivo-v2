@@ -64,7 +64,8 @@ codigo:
 | El total cambió (Android y web) | No se envía. Ya con los montos nuevos: «El total cambió a S/ [TOTAL]. Revísalo y vuelve a confirmar.» | CUS-CHK-007, CA-CHK-14 |
 | Las opciones cambiaron | La app lo dice y pide revisar antes de volver a confirmar | CUS-CHK-007 |
 | Enviando | Botón con progreso; no se puede tocar dos veces; misma `Idempotency-Key` si hay que reintentar | CUS-CHK-010 |
-| No sabemos si el pedido llegó | Android: aviso para revisar «Mis pedidos» antes de repetir. Web: «No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.», con el mismo botón, también después de recargar; si consta que llegó y no se sabe cuál es, «Tu pedido sí se envió.» y «Ver mis pedidos»; si entró otra cuenta, «No sabemos si tu pedido anterior llegó» y «Cambiar de cuenta» | CUS-CHK-010, CA-CHK-14 |
+| Ya hay un pedido activo en ese restaurante (web) | «Ya tienes un pedido activo en este restaurante. Espera a que termine antes de hacer uno nuevo.» y, en lugar del botón de confirmar, «Ver mis pedidos»; la bolsa se queda | CUS-CAT-018, CA-CHK-14 |
+| No sabemos si el pedido llegó | Android: aviso para revisar «Mis pedidos» antes de repetir. Web: «No sabemos si el pedido entró. Vuelve a tocar el botón: si ya entró, no se duplica.», con el mismo botón, también después de recargar; si consta que llegó y no se sabe cuál es, «Tu pedido sí se envió.» y «Ver mis pedidos»; si además no consta que sea lo de la bolsa, «Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?», con «Ver mis pedidos» y «Ya revisé, hacer este pedido»; si entró otra cuenta, «No sabemos si tu pedido anterior llegó» y «Cambiar de cuenta» | CUS-CHK-010, CA-CHK-14 |
 
 ## Movimiento
 

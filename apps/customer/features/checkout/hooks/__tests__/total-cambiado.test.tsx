@@ -626,7 +626,10 @@ it('en el aparato no queda nada de la persona ni de lo que pidió', async () => 
   await p.tocar('Confirmar pedido')
   expect(Object.keys(localStorage).filter((k) => !antes.has(k))).toEqual([PENDIENTE])
   const guardado = localStorage.getItem(PENDIENTE) ?? ''
-  expect(Object.keys(JSON.parse(guardado)['cliente-a']).sort()).toEqual(['at', 'bag', 'key'])
+  expect(JSON.parse(guardado)['cliente-a']).toEqual({
+    key: expect.any(String),
+    sends: [{ bag: expect.any(String), at: expect.any(Number) }],
+  })
   for (const dato of ['Ana', '987654321', 'Jr. Lima', 'parque', '-9.17', '-78.28', 'plato-1']) {
     expect(guardado).not.toContain(dato)
   }
@@ -645,6 +648,133 @@ it('si la API ya dice el estado, no se pregunta por otra ruta', async () => {
   await p.tocar('Confirmar pedido')
   expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
   expect(red.llegaron.some((l) => l.includes('/public/orders/'))).toBe(false)
+})
+
+describe('salir de la cuenta con un envío sin respuesta', () => {
+  it.each([
+    ['este aparato', 'signOutDevice'],
+    ['todos', 'signOutEverywhereDevice'],
+  ] as const)('sí se había creado; sale (%s), vuelve a entrar y confirma: se abre ese, no sale otro', async (_n, salir) => {
+    servidor.pierdeRespuesta = true
+    await (await abrirCheckout()).tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    expect(await (await import('@/lib/sign-out'))[salir]('cliente-a')).toBe('ok')
+
+    entra('cliente-a')
+    const p = await recargar()
+    await p.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.bolsa()).toBe(0)
+  })
+})
+
+describe('dos bolsas con la misma clave y ninguna tuvo respuesta', () => {
+  const SI_LLEGO = 'Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?'
+  const OTRO = 'Ya revisé, hacer este pedido'
+
+  async function perderDos() {
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido')
+    Object.assign(servidor, { sinLlegar: false, pierdeRespuesta: true })
+    await p.agregar()
+    await p.tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    expect(servidor.pedidos.size).toBe(1)
+    return p
+  }
+
+  it('no se abre ni se vacía nada, y confirmar otra vez no crea otro aunque recargue o vaya a sus pedidos', async () => {
+    let p = await perderDos()
+    for (let vez = 0; vez < 2; vez += 1) {
+      await p.tocar('Confirmar pedido')
+      expect(p.aviso()).toBe(SI_LLEGO)
+      expect(p.botones().some((b) => b.includes('Confirmar pedido'))).toBe(false)
+      await p.tocar('Ver mis pedidos')
+      expect(ir.replace.mock.calls.at(-1)).toEqual(['/pedidos'])
+      expect(p.bolsa()).toBe(2)
+      p = await recargar()
+    }
+    expect(servidor.pedidos.size).toBe(1)
+    expect(servidor.envios).toHaveLength(2)
+  })
+
+  it('otro sale solo si la persona dice que lo quiere', async () => {
+    const p = await perderDos()
+    await p.tocar('Confirmar pedido')
+    await p.tocar(OTRO)
+    expect(servidor.pedidos.size).toBe(2)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO02']])
+    expect(p.bolsa()).toBe(0)
+    expect(localStorage.getItem(PENDIENTE)).toBeNull()
+  })
+
+  it('contra una API sin la ruta: lo mismo', async () => {
+    red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+    const p = await perderDos()
+    await p.agregar()
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(SI_LLEGO)
+    await p.tocar('Ver mis pedidos')
+    expect(p.bolsa()).toBe(3)
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+  })
+})
+
+describe('dos pestañas', () => {
+  it('a una le dicen que no mientras la otra se queda sin respuesta: la otra no manda otro', async () => {
+    red.responde['/customer/orders/attempts/'] = () => new Response('<html>', { status: 404 })
+    const respuesta = pausa<Response>()
+    red.responde['/customer/orders'] = () => respuesta.espera
+    const una = await abrirCheckout()
+    const cerrarUna = cerrar
+    await una.tocar('Confirmar pedido')
+
+    red.responde['/customer/orders'] = crea
+    servidor.pierdeRespuesta = true
+    const otra = await abrirCheckout(undefined, true)
+    await otra.tocar('Confirmar pedido')
+    expect(otra.aviso()).toBe(NO_SE_SABE)
+    servidor.pierdeRespuesta = false
+
+    respuesta.soltar(problema(422, 'validation_error', 'Está cerrado'))
+    await una.espera()
+    expect(una.aviso()).toBe('Está cerrado')
+    cerrarUna()
+
+    await (await recargar()).tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+  })
+
+  it('la otra ya abrió el pedido: esta, que se quedó con la duda, no lo repite', async () => {
+    servidor.pierdeRespuesta = true
+    const una = await abrirCheckout()
+    const cerrarUna = cerrar
+    await una.tocar('Confirmar pedido')
+    servidor.pierdeRespuesta = false
+    await (await abrirCheckout(undefined, true)).tocar('Confirmar pedido')
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+
+    await una.tocar('Confirmar pedido')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(una.aviso()).toBe('Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?')
+    cerrarUna()
+  })
+})
+
+it('ya hay un pedido activo ahí: se dice, y lo único que queda es ir a verlo, con la bolsa como está', async () => {
+  const ACTIVO =
+    'Ya tienes un pedido activo en este restaurante. Espera a que termine antes de hacer uno nuevo.'
+  red.responde['/customer/orders'] = () => problema(422, 'validation_error', ACTIVO)
+  const p = await abrirCheckout()
+  await p.tocar('Confirmar pedido')
+  expect(p.aviso()).toBe(ACTIVO)
+  expect(p.botones().some((b) => b.includes('Confirmar pedido'))).toBe(false)
+  await p.tocar('Ver mis pedidos')
+  expect(ir.replace.mock.calls).toEqual([['/pedidos']])
+  expect(p.bolsa()).toBe(1)
 })
 
 describe('un envío sin respuesta y entra otra cuenta', () => {

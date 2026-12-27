@@ -23,11 +23,11 @@ import { getLocationValidation, haversineKm } from '@/lib/coverage'
 import {
   type Answer,
   type Found,
-  forgetAttempt,
   type Next,
   type OrderServer,
   type PlacedOrder,
   readAttempt,
+  releaseAttempt,
   resumeOrder,
   sendOrder,
 } from '@/lib/order-attempt'
@@ -46,6 +46,16 @@ const UNKNOWN =
 
 /** El pedido de antes existe y no se sabe cuál es. Va con «Ver mis pedidos». */
 export const ALREADY_SENT = 'Tu pedido sí se envió.'
+
+/** Lo mismo, y además no se sabe si es lo que hay en la bolsa. Otro sale solo si la persona lo dice. Texto de Android. */
+export const ANOTHER_ORDER = 'Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?'
+
+/** Con estos avisos, confirmar otra vez no sirve: lo que toca es ver sus pedidos. */
+export const leadsToOrders = (error: string | null): boolean =>
+  error === ALREADY_SENT ||
+  error === ANOTHER_ORDER ||
+  // El rechazo del servidor, que no trae un código propio.
+  /^ya tienes un pedido activo/i.test(error ?? '')
 
 /** La clave ya creó un pedido con otro cuerpo. */
 function isKeyConflict(err: unknown): boolean {
@@ -72,8 +82,10 @@ export interface CheckoutActions {
     skipGps?: boolean
     verifiedPhone?: string
   }) => Promise<void>
-  /** «Ver mis pedidos», con `ALREADY_SENT`. */
+  /** «Ver mis pedidos», cuando `leadsToOrders`. */
   seeOrders: () => void
+  /** «Ya revisé, hacer este pedido», con `ANOTHER_ORDER`: el siguiente envío es otro pedido. */
+  allowAnother: () => void
 }
 
 /**
@@ -229,6 +241,9 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     await runExclusive(placingRef, () => placeOrderOnce(options))
   }
 
+  /** El pedido de antes que existe y no se abrió, mientras se enseña su aviso. */
+  const existing = useRef<{ key: string; bag: string | null } | null>(null)
+
   /** Entró otra cuenta y este toque no envió nada. Con un envío anterior sin respuesta no se dice «No se envió». */
   function stopForOther() {
     setError(readAttempt(account) ? UNKNOWN_BY_OTHER : NOT_SENT)
@@ -248,9 +263,9 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
    * El pedido ya existe. Si ahora hay otra cuenta en el navegador no se abre, porque es de quien lo hizo; y la bolsa que
    * salió se vacía igual: llena, se podía volver a enviar con otra clave.
    */
-  function openOrder(order: PlacedOrder, bag: string | null) {
+  function openOrder(order: PlacedOrder, bag: string) {
     setConfirmed(order)
-    if (bag) clearSentCart(bag)
+    clearSentCart(bag)
     if (isOtherAccountIn(userId)) {
       setError(SENT_BY_OTHER)
       setLoading(false)
@@ -259,17 +274,24 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     router.replace(`/pedido/${order.shortId}`)
   }
 
-  /** Existe y no se sabe cuál es: lo ve en su lista. Lo que confirme después de mirarla es otro pedido. */
+  /** Lo ve en su lista. Si consta de qué bolsa es, se vacía y queda resuelto; si no, confirmar vuelve a preguntar. */
   function seeOrders() {
     if (isOtherAccountIn(userId)) {
       stopForOther()
       return
     }
-    const bag = readAttempt(account)?.bag
-    forgetAttempt(account)
     setConfirmed({ shortId: null })
-    if (bag) clearSentCart(bag)
+    const { key, bag } = existing.current ?? {}
+    if (key && bag) {
+      releaseAttempt(account, key)
+      clearSentCart(bag)
+    }
     router.replace('/pedidos')
+  }
+
+  function allowAnother() {
+    if (existing.current) releaseAttempt(account, existing.current.key)
+    existing.current = null
   }
 
   /** El servidor no aceptó el pedido, o no salió. */
@@ -297,7 +319,10 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
   /** Hace lo que decidió `order-attempt`. `true`: hay que mandar el pedido. */
   async function follow(next: Next): Promise<boolean> {
     if (next.do === 'open') openOrder(next.order, next.bag)
-    if (next.do === 'orders') stop(ALREADY_SENT)
+    if (next.do === 'orders') {
+      existing.current = next
+      stop(next.bag ? ALREADY_SENT : ANOTHER_ORDER)
+    }
     if (next.do === 'wait') stop(UNKNOWN)
     if (next.do === 'tell') await tell(next.error)
     return next.do === 'send'
@@ -352,6 +377,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     const selectedPayment = options?.paymentIntent ?? payment
     const paying = payingAmount(cashChoice, cashCustom, { total, maxCashBill, maxChange })
     setError(null)
+    existing.current = null
 
     // Validar cambio de teléfono.
     //
@@ -563,5 +589,6 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     collectGpsValidation,
     placeOrder,
     seeOrders,
+    allowAnother,
   }
 }

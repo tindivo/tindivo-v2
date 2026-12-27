@@ -3,7 +3,6 @@ import { dropLocalPushSubscription, holdPush, unsubscribeFromPush } from '@tindi
 import { useActiveCourierOrdersStore } from './active-courier-orders'
 import { useActiveOrdersStore } from './active-orders'
 import { apiFor, isOtherAccountIn as entroOtra } from './api'
-import { forgetAttempt } from './order-attempt'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -113,21 +112,11 @@ async function salir(
   })
   const resultado = await Promise.race([intento, plazo])
   clearTimeout(reloj)
-  /** El envío pendiente de quien se va. Con otro resultado que `error`, su sesión ya no está aquí. */
-  const olvidar = (como: SignOutResult) => {
-    if (como !== 'error' && cuenta) forgetAttempt(cuenta)
-  }
-  olvidar(resultado)
-  // Con `stale` no se hace nada más: el freno era de la sesión que se fue.
+  // Con `stale` no se hace nada: el freno era de la sesión que se fue.
   if (resultado === 'ok' || cerradaAqui) freno.signedOut()
   else if (resultado === 'error' || resultado === 'unconfirmed') freno.release()
   // El servidor contestó pasado el plazo y la cerró: los avisos que se recuperaron se sueltan.
-  if (vencido) {
-    void intento.then((tarde) => {
-      olvidar(tarde)
-      if (tarde === 'ok' || cerradaAqui) freno.signedOut()
-    })
-  }
+  if (vencido) void intento.then((tarde) => (tarde === 'ok' || cerradaAqui) && freno.signedOut())
   return resultado
 }
 

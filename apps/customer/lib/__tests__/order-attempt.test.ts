@@ -3,10 +3,11 @@ import {
   type Answer,
   dropExpiredAttempts,
   type Found,
-  forgetAttempt,
+  forgetAccount,
   type Next,
   type OrderServer,
   readAttempt,
+  releaseAttempt,
   resumeOrder,
   sendOrder,
 } from '../order-attempt'
@@ -24,7 +25,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
-  forgetAttempt(A)
+  forgetAccount(A)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -62,9 +63,6 @@ function escenario() {
   const salieron = new Map<string, Set<string>>()
   let gps = 0
   let ultimo = ''
-  let llena = ''
-  /** El último pedido que devolvió un 2xx. */
-  let confirmado = ''
 
   function crear(clave: string, bolsa: string, cuerpo: string): Pedido {
     if ([...pedidos.values()].some((p) => p.vivo && !p.visto)) {
@@ -91,30 +89,26 @@ function escenario() {
         for (const llega of enCamino.splice(0)) llega()
         if (t.envio === 'rechazo') return { is: 'rejected', error: 'no' }
         const cuerpo = `${t.bolsa}${gps}`
+        const previo = pedidos.get(clave)
+        if (previo && previo.cuerpo !== cuerpo && t.envio === 'llega') return { is: 'conflict' }
         salieron.set(clave, (salieron.get(clave) ?? new Set()).add(t.bolsa))
         if (t.envio === 'no llega') return { is: 'lost' }
         if (t.envio === 'tarde') {
           enCamino.push(() => void (pedidos.has(clave) || crear(clave, t.bolsa, cuerpo)))
           return { is: 'lost' }
         }
-        const previo = pedidos.get(clave)
-        if (previo && previo.cuerpo !== cuerpo) {
-          return t.envio === 'llega' ? { is: 'conflict' } : { is: 'lost' }
-        }
         const order = previo ?? crear(clave, t.bolsa, cuerpo)
-        if (t.envio !== 'llega') return { is: 'lost' }
-        confirmado = order.id
-        return { is: 'created', order }
+        return t.envio === 'llega' ? { is: 'created', order } : { is: 'lost' }
       },
     }
   }
 
   return {
     pedidos,
-    async tocar(t: Toque): Promise<Next> {
+    /** `otro`: si le preguntan, dice que sí quiere otro. */
+    async tocar(t: Toque, otro = false): Promise<Next> {
       if (t.movido || ultimo !== t.bolsa) gps += 1
       ultimo = t.bolsa
-      llena = t.bolsa
       if (t.termino) for (const p of pedidos.values()) p.vivo = false
       const s = servidor(t)
       let next = await resumeOrder(A, s)
@@ -124,21 +118,23 @@ function escenario() {
       }
       if (next.do === 'open') {
         const { id } = next.order
-        const [clave, abierto] = [...pedidos].find(([, p]) => p.id === id) ?? []
-        if (!clave || !abierto) throw new Error('abre un pedido que no existe')
+        const abierto = [...pedidos.values()].find((p) => p.id === id)
+        if (!abierto) throw new Error('abre un pedido que no existe')
+        if (next.bag !== abierto.bolsa) throw new Error('vacía otra bolsa')
         abierto.visto = true
-        if (next.bag !== null && next.bag !== abierto.bolsa) throw new Error('vacía otra bolsa')
-        if (next.bag === llena) llena = ''
-        // Con dos bolsas sin respuesta en la misma clave no consta cuál entró, salvo que lo diga el servidor.
-        const consta = confirmado === id || salieron.get(clave)?.size === 1
-        if (consta && llena === abierto.bolsa) {
-          throw new Error('la bolsa del pedido se queda llena')
-        }
       }
       if (next.do === 'orders') {
-        for (const p of pedidos.values()) p.visto = true
-        if (pedidos.size === 0) throw new Error('manda a ver un pedido que no existe')
-        forgetAttempt(A)
+        const { key, bag } = next
+        const suyo = pedidos.get(key)
+        if (!suyo) throw new Error('manda a ver un pedido que no existe')
+        if (bag !== null && bag !== suyo.bolsa) throw new Error('vacía otra bolsa')
+        // Solo se pregunta cuando de verdad salieron dos bolsas distintas.
+        if (bag === null && salieron.get(key)?.size === 1) throw new Error('pregunta de más')
+        if (bag !== null || otro) {
+          suyo.visto = true
+          releaseAttempt(A, key)
+        }
+        if (bag === null && otro) return this.tocar(t)
       }
       return next
     },
@@ -160,13 +156,14 @@ async function recorrer(toques: Toque[]) {
       for (const t of toques) {
         await e.tocar(t)
         const { [A]: guardado } = JSON.parse(disco.get(CLAVE) ?? '{}')
-        if (guardado && Object.keys(guardado).sort().join() !== 'at,bag,key') {
+        const campos = guardado && [guardado, ...guardado.sends].flatMap(Object.keys).sort()
+        if (campos && [...new Set(campos)].join() !== 'at,bag,key,sends') {
           throw new Error('guarda algo más')
         }
       }
       const bolsa = toques.at(-1)?.bolsa ?? 'X'
       const resto = { lectura: true, termino: false, movido: true }
-      const fin = await e.tocar({ bolsa, envio: 'llega', pregunta, ...resto })
+      const fin = await e.tocar({ bolsa, envio: 'llega', pregunta, ...resto }, true)
       if (fin.do !== 'open' && fin.do !== 'orders') throw new Error(`atascado: ${fin.do}`)
       if (disco.size > 0) throw new Error('queda guardado algo ya resuelto')
     } catch (err) {
@@ -239,7 +236,8 @@ describe('la tabla', () => {
     expect(pendiente()?.key).toBe(clave === 'sigue' ? key : undefined)
   })
 
-  it.each<[string, 'X' | 'Y', Answer, Found, boolean | null, Next, 'sigue' | 'suelta']>([
+  type Sale = Next | { do: 'orders'; bag: string | null }
+  it.each<[string, 'X' | 'Y', Answer, Found, boolean | null, Sale, 'sigue' | 'suelta']>([
     // Respuesta · bolsa · lo que diría al preguntar · ¿terminó?
     [
       '2xx, la misma',
@@ -311,7 +309,7 @@ describe('la tabla', () => {
       { is: 'conflict' },
       { is: 'no-record' },
       false,
-      { do: 'orders' },
+      { do: 'orders', bag: 'X' },
       'sigue',
     ],
     [
@@ -326,10 +324,10 @@ describe('la tabla', () => {
     ['sin respuesta', 'X', { is: 'lost' }, { is: 'no-record' }, false, { do: 'wait' }, 'sigue'],
   ])('con X pendiente, al mandar: %s', async (_n, bag, answer, found, closed, next, clave) => {
     const key = await dejarPendiente()
-    expect(await sendOrder(A, bag, server(found, answer, closed))).toEqual(next)
+    expect(await sendOrder(A, bag, server(found, answer, closed))).toMatchObject(next)
     expect(pendiente()?.key).toBe(clave === 'sigue' ? key : undefined)
     // Lo que no aclaró nada no borra cuál era la bolsa de antes.
-    if (pendiente()) expect(pendiente()?.bag).toBe('X')
+    if (pendiente()) expect(new Set(pendiente()?.sends.map((s) => s.bag))).toEqual(new Set(['X']))
   })
 
   it('sin nada pendiente, un 4xx no deja nada', async () => {
@@ -337,11 +335,48 @@ describe('la tabla', () => {
     expect(disco.size).toBe(0)
   })
 
-  it('dos bolsas distintas sin respuesta: no se vacía ninguna', async () => {
-    await dejarPendiente('X')
+  it('un conflicto sin nada pendiente y sin poder averiguar: la clave se queda', async () => {
+    const next = await sendOrder(A, 'X', server({ is: 'unreachable' }, { is: 'conflict' }))
+    expect(next).toEqual({ do: 'wait' })
+    const key = pendiente()?.key
+    expect(await resumeOrder(A, server(orden(false), { is: 'lost' }))).toEqual({
+      do: 'orders',
+      key,
+      bag: null,
+    })
+  })
+
+  it('dos bolsas distintas sin respuesta: ni se abre ni se vacía, y sigue así hasta que la persona decide', async () => {
+    const key = await dejarPendiente('X')
     await dejarPendiente('Y')
-    const next = await resumeOrder(A, server(orden(false), { is: 'lost' }))
-    expect(next).toEqual({ do: 'open', order: PEDIDO, bag: null })
+    for (let vez = 0; vez < 3; vez += 1) {
+      const next = await resumeOrder(A, server(orden(false), { is: 'lost' }))
+      expect(next).toEqual({ do: 'orders', key, bag: null })
+    }
+    releaseAttempt(A, key ?? '')
+    expect(pendiente()).toBeNull()
+  })
+
+  it.each<[string, Answer]>([
+    ['un conflicto', { is: 'conflict' }],
+    ['un rechazo', { is: 'rejected', error }],
+  ])('%s no alarga la media hora de lo pendiente', async (_n, answer) => {
+    const empezo = Date.now()
+    const reloj = vi.spyOn(Date, 'now')
+    reloj.mockReturnValue(empezo)
+    await dejarPendiente('X')
+    // Desde otra pestaña, y desde la misma.
+    vi.resetModules()
+    const otra = await import('../order-attempt')
+    reloj.mockReturnValue(empezo + 20 * 60_000)
+    for (const m of [otra, { sendOrder, readAttempt }]) {
+      await m.sendOrder(A, 'X', server({ is: 'no-record' }, answer))
+      expect(m.readAttempt(A)).not.toBeNull()
+    }
+    reloj.mockReturnValue(empezo + 31 * 60_000)
+    dropExpiredAttempts()
+    expect(pendiente()).toBeNull()
+    expect(otra.readAttempt(A)).toBeNull()
   })
 })
 
@@ -356,7 +391,7 @@ describe('lo guardado', () => {
     void sendOrder(A, 'X', { ...corte, post: () => new Promise(() => {}) })
     vi.resetModules()
     const otraPagina = await import('../order-attempt')
-    expect(otraPagina.readAttempt(A)).toMatchObject({ bag: 'X' })
+    expect(otraPagina.readAttempt(A)).toMatchObject({ sends: [{ bag: 'X' }] })
   })
 
   it('vence a la media hora, y al abrir la app se borra', async () => {
@@ -371,10 +406,22 @@ describe('lo guardado', () => {
     expect(disco.size).toBe(0)
   })
 
+  it('la media hora cuenta desde el último envío sin respuesta', async () => {
+    const empezo = Date.now()
+    const reloj = vi.spyOn(Date, 'now').mockReturnValue(empezo)
+    await sendOrder(A, 'X', corte)
+    reloj.mockReturnValue(empezo + 20 * 60_000)
+    await sendOrder(A, 'X', corte)
+    reloj.mockReturnValue(empezo + 40 * 60_000)
+    expect(readAttempt(A)?.sends).toHaveLength(2)
+    reloj.mockReturnValue(empezo + 51 * 60_000)
+    expect(readAttempt(A)).toBeNull()
+  })
+
   it('es de cada cuenta', async () => {
     await sendOrder(A, 'X', corte)
     await sendOrder('cuenta-b', 'X', corte)
-    forgetAttempt('cuenta-b')
+    forgetAccount('cuenta-b')
     expect(readAttempt('cuenta-b')).toBeNull()
     expect(readAttempt(A)).not.toBeNull()
   })
@@ -383,6 +430,7 @@ describe('lo guardado', () => {
     ['ilegible', '{'],
     ['nulo', 'null'],
     ['de otra forma', JSON.stringify({ [A]: { key: 3, at: 'ayer' } })],
+    ['de una versión anterior', JSON.stringify({ [A]: { key: 'k', bag: 'X', at: Date.now() } })],
   ])('%s: como si no hubiera', (_n, valor) => {
     disco.set(CLAVE, valor)
     expect(readAttempt(A)).toBeNull()
@@ -398,5 +446,10 @@ describe('lo guardado', () => {
     await sendOrder(A, 'X', corte)
     expect(key).toBeDefined()
     expect(readAttempt(A)?.key).toBe(key)
+    // Y se sabe de qué bolsa es.
+    const order = { id: 'o1', shortId: 'PEDIDO01' }
+    const ask = async (): Promise<Found> => ({ is: 'order', order, closed: false })
+    expect(await resumeOrder(A, { ask })).toEqual({ do: 'open', order, bag: 'X' })
+    expect(readAttempt(A)).toBeNull()
   })
 })

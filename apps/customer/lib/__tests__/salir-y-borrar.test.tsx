@@ -50,7 +50,10 @@ const dejarPendientes = () =>
     PENDIENTE,
     JSON.stringify(
       Object.fromEntries(
-        ['cliente-a', 'cliente-b'].map((c) => [c, { key: `clave-${c}`, bag: 'x', at: Date.now() }]),
+        ['cliente-a', 'cliente-b'].map((c) => [
+          c,
+          { key: `clave-${c}`, sends: [{ bag: 'x', at: Date.now() }] },
+        ]),
       ),
     ),
   )
@@ -327,7 +330,8 @@ describe.each([
     expect(ir.replace).toHaveBeenCalledWith('/')
     expect(p.alerta()).toBeNull()
     expect(guardada()).toBeNull()
-    expect(conPendiente()).toEqual(['cliente-b'])
+    // El envío sin respuesta se queda: al volver a entrar, confirmar no repite el pedido.
+    expect(conPendiente()).toEqual(['cliente-a', 'cliente-b'])
     expect(cambios().at(-1)).toBe(`cliente-a POST /auth/v1/logout?scope=${scope}`)
   })
 
@@ -386,7 +390,7 @@ describe.each([
     sinSesion()
     await p.tocar(boton)
     segunCuales(p)
-    if (scope === 'global') expect(conPendiente()).toEqual(['cliente-b'])
+    expect(conPendiente()).toEqual(['cliente-a', 'cliente-b'])
     expect(cambios().some((l) => l.includes('/logout'))).toBe(false)
   })
 

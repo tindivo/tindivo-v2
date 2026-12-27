@@ -104,14 +104,53 @@ describe('cancelledCopy · la tabla entera', () => {
     ),
   )
 
+  type Fila = (typeof filas)[number]
+  const FILA =
+    '$motivo · $paymentIntent · confirmado $paymentVerifiedAt · $captura · $deliveryMethod' as const
+  const copia = (fila: Fila) => cancelledCopy(fila.motivo, { ...fila, ...CAPTURAS[fila.captura] })
+  const alRecibir = (f: Fila) => f.paymentIntent === 'pending_cash'
+  const constaElPago = (f: Fila) => f.paymentVerifiedAt !== null || f.captura !== 'sin captura'
+  const NIEGA_EL_PAGO = /no se te cobró|sin costo/i
+
+  it.each(filas.filter(alRecibir))(`en efectivo: ${FILA}`, (fila) => {
+    // No hay pago del que hablar, salvo el del motivo que es del comprobante.
+    if (fila.motivo !== 'proof_rejected_final' && fila.motivo !== 'prepay_timeout') {
+      expect(copia(fila).body).not.toMatch(/tu pago|comprobante/i)
+    }
+    expect(copia(fila).title).not.toBe('')
+  })
+
+  /**
+   * Yape o adelantado, sin captura ni confirmación: pudo pagar y no haberla mandado. Tres motivos afirman que no se le
+   * cobró. El texto espera el permiso de Jesús (2026-12-27); al cambiarlo, estas filas pasan a la prueba de abajo.
+   */
+  const sinConstancia = filas.filter((f) => !alRecibir(f) && !constaElPago(f))
+  const niega = (f: Fila) => NIEGA_EL_PAGO.test(copia(f).body)
+  describe('PENDIENTE de Jesús: sin constancia del pago se afirma que no se cobró', () => {
+    for (const f of sinConstancia.filter(niega)) {
+      it.todo(`${f.motivo} · ${f.paymentIntent} · ${f.deliveryMethod}`)
+    }
+  })
+  it('las filas pendientes son esas y ninguna más', () => {
+    expect([...new Set(sinConstancia.filter(niega).map((f) => f.motivo))].sort()).toEqual([
+      'business_cancelled',
+      'customer_cancelled',
+      'pending_acceptance_timeout',
+      'validation_timeout',
+    ])
+  })
+  it.each(sinConstancia.filter((f) => !niega(f)))(`sin constancia del pago: ${FILA}`, (fila) => {
+    const { title, body } = copia(fila)
+    expect(title).not.toBe('')
+    // El plazo del adelantado sí puede decir que no llegó el comprobante: es lo que venció.
+    if (fila.motivo !== 'prepay_timeout') expect(body).toMatch(/WhatsApp/)
+    expect(body).not.toMatch(/ya habías enviado tu pago/i)
+  })
+
   it.each(
-    filas,
-  )('$motivo · $paymentIntent · confirmado $paymentVerifiedAt · $captura · $deliveryMethod', (fila) => {
-    const { title, body } = cancelledCopy(fila.motivo, { ...fila, ...CAPTURAS[fila.captura] })
-    const pago =
-      fila.paymentIntent !== 'pending_cash' &&
-      (fila.paymentVerifiedAt !== null || fila.captura !== 'sin captura')
-    if (!pago) return
+    filas.filter((f) => !alRecibir(f) && constaElPago(f)),
+  )(`consta el pago: ${FILA}`, (fila) => {
+    const { title, body } = copia(fila)
     expect(body).not.toMatch(/no se te cobró|sin costo|no recibimos tu comprobante/i)
     expect(title).not.toBe('Se acabó el tiempo para pagar')
     // A quien pagó se le dice a dónde ir, y no que pida (y pague) otra vez.

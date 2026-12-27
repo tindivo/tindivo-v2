@@ -325,6 +325,64 @@ test.describe('se cortó la señal al confirmar', () => {
     })
   }
 
+  test('salió de su cuenta y volvió a entrar: confirmar abre el pedido que sí llegó', async ({
+    page,
+  }) => {
+    const claves = await confirmarYPerderLaRespuesta(page)
+    await page.goto('/cuenta')
+    await page.getByRole('button', { name: /Cerrar sesión$/ }).click()
+    await expect
+      .poll(async () =>
+        (await page.context().cookies()).some((c) => c.name.startsWith('tindivo-customer-auth')),
+      )
+      .toBe(false)
+    await entrar(page, A.email)
+    await page.goto('/checkout')
+    await confirmar(page)
+    await page.waitForURL(/\/pedido\//)
+    expect(claves).toHaveLength(1)
+    expect(await pedidosDe(A.userId)).toHaveLength(1)
+  })
+
+  test('dos bolsas sin respuesta: otro pedido, solo si la persona lo dice; y con uno activo, a verlo', async ({
+    page,
+  }) => {
+    // La primera no llega. La segunda llega y se pierde su respuesta.
+    const llegan = [false, true]
+    await page.route('**/api/v1/customer/orders', async (route) => {
+      if (route.request().method() !== 'POST' || !llegan.length) return route.continue()
+      if (llegan.shift()) await route.fetch()
+      await route.abort('connectionreset')
+    })
+    await entrar(page, A.email)
+    for (const _vez of [1, 2]) {
+      await irAlCheckout(page)
+      await confirmar(page)
+      await expect(page.getByText('No sabemos si el pedido entró.')).toBeVisible()
+    }
+    await page.reload()
+    await confirmar(page)
+    const aviso = page.getByText('Tu pedido anterior sí llegó al restaurante. ¿Quieres hacer otro?')
+    await expect(aviso).toBeInViewport()
+    for (const boton of ['Ver mis pedidos', 'Ya revisé, hacer este pedido']) {
+      await expect(page.getByRole('button', { name: boton })).toBeInViewport({ ratio: 1 })
+      await seTocaBien(page, boton)
+    }
+    await expect(page.getByRole('button', { name: /Confirmar pedido/ })).toHaveCount(0)
+    await foto(page, 'pedido-anterior-llego')
+    expect(await pedidosDe(A.userId)).toHaveLength(1)
+
+    await page.getByRole('button', { name: 'Ya revisé, hacer este pedido' }).click()
+    await expect(
+      page.getByText('Ya tienes un pedido activo en este restaurante.', { exact: false }),
+    ).toBeInViewport()
+    await expect(page.getByRole('button', { name: /Confirmar pedido/ })).toHaveCount(0)
+    await foto(page, 'pedido-activo')
+    await page.getByRole('button', { name: 'Ver mis pedidos' }).click()
+    await page.waitForURL(/\/pedidos$/)
+    expect(await pedidosDe(A.userId)).toHaveLength(1)
+  })
+
   test('el pedido que sí llegó ya se canceló: el toque nuevo es otro pedido', async ({ page }) => {
     const claves = await confirmarYPerderLaRespuesta(page)
     bien(
