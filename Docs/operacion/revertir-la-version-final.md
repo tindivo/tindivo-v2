@@ -1,10 +1,14 @@
-# Revertir y recuperar la versión final (migraciones 0302–0311)
+# Revertir y recuperar el pago único de la versión final (migraciones 0302–0311)
 
 > Verificado: 2026-12-25 · base local (Supabase CLI 2.109.1, `supabase-go`), con `scripts/version-final-recuperacion.mjs ensayar` ·
 > **nunca se ha ejecutado contra un remoto**
 
 Para cuando las migraciones `0302`–`0311` ya están en producción y hay que quitarlas, o volver a ponerlas después. Las
 reglas del pago viven en `Docs/producto/pagos/capacidad.md`; aquí solo está el cómo.
+
+**No devuelve producción a como estaba.** La versión final son 34 migraciones (`0272`–`0313`,
+[`ventana-prod.md`](ventana-prod.md)) y aquí solo se deshacen de la `0302` a la `0310`. Las demás se quedan, y la `0273`–`0278`, la
+`0282`–`0287`, la `0291`, la `0293` y la `0301` no tienen archivo para revertirlas: se corrigen con una migración nueva.
 
 **Quién:** cada `supabase db push` a producción lo corre Jesús, o quien Jesús autorice para ese push exacto. Es un
 cambio de dinero: pasa antes por Codex (`Docs/operacion/codex-auditor.md`). **Cuándo:** revertir y recuperar, fuera del
@@ -37,9 +41,9 @@ la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escrib
 
 **La `0312` no se revierte.** Ata los avisos de cada navegador y de cada app a su sesión (`session_id` en
 `push_subscriptions` y `push_devices`), no toca nada de la `0302` a la `0311` y la API de esta entrega la necesita para
-activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Para
-quitarla sola, primero va la API anterior y después `supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`,
-copiado a una migración nueva: no borra ningún registro.
+activar los avisos. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a pedir. Existe
+`supabase/rollbacks/0312_a_push_registration_ends_with_its_session.rollback.sql`, pero exige antes una API que no la use, y la de
+`main` (`a0ef7091`) no sirve a las webs ni al APK nuevos: un fallo se corrige con una migración nueva.
 
 **Antes del push de la `0312`**, dos comprobaciones; si falla cualquiera, no se aplica: se mira primero.
 
@@ -67,9 +71,8 @@ ellas, los avisos: la tablet no suena con los pedidos nuevos hasta que alguien v
 **La `0313` no se revierte.** Hace que un «soltar» que llega tarde no valga en otro viaje (`apply_order_transfer` renueva
 `heading_at` y `driver_courier_step` compara `accepted_at`). No toca nada de la `0302` a la `0311`, y la API de esta entrega la
 necesita para los pasos de Entregas. El script ya la da por revisada, con la huella del archivo: si alguien lo cambia, la vuelve a
-pedir. Para quitarla sola, primero va la API anterior y después
-`supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, copiado a una migración nueva: no cambia
-ningún dato. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
+pedir. Existe `supabase/rollbacks/0313_a_stale_release_does_not_fit_another_trip.rollback.sql`, con el mismo límite que el de la
+`0312`: un fallo se corrige con una migración nueva. Los números de esta guía son el siguiente al último del repo; si hay más, se corren.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
@@ -82,7 +85,8 @@ que la base ya se recuperó. Ojo con las tablas creadas después: la `0307` les 
 
 ## Revertir
 
-**La API y motorizados NO se bajan.** Con el APK nuevo publicado, la API de `66658c34` no sirve: ese Android exige en
+**La API y motorizados NO se bajan.** La API de `main` (`a0ef7091`) no sirve a las webs nuevas, que llaman a rutas que no tiene,
+ni al APK nuevo: ese Android exige en
 `prepay-info` `totalText`, `currency`, `proofOptional`, `canUploadProof`, `paymentProofStatus` y `paymentVerifiedAt`, y saca
 el plazo del pedido de `currentWait`. No hace falta escribir otra versión: la API de esta entrega sirve contra la base
 revertida. Lo prueba `api-contra-base-revertida.integration.test.ts` con la base revertida de verdad: cotizar, crear,
@@ -97,17 +101,11 @@ pedido se cobra al entregar.
    node scripts/version-final-recuperacion.mjs armar apagar 0314
    ```
 
-   Pásala por Codex. **Antes del push, resuelve los pagos únicos vivos** (sección «Quien ya transfirió»): mientras se pueda
-   confirmar, confirmarlos es lo más seguro. Aplícala con `supabase db push`: solo quita un permiso y no frena los pedidos.
+   Pásala por Codex. **Antes del push, sigue «Quien ya transfirió»**, con sus dos listas: nadie confirma ninguno más y se llama
+   por los confirmados y por los que no. Aplícala con `supabase db push`: solo quita un permiso y no frena los pedidos.
    Desde aquí nadie confirma un pago único; los que ya estaban confirmados siguen su camino. **Repite esa sección en el acto.**
-2. **Vacía los pagos únicos confirmados** (entrega o cancelación), hasta que esta consulta, de solo lectura, no devuelva
-   filas:
-
-   ```sql
-   select short_id, status from public.orders
-    where payment_intent = 'pending_yape' and payment_verified_at is not null
-      and status not in ('delivered', 'cancelled');
-   ```
+2. **Vacía los pagos únicos confirmados** (entrega o cancelación), hasta que la lista «Ya confirmados», de la sección «Quien ya
+   transfirió», no devuelva filas.
 
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
@@ -131,9 +129,29 @@ timeout`, algo estaba en uso: espera un minuto y repite el mismo push. Con `No s
 
 ### Quien ya transfirió
 
-Con la confirmación apagada, el motorizado sigue viendo «Mientras el restaurante no lo confirme, cobra con el QR»: a quien ya
-transfirió le cobraría otra vez. Ninguna pantalla lo evita; lo evita una persona llamando. Esta consulta, de solo lectura, da
-los pedidos y los teléfonos:
+Hay dos grupos, y los dos pueden acabar pagando dos veces. Ninguna pantalla lo evita; lo evita una persona llamando. **Desde que empiezas,
+nadie confirma ninguno más:** díselo a los negocios lo primero.
+
+**Lista 1 · Ya confirmados y sin terminar.** `apagar` no los toca. Un motorizado con la app vieja, o con un fallo, puede cobrarlos otra vez.
+**Tindivo llama a cada motorizado: «no cobres»**; al entregar registra «Yape» sin enseñar el QR (la base no admite otro método). Si
+todavía no hay motorizado, se avisa al negocio y se llama en cuanto lo tome alguien. **Si no contesta, llama al cliente:** «Ya está pagado,
+no pagues otra vez». **Si cambió el motorizado, llama también al nuevo.** Las dos reglas valen igual en la lista 2 para quien ya pagó. De
+solo lectura:
+
+```sql
+select o.short_id, o.status, o.payment_verified_at,
+       b.name as negocio, b.phone as tel_negocio, o.customer_name, o.customer_phone,
+       coalesce(d.full_name, 'SIN MOTORIZADO TODAVÍA') as motorizado, d.phone as tel_motorizado
+  from public.orders o
+  join public.businesses b on b.id = o.business_id
+  left join public.drivers d on d.id = o.driver_id
+ where o.payment_intent = 'pending_yape' and o.payment_verified_at is not null
+   and o.status not in ('delivered', 'cancelled')
+ order by o.payment_verified_at;
+```
+
+**Lista 2 · Sin confirmar.** Con la confirmación apagada, el motorizado sigue viendo «Mientras el restaurante no lo confirme, cobra con el
+QR»: a quien ya transfirió le cobraría otra vez. De solo lectura:
 
 ```sql
 select o.short_id, o.status, o.created_at, coalesce(o.payment_proof_status::text, 'sin captura') as captura,
@@ -147,9 +165,11 @@ select o.short_id, o.status, o.created_at, coalesce(o.payment_proof_status::text
  order by o.created_at;
 ```
 
-**Quién:** quien corre el push llama a los negocios; no espera a que llamen ellos. **Cuándo:** antes de `apagar`, justo después, y
-cada 5 minutos hasta que se entregue o cancele el último pedido **creado antes de apagar**. Un teléfono sin conexión puede
+**Quién:** quien corre el push llama; no espera a que llamen ellos. **Cuándo:** las dos listas, antes de `apagar`, justo después (alguien
+pudo confirmar mientras tanto) y cada 5 minutos hasta que se entregue o cancele el último pedido **creado antes de apagar**. Un teléfono sin conexión puede
 seguir enseñando el número que ya tenía, así que esos pedidos se siguen todos, también los que no tienen captura.
+
+Con la lista 2:
 
 1. **Tindivo llama al negocio**, pedido por pedido, con captura o sin ella: ¿entró ese monto en tu Yape o Plin? Una captura no
    basta: cuenta lo que ve el negocio en su cuenta.
@@ -157,10 +177,10 @@ seguir enseñando el número que ya tenía, así que esos pedidos se siguen todo
 
    | El dinero | Antes de apagar | Con la confirmación apagada |
    |---|---|---|
-   | **Llegó** | El negocio lo confirma en su panel y ya está | **Tindivo llama al motorizado** antes de que llegue donde el cliente: no cobra y, al entregar, registra «Yape» sin enseñar el QR. Si todavía no hay motorizado, se le llama en cuanto lo tome alguien |
+   | **Llegó** | **No se confirma.** Lo mismo que con la confirmación apagada | **Tindivo llama al motorizado** antes de que llegue donde el cliente: no cobra y, al entregar, registra «Yape» sin enseñar el QR. Si todavía no hay motorizado, se le llama en cuanto lo tome alguien |
    | **No llegó y hay captura** | El negocio la rechaza en su panel | **Tindivo llama al cliente**: el pago no aparece y se cobra al entregar; que no transfiera otra vez. Si insiste en que pagó, el negocio vuelve a mirar antes de que salga el pedido |
    | **No llegó y no hay captura** | Nada | **Tindivo llama al cliente**: que no transfiera, paga al entregar. Si dice que ya pagó, vuelve al paso 1 |
-   | **El negocio no contesta** | No se apaga todavía | **Tindivo llama al motorizado**: que pregunte al cliente si ya pagó y, si dice que sí, no cobre hasta que el negocio lo mire |
+   | **El negocio no contesta** | No se apaga todavía. Si es el freno de [`ventana-prod.md`](ventana-prod.md), sí: no se espera | **Tindivo llama al motorizado**: que pregunte al cliente si ya pagó y, si dice que sí, no cobre hasta que el negocio lo mire |
 
 3. **No se cancela un pedido con el dinero ya en el negocio** sin que Jesús diga cómo se devuelve: sin confirmar, la base no
    crea la devolución. Lo mismo si se llegó a cobrar dos veces. Anota el código del pedido, el monto y las dos operaciones.
