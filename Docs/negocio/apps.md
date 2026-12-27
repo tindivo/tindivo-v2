@@ -34,6 +34,13 @@ Cola de pedidos por tomar, su pedido en curso, **Entregas**, rendición de **efe
 cumplir el tope al traspasar un pedido (`assignment_rules.maxOccupancySlotsPerDriver`, migración `0130`); `maxOrdersPerDriver` está
 sembrado y ninguna función lo lee.
 
+**Tomar** (2026-12-26): se toma deslizando la tarjeta a la derecha, y cada tarjeta de «En espera» que se puede tomar lo dice al pie:
+«Desliza → para tomar». La bloqueada (mochila llena, otro pedido va primero, tope de entregas) no se desliza y dice el motivo.
+
+**El cliente no salió**: la hoja de cobro avisa antes de reportarlo: «Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una
+falta.», con el botón «Sí, el cliente no salió». Con el pago ya confirmado no habla de falta, porque el servidor no la pone (`0306`).
+Los 5 minutos de ese texto son fijos; los que exige el servidor son `timers.noShowWaitMinutes`, contados desde «Llegué a la puerta».
+
 **Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
 tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.
 Una entrega o un «no apareció» se guarda siempre antes de enviarse (2026-12-26): si mientras tanto entra otra cuenta o se

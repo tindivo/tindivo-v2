@@ -351,8 +351,8 @@ export function DeliverSheet({
             // alarma permanente en una pantalla que casi siempre acaba bien.
             <Button
               variant="ghost"
-              size="sm"
-              className="w-full text-ink-muted"
+              size="lg"
+              className="w-full text-body text-ink-muted"
               onClick={() => setNoShowArmed(true)}
             >
               <Icon name="person_off" size={20} />
@@ -367,13 +367,25 @@ export function DeliverSheet({
               <p className="text-caption text-ink-muted">
                 {order.paymentVerifiedAt || confirmedByBusiness
                   ? 'Espera 5 min e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.'
-                  : 'Espera 5 min e intenta contactar. Reportar genera un strike al cliente.'}
+                  : 'Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una falta.'}
               </p>
-              <div className="mt-2 flex gap-2">
-                <Button variant="danger" className="flex-1" disabled={busy} onClick={onNoShow}>
-                  Sí, reportar no-show
+              {/* Uno debajo del otro: juntos, «Sí, el cliente no salió» no cabe a 360 de ancho. */}
+              <div className="mt-2 flex flex-col gap-2">
+                <Button
+                  variant="danger"
+                  size="lg"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={onNoShow}
+                >
+                  Sí, el cliente no salió
                 </Button>
-                <Button variant="outline" className="flex-1" onClick={() => setNoShowArmed(false)}>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full"
+                  onClick={() => setNoShowArmed(false)}
+                >
                   Cancelar
                 </Button>
               </div>

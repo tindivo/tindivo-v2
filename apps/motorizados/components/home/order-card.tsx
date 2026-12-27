@@ -16,6 +16,7 @@ import { useDoorConfirmed } from '@/lib/orders/door-confirmations'
 import { minePhase } from '@/lib/orders/phase'
 import { whatsappChip } from '@/lib/orders/whatsapp-chip'
 import type { CardOrder, TeamResponse } from '@/lib/types'
+import { TakeHint } from './take-hint'
 
 type IncomingRequest = TeamResponse['receivedRequests'][number]
 
@@ -399,6 +400,8 @@ export function OrderCard({
           </div>
         )
       )}
+
+      {variant === 'available' && !blocked && <TakeHint />}
     </Card>
   )
 }

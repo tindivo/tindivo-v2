@@ -16,7 +16,7 @@ import { DeliverSheet } from '../deliver-sheet'
  * recomendaba cobrar con el QR. La confirmación se comparte por pedido y sesión, y no vuelve atrás.
  *
  * D-003: el aviso del no-show leía `order.paymentVerifiedAt` de las props viejas aunque la relectura ya hubiera
- * confirmado el pago, y prometía un strike que el servidor no pone.
+ * confirmado el pago, y prometía una falta que el servidor no pone.
  */
 
 vi.mock('@/lib/orders/detail-cache', () => ({ fetchOrderDetail: vi.fn() }))
@@ -213,21 +213,21 @@ describe('D-003 · el aviso del no-show lee la confirmación de la relectura', (
   const armar = () =>
     fireEvent.click(screen.getByRole('button', { name: /El cliente no apareció/ }))
 
-  it('props sin confirmar y la relectura confirma: no promete un strike', async () => {
+  it('props sin confirmar y la relectura confirma: no promete una falta', async () => {
     hoja(orden())
     expect(lecturas).toHaveLength(1)
     await act(async () => lecturas[0]?.resolve(detalle(confirmada())))
     armar()
 
-    expect(screen.queryByText(/genera un strike/)).toBeNull()
+    expect(screen.queryByText(/le queda una falta/)).toBeNull()
     expect(screen.getByText(/ya está pagado, así que no le queda ninguna falta/)).toBeTruthy()
   })
 
-  it('el prepago manual sin verificar sigue avisando el strike', async () => {
+  it('el prepago manual sin verificar sigue avisando la falta', async () => {
     hoja(orden({ paymentIntent: 'prepaid', isManual: true }))
     await flush()
     armar()
-    expect(screen.getByText(/Reportar genera un strike al cliente/)).toBeTruthy()
+    expect(screen.getByText(/Si lo reportas, al cliente le queda una falta/)).toBeTruthy()
   })
 })
 
