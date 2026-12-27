@@ -4021,6 +4021,7 @@ export type Database = {
           p_actor_user_id: string
           p_cancel_reason?: Database["public"]["Enums"]["courier_cancel_reason"]
           p_courier_order_id: string
+          p_expected_accepted_at?: string
           p_payment_method?: string
           p_step: string
         }
