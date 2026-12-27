@@ -355,6 +355,7 @@ private fun OrderScrollBody(
                 actions = prepay.actions,
                 supportLink = supportLink,
                 onOpenLink = onOpenLink,
+                optionalOrder = !order.awaitingPrepayment,
             )
         } else if (prepay.state.send is SendState.Sent &&
             order.headline == OrderHeadline.Progress(OrderHero.VerifyingProof)

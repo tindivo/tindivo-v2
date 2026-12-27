@@ -50,15 +50,16 @@ internal class OrderProofRecord(
         orderId: UUID,
     ): Flow<ProofRecord> = doubts.changes(account, orderId).catch { if (it !is IOException) throw it }
 
-    /** Ver [ProofDoubts.markTried]. `false`: no quedó constancia en disco, así que no se manda nada. */
+    /** Ver [ProofDoubts.markTried]. `null`: no quedó constancia en disco, así que no se manda nada. */
     suspend fun markTried(
         order: UnsavedOrder,
         stillCurrent: () -> Boolean,
-    ): Boolean {
-        val noted = orNull { doubts.markTried(order, stillCurrent) }
-        if (noted == null) mark(order.accountId, order.attempt)
-        if (noted == true) unmark()
-        return noted == true
+    ): ProofRecord? {
+        var written = false
+        val record = orNull { doubts.markTried(order, stillCurrent).also { written = true } }
+        if (!written) mark(order.accountId, order.attempt)
+        if (record != null) unmark()
+        return record
     }
 
     /** Ver [ProofDoubts.remember]. `false`: no quedó constancia en disco, así que no se puede confirmar. */
@@ -73,7 +74,10 @@ internal class OrderProofRecord(
     }
 
     /** Ver [ProofDoubts.withdraw]. */
-    suspend fun withdraw(doubt: ProofDoubt): ProofRecord? = orNull { doubts.withdraw(doubt) }
+    suspend fun withdraw(
+        doubt: ProofDoubt,
+        refused: Boolean,
+    ): ProofRecord? = orNull { doubts.withdraw(doubt, refused) }
 
     /** Ver [ProofDoubts.notPaidYet]. */
     suspend fun notPaidYet(

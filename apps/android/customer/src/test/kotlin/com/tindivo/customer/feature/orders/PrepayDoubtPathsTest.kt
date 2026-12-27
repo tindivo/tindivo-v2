@@ -164,7 +164,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
             doubts.open(PREPAY_ACCOUNT, ORDER_ID) { false }
 
             assertEquals(emptyList<UnsavedOrder>(), memory.data.value.unsaved)
-            assertEquals(ProofRecord.Lost, doubts.open(PREPAY_ACCOUNT, ORDER_ID) { true })
+            assertEquals(ProofRecord.Tried(0), doubts.open(PREPAY_ACCOUNT, ORDER_ID) { true })
         }
 
     @Test
@@ -180,7 +180,7 @@ class PrepayDoubtPathsTest : PrepayHarness() {
 
             record().open(PREPAY_ACCOUNT, ORDER_ID) { false }
 
-            assertEquals(ProofRecord.Lost, record().open(PREPAY_ACCOUNT, ORDER_ID) { true })
+            assertEquals(ProofRecord.Tried(0), record().open(PREPAY_ACCOUNT, ORDER_ID) { true })
         }
 
     @Test
@@ -212,22 +212,21 @@ class PrepayDoubtPathsTest : PrepayHarness() {
         }
 
     @Test
-    fun `recien intentado enviar, un toque en Todavia no pague no ensena a quien pagar`() =
+    fun `recien intentado enviar, Todavia no pague solo ensena como pagar si el celular lo guarda`() =
         runTest(dispatcher) {
             val env = notSaved()
-            disk.failWrites = false
-            env.viewModel.load()
-            runCurrent()
-
-            assertFalse(env.state.canSayNotPaid)
-            env.viewModel.onNotPaidYet()
-            env.viewModel.onPhotoPicked(PHOTO_B)
+            assertTrue(env.state.canSayNotPaid)
             env.viewModel.onNotPaidYet()
             runCurrent()
-
             assertNotPayable(env)
-            // No queda sin salida: ahora que el disco guarda, la captura se puede mandar.
+            assertTrue(env.state.recordBlocked)
+            // La captura sigue ahí para reintentar.
             assertTrue(env.state.canSend)
+
+            disk.failWrites = false
+            env.viewModel.onNotPaidYet()
+            runCurrent()
+            assertTrue(env.payable)
         }
 
     @Test

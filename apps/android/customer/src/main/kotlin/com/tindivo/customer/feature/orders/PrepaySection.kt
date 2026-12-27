@@ -42,7 +42,8 @@ import com.tindivo.customer.ui.NumberedStep
 /**
  * «Paga tu pedido»: cuánto y a quién pagar, el tiempo que queda y la subida de la captura. [amount] es el total del
  * pedido tal como lo mandó el servidor, ya con «S/»: la app no calcula ningún importe. [supportLink] es la ayuda de este
- * pedido por WhatsApp: con el plazo vencido, quien ya transfirió escribe por ahí.
+ * pedido por WhatsApp: con el plazo vencido, quien ya transfirió escribe por ahí. [optionalOrder]: el pedido no espera el pago
+ * (captura opcional), así que si la oferta se retira ningún cambio de estado dirá en qué quedó.
  */
 @Composable
 internal fun PrepaySection(
@@ -51,6 +52,7 @@ internal fun PrepaySection(
     actions: PrepayActions,
     supportLink: String?,
     onOpenLink: (String) -> Unit,
+    optionalOrder: Boolean = false,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -59,6 +61,11 @@ internal fun PrepaySection(
             if (state.send is SendState.Sent && !state.isOptional) {
                 PrepayHeading(stringResource(R.string.prepay_title_in_review))
                 SentNotice()
+                return@Column
+            }
+            // Mientras sube va todo bien: ni cómo pagar ni avisos, solo que sube. Vencido, lo dice su propio aviso.
+            if (state.send is SendState.Sending && !state.expiredUnpaid) {
+                SendingProof(photo = state.photo)
                 return@Column
             }
             // Quizá la captura llegó: ni se manda pagar otra vez ni se dice que se acabó el tiempo (C1D-003).
@@ -83,6 +90,12 @@ internal fun PrepaySection(
             // quizá ya transfirió, así que no se enseña a quién pagar.
             if (state.recordUnknown && state.info !is PrepayInfoState.NotAwaiting) {
                 RecordUnknown(state = state, actions = actions)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                return@Column
+            }
+            // La captura no llegó y ya no se puede subir otra: sin este aviso la tarjeta desaparecería sin decir nada.
+            if (optionalOrder && state.doubtOutlivesOffer) {
+                HoldNotice(title = R.string.prepay_unknown_title, body = R.string.prepay_uncertain_help)
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
@@ -183,7 +196,7 @@ private fun PrepayTitle(state: PrepayUiState) {
 }
 
 @Composable
-private fun PrepayHeading(text: String) {
+internal fun PrepayHeading(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleLarge,
@@ -297,8 +310,8 @@ private fun UncertainProof(
 
 /**
  * Se quiso mandar una captura que no llegó, o no se sabe si ya se mandó una de este pedido. Quien ya transfirió puede subirla
- * o escribir; quien no, lo dice y ve cómo pagar: sin esa salida, un registro perdido se lo impediría para siempre. Si eso no
- * se pudo guardar se dice por qué: tampoco se podría mandar después la captura.
+ * (es la acción principal) o escribir; quien no, lo dice y ve cómo pagar: sin esa salida, un registro perdido se lo impediría
+ * para siempre. Si eso no se pudo guardar se dice por qué: tampoco se podría mandar después la captura.
  */
 @Composable
 private fun RecordUnknown(

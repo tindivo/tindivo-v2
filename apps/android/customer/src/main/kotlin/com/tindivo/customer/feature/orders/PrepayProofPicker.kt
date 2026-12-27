@@ -3,15 +3,19 @@ package com.tindivo.customer.feature.orders
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -38,8 +42,12 @@ internal fun ProofPicker(
             actions.onPhotoPicked(uri?.toString())
         }
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-    val sending = state.send is SendState.Sending
     val photo = state.photo
+    // Con la captura incierta, «No pudimos enviarlo» afirmaría lo que no se sabe: el aviso y el botón ya lo cubren.
+    val problem =
+        (state.send as? SendState.Failed)?.problem?.takeUnless {
+            use == ProofPickerUse.Resend && (it == SendProblem.Offline || it == SendProblem.Generic)
+        }
     PickerFrame(use = use) {
         if (photo == null) {
             TindivoPrimaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
@@ -49,14 +57,9 @@ internal fun ProofPicker(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            AsyncImage(
-                model = photo,
-                contentDescription = stringResource(R.string.prepay_preview_description),
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)),
-            )
+            ProofPreview(photo = photo)
             // «Cambiar» es una salida, no la acción: texto bajo la imagen, sin competir con «Enviar comprobante».
-            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick, enabled = !sending)
+            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick)
         }
         // Quién verá la captura (CUS-PAY-015): siempre a la vista, encima de «Enviar comprobante» (CA-PAY-P8).
         Text(
@@ -64,20 +67,17 @@ internal fun ProofPicker(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4).
-        TindivoPrimaryButton(
-            text =
-                stringResource(
-                    when {
-                        sending -> R.string.prepay_sending
-                        use == ProofPickerUse.Resend -> R.string.prepay_send_again
-                        else -> R.string.prepay_send
-                    },
-                ),
-            onClick = actions.send,
-            enabled = state.canSend,
-            loading = sending,
-        )
+        if (problem != null) SendFailure(problem = problem)
+        if (problem?.needsAnotherPhoto == true) {
+            TindivoPrimaryButton(text = stringResource(R.string.prepay_pick_other), onClick = pick)
+        } else {
+            // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4).
+            TindivoPrimaryButton(
+                text = stringResource(sendLabel(use, problem)),
+                onClick = actions.send,
+                enabled = state.canSend,
+            )
+        }
         if (photo == null) {
             Text(
                 text = stringResource(R.string.prepay_send_needs_photo),
@@ -86,13 +86,47 @@ internal fun ProofPicker(
             )
         }
     }
-    val problem = (state.send as? SendState.Failed)?.problem
-    // Con la captura incierta, «No pudimos enviarlo» afirmaría lo que no se sabe: el aviso y el botón ya lo cubren.
-    val unknownOutcome = problem == SendProblem.Offline || problem == SendProblem.Generic
-    if (problem != null && !(use == ProofPickerUse.Resend && unknownOutcome)) {
-        SendFailure(problem = problem, onRetry = actions.send, onPick = pick)
-    }
 }
+
+/** La captura va en camino: solo eso y la foto, sin nada que tocar. */
+@Composable
+internal fun SendingProof(photo: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+        PrepayHeading(stringResource(R.string.prepay_sending))
+    }
+    if (photo != null) ProofPreview(photo = photo)
+}
+
+@Composable
+private fun ProofPreview(photo: String) {
+    AsyncImage(
+        model = photo,
+        contentDescription = stringResource(R.string.prepay_preview_description),
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)),
+    )
+}
+
+/** Un solo botón principal: tras un fallo que se arregla insistiendo, ese mismo dice «Reintentar». */
+@StringRes
+private fun sendLabel(
+    use: ProofPickerUse,
+    problem: SendProblem?,
+): Int =
+    when {
+        problem != null && problem !is SendProblem.Rejected -> R.string.prepay_retry
+        use == ProofPickerUse.Resend -> R.string.prepay_send_again
+        else -> R.string.prepay_send
+    }
+
+/** Mandar la misma foto volvería a fallar. */
+private val SendProblem.needsAnotherPhoto: Boolean
+    get() = this == SendProblem.Unreadable || this == SendProblem.TooLarge || this == SendProblem.HeicUnsupported
 
 /** El paso 3 de los pasos para pagar, o el bloque suelto con su propio título. */
 @Composable
@@ -121,12 +155,9 @@ private fun PickerFrame(
     }
 }
 
+/** Por qué no se envió, justo encima del botón que lo arregla. */
 @Composable
-private fun SendFailure(
-    problem: SendProblem,
-    onRetry: () -> Unit,
-    onPick: () -> Unit,
-) {
+private fun SendFailure(problem: SendProblem) {
     val message =
         when (problem) {
             SendProblem.Offline -> stringResource(R.string.prepay_error_offline)
@@ -143,22 +174,4 @@ private fun SendFailure(
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
     )
-    when (problem) {
-        SendProblem.Offline, SendProblem.NotSaved, SendProblem.Generic -> {
-            OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(text = stringResource(R.string.prepay_retry))
-            }
-        }
-
-        SendProblem.Unreadable, SendProblem.TooLarge, SendProblem.HeicUnsupported -> {
-            OutlinedButton(onClick = onPick, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(text = stringResource(R.string.prepay_pick_other))
-            }
-        }
-
-        // Lo que dijo el servidor ya explica qué hacer; el detalle se vuelve a consultar solo.
-        is SendProblem.Rejected -> {
-            Unit
-        }
-    }
 }

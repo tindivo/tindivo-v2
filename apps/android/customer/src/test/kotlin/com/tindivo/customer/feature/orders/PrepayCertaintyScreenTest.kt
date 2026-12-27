@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -62,6 +63,7 @@ class PrepayCertaintyScreenTest {
     private val clock = MonotonicClock { nanos }
     private val gates = StepGates()
     private val gateway = FakePrepayGateway(gates)
+    private val encoder = FakeProofEncoder(gates)
     private val doubts = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(doubts)
 
@@ -92,7 +94,7 @@ class PrepayCertaintyScreenTest {
         PrepayViewModel(
             SavedStateHandle(mapOf("id" to ORDER_ID.toString())),
             gateway,
-            FakeProofEncoder(gates),
+            encoder,
             FakeSessionStore(SessionState.SignedIn(PREPAY_ACCOUNT)),
             ConfigService(
                 SystemRepository("http://127.0.0.1:9/api/v1", client, Dispatchers.Unconfined),
@@ -462,12 +464,87 @@ class PrepayCertaintyScreenTest {
 
         count("No sabemos si llegó tu captura").assertCountEquals(0)
         count("No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.").assertCountEquals(1)
-        assertRecordUnknown(canSayNotPaid = false)
+        assertRecordUnknown()
+        // Un solo botón principal: reintentar.
         count("Reintentar").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
 
-        compose.runOnUiThread { viewModel.send() }
+        compose.onAllNodesWithText("Reintentar")[0].performScrollTo().performClick()
         compose.waitForIdle()
         count("Captura enviada").assertCountEquals(1)
+    }
+
+    /** Se queda subiendo: solo el estado y la foto, sin alarmar a quien hizo todo bien. */
+    private fun assertOnlyUploading() {
+        gates.hold("upload")
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+
+        count("Subiendo…").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Vista previa de tu captura de pago").assertCountEquals(1)
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(0)
+        count("no lo hagas de nuevo", substring = true).assertCountEquals(0)
+        count("¿Ya pagaste?", substring = true).assertCountEquals(0)
+        count("Todavía no pagué").assertCountEquals(0)
+
+        compose.runOnUiThread { gates.release("upload") }
+        compose.waitForIdle()
+        count("Captura enviada").assertCountEquals(1)
+    }
+
+    @Test
+    fun `mientras sube la captura del prepago solo se ve que sube y la foto`() {
+        mount(awaitingPayment(paymentWait()))
+        assertOnlyUploading()
+    }
+
+    @Test
+    fun `mientras sube la captura del pago opcional solo se ve que sube y la foto`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        assertOnlyUploading()
+    }
+
+    @Test
+    fun `si la captura no se puede leer, el boton principal es elegir otra`() {
+        mount(awaitingPayment(paymentWait()))
+        encoder.result = { EncodedProof.Unreadable }
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+
+        count("Elegir otra captura").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+        assertRecordUnknown()
+    }
+
+    @Test
+    fun `retirada la oferta opcional tras un fallo queda el aviso y como escribir, sin nada con que pagar`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        gateway.slotResults += offline()
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", canUploadProof = false))
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(1)
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+        count("sube tu captura", substring = true).assertCountEquals(0)
+        count("Subir captura").assertCountEquals(0)
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
     }
 
     @Test
@@ -491,11 +568,15 @@ class PrepayCertaintyScreenTest {
         sendWithLostAnswer()
 
         assertEquals(0, gateway.confirmedPaths.size)
-        // Acaba de querer mandar una captura: decir que no pagó no puede estar a un toque.
-        assertRecordUnknown(canSayNotPaid = false)
+        assertRecordUnknown()
         val notSaved = "No pudimos enviarla: tu celular no guardó el envío. Libera espacio e inténtalo de nuevo."
         count(notSaved).assertCountEquals(1)
         count("Reintentar").assertCountEquals(1)
+
+        // Con el celular todavía lleno, decir que no pagó tampoco enseña a quién pagar.
+        tapNotPaidYet()
+        assertRecordUnknown()
+        count(BLOCKED).assertCountEquals(1)
     }
 
     @Test
@@ -610,11 +691,11 @@ class PrepayCertaintyScreenTest {
         count("Todavía no pagué").assertCountEquals(0)
     }
 
-    private fun assertRecordUnknown(canSayNotPaid: Boolean = true) {
+    private fun assertRecordUnknown() {
         assertNothingToPayWith()
         count("Espera antes de pagar").assertCountEquals(1)
         count("Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.").assertCountEquals(1)
-        count("Todavía no pagué").assertCountEquals(if (canSayNotPaid) 1 else 0)
+        count("Todavía no pagué").assertCountEquals(1)
         count("Escríbenos por WhatsApp").assertCountEquals(1)
     }
 

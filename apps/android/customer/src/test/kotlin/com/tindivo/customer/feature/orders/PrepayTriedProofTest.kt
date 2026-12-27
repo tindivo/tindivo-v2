@@ -1,5 +1,7 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.datastore.core.DataStore
+import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
@@ -7,7 +9,9 @@ import com.tindivo.core.network.UploadOutcome
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
 import com.tindivo.customer.feature.deleteaccount.FlakyDataStore
 import com.tindivo.customer.push.MemoryDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -278,7 +282,7 @@ class PrepayTriedProofTest : PrepayHarness() {
 
             ProofDoubts(disk).settle(PREPAY_ACCOUNT, ORDER_ID, seen = 1) { true }
 
-            assertEquals(ProofRecord.Lost, ProofDoubts(disk).open(PREPAY_ACCOUNT, ORDER_ID))
+            assertEquals(ProofRecord.Tried(1), ProofDoubts(disk).open(PREPAY_ACCOUNT, ORDER_ID))
         }
 
     @Test
@@ -312,6 +316,214 @@ class PrepayTriedProofTest : PrepayHarness() {
                 }
             }
             finish()
+        }
+
+    // --- La salida de quien todavía no pagó. ---
+
+    @Test
+    fun `tras un fallo, Todavia no pague sale ahi mismo y vuelve a ensenar como pagar, sin la captura de antes`() =
+        runTest(dispatcher) {
+            for (mode in Mode.entries) {
+                memory.data.value = ProofDoubtsSnapshot()
+                val env = open(mode)
+                env.gateway.slotResults += offline()
+                send(env)
+                assertHeld("$mode", env)
+                assertTrue("$mode: reintentar sigue ahí", env.state.canSend)
+                assertTrue("$mode", env.state.canSayNotPaid)
+
+                env.viewModel.onNotPaidYet()
+                runCurrent()
+
+                assertTrue("$mode", env.state.info is PrepayInfoState.Ready && !env.state.inDoubt)
+                assertEquals("$mode", null, env.state.photo)
+                assertEquals("$mode", SendState.Idle, env.state.send)
+                assertEquals("$mode", emptyList<UnsavedOrder>(), memory.data.value.unsaved)
+            }
+            finish()
+        }
+
+    @Test
+    fun `sin que el servidor conteste, o con una captura que quiza llego, no se puede decir que no se pago`() =
+        runTest(dispatcher) {
+            for (mode in Mode.entries) {
+                memory.data.value = ProofDoubtsSnapshot()
+                val env = open(mode)
+                env.gateway.slotResults += offline()
+                send(env)
+                env.gateway.infoResult = offline()
+                env.viewModel.load()
+                runCurrent()
+                assertFalse("$mode, sin datos", env.state.canSayNotPaid)
+                env.viewModel.onNotPaidYet()
+                runCurrent()
+                assertEquals("$mode", 1, memory.data.value.unsaved.size)
+
+                val lost = open(mode)
+                lost.gateway.confirmResults += offline()
+                send(lost)
+                assertTrue("$mode", lost.state.proofUncertain)
+                assertFalse("$mode, incierta", lost.state.canSayNotPaid)
+            }
+            finish()
+        }
+
+    // --- La oferta del pago opcional se retira. ---
+
+    @Test
+    fun `retirada la oferta opcional tras un fallo, la tarjeta sigue avisando y se entera si vuelve`() =
+        runTest(dispatcher) {
+            val gone = Mode.Optional.info(offered = false)
+            val env = open(Mode.Optional)
+            env.gateway.slotResults += offline()
+            send(env)
+            env.gateway.infoResult = gone
+            advanceTimeBy(ORDER_POLL_MILLIS)
+            runCurrent()
+
+            for ((label, screen) in mapOf("abierta" to env, "reabierta" to open(Mode.Optional, gone))) {
+                assertEquals(label, PrepayInfoState.NotAwaiting, screen.state.info)
+                assertTrue(label, screen.state.showsOptionalCard)
+                assertFalse(label, screen.state.showsProofPicker)
+
+                screen.gateway.infoResult = Mode.Optional.info()
+                advanceTimeBy(ORDER_POLL_MILLIS)
+                runCurrent()
+                assertTrue("$label, de vuelta", screen.state.info is PrepayInfoState.Ready)
+                assertHeld("$label, de vuelta", screen)
+            }
+            finish()
+        }
+
+    @Test
+    fun `con el aviso de la oferta retirada, si otra pantalla lo aclara el aviso se va`() =
+        runTest(dispatcher) {
+            val doubts = ProofDoubts(disk)
+            val gone = Mode.Optional.info(offered = false)
+            val first = open(Mode.Optional, doubts = doubts)
+            first.gateway.slotResults += offline()
+            send(first)
+            // Vuelve a entrar al pedido: ahí está «Todavía no pagué».
+            val second = open(Mode.Optional, doubts = doubts)
+            val notice = open(Mode.Optional, gone, doubts = doubts)
+            assertTrue(notice.state.showsOptionalCard)
+
+            second.viewModel.onNotPaidYet()
+            runCurrent()
+
+            assertFalse(notice.state.showsOptionalCard)
+            finish()
+        }
+
+    @Test
+    fun `sin nada anotado, la oferta retirada no deja ningun aviso, tampoco con el registro perdido`() =
+        runTest(dispatcher) {
+            val gone = Mode.Optional.info(offered = false)
+            for (snapshot in listOf(ProofDoubtsSnapshot(), ProofDoubtsSnapshot(lost = true))) {
+                memory.data.value = snapshot
+                assertFalse("$snapshot", open(Mode.Optional, gone).state.showsOptionalCard)
+            }
+            finish()
+        }
+
+    // --- El intento anotado, u otro posterior, ya se rechazó, lo gastara quien lo gastara. ---
+
+    /** Por dónde se entera la pantalla abierta de que el servidor ya rechazó un intento. */
+    private fun TestScope.waysToRead(mode: Mode): Map<String, (Env) -> Unit> =
+        when (mode) {
+            Mode.Prepaid -> {
+                mapOf(
+                    "al leer" to { it.viewModel.load() },
+                    "por el detalle" to { it.detail(mode.turn.copy(proofAttempts = 1)) },
+                )
+            }
+
+            Mode.Optional -> {
+                mapOf(
+                    "al leer" to { it.viewModel.load() },
+                    "por el sondeo" to { advanceTimeBy(ORDER_POLL_MILLIS) },
+                )
+            }
+        }
+
+    @Test
+    fun `si el servidor dice que ese intento se rechazo, la nota se cierra aunque lo gastara otro aparato`() =
+        runTest(dispatcher) {
+            for (mode in Mode.entries) {
+                val rejected = mode.info(attempt = 1, proof = "rejected")
+                for ((label, read) in waysToRead(mode)) {
+                    memory.data.value = ProofDoubtsSnapshot()
+                    val env = open(mode)
+                    env.gateway.slotResults += offline()
+                    send(env)
+                    env.gateway.infoResult = rejected
+                    read(env)
+                    runCurrent()
+
+                    assertFalse("$mode, $label", env.state.inDoubt)
+                    assertEquals("$mode, $label", null, env.state.photo)
+                    assertEquals("$mode, $label", emptyList<UnsavedOrder>(), memory.data.value.unsaved)
+                }
+                val mark = UnsavedOrder(PREPAY_ACCOUNT, "$ORDER_ID", attempt = 0)
+                memory.data.value = ProofDoubtsSnapshot(unsaved = listOf(mark))
+                assertFalse("$mode, reabierto", open(mode, rejected).state.inDoubt)
+                assertEquals("$mode, reabierto", emptyList<UnsavedOrder>(), memory.data.value.unsaved)
+            }
+            finish()
+        }
+
+    @Test
+    fun `con el registro perdido ademas, un intento rechazado no lo aclara`() =
+        runTest(dispatcher) {
+            val mark = UnsavedOrder(PREPAY_ACCOUNT, "$ORDER_ID", attempt = 0)
+            memory.data.value = ProofDoubtsSnapshot(lost = true, unsaved = listOf(mark))
+
+            assertHeld("perdido", open(Mode.Prepaid, Mode.Prepaid.info(attempt = 1, proof = "rejected")))
+        }
+
+    @Test
+    fun `el intento anotado es el que dijo el servidor - que se rechace el anterior no cierra la nota`() =
+        runTest(dispatcher) {
+            for (mode in Mode.entries) {
+                memory.data.value = ProofDoubtsSnapshot()
+                // Otro aparato gastó el primero y esta pantalla todavía no lo sabe.
+                val env = open(mode)
+                env.gateway.slotResults += ApiResult.Success(prepaySlot(prepayPath(2)))
+                env.gateway.confirmResults += refusal(422, ApiErrorCode.ValidationError)
+                send(env)
+
+                env.gateway.infoResult = mode.info(attempt = 1, proof = "rejected")
+                env.viewModel.load()
+                runCurrent()
+
+                assertHeld("$mode", env)
+            }
+            finish()
+        }
+
+    @Test
+    fun `salir de la pantalla mientras se anota no pierde la nota`() =
+        runTest(dispatcher) {
+            var gate = CompletableDeferred(Unit)
+            val slow =
+                object : DataStore<ProofDoubtsSnapshot> by memory {
+                    override suspend fun updateData(
+                        transform: suspend (t: ProofDoubtsSnapshot) -> ProofDoubtsSnapshot,
+                    ): ProofDoubtsSnapshot {
+                        gate.await()
+                        return memory.updateData(transform)
+                    }
+                }
+            val env = open(Mode.Prepaid, doubts = ProofDoubts(slow))
+            gate = CompletableDeferred()
+            send(env)
+
+            env.viewModel.viewModelScope.cancel()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(1, memory.data.value.unsaved.size)
+            assertEquals(0, env.gateway.count("uploadSlot"))
         }
 
     // --- Dos pantallas del mismo pedido, sin esperar a la siguiente lectura del servidor. ---
