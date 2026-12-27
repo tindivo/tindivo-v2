@@ -58,7 +58,8 @@ select 'permiso por columna', format('%s.%I', c.oid::regclass, a.attname), x.gra
    and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
 ```
 
-Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella.
+Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella. También la frena un permiso de
+escritura dado a `PUBLIC`, que esta consulta no busca: si pasa, la `0307` falla sin cambiar nada y dice en qué tabla.
 
 **Después del push**, solo lectura. Tiene que salir vacía: lo que salga se creó mientras corría la `0307` y quedó abierto o sin
 preimagen. No reviertas por eso: ciérralo con una migración nueva.
