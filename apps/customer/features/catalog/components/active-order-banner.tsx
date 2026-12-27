@@ -5,7 +5,7 @@ import { Icon } from '@tindivo/ui'
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 import type { ActiveOrder } from '@/features/catalog/types'
-import { useProofNote } from '@/lib/proof-note'
+import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
 
 const TRACKING_LABEL: Record<TrackingStep, string> = {
   received: 'Pedido recibido',
@@ -42,7 +42,7 @@ function ActiveOrderCard({ order }: { order: ActiveOrder }) {
   // Salvo que ya haya tocado enviar una captura: quizá ya transfirió, y «Pagar» lo invitaría a pagar dos veces.
   const { note } = useProofNote(order.shortId)
   const awaiting = order.status === 'awaiting_payment'
-  const mustPay = awaiting && note === null
+  const mustPay = awaiting && !isProofInDoubt(note, order.proofUrl)
   const step = toTrackingStep(order.status as OrderStatus)
   const waitingLabel = mustPay ? 'Falta tu pago' : 'Sube tu captura'
   const label = awaiting ? waitingLabel : TRACKING_LABEL[step]

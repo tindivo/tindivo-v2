@@ -46,6 +46,7 @@ const EN_PORTADA = {
   status: 'awaiting_payment',
   businessId: 'b',
   createdAt: new Date().toISOString(),
+  proofUrl: null as string | null,
 }
 const NO_PAGUE = 'Todavía no pagué'
 const YA_NO = 'Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.'
@@ -105,6 +106,13 @@ async function abrir() {
       cerrar = cerrar.filter((c) => c !== cierra)
       cierra()
     },
+    /** Vuelve a la pestaña: lee el pedido otra vez. */
+    volver: () =>
+      act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await reposar(60)
+      }),
+    foto: () => caja.querySelector('img[alt="Vista previa"]') !== null,
     descansa: (ms = 60) => act(async () => void (await reposar(ms))),
     tocar: (texto: string) =>
       act(async () => {
@@ -143,6 +151,12 @@ function noMandaPagar(p: Pestana) {
   }
 }
 const subidas = () => cambios().filter((l) => l.includes('/storage/v1/object/payment-proofs/'))
+/** La ruta de la última captura que subió este aparato. */
+const miRuta = () => subidas().at(-1)?.split('/payment-proofs/')[1] ?? 'ninguna'
+/** El servidor conserva la captura que rechazó. */
+const rechazada = (proofUrl: string) => ({ ...espera(1), proofUrl })
+const AJENA = `cliente-a/${PEDIDO}/attempt-1-1700000000000.jpg`
+const cuantas = (p: Pestana, texto: string) => p.texto().split(texto).length - 1
 const confirmadas = () => cambios().filter((l) => l.includes('/prepay-proof'))
 const CONFIRMAR = '/prepay-proof'
 const SUBIR = '/storage/v1/object/payment-proofs/'
@@ -223,6 +237,7 @@ describe('la captura cuya respuesta se pierde', () => {
     noMandaPagar(p)
     expect(p.texto()).toContain('No sabemos si llegó tu captura')
     expect(p.texto()).toContain(YA_NO)
+    expect(cuantas(p, 'Escríbenos')).toBe(1)
     p.cerrar()
 
     const otra = await abrir()
@@ -244,20 +259,13 @@ describe('la captura cuya respuesta se pierde', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     await p.descansa()
     expect(p.texto()).toContain('Ya puedes pagar tu pedido')
-    const { ActiveOrderBanner } = await import('@/features/catalog/components/active-order-banner')
-    const { renderToString } = await import('react-dom/server')
-    expect(renderToString(<ActiveOrderBanner orders={[EN_PORTADA]} />)).toContain('Falta tu pago')
+    expect(await portada(EN_PORTADA)).toContain('Falta tu pago')
     await enviar(p)
     noMandaPagar(p)
 
-    const { act } = await import('react')
-    const { createRoot } = await import('react-dom/client')
-    const caja = document.createElement('div')
-    const raiz = createRoot(caja)
-    await act(async () => raiz.render(<ActiveOrderBanner orders={[EN_PORTADA]} />))
-    expect(caja.textContent).toContain('Sube tu captura')
-    expect(caja.textContent).not.toMatch(/Pagar|Falta tu pago|Pago pendiente/)
-    act(() => raiz.unmount())
+    const despues = await portada(EN_PORTADA)
+    expect(despues).toContain('Sube tu captura')
+    expect(despues).not.toMatch(/Pagar|Falta tu pago|Pago pendiente/)
   })
 
   it('el reintento confirma la misma ruta y no sube la foto otra vez', async () => {
@@ -285,6 +293,7 @@ describe('la captura cuya respuesta se pierde', () => {
     expect(p.boton('Enviando…')).toBeDefined()
     noMandaPagar(p)
     expect(p.boton(NO_PAGUE)).toBeUndefined()
+    expect(cuantas(p, 'Escríbenos')).toBe(1)
     p.cerrar()
     noMandaPagar(await abrir())
     soltar(Response.json({}))
@@ -343,7 +352,7 @@ describe('lo que la cierra', () => {
   it('rechazada por el negocio: el segundo intento enseña cómo pagar y no arrastra la foto', async () => {
     const p = await conDuda()
     p.cerrar()
-    pedido = espera(1)
+    pedido = rechazada(miRuta())
     const otra = await abrir()
     expect(otra.texto()).toContain('Tu comprobante no fue válido.')
     expect(otra.texto()).toContain(NUMERO)
@@ -374,16 +383,105 @@ describe('lo que la cierra', () => {
     expect(subidas()).toHaveLength(2)
   })
 
-  it('con el plazo vencido no se ofrece «Todavía no pagué»', async () => {
+  it('«Todavía no pagué» se ofrece mientras el pedido espere el pago, diga lo que diga la hora del celular', async () => {
     const p = await conDuda()
     p.cerrar()
     pedido = { ...espera(), awaitingPaymentAt: new Date(Date.now() - 16 * 60_000).toISOString() }
     const otra = await abrir()
     noMandaPagar(otra)
-    expect(otra.boton(NO_PAGUE)).toBeUndefined()
     expect(otra.boton('Subir captura')).toBeDefined()
+    await otra.tocar(NO_PAGUE)
+    expect(otra.texto()).toContain(NUMERO)
+  })
+
+  it('rechazada con la pantalla abierta: se levanta sola, y la portada vuelve a «Falta tu pago»', async () => {
+    const p = await conDuda()
+    pedido = rechazada(miRuta())
+    await p.volver()
+    expect(p.texto()).toContain('Tu comprobante no fue válido.')
+    expect(p.texto()).toContain(NUMERO)
+    expect(p.foto()).toBe(false)
+    expect(await portada({ ...EN_PORTADA, proofUrl: miRuta() })).toContain('Falta tu pago')
+    expect(await portada({ ...EN_PORTADA, proofUrl: AJENA })).toContain('Sube tu captura')
   })
 })
+
+describe('el rechazo de la captura que envió otro aparato', () => {
+  it('no levanta la duda de este: ni al recargar ni con la pantalla abierta', async () => {
+    red.responde[CONFIRMAR] = sinRed
+    const p = await abrir()
+    await enviar(p)
+    pedido = rechazada(AJENA)
+    await p.volver()
+    noMandaPagar(p)
+    expect(p.texto()).not.toContain('Tu comprobante no fue válido.')
+    p.cerrar()
+    const otra = await abrir()
+    noMandaPagar(otra)
+    // Lo que envíe ahora es el segundo intento, y la salida sigue ahí.
+    await enviar(otra)
+    expect(miRuta()).toContain('/attempt-2-')
+    await otra.tocar(NO_PAGUE)
+    expect(otra.texto()).toContain(NUMERO)
+    expect(otra.texto()).toContain('Tu comprobante no fue válido.')
+  })
+
+  it('no interrumpe la subida en curso', async () => {
+    const { espera: colgada, soltar } = pausa<Response>()
+    red.responde[SUBIR] = () => colgada
+    red.responde[CONFIRMAR] = () => problema(403, 'forbidden')
+    const p = await abrir()
+    await enviar(p)
+    pedido = rechazada(AJENA)
+    await p.volver()
+    noMandaPagar(p)
+    expect(p.boton('Enviando…')).toBeDefined()
+    expect(p.foto()).toBe(true)
+    soltar(Response.json({}))
+    await p.descansa()
+    noMandaPagar(p)
+    expect(p.texto()).toContain('No pudimos enviar tu comprobante. Inténtalo de nuevo.')
+    expect(p.foto()).toBe(true)
+  })
+
+  it('tras un 403 con la pantalla atrasada sigue en duda, y reenviar usa el intento que toca', async () => {
+    red.responde[CONFIRMAR] = () => {
+      pedido = rechazada(AJENA)
+      return problema(403, 'forbidden')
+    }
+    const p = await abrir()
+    await enviar(p)
+    noMandaPagar(p)
+    red.responde[CONFIRMAR] = () => Response.json({ data: { ok: true } })
+    await p.tocar('Volver a enviar la captura')
+    expect(miRuta()).toContain('/attempt-2-')
+    expect(p.texto()).toContain('Recibimos tu comprobante')
+  })
+
+  it('un «ya no espera el pago» de antes del rechazo no deja la pantalla cerrada', async () => {
+    red.responde[CONFIRMAR] = () => problema(409, 'invalid_state_transition')
+    const p = await abrir()
+    await enviar(p)
+    pedido = rechazada(AJENA)
+    await p.volver()
+    noMandaPagar(p)
+    expect(p.boton(NO_PAGUE)).toBeDefined()
+    expect(p.boton('Volver a enviar la captura')).toBeDefined()
+  })
+})
+
+/** La tarjeta del pedido en la portada. */
+async function portada(orden: typeof EN_PORTADA) {
+  const { ActiveOrderBanner } = await import('@/features/catalog/components/active-order-banner')
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const caja = document.createElement('div')
+  const raiz = createRoot(caja)
+  await act(async () => raiz.render(<ActiveOrderBanner orders={[orden]} />))
+  const texto = caja.textContent ?? ''
+  act(() => raiz.unmount())
+  return texto
+}
 
 describe('otras pestañas, otras cuentas y un navegador que no guarda', () => {
   it('la otra pestaña abierta deja de enseñar el número', async () => {
@@ -393,6 +491,23 @@ describe('otras pestañas, otras cuentas y un navegador que no guarda', () => {
     await enviar(a)
     await b.descansa(1100)
     noMandaPagar(b)
+  })
+
+  it('mientras una envía, la otra dice «Enviando…» y no que no sabe si llegó', async () => {
+    const [a, b] = [await abrir(), await abrir()]
+    const { espera: colgada, soltar } = pausa<Response>()
+    red.responde[SUBIR] = () => colgada
+    red.responde[CONFIRMAR] = sinRed
+    await enviar(a)
+    await b.descansa(1100)
+    noMandaPagar(b)
+    expect(b.boton('Enviando…')).toBeDefined()
+    expect(b.texto()).not.toContain('No sabemos si llegó')
+    expect(b.boton(NO_PAGUE)).toBeUndefined()
+    soltar(Response.json({}))
+    await b.descansa(1100)
+    expect(b.texto()).toContain('No sabemos si llegó tu captura')
+    expect(b.boton(NO_PAGUE)).toBeDefined()
   })
 
   it('es por cuenta: vuelve a salir al entrar otra vez, y con la sesión de otra no se envía nada', async () => {

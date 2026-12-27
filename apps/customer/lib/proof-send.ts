@@ -3,11 +3,23 @@ import { UPLOAD_CACHE_CONTROL } from '@tindivo/images'
 import { apiFor } from '@/lib/api'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
-/** Una captura elegida. Su ruta se fija en el primer envío: un reintento manda el mismo archivo, no otro. */
+/** Una captura elegida. Su marca se fija en el primer envío: un reintento manda la misma ruta, no otra. */
 export interface ChosenProof {
   file: File
-  path?: string
+  tag?: string
   uploaded?: boolean
+}
+
+/**
+ * La marca con que se enviará, `<intento>-<ms>`, para anotarla antes (`lib/proof-note.ts`). Es la que ya tenía, salvo que
+ * el pedido haya cambiado de intento: el servidor solo admite rutas del que toca.
+ */
+export function tagProof(proof: ChosenProof, proofAttempt: number): string {
+  if (!proof.tag || Number.parseInt(proof.tag, 10) !== proofAttempt + 1) {
+    proof.tag = `${proofAttempt + 1}-${Date.now()}`
+    proof.uploaded = false
+  }
+  return proof.tag
 }
 
 /**
@@ -63,20 +75,20 @@ const esNegativa = (e: unknown): e is ApiError =>
  * gasta otro intento: el servidor admite confirmar otra vez la misma ruta (0248). Nunca lanza.
  *
  * `account` es la cuenta que abrió la pantalla: con la sesión de otra no se envía nada. `orderId` es `null` mientras no
- * se pudo leer de quién es el pedido, y sin él no hay ruta válida.
+ * se pudo leer de quién es el pedido, y sin él no hay ruta válida. `tag` es la de {@link tagProof}.
  */
 export async function sendProof(
   proof: ChosenProof,
-  order: { account: string | null; orderId: string | null; attempt: number },
+  order: { account: string | null; orderId: string | null; tag: string },
 ): Promise<ProofSendResult> {
-  const { account, orderId, attempt } = order
+  const { account, orderId, tag } = order
+  const path = `${account}/${orderId}/attempt-${tag}.${extension(proof.file.type)}`
   try {
     const { data } = await getSupabaseBrowser().auth.getSession()
     if (!account || data.session?.user.id !== account) return 'signedOut'
     if (!orderId) return 'offline'
-    proof.path ??= `${account}/${orderId}/attempt-${attempt + 1}-${Date.now()}.${extension(proof.file.type)}`
     if (!proof.uploaded) {
-      const error = await subir(proof.path, proof.file)
+      const error = await subir(path, proof.file)
       if (error && !yaEstaba(error)) return error.statusCode ? 'failed' : 'offline'
       proof.uploaded = true
     }
@@ -84,13 +96,13 @@ export async function sendProof(
     return 'offline'
   }
   try {
-    await apiFor(account).post(`/customer/orders/${orderId}/prepay-proof`, { path: proof.path })
+    await apiFor(account).post(`/customer/orders/${orderId}/prepay-proof`, { path })
     return 'sent'
   } catch (e) {
     if (!esNegativa(e)) return 'uncertain'
     if (e.status === 401) return 'signedOut'
     // Esa ruta ya no sirve: el siguiente envío empieza con otra.
-    proof.path = undefined
+    proof.tag = undefined
     proof.uploaded = false
     return e.status === 409 ? 'notAwaiting' : 'failed'
   }

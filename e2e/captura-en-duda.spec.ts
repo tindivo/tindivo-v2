@@ -7,7 +7,7 @@
  * Con la API, la base y Storage reales: lo único fingido es el corte. El pedido se siembra ya aceptado
  * (`awaiting_payment`), como en `comprobante-real.spec.ts`. Con `CAPTURAS=<carpeta>` guarda cómo se ve cada paso.
  */
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, type Route, test } from '@playwright/test'
 import { createClient } from '@supabase/supabase-js'
 import { E2E } from '../apps/api/scripts/e2e-fixtures.ts'
 
@@ -20,6 +20,7 @@ const PNG_1X1 = Buffer.from(
   'base64',
 )
 const CONFIRMAR = '**/customer/orders/*/prepay-proof'
+const PEDIDO = '**/api/v1/public/orders/**'
 const SUBIR = '**/storage/v1/object/payment-proofs/**'
 
 const db = createClient(LOCAL_URL, SERVICE_KEY, {
@@ -91,7 +92,20 @@ async function entrar(page: Page) {
   await page.waitForURL((url) => !url.pathname.startsWith('/entrar'), { timeout: 20_000 })
 }
 
-const cuenta = (page: Page) => page.getByText('Transfiere exacto')
+const NUMERO = '999888777'
+/** A quién pagar: el monto, el número, el QR y la orden de hacerlo. */
+const cuenta = (page: Page) => [
+  page.getByText('Transfiere exacto'),
+  page.getByText(NUMERO),
+  page.getByAltText('QR de Yape'),
+  page.getByText('Paga ahora'),
+]
+async function conCuenta(page: Page) {
+  for (const parte of cuenta(page)) await expect(parte).toBeVisible({ timeout: 15_000 })
+}
+async function sinCuenta(page: Page) {
+  for (const parte of cuenta(page)) await expect(parte).toHaveCount(0)
+}
 const enDuda = (page: Page) => page.getByText('Si ya transferiste, no lo hagas de nuevo')
 
 async function elegirYEnviar(page: Page, boton = 'Enviar mi comprobante') {
@@ -101,6 +115,41 @@ async function elegirYEnviar(page: Page, boton = 'Enviar mi comprobante') {
   await page.getByRole('button', { name: boton }).click()
 }
 
+/** Envía la captura, espera a que se pierda la respuesta y comprueba, antes que nada, que no se ve a quién pagar. */
+async function enviarSinRespuesta(page: Page, boton?: string, peticion = '/prepay-proof') {
+  const perdida = page.waitForEvent('requestfailed', (r) => r.url().includes(peticion))
+  await elegirYEnviar(page, boton)
+  await perdida
+  await sinCuenta(page)
+}
+const cortar = (route: Route) => route.abort('connectionreset')
+/** El servidor la atiende y lo que se pierde es su respuesta. */
+async function perderRespuesta(route: Route) {
+  await route.fetch()
+  await cortar(route)
+}
+
+/** El negocio rechaza la captura que tiene en revisión, con la función de verdad. */
+async function rechazar(id: string) {
+  const { data, error } = await db.rpc('validate_order', {
+    p_order_id: id,
+    p_actor_user_id: E2E.BUSINESS_USER_ID,
+    p_actor_role: 'business',
+    p_pass: false,
+    p_reason: 'No se ve el pago',
+    p_reason_code: 'invalid_proof',
+  })
+  expect(error).toBeNull()
+  expect(data).toMatchObject({ ok: true })
+}
+
+/** «Todavía no pagué» se puede tocar: no queda debajo de la barra fija. */
+async function salidaALaVista(page: Page, barra: string) {
+  const salida = await page.getByRole('button', { name: 'Todavía no pagué' }).boundingBox()
+  const boton = await page.getByRole('button', { name: barra }).boundingBox()
+  expect((salida?.y ?? 9999) + (salida?.height ?? 0)).toBeLessThan((boton?.y ?? 0) - 12)
+}
+
 async function foto(page: Page, nombre: string) {
   const carpeta = process.env.CAPTURAS
   if (!carpeta) return
@@ -108,7 +157,27 @@ async function foto(page: Page, nombre: string) {
   await page.screenshot({ path: `${carpeta}/web-captura-${nombre}.png` })
 }
 
+let qr: string | null = null
+test.beforeEach(async () => {
+  const { data, error } = await db
+    .from('business_payment_qrs')
+    .insert({
+      business_id: E2E.BUSINESS_ID,
+      slot: 1,
+      wallet: 'yape',
+      account_number: NUMERO,
+      account_name: 'La Florencia',
+      qr_url: '/icon-192x192.png',
+    })
+    .select('id')
+    .single()
+  if (error) throw new Error(`no se pudo sembrar el QR: ${error.message}`)
+  qr = data.id
+})
+
 test.afterEach(async () => {
+  if (qr) await db.from('business_payment_qrs').delete().eq('id', qr)
+  qr = null
   while (sembrados.length) await borrar(sembrados.pop() as string)
 })
 
@@ -119,19 +188,20 @@ test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el 
   const { id, shortId } = await pedidoEsperandoPago()
   await entrar(page)
   await page.goto(`/pedido/${shortId}`)
-  await expect(cuenta(page)).toBeVisible()
+  await conCuenta(page)
   await foto(page, '1-antes-de-enviar')
   const otraPestana = await context.newPage()
   await otraPestana.goto(`/pedido/${shortId}`)
-  await expect(cuenta(otraPestana)).toBeVisible()
+  await conCuenta(otraPestana)
 
-  await page.route(CONFIRMAR, (route) => route.abort('connectionreset'))
-  await elegirYEnviar(page)
+  await page.route(CONFIRMAR, cortar)
+  await enviarSinRespuesta(page)
   await expect(page.getByText('No sabemos si llegó tu captura')).toBeVisible()
-  await expect(cuenta(page)).toHaveCount(0)
-  await expect(page.getByText('Paga ahora')).toHaveCount(0)
+  // También con la foto elegida.
+  await salidaALaVista(page, 'Volver a enviar la captura')
+  await expect(page.getByText('Escríbenos')).toHaveCount(1)
   await foto(page, '2-respuesta-perdida')
-  await expect(cuenta(otraPestana)).toHaveCount(0)
+  await sinCuenta(otraPestana)
 
   // La portada tampoco invita a pagar.
   await otraPestana.goto('/')
@@ -142,11 +212,8 @@ test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el 
   // Recargar no la olvida.
   await page.reload()
   await expect(enDuda(page)).toBeVisible()
-  await expect(cuenta(page)).toHaveCount(0)
-  // Cabe entera, sin quedar debajo de la barra fija.
-  const salida = await page.getByRole('button', { name: 'Todavía no pagué' }).boundingBox()
-  const barra = await page.getByRole('button', { name: 'Subir captura' }).boundingBox()
-  expect((salida?.y ?? 0) + (salida?.height ?? 0)).toBeLessThan(barra?.y ?? 0)
+  await sinCuenta(page)
+  await salidaALaVista(page, 'Subir captura')
   await foto(page, '3-al-recargar')
 
   // Y sigue siendo el primer intento.
@@ -162,33 +229,28 @@ test('el servidor la recibió y se perdió su respuesta: reintentar no gasta otr
   const { id, shortId } = await pedidoEsperandoPago()
   await entrar(page)
   await page.goto(`/pedido/${shortId}`)
-  await expect(cuenta(page)).toBeVisible()
+  await conCuenta(page)
 
   // Tampoco se puede leer el pedido: así el teléfono no se entera de que ya está en revisión.
   let sinRed = true
-  await page.route('**/api/v1/public/orders/**', (r) => (sinRed ? r.abort() : r.continue()))
+  await page.route(PEDIDO, (r) => (sinRed ? r.abort() : r.continue()))
   // Primero se pierde la respuesta de la subida, con el archivo ya guardado.
-  await page.route(SUBIR, async (route) => {
-    await route.fetch()
-    await route.abort('connectionreset')
-  })
+  await page.route(SUBIR, perderRespuesta)
   const rutas: string[] = []
   await page.route(CONFIRMAR, async (route) => {
     rutas.push(route.request().postDataJSON().path)
-    await route.fetch()
-    await route.abort('connectionreset')
+    await perderRespuesta(route)
   })
-  await elegirYEnviar(page)
+  await enviarSinRespuesta(page, undefined, '/payment-proofs/')
   await expect(page.getByText(/No pudimos enviarlo: revisa tu conexión/)).toBeVisible()
   expect(await leer(id)).toMatchObject({ status: 'awaiting_payment', archivos: 1 })
-  await expect(cuenta(page)).toHaveCount(0)
 
   // Ahora la de confirmar: el servidor sí la registró.
   await page.unroute(SUBIR)
   const reintentar = page.getByRole('button', { name: 'Volver a enviar la captura' })
   await reintentar.click()
   await expect(page.getByText('No sabemos si llegó tu captura')).toBeVisible()
-  await expect(cuenta(page)).toHaveCount(0)
+  await sinCuenta(page)
   expect(await leer(id)).toMatchObject({ status: 'validando', proof_attempt: 1 })
 
   await page.unroute(CONFIRMAR)
@@ -208,25 +270,83 @@ test('el servidor la recibió y se perdió su respuesta: reintentar no gasta otr
   await expect(page.getByText('Verificando tu pago…')).toBeVisible({ timeout: 15_000 })
 })
 
-test('«Todavía no pagué» vuelve a enseñar cómo pagar, y un rechazo también', async ({ page }) => {
+test('«Todavía no pagué» vuelve a enseñar cómo pagar, y el rechazo de esa captura también', async ({
+  page,
+}) => {
   const { id, shortId } = await pedidoEsperandoPago()
   await entrar(page)
   await page.goto(`/pedido/${shortId}`)
-  await page.route(CONFIRMAR, (route) => route.abort('connectionreset'))
-  await expect(cuenta(page)).toBeVisible()
-  await elegirYEnviar(page)
-  await expect(enDuda(page)).toBeVisible()
+  await page.route(CONFIRMAR, cortar)
+  await conCuenta(page)
+  await enviarSinRespuesta(page)
   await page.getByRole('button', { name: 'Todavía no pagué' }).click()
-  await expect(cuenta(page)).toBeVisible()
+  await conCuenta(page)
   await page.reload()
-  await expect(cuenta(page)).toBeVisible()
+  await conCuenta(page)
 
-  // Otra captura en duda que el negocio sí vio y rechazó: toca el segundo intento, como siempre.
-  await elegirYEnviar(page)
-  await expect(enDuda(page)).toBeVisible()
-  const { error } = await db.from('orders').update({ proof_attempt: 1 }).eq('id', id)
-  expect(error).toBeNull()
+  // Otra captura en duda que el negocio sí recibió y rechazó: toca el segundo intento, como siempre.
+  await page.unroute(CONFIRMAR)
+  await page.route(PEDIDO, cortar)
+  await page.route(CONFIRMAR, perderRespuesta)
+  await enviarSinRespuesta(page)
+  await rechazar(id)
+  await sinCuenta(page)
+  await page.unroute(PEDIDO)
   await expect(page.getByText('Tu comprobante no fue válido.')).toBeVisible({ timeout: 15_000 })
-  await expect(cuenta(page)).toBeVisible()
+  await conCuenta(page)
   await foto(page, '4-segundo-intento')
+  await page.goto('/')
+  await expect(page.getByText('Falta tu pago')).toBeVisible()
+})
+
+test('el rechazo de la captura que envió otro aparato no levanta la duda de este', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const { id, shortId } = await pedidoEsperandoPago()
+  await entrar(page)
+  await page.goto(`/pedido/${shortId}`)
+  await conCuenta(page)
+  const otro = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } })
+  try {
+    const suPagina = await otro.newPage()
+    await entrar(suPagina)
+    await suPagina.goto(`/pedido/${shortId}`)
+    await conCuenta(suPagina)
+
+    // Este no llega a saber de la captura del otro hasta que ya está rechazada.
+    await page.route(CONFIRMAR, cortar)
+    await enviarSinRespuesta(page)
+    await page.route(PEDIDO, cortar)
+    await elegirYEnviar(suPagina)
+    await expect(suPagina.getByText('Verificando tu pago…')).toBeVisible()
+    await rechazar(id)
+    await conCuenta(suPagina)
+
+    // Con la pantalla abierta: la lee ya rechazada.
+    await page.unroute(PEDIDO)
+    const leida = await page.waitForResponse(
+      async (r) => r.url().includes('/public/orders/') && (await r.json()).proofAttempt === 1,
+      { timeout: 15_000 },
+    )
+    expect(leida.ok()).toBe(true)
+    // Un respiro para que se pinte: si algo volviera, volvería aquí.
+    await page.waitForTimeout(500)
+    await sinCuenta(page)
+    await expect(enDuda(page)).toBeVisible()
+    await foto(page, '5-rechazo-de-otro-aparato')
+
+    await page.reload()
+    await expect(enDuda(page)).toBeVisible()
+    await sinCuenta(page)
+
+    // Lo que envíe ahora es el segundo intento.
+    await page.unroute(CONFIRMAR)
+    await elegirYEnviar(page)
+    await expect(page.getByText('Verificando tu pago…')).toBeVisible()
+    expect(await leer(id)).toMatchObject({ status: 'validando', proof_attempt: 2 })
+  } finally {
+    await otro.close()
+  }
 })

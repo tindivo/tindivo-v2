@@ -5,8 +5,8 @@ import { compressImage, validateImageInput } from '@tindivo/images'
 import { Button, Icon } from '@tindivo/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
-import { forgetProof, noteProof } from '@/lib/proof-note'
-import { type ChosenProof, type ProofSendResult, sendProof } from '@/lib/proof-send'
+import { forgetProof, noteProof, whileSending } from '@/lib/proof-note'
+import { type ChosenProof, type ProofSendResult, sendProof, tagProof } from '@/lib/proof-send'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { CountdownBar, type CountdownBarView } from './countdown-bar'
 import { PaymentAccountCard } from './payment-account-card'
@@ -32,8 +32,10 @@ interface Props {
   /** La cuenta que abrió la pantalla. */
   account: string | null
   proofAttempt: number
-  /** Ya tocó enviar una captura de este intento y no consta qué pasó: quizá ya transfirió (`lib/proof-note.ts`). */
+  /** Ya tocó enviar una captura y no consta qué pasó: quizá ya transfirió (`lib/proof-note.ts`). */
   inDoubt: boolean
+  /** Alguna pestaña, esta u otra, la está enviando ahora. */
+  sending: boolean
   /**
    * El tiempo que le queda al cliente para pagar, ya formateado.
    *
@@ -59,14 +61,15 @@ export function PrepayProofSection({
   account,
   proofAttempt,
   inDoubt,
+  sending,
   countdown,
   onProofUploaded,
 }: Props) {
   const [info, setInfo] = useState<PrepayInfo | null>(null)
   const [uploading, setUploading] = useState(false)
   const [proof, setProof] = useState<ChosenProof | null>(null)
-  /** En qué quedó el último envío de la captura elegida. */
-  const [result, setResult] = useState<ProofSendResult | null>(null)
+  /** En qué quedó el último envío de la captura elegida, y el intento que era. */
+  const [last, setLast] = useState<{ result: ProofSendResult; attempt: number } | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   /** Comprimiendo la captura recién elegida, antes de que exista preview. */
@@ -88,9 +91,12 @@ export function PrepayProofSection({
    */
   const [volvioDePagar, setVolvioDePagar] = useState(false)
 
+  // «Ya no espera el pago» vale para el intento en que se dijo: con uno más, el pedido volvió a esperarlo.
+  const result =
+    last?.result === 'notAwaiting' && last.attempt !== proofAttempt ? 'uncertain' : last?.result
   const closed = result === 'sent' || result === 'notAwaiting'
-  const hold = inDoubt || uploading || closed
-  const expired = countdown?.fraction === null
+  const busy = uploading || sending
+  const hold = inDoubt || busy || closed
 
   const loadInfo = useCallback(async () => {
     if (!orderId) return
@@ -105,6 +111,24 @@ export function PrepayProofSection({
   useEffect(() => {
     loadInfo()
   }, [loadInfo])
+
+  /**
+   * Se levantó la duda (rechazaron la captura enviada, o «Todavía no pagué» en cualquier pestaña): se empieza de nuevo,
+   * sin la foto ni el resultado de antes. Una subida en curso no se interrumpe; se mira al terminar.
+   */
+  const wasInDoubt = useRef(false)
+  useEffect(() => {
+    if (uploading) return
+    if (wasInDoubt.current && !inDoubt) {
+      setProof(null)
+      setPreviewUrl(null)
+      setZoomUrl(null)
+      setLast(null)
+      setError(null)
+      loadInfo()
+    }
+    wasInDoubt.current = inDoubt
+  }, [inDoubt, uploading, loadInfo])
 
   // Ida y vuelta a la billetera. Solo cuenta el viaje completo —oculta y luego
   // visible—, no un `visibilitychange` suelto: bloquear la pantalla un segundo
@@ -170,7 +194,7 @@ export function PrepayProofSection({
       // sale del celular pesando megas.
       const optimized = await compressImage(f, 'proof')
       setProof({ file: optimized })
-      setResult(null)
+      setLast(null)
       setPreviewUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev)
         return URL.createObjectURL(optimized)
@@ -184,7 +208,7 @@ export function PrepayProofSection({
 
   /** El único botón principal cambia con el momento: subir, enviar, volver a enviar. */
   function actionLabel(): string {
-    if (uploading) return 'Enviando…'
+    if (busy) return 'Enviando…'
     if (preparing) return 'Preparando imagen…'
     if (proof) return result ? 'Volver a enviar la captura' : 'Enviar mi comprobante'
     return hold ? 'Subir captura' : 'Ya pagué · Subir captura'
@@ -192,32 +216,25 @@ export function PrepayProofSection({
 
   /** Quien toca enviar quizá ya transfirió: consta antes de la primera petición, y desde ahí no se le manda pagar. */
   async function submitProof() {
-    if (!proof || uploading) return
+    if (!proof || busy) return
     if (!account) {
       setError(SIGN_IN)
       return
     }
     setUploading(true)
     setError(null)
-    noteProof(account, shortId, proofAttempt)
-    const sent = await sendProof(proof, { account, orderId, attempt: proofAttempt })
+    const tag = tagProof(proof, proofAttempt)
+    noteProof(account, shortId, tag)
+    wasInDoubt.current = true
+    const sent = await whileSending(account, shortId, () =>
+      sendProof(proof, { account, orderId, tag }),
+    )
     // Otra pestaña pudo borrar la nota mientras se enviaba.
-    noteProof(account, shortId, proofAttempt)
-    setResult(sent)
+    noteProof(account, shortId, tag)
+    setLast({ result: sent, attempt: proofAttempt })
     setUploading(false)
     // También sin respuesta: quizá el servidor sí la recibió y el pedido ya lo dice.
     onProofUploaded()
-  }
-
-  function notPaidYet() {
-    if (!account) return
-    forgetProof(account, shortId)
-    setProof(null)
-    setPreviewUrl(null)
-    setZoomUrl(null)
-    setResult(null)
-    setError(null)
-    if (!info) loadInfo()
   }
 
   return (
@@ -226,11 +243,12 @@ export function PrepayProofSection({
         {/* Quizá ya transfirió: ni número, ni QR, ni monto. Solo enviar la captura. */}
         {hold ? (
           <ProofHold
-            result={result}
+            result={result ?? null}
             error={error}
-            uploading={uploading}
+            sending={busy}
             countdown={countdown}
             shortId={shortId}
+            onNotPaid={() => account && forgetProof(account, shortId)}
           />
         ) : (
           <>
@@ -328,7 +346,7 @@ export function PrepayProofSection({
             <div className="rounded-[18px] border border-ink/[0.06] bg-surface p-2.5">
               <div className="flex items-center justify-between gap-2 px-1 pb-2">
                 <span className="text-[12px] font-bold text-ink">Tu captura</span>
-                {!uploading && !closed && (
+                {!busy && !closed && (
                   <button
                     type="button"
                     onClick={() => inputRef.current?.click()}
@@ -347,7 +365,7 @@ export function PrepayProofSection({
                 <img
                   src={previewUrl}
                   alt="Vista previa"
-                  className="max-h-52 w-full object-contain"
+                  className={`w-full object-contain ${hold ? 'max-h-32' : 'max-h-52'}`}
                 />
               </button>
             </div>
@@ -379,17 +397,6 @@ export function PrepayProofSection({
           <div className="mt-3 rounded-lg bg-danger-soft p-2.5 text-[12px] text-danger">
             {error}
           </div>
-        )}
-
-        {/* Con el plazo vencido no se ofrece: volvería a enseñar a quién pagar un pedido que ya se cancela. */}
-        {hold && !uploading && !closed && !expired && (
-          <button
-            type="button"
-            onClick={notPaidYet}
-            className="mt-3 min-h-11 w-full rounded-[14px] text-[14px] font-semibold text-ink-muted underline underline-offset-4"
-          >
-            Todavía no pagué
-          </button>
         )}
       </div>
 
@@ -426,7 +433,7 @@ export function PrepayProofSection({
             <Button
               type="button"
               variant="brand"
-              disabled={uploading || preparing}
+              disabled={busy || preparing}
               onClick={() => (proof ? submitProof() : inputRef.current?.click())}
               className={`w-full ${
                 volvioDePagar && !proof

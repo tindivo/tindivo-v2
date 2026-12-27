@@ -13,8 +13,10 @@ interface TrackingPrepayProps {
   ownedId: string | null
   /** La cuenta que abrió la pantalla. */
   account: string | null
-  /** Ya tocó enviar una captura de este intento: quizá ya transfirió. */
+  /** Ya tocó enviar una captura: quizá ya transfirió. */
   proofInDoubt: boolean
+  /** Alguna pestaña la está enviando ahora. */
+  proofSending: boolean
   /**
    * El plazo activo, calculado una sola vez en la página. Antes este componente
    * montaba su propio `setInterval` de un segundo con el deadline escrito a
@@ -29,6 +31,7 @@ export function TrackingPrepay({
   ownedId,
   account,
   proofInDoubt,
+  proofSending,
   countdown,
   onProofUploaded,
 }: TrackingPrepayProps) {
@@ -118,13 +121,12 @@ export function TrackingPrepay({
               intento.
             </div>
           )}
-          {/* La `key`: con un intento más, la captura de antes fue rechazada y se empieza sin ella. */}
           <PrepayProofSection
-            key={data.proofAttempt ?? 0}
             orderId={ownedId}
             shortId={data.shortId}
             account={account}
             inDoubt={proofInDoubt}
+            sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
             countdown={
               countdown

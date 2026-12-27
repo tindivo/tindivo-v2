@@ -92,7 +92,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const capturaEnDuda =
     data?.paymentIntent === 'prepaid' &&
     data.status === 'awaiting_payment' &&
-    isProofInDoubt(captura.note, data.proofAttempt ?? 0)
+    isProofInDoubt(captura.note, data.proofUrl)
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -181,6 +181,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   ownedId={ownedId}
                   account={captura.account}
                   proofInDoubt={capturaEnDuda}
+                  proofSending={captura.sending}
                   countdown={countdown}
                   onProofUploaded={load}
                 />
