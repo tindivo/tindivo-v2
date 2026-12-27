@@ -18,6 +18,7 @@ import { PreviewSection } from '@/components/order/preview-section'
 import { StatusHero } from '@/components/order/status-hero'
 import { WaitTimer } from '@/components/order/wait-timer'
 import { useDriverOrders } from '@/hooks/use-driver-orders'
+import { useIsClosing } from '@/hooks/use-is-closing'
 import { useNow } from '@/hooks/use-now'
 import { api } from '@/lib/api'
 import { isValidPePhone, waLink } from '@/lib/deeplinks'
@@ -28,7 +29,7 @@ import { prematureMinutes } from '@/lib/orders/phase'
 import { markReadEpoch, sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
-import { captureTouch, postTransition, type Touch } from '@/lib/transitions'
+import { captureTouch, isNoticed, postTransition, type Touch } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
 import { isOverdue } from '@/lib/urgency'
 import { WA_TEMPLATES } from '@/lib/whatsapp-templates'
@@ -37,6 +38,7 @@ type Mode =
   | 'loading'
   | 'error'
   | 'lost'
+  | 'closing'
   | 'delivered'
   | 'preview'
   | 'heading'
@@ -140,25 +142,32 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   // Estado efectivo (cola offline puede ir adelantada al servidor).
   const status = detail && paintedStatus(detail.order.status, getOptimistic()[detail.order.id])
 
+  /** Ya se tocó «entregado» o «no apareció» y falta que el servidor lo confirme: no se ofrece otra vez. */
+  const closing = useIsClosing(id)
+
   const mode: Mode = gone
     ? 'lost'
     : !detail
       ? loadError
         ? 'error'
         : 'loading'
-      : status === 'delivered'
-        ? 'delivered'
-        : status === 'cancelled' || (!detail.isPreview && detail.order.status === 'cancelled')
-          ? 'lost'
-          : detail.isPreview
-            ? 'preview'
-            : status === 'heading_to_restaurant'
-              ? 'heading'
-              : status === 'waiting_at_restaurant'
-                ? 'waiting'
-                : status === 'picked_up'
-                  ? 'picked_up'
-                  : 'lost'
+      : closing &&
+          status !== detail.order.status &&
+          (status === 'delivered' || status === 'cancelled')
+        ? 'closing'
+        : status === 'delivered'
+          ? 'delivered'
+          : status === 'cancelled' || (!detail.isPreview && detail.order.status === 'cancelled')
+            ? 'lost'
+            : detail.isPreview
+              ? 'preview'
+              : status === 'heading_to_restaurant'
+                ? 'heading'
+                : status === 'waiting_at_restaurant'
+                  ? 'waiting'
+                  : status === 'picked_up'
+                    ? 'picked_up'
+                    : 'lost'
 
   /** `true` si salió bien: las hojas se cierran solo entonces. */
   async function run(
@@ -180,6 +189,11 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       if (result === 'stale') return false
       if (action === 'take') {
         triggerTakenSound?.()
+      }
+      // Encolado no está hecho: lo dice el aviso de «pendiente», y no se celebra.
+      if (result === 'queued' && (action === 'deliver' || action === 'no_show')) {
+        router.replace('/')
+        return true
       }
       if (action === 'deliver') {
         triggerDeliveredSound?.()
@@ -243,9 +257,11 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       }
       return true
     } catch (err) {
-      setActionError(
-        err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
-      )
+      if (!isNoticed(err)) {
+        setActionError(
+          err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
+        )
+      }
       // El servidor la negó: lo que se ve ya no es lo que hay.
       if (err instanceof ApiError) void load()
       return false
@@ -268,6 +284,16 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
       <LostScreen
         title="Este pedido ya no está disponible"
         body="Fue cancelado o lo tomó otro motorizado."
+      />
+    )
+  }
+
+  if (mode === 'closing') {
+    return (
+      <LostScreen
+        icon="schedule"
+        title="Falta confirmar"
+        body="La app lo seguirá enviando. No tienes que hacer nada."
       />
     )
   }
@@ -378,7 +404,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
             <StatusHero detail={detail} />
             <MomentPickedUp
               detail={detail}
-              busy={busy}
+              busy={busy || closing}
               onReport={() => setIncidentOpen(true)}
               onNoShow={() => run('no_show')}
             />
@@ -498,7 +524,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
               <div className="flex w-full flex-col gap-2">
                 <Button
                   className="w-full"
-                  disabled={busy}
+                  disabled={busy || closing}
                   onClick={() => {
                     // EL GATE DE LA DIRECCIÓN. Solo se interpone cuando de
                     // verdad hace falta: pedido MANUAL y sin ubicación guardada.
@@ -511,7 +537,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
                     setSheet(needsAddressCapture ? 'capture:before_deliver' : 'deliver')
                   }}
                 >
-                  Pedido entregado
+                  {closing ? 'Enviando…' : 'Pedido entregado'}
                 </Button>
 
                 {/* Ajuste voluntario: el pedido YA trae ubicación pero el
@@ -583,7 +609,7 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
         sheet={sheet}
         onSheet={setSheet}
         now={now}
-        busy={busy}
+        busy={busy || closing}
         onAct={run}
         onReload={load}
         onError={setActionError}
@@ -594,11 +620,19 @@ export default function PedidoPage({ params }: { params: Promise<{ id: string }>
   )
 }
 
-function LostScreen({ title, body }: { title: string; body: string }) {
+function LostScreen({
+  title,
+  body,
+  icon = 'close',
+}: {
+  title: string
+  body: string
+  icon?: 'close' | 'schedule'
+}) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-[480px] flex-col items-center justify-center px-6 text-center">
       <span className="flex h-20 w-20 items-center justify-center rounded-full bg-ink/[0.08] text-ink-subtle">
-        <Icon name="close" size={30} />
+        <Icon name={icon} size={30} />
       </span>
       <h1 className="mt-5 font-display text-[24px] font-bold tracking-tight">{title}</h1>
       <p className="mt-2 text-[14px] text-ink/55">{body}</p>

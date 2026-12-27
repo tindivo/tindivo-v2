@@ -22,6 +22,7 @@ import {
 import { type Turn, withFlushTurn } from './flush-turn'
 import {
   adoptLegacy,
+  CLOSES_ORDER,
   enqueue,
   hold,
   isHeld,
@@ -89,7 +90,9 @@ export async function signerForTouch(touch: Touch): Promise<Signer | null | 'sta
  * Lo que devuelve una transición:
  *
  * - `ok`: el servidor la registró.
- * - `queued`: falló por red, o con un error que no es de la API, y quedó en la cola a nombre de quien tocó.
+ * - `queued`: no se sabe si quedó, y está en la cola a nombre de quien tocó: falló por red o con un error que no es de la
+ *   API o, si cierra el pedido, con un fallo pasajero del servidor (`isUndecided`). Lo que cierra el pedido se ve en un
+ *   aviso de «pendiente»: quien llama no lo celebra.
  * - `stale`: quien llama NO pinta nada (ni éxito, ni error, ni nada del pedido): lo vería la cuenta que entró después
  *   (revisión ajena del lote D, punto 2). No dice qué pasó con la transición, solo que ya no es asunto de esta pantalla:
  *   - la sesión ya no era la del toque al ir a enviar (otra época, o la lectura devuelve otra cuenta): no se envió
@@ -119,12 +122,6 @@ export type TransitionResult = 'ok' | 'queued' | 'stale'
  * gesto de la bandeja y para el botón de la ficha.
  */
 const NEVER_QUEUED = new Set(['take'])
-
-/**
- * Acciones que cierran el pedido: si no quedan registradas, el motorizado cree que terminó y el pedido sigue abierto.
- * Nunca se pierden en silencio (D-004).
- */
-const CLOSES_ORDER = new Set(['deliver', 'no_show'])
 
 /** El cuerpo de la petición. `planned` es solo para comparar al reconciliar (`DeliverPayment`): no viaja. */
 function requestBody(action: string, params: Record<string, unknown>): Record<string, unknown> {
@@ -220,15 +217,13 @@ function settle(done: {
 
 /**
  * Quita los avisos de ese pedido que ya no son ciertos: los «no se soltó» (acaba de soltarlo, o de seguir con él) y, si
- * quedó cerrado, los «no sabemos si se registró».
+ * quedó cerrado, los «no se registró» y «no sabemos si se registró».
  */
 function dismissSettledNotices({ orderId, action }: { orderId: string; action: string }): void {
   for (const d of listDiscardedDeliveries()) {
     if (d.orderId !== orderId) continue
-    const isRelease = d.action === 'release'
-    if (isRelease ? !d.pending : d.unsaved && CLOSES_ORDER.has(action)) {
-      dismissDiscardedDelivery(d.key)
-    }
+    if (d.pending) continue
+    if (d.action === 'release' || CLOSES_ORDER.has(action)) dismissDiscardedDelivery(d.key)
   }
 }
 
@@ -255,6 +250,23 @@ function leaveNotice(
   })
 }
 
+/** Los errores que ya se dicen en un aviso. */
+const noticed = new WeakSet<Error>()
+
+/** ¿Este fallo ya está dicho en un aviso que no se va solo? Entonces la pantalla no lo repite. */
+export function isNoticed(err: unknown): boolean {
+  return err instanceof Error && noticed.has(err)
+}
+
+/** Va a cerrar el pedido otra vez: el «no se registró» del intento anterior ya lo leyó. */
+function dismissRejected(orderId: string): void {
+  for (const d of listDiscardedDeliveries()) {
+    if (d.orderId === orderId && d.action !== 'release' && !d.pending && !d.unsaved) {
+      dismissDiscardedDelivery(d.key)
+    }
+  }
+}
+
 /**
  * Guarda lo que cierra el pedido ANTES de enviarlo (CAX-D-004): si la app se cierra con la petición en el aire, es dinero
  * cobrado que nadie más sabe. Si no cabe, sale igual (nunca se frena una entrega en la puerta) y se avisa mientras no se
@@ -272,6 +284,10 @@ function saveBeforeSending(item: QueuedTransition): void {
  * acciones de `NEVER_QUEUED` relanzan también los fallos de red. Si la sesión
  * cambió entretanto, devuelve 'stale' en vez de resultado o error (ver
  * `TransitionResult`).
+ *
+ * LO QUE CIERRA EL PEDIDO NO DEPENDE DE LA PANTALLA (CAX-D-004): puede haberse ido cuando llega la respuesta. Un 5xx o un
+ * 401 lo encolan, como la falta de red; un rechazo se relanza, pero antes queda en un aviso que no se va solo
+ * (`isNoticed`: la pantalla no lo repite).
  *
  * `meta.shortId` viaja con el item encolado para poder nombrar el pedido si al reconectar el servidor lo niega.
  *
@@ -297,6 +313,7 @@ export async function postTransition(
   const place = { key, orderId, action, ts }
   startDirect(place)
   const { shortId } = meta
+  if (CLOSES_ORDER.has(action)) dismissRejected(orderId)
   // Sin dueño todavía (la app acaba de arrancar), se guarda sin él, y se le pone al leer la sesión.
   saveBeforeSending({ ...place, shortId, ownerId: touch.owner ?? undefined, params, touchedAt })
   try {
@@ -379,29 +396,27 @@ async function sendDirect({
       retire(key)
       return stale() ? 'stale' : 'ok'
     }
-    // Tampoco el error: su texto puede llevar importes del pedido de quien tocó. Un fallo pasajero con la sesión
-    // cambiada no es un rechazo: nadie va a ver ese error, así que sigue abajo y se encola como un corte de red.
-    if (err instanceof ApiError && !(stale() && isUndecided(err))) {
-      if (!stale()) {
-        if (CLOSES_ORDER.has(action)) retire(key)
-        throw err
+    const closes = CLOSES_ORDER.has(action)
+    // Un fallo pasajero no es un rechazo. Si cierra el pedido, o si la sesión cambió (nadie va a ver ese error), sigue
+    // abajo y se encola como un corte de red.
+    if (err instanceof ApiError && !(isUndecided(err) && (closes || stale()))) {
+      // Una entrega que el servidor niega no puede quedar sin rastro: es dinero cobrado (o no) en la puerta. Queda el
+      // mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005) y ANTES de retirar la copia: la
+      // pantalla que la envió puede no estar ya. Un «soltar» no: al volver ve el pedido como está.
+      if (closes && owner) {
+        leaveNotice({ key, orderId, action, shortId, ownerId: owner }, rejectionText(err))
+        noticed.add(err)
+        remove(key)
       }
-      // Una entrega que el servidor niega con otra cuenta dentro no puede quedar sin rastro: es dinero cobrado (o no) en
-      // la puerta. Queda el mismo aviso que al negarse un reenvío de la cola (D-004), de quien tocó (D-005).
-      // Un «soltar» no: no se sabe si el pedido sigue a su cargo, y al volver lo ve como está.
-      if (action !== 'release') {
-        leaveNotice(
-          { key, orderId, action, shortId, ownerId: owner ?? undefined },
-          rejectionText(err),
-        )
-      }
-      if (isHeld(key)) remove(key)
-      return 'stale'
+      // Con otra cuenta dentro, tampoco el error: su texto puede llevar importes del pedido de quien tocó.
+      if (stale()) return 'stale'
+      throw err
     }
     if (NEVER_QUEUED.has(action) || !owner) {
       if (stale()) return 'stale'
-      // Sin dueño no se encola: sin sesión no hay a nombre de quién reenviarla, y se dice como cualquier fallo de red.
-      if (CLOSES_ORDER.has(action)) retire(key)
+      // Sin sesión no hay a nombre de quién encolar. Lo que cierra el pedido ya se guardó al tocarlo: se queda sin dueño
+      // hasta que el servidor diga de quién es (`resolveLegacy`).
+      if (closes && isHeld(key)) return 'queued'
       throw err
     }
     const item = { key, orderId, action, shortId, ownerId: owner }
@@ -412,13 +427,14 @@ async function sendDirect({
     }
     if (!keep({ ...item, params, ts, touchedAt })) {
       leaveNotice(item, '', 'unsaved')
-      if (!stale()) throw err
-      return 'stale'
+      if (stale()) return 'stale'
+      if (closes && err instanceof Error) noticed.add(err)
+      throw err
     }
-    // Al tocar no cupo y ahora sí: el «no se pudo guardar» ya no es cierto.
-    if (CLOSES_ORDER.has(action)) dismissDiscardedDelivery(key)
-    // La hoja se cierra igual que si hubiera salido, y el tablero no cambia: hay que decirle que aún lo lleva.
-    if (action === 'release') leaveNotice(item, '', 'pending')
+    // La hoja se cierra igual que si hubiera salido: hay que decirle que aún lleva el pedido, o que lo que cobró no está
+    // confirmado. Si al tocar no cupo y ahora sí, sustituye al «no se pudo guardar».
+    leaveNotice(item, '', 'pending')
+    if (closes) updateQueued(key, { noticed: true })
     return stale() ? 'stale' : 'queued'
   }
 }

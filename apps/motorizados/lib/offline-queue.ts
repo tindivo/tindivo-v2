@@ -16,7 +16,7 @@
  * `adoptLegacy`), y mientras tanto se avisa sin dar datos del pedido.
  */
 
-import { lastDirectPlace } from './direct-actions'
+import { isActionInFlight, lastDirectPlace } from './direct-actions'
 import { createEntryStore } from './entry-store'
 import { NEXT_STATUS, statusRank } from './reconcile'
 import { sessionOwner } from './session-scope'
@@ -101,8 +101,8 @@ export function enqueue(item: QueuedTransition): boolean {
  * cola no lo envía ni lo pinta como hecho. Solo en memoria: si la app se cierra o se recarga, es un guardado más. Por lo
  * mismo, las DEMÁS pestañas sí lo pintan como pendiente mientras espera o viaja.
  *
- * La copia se retira cuando el servidor contesta. Con la misma cuenta dentro, también con un 500 o un 401 de la API: el
- * error sale en la hoja y quien tocó decide. Sin respuesta, o si ya entró otra cuenta y el fallo es pasajero, se queda.
+ * La copia se retira cuando el servidor decide: la registra, o la niega (y entonces queda el aviso). Un 500, un 401 o la
+ * falta de red no deciden nada: se queda, y la envía la cola.
  */
 const held = new Set<string>()
 
@@ -120,7 +120,9 @@ export function isHeld(key: string): boolean {
 
 /** Esta pestaña ya no la lleva: lo que siga guardado es de la cola. */
 export function unhold(key: string): void {
-  if (held.delete(key)) notify()
+  held.delete(key)
+  // Aunque no la llevara: ya no viaja (`isClosing`).
+  notify()
 }
 
 /** Cambia un elemento que se queda en la cola (los fallos del servidor, si ya se avisó). */
@@ -141,6 +143,31 @@ export function peekAll(): QueuedTransition[] {
 export function remove(key: string) {
   store.drop(key)
   notify()
+}
+
+/**
+ * Acciones que cierran el pedido: si no quedan registradas, el motorizado cree que terminó y el pedido sigue abierto.
+ * Nunca se pierden en silencio (D-004).
+ */
+export const CLOSES_ORDER: ReadonlySet<string> = new Set(['deliver', 'no_show'])
+
+/**
+ * ¿Hay una entrega o un «no apareció» de este pedido viajando o pendiente de confirmar? Mientras tanto ninguna pantalla
+ * ofrece cobrar ni cerrar otra vez: el dinero ya está cobrado, y la segunda podría salir con otro pago.
+ *
+ * Una sin dueño cuenta hasta que el servidor diga que no es de esta cuenta.
+ */
+export function isClosing(orderId: string): boolean {
+  if ([...CLOSES_ORDER].some((action) => isActionInFlight(orderId, action))) return true
+  const owner = sessionOwner()
+  return peekAll().some(
+    (i) =>
+      i.orderId === orderId &&
+      CLOSES_ORDER.has(i.action) &&
+      (i.ownerId == null
+        ? owner == null || !checked.has(checkedKey(owner, i.key))
+        : i.ownerId === owner),
+  )
 }
 
 /** Lo que encoló la versión anterior: sin dueño. */

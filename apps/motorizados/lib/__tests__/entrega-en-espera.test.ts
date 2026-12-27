@@ -250,7 +250,7 @@ describe('la cuenta no cambia', () => {
     expect(a.cola()).toEqual([])
   })
 
-  it('el servidor la niega: se dice en la hoja, y no queda guardada para reenviarse', async () => {
+  it('el servidor la niega: se dice en un aviso, y no queda guardada para reenviarse', async () => {
     const a = await abrirPestana()
     contesta = { deliver: 409 }
     const { recojo, entrega } = await enEspera(a)
@@ -258,7 +258,8 @@ describe('la cuenta no cambia', () => {
     await expect(entrega).rejects.toMatchObject({ status: 409 })
     await a.vaciar()
     expect(acciones()).toEqual(['pickup', 'deliver'])
-    expect([a.cola(), a.avisos()]).toEqual([[], []])
+    expect(a.cola()).toEqual([])
+    expect(a.avisos()).toEqual([expect.objectContaining({ detail: 'No se puede' })])
   })
 
   it('entra otra cuenta cuando ya había salido, y el servidor la niega: el aviso de siempre, sin reenviarse', async () => {
@@ -475,13 +476,64 @@ describe('sin nada delante: se guarda antes de enviarla (CAX-D-004)', () => {
     expect(a.cola()).toEqual([])
   })
 
-  it.each([
-    409, 500,
-  ])('el servidor contesta %i: se dice en la hoja y no queda guardada', async (status) => {
+  // La pantalla que la envió puede no estar ya: nada de esto depende de que ella diga el error.
+  it.each(
+    ['deliver', 'no_show'].flatMap((accion) =>
+      [500, 503, 401, 408, 429].map((status) => [accion, status] as const),
+    ),
+  )('«%s» y el servidor contesta %i: no ha decidido nada; queda guardada, se ve pendiente y sale una vez con su clave', async (accion, status) => {
     const a = await abrirPestana()
-    contesta = { deliver: status }
-    await expect(a.toca('deliver')).rejects.toMatchObject({ status })
+    contesta = { [accion]: status }
+    expect(await a.toca(accion)).toBe('queued')
+    const [guardada] = a.cola()
+    expect(guardada).toMatchObject({ action: accion, ownerId: 'driver-a', key: llegaron[0]?.key })
+    expect(a.pendientes()).toBe(1)
+    expect(a.avisos()).toEqual([expect.objectContaining({ key: guardada?.key, pending: true })])
+    contesta = {}
+    await a.vaciar()
+    await a.vaciar()
+    expect(llegaron.map((e) => e.key)).toEqual([guardada?.key, guardada?.key])
     expect([a.cola(), a.avisos()]).toEqual([[], []])
+  })
+
+  it.each([
+    'deliver',
+    'no_show',
+  ])('«%s» y el servidor la niega (409): queda el aviso y no se reenvía; al tocar otra vez, el aviso se va', async (accion) => {
+    const a = await abrirPestana()
+    contesta = { [accion]: 409 }
+    await expect(a.toca(accion)).rejects.toMatchObject({ status: 409 })
+    await a.vaciar()
+    expect(acciones()).toEqual([accion])
+    expect(a.cola()).toEqual([])
+    expect(a.avisos()).toEqual([
+      expect.objectContaining({ shortId: 'ABCD2345', detail: 'No se puede' }),
+    ])
+    const otra = await a.deja(accion)
+    expect(a.avisos()).toEqual([])
+    contesta = {}
+    otra.llega()
+    expect(await otra.fin).toBe('ok')
+  })
+
+  it('el aviso del rechazo queda ANTES de retirar la copia: si se cierra la app en medio, no falta ninguno de los dos', async () => {
+    const a = await abrirPestana()
+    const viaje = await a.deja('deliver')
+    contesta = { deliver: 409 }
+    const enOrden: string[] = []
+    const pon = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      k: string,
+    ) {
+      if (k.includes('discarded')) enOrden.push('aviso')
+    })
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation((k: string) => {
+      if (k.includes('outbox')) enOrden.push('retira')
+    })
+    viaje.llega()
+    await viaje.fin.catch(() => {})
+    pon.mockRestore()
+    expect(enOrden.slice(0, 2)).toEqual(['aviso', 'retira'])
   })
 
   it.each([
@@ -530,12 +582,13 @@ describe('el teléfono no puede guardarla', () => {
     expect(acciones()).toEqual(['deliver'])
   })
 
-  it('el servidor la niega: lo dice la hoja, y el aviso se va', async () => {
+  it('el servidor la niega: el aviso pasa a decir el motivo', async () => {
     const a = await abrirPestana()
     sinSitio()
     contesta = { deliver: 409 }
     await expect(a.toca('deliver')).rejects.toMatchObject({ status: 409 })
-    expect(a.avisos()).toEqual([])
+    expect(a.avisos()).toEqual([expect.objectContaining({ detail: 'No se puede' })])
+    expect(a.avisos()[0]).not.toHaveProperty('unsaved')
   })
 
   it('se cae la red: se dice que falló y el aviso sigue, hasta que una entrega de ese pedido queda registrada', async () => {
@@ -550,14 +603,16 @@ describe('el teléfono no puede guardarla', () => {
     expect(a.avisos()).toEqual([])
   })
 
-  it('se cae la red cuando ya hay sitio: queda guardada, sin aviso', async () => {
+  it('se cae la red cuando ya hay sitio: queda guardada, y el aviso pasa a pendiente', async () => {
     const a = await abrirPestana()
     const lleno = sinSitio()
     const viaje = await a.deja('deliver')
     lleno.mockRestore()
     viaje.cae()
     expect(await viaje.fin).toBe('queued')
-    expect([a.pendientes(), a.avisos()]).toEqual([1, []])
+    expect(a.pendientes()).toBe(1)
+    expect(a.avisos()).toEqual([expect.objectContaining({ pending: true })])
+    expect(a.avisos()[0]).not.toHaveProperty('unsaved')
   })
 })
 
@@ -621,11 +676,23 @@ describe('se toca antes de saber de quién es la sesión', () => {
     expect(a.cola()).toEqual([])
   })
 
-  it('no hay sesión: el fallo se dice y no queda nada guardado', async () => {
+  it.each([
+    'sin red',
+    401,
+  ])('no hay sesión (%s): queda guardada sin dueño, y sale cuando el servidor dice que es de A', async (fallo) => {
     cuenta = null
-    sinRed = true
+    sinRed = fallo === 'sin red'
+    contesta = { deliver: 401 }
     const a = await abrirPestana()
-    await expect(a.toca('deliver')).rejects.toBeInstanceOf(TypeError)
+    expect(await a.toca('deliver')).toBe('queued')
+    expect(a.cola()).toEqual([expect.objectContaining({ action: 'deliver', params: PAGO })])
+    sinRed = false
+    contesta = {}
+    llegaron.length = 0
+    entra('driver-a')
+    await a.vaciar()
+    await a.vaciar()
+    expect(llegaron).toEqual([ENTREGA])
     expect(a.cola()).toEqual([])
   })
 })

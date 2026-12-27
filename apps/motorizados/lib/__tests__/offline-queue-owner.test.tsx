@@ -82,8 +82,16 @@ describe('3 · sin dueño conocido no se encola sin dueño', () => {
   })
 
   it('sin sesión lanza el error y no encola nada', async () => {
-    await expect(encolaSinSenal('order-a')).rejects.toThrow('Failed to fetch')
+    await expect(encolaSinSenal('order-a', 'pickup')).rejects.toThrow('Failed to fetch')
     expect(peekAll()).toEqual([])
+    expect(getOptimistic()).toEqual({})
+  })
+
+  // CAX-D-004: es dinero cobrado. Se queda sin dueño hasta que el servidor diga de quién es.
+  it('sin sesión, una entrega se conserva sin dueño y no se pinta como hecha', async () => {
+    expect(await encolaSinSenal('order-a', 'deliver')).toBe('queued')
+    expect(peekAll()).toEqual([expect.objectContaining({ orderId: 'order-a', action: 'deliver' })])
+    expect(peekAll()[0]?.ownerId).toBeUndefined()
     expect(getOptimistic()).toEqual({})
   })
 })

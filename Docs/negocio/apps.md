@@ -37,7 +37,9 @@ sembrado y ninguna función lo lee.
 **Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
 tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.
 Una entrega o un «no apareció» se guarda siempre antes de enviarse (2026-12-26): si mientras tanto entra otra cuenta o se
-cierra la app, sale después a nombre de quien la tocó. Si el teléfono no puede guardarla, sale igual y se avisa. Un «soltar»
+cierra la app, sale después a nombre de quien la tocó. Si el teléfono no puede guardarla, sale igual y se avisa. Tampoco depende
+de la pantalla que la envió: si el servidor falla (5xx, 401, sin red) queda pendiente con un aviso y sale sola; si la niega, queda
+un aviso con el motivo. Mientras una viaja o está pendiente, ninguna pantalla ofrece cobrar ni cerrar otra vez. Un «soltar»
 lleva lo que el motorizado veía al tocarlo, y el servidor lo rechaza si después marcó «Llegué» o si lo soltó y lo volvió a tomar
 (`0306`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 

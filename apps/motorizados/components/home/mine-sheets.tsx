@@ -4,11 +4,12 @@ import { ApiError } from '@tindivo/api-client'
 import { useEffect, useState } from 'react'
 import { notifyDriverSuccess } from '@/components/driver-toast'
 import { type OrderSheet, OrderSheets } from '@/components/order/order-sheets'
+import { useIsClosing } from '@/hooks/use-is-closing'
 import { deliveredMessage } from '@/lib/orders/delivered-message'
 import { fetchOrderDetail, invalidateOrderDetail } from '@/lib/orders/detail-cache'
 import { sessionEpoch, subscribeSessionScope } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
-import { postTransition } from '@/lib/transitions'
+import { isNoticed, postTransition } from '@/lib/transitions'
 import type { OrderDetailResponse } from '@/lib/types'
 
 /** Qué pidió el gesto. Cada intención abre la hoja que le corresponde. */
@@ -73,6 +74,7 @@ export function MineSheets({
 
   const orderId = target?.orderId
   const intent = target?.intent
+  const closing = useIsClosing(orderId ?? '')
 
   useEffect(() => {
     if (!orderId || !intent) {
@@ -142,7 +144,8 @@ export function MineSheets({
       // La sesión cambió mientras se enviaba: ni «entregado · Cobraste S/ …» ni nada del pedido de quien tocó.
       if (result === 'stale') return false
       invalidateOrderDetail(orderId)
-      if (action === 'deliver') {
+      // Encolada no está hecha: lo dice el aviso de «pendiente», y no se celebra.
+      if (action === 'deliver' && result === 'ok') {
         trigger?.()
         notifyDriverSuccess(deliveredMessage(detail.order, params))
       }
@@ -151,9 +154,11 @@ export function MineSheets({
     } catch (err) {
       // Lo que se veía ya no vale: al volver a abrir la hoja se pide de nuevo.
       invalidateOrderDetail(orderId)
-      setError(
-        err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
-      )
+      if (!isNoticed(err)) {
+        setError(
+          err instanceof ApiError ? (err.problem.detail ?? err.message) : 'No se pudo completar',
+        )
+      }
       return false
     } finally {
       setBusy(false)
@@ -180,7 +185,7 @@ export function MineSheets({
             if (next === null) onClose()
           }}
           now={now}
-          busy={busy}
+          busy={busy || closing}
           onAct={act}
           onReload={async () => {
             const epoch = sessionEpoch()

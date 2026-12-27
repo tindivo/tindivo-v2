@@ -3,6 +3,7 @@
 import type { DriverCourierOrderView } from '@tindivo/contracts'
 import { EmptyState, SkeletonList } from '@tindivo/ui'
 import { useCallback, useMemo, useState } from 'react'
+import { useClosingOrders } from '@/hooks/use-is-closing'
 import { useTeam } from '@/hooks/use-team'
 import { quickPosition } from '@/lib/geo'
 import { advanceOrder } from '@/lib/orders/advance'
@@ -67,6 +68,8 @@ export function MineTab({
   const { receivedRequests } = useTeam()
   // El verbo de la entrega depende de si esta sesión ya vio confirmado el pago.
   useDoorConfirmationsRevision()
+  // Y si ya se tocó «entregado» y falta la respuesta, no se ofrece otra vez.
+  const closing = useClosingOrders(mine.map((o) => o.id))
 
   // Cruce en cliente por `orderId`. El endpoint ya devuelve ese campo, así que
   // no hace falta tocar la API para saber cuál de MIS pedidos te están pidiendo.
@@ -253,6 +256,16 @@ export function MineTab({
               incomingRequest={requestByOrder.get(o.id) ?? null}
             />
           )
+          if (closing.has(o.id)) {
+            return (
+              <div key={o.id}>
+                {card}
+                <p role="status" className="mt-1.5 text-center text-caption text-ink-muted">
+                  Enviando…
+                </p>
+              </div>
+            )
+          }
           const { right, left } = actionsFor(o)
           if (!right && !left) return <div key={o.id}>{card}</div>
           // Los gestos que abren una hoja necesitan el detalle del pedido: se pide

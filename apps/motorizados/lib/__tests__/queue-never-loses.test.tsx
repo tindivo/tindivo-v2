@@ -484,13 +484,13 @@ describe('el servidor niega el reenvío', () => {
     expect(listDiscardedDeliveries()[0]?.detail).toBe('El restaurante ya confirmó el pago')
   })
 
-  it('se cae la red al preguntar: se queda en la cola, sin aviso', async () => {
+  it('se cae la red al preguntar: se queda en la cola, pendiente', async () => {
     await encolar('deliver', { paymentReal: 'paid_cash' })
     alEnviar = noRecogido
     alLeer = sinRed
     await flushQueue()
     expect(peekAll()).toHaveLength(1)
-    expect(listDiscardedDeliveries()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
   })
 
   it('un «no apareció» rechazado avisa, y no lo llama entrega', async () => {
@@ -558,7 +558,7 @@ describe('el servidor falla de forma pasajera', () => {
     await flushQueue()
     expect(peekAll()).toHaveLength(1)
     expect(getOptimistic()).toEqual({ 'order-1': 'delivered' })
-    expect(listDiscardedDeliveries()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
 
     alEnviar = async () => new Response('{"data":{}}')
     await flushQueue()
@@ -581,16 +581,14 @@ describe('el servidor falla de forma pasajera', () => {
     expect(peekAll().map((i) => i.action)).toEqual(['pickup', 'deliver'])
   })
 
-  it('si dura, avisa de que sigue sin confirmarse, no la suelta, y el aviso se va cuando entra', async () => {
+  it('avisa desde el principio de que aún no se confirma, no la suelta, y el aviso se va cuando entra', async () => {
     await encolar('deliver', { paymentReal: 'paid_cash' })
     alEnviar = async () => problema(500, 'Error interno')
-    for (let i = 0; i < 4; i++) await flushQueue()
-    expect(listDiscardedDeliveries()).toEqual([])
-    for (let i = 0; i < 4; i++) await flushQueue()
+    for (let i = 0; i < 8; i++) await flushQueue()
     expect(peekAll()).toHaveLength(1)
     const { unmount } = render(<DiscardedDeliveriesNotice />)
     expect(screen.getByRole('alert').textContent).toContain(
-      'Tu entrega de #ABCD2345 sigue sin confirmarse',
+      'Tu entrega de #ABCD2345 aún no se confirma. La app lo seguirá enviando. No vuelvas a cobrar.',
     )
     expect(screen.getByRole('alert').textContent).not.toContain('no se registró')
     unmount()
@@ -689,7 +687,7 @@ describe('un error HTTP que no viene de la API', () => {
     alLeer = pagina(404)
     await flushQueue()
     expect(peekAll()).toHaveLength(1)
-    expect(listDiscardedDeliveries()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
   })
 
   it('el servidor niega el reenvío y al preguntarle responde un 502 en HTML: se queda, y sigue con los demás', async () => {
@@ -700,7 +698,7 @@ describe('un error HTTP que no viene de la API', () => {
     alLeer = pagina(502)
     await flushQueue()
     expect(peekAll().map((i) => i.orderId)).toEqual(['order-1'])
-    expect(listDiscardedDeliveries()).toEqual([])
+    expect(listDiscardedDeliveries()).toEqual([expect.objectContaining({ pending: true })])
   })
 
   it('entregar con señal y recibir un 502 en HTML: queda en la cola, como antes', async () => {
