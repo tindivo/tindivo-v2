@@ -5,10 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,6 +35,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,6 +66,7 @@ class PrepayCertaintyScreenTest {
     private val clock = MonotonicClock { nanos }
     private val gates = StepGates()
     private val gateway = FakePrepayGateway(gates)
+    private val encoder = FakeProofEncoder(gates)
     private val doubts = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(doubts)
 
@@ -92,7 +97,7 @@ class PrepayCertaintyScreenTest {
         PrepayViewModel(
             SavedStateHandle(mapOf("id" to ORDER_ID.toString())),
             gateway,
-            FakeProofEncoder(gates),
+            encoder,
             FakeSessionStore(SessionState.SignedIn(PREPAY_ACCOUNT)),
             ConfigService(
                 SystemRepository("http://127.0.0.1:9/api/v1", client, Dispatchers.Unconfined),
@@ -398,6 +403,31 @@ class PrepayCertaintyScreenTest {
     }
 
     @Test
+    fun `C1D-003 si el pago opcional se deja de ofrecer y vuelve, el aviso sigue y no se ensena a quien pagar`() {
+        val offered = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        gateway.infoResult = offered
+        mount(optionalProof())
+        sendWithLostAnswer()
+
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", canUploadProof = false))
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+        assertUncertain()
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("Pagaré al motorizado al llegar").assertCountEquals(0)
+
+        gateway.infoResult = offered
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+        assertUncertain()
+
+        // Terminado el pedido ya no queda nada que avisar.
+        show(optionalProof().copy(status = "delivered", offersOptionalProof = false, phase = OrderPhase.Delivered))
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
+        assertEquals(emptyList<ProofDoubt>(), doubts.data.value.doubts)
+    }
+
+    @Test
     fun `C1D-003 si la relectura dice que la captura llego queda enviada`() {
         mount(awaitingPayment(paymentWait()))
         gateway.infoResult =
@@ -425,8 +455,10 @@ class PrepayCertaintyScreenTest {
         count("Volver a enviar la captura").assertCountEquals(0)
     }
 
+    /** Un teléfono pequeño de los de ahora, 360 × 800, sin las barras del sistema. */
     @Test
-    fun `C1D-003 una captura que no llego a subirse no es incierta`() {
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun `C1D-003 una captura que no llego a subirse no es incierta, pero tampoco se manda pagar otra vez`() {
         mount(awaitingPayment(paymentWait()))
         gateway.slotResults += ApiResult.Failure(AppError.Network(IOException("sin red")))
         compose.runOnUiThread {
@@ -437,7 +469,91 @@ class PrepayCertaintyScreenTest {
 
         count("No sabemos si llegó tu captura").assertCountEquals(0)
         count("No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.").assertCountEquals(1)
-        assertPayable()
+        assertNotSent()
+        // Un solo botón principal: reintentar, a la vista sin bajar.
+        val retry = compose.onAllNodesWithText("Reintentar")[0].getUnclippedBoundsInRoot()
+        assertTrue("$retry", retry.top >= 0.dp && retry.bottom <= 740.dp)
+        count("Reintentar").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+
+        compose.onAllNodesWithText("Reintentar")[0].performScrollTo().performClick()
+        compose.waitForIdle()
+        count("Captura enviada").assertCountEquals(1)
+    }
+
+    /** Se queda subiendo: solo el estado y la foto, sin alarmar a quien hizo todo bien. */
+    private fun assertOnlyUploading() {
+        gates.hold("upload")
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+
+        count("Subiendo…").assertCountEquals(1)
+        count("No salgas todavía.").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Vista previa de tu captura de pago").assertCountEquals(1)
+        assertNothingToPayWith()
+        count("Espera antes de pagar").assertCountEquals(0)
+        count("no lo hagas de nuevo", substring = true).assertCountEquals(0)
+        count("¿Ya pagaste?", substring = true).assertCountEquals(0)
+        count("Todavía no pagué").assertCountEquals(0)
+
+        compose.runOnUiThread { gates.release("upload") }
+        compose.waitForIdle()
+        count("Captura enviada").assertCountEquals(1)
+    }
+
+    @Test
+    fun `mientras sube la captura del prepago solo se ve que sube y la foto`() {
+        mount(awaitingPayment(paymentWait()))
+        assertOnlyUploading()
+    }
+
+    @Test
+    fun `mientras sube la captura del pago opcional solo se ve que sube y la foto`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        assertOnlyUploading()
+    }
+
+    @Test
+    fun `si la captura no se puede leer, el boton principal es elegir otra`() {
+        mount(awaitingPayment(paymentWait()))
+        encoder.result = { EncodedProof.Unreadable }
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+
+        count("Elegir otra captura").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+        assertNotSent()
+    }
+
+    @Test
+    fun `retirada la oferta opcional tras un fallo queda el aviso y como escribir, sin nada con que pagar`() {
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", proofOptional = true))
+        mount(optionalProof())
+        gateway.slotResults += offline()
+        compose.runOnUiThread {
+            viewModel.onPhotoPicked("content://x/1")
+            viewModel.send()
+        }
+        compose.waitForIdle()
+        gateway.infoResult = ApiResult.Success(prepayInfo(status = "preparing", canUploadProof = false))
+        compose.runOnUiThread { viewModel.load() }
+        compose.waitForIdle()
+
+        assertNothingToPayWith()
+        count("Tu captura no se envió").assertCountEquals(1)
+        count("Espera antes de pagar").assertCountEquals(0)
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("Escríbenos por WhatsApp").assertCountEquals(1)
+        count("sube tu captura", substring = true).assertCountEquals(0)
+        count("Subir captura").assertCountEquals(0)
+        count("No sabemos si llegó tu captura").assertCountEquals(0)
     }
 
     @Test
@@ -461,11 +577,15 @@ class PrepayCertaintyScreenTest {
         sendWithLostAnswer()
 
         assertEquals(0, gateway.confirmedPaths.size)
-        // Acaba de querer mandar una captura: decir que no pagó no puede estar a un toque.
-        assertRecordUnknown(canSayNotPaid = false)
+        assertNotSent()
         val notSaved = "No pudimos enviarla: tu celular no guardó el envío. Libera espacio e inténtalo de nuevo."
         count(notSaved).assertCountEquals(1)
         count("Reintentar").assertCountEquals(1)
+
+        // Con el celular todavía lleno, decir que no pagó tampoco enseña a quién pagar.
+        tapNotPaidYet()
+        assertNotSent()
+        count(BLOCKED).assertCountEquals(1)
     }
 
     @Test
@@ -580,11 +700,18 @@ class PrepayCertaintyScreenTest {
         count("Todavía no pagué").assertCountEquals(0)
     }
 
-    private fun assertRecordUnknown(canSayNotPaid: Boolean = true) {
+    /** Se sabe que no llegó: se dice una vez, sin volver a preguntar si ya pagó. */
+    private fun assertNotSent() {
+        assertRecordUnknown(title = "Tu captura no se envió")
+        count("Espera antes de pagar").assertCountEquals(0)
+        count("¿Ya pagaste? Sube tu captura").assertCountEquals(0)
+    }
+
+    private fun assertRecordUnknown(title: String = "Espera antes de pagar") {
         assertNothingToPayWith()
-        count("Espera antes de pagar").assertCountEquals(1)
+        count(title).assertCountEquals(1)
         count("Si ya transferiste, no lo hagas de nuevo: sube tu captura o escríbenos.").assertCountEquals(1)
-        count("Todavía no pagué").assertCountEquals(if (canSayNotPaid) 1 else 0)
+        count("Todavía no pagué").assertCountEquals(1)
         count("Escríbenos por WhatsApp").assertCountEquals(1)
     }
 

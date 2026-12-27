@@ -47,7 +47,7 @@ La tarjeta vive dentro del seguimiento; no es una pantalla aparte. Qué ofrece d
 | Enviando | Botón con progreso, «Subiendo…» | CUS-PAY-004 |
 | Enviada | «Recibimos tu comprobante. El negocio lo está revisando.» | CUS-PAY-004 |
 | Sin conexión al enviar | «No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.» | CUS-PAY-004 |
-| Captura en duda, o el celular no sabe si la hubo (Android) | Lo mismo que en `pagos/comprobante`, también con la captura opcional: sin número, QR ni «Paga a [NEGOCIO]» hasta que el servidor lo aclare o, si se perdió el registro, la persona toque «Todavía no pagué» | CUS-PAY-004 |
+| Captura en duda, o el celular no sabe si la hubo (Android) | Lo mismo que en `pagos/comprobante`, también con la captura opcional: sin número, QR ni «Paga a [NEGOCIO]» hasta que el servidor lo aclare o, si se perdió el registro o la captura no llegó, la persona toque «Todavía no pagué». Si la captura opcional no llegó y se deja de ofrecer el pago, la tarjeta sigue con el aviso y «Escríbenos por WhatsApp» | CUS-PAY-004 |
 | Imagen ilegible o muy pesada | «No pudimos leer esa imagen. Elige otra captura.» o «La imagen es demasiado pesada. Elige otra captura.» y «Elegir otra captura» | CUS-PAY-003 |
 | El pedido ya no espera pago | «Tu pedido ya no está esperando el pago. Estamos actualizando su estado.» y se retira la oferta | CUS-PAY-001 |
 | Segundo intento | «Tu comprobante no fue válido. Revisa e intenta de nuevo. Te queda 1 intento.» (máximo dos intentos) | CUS-PAY-005 |

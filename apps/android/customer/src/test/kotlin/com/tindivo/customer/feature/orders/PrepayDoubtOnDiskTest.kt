@@ -28,7 +28,7 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
     private val memory = MemoryDataStore(ProofDoubtsSnapshot())
     private val disk = FlakyDataStore(memory)
     private val awaiting = PaymentTurn("awaiting_payment", 0)
-    private val doubt = ProofDoubt(PREPAY_ACCOUNT, ORDER_ID.toString(), attempt = 0)
+    private val doubt = proofDoubt(attempt = 0)
 
     private fun <T> offline(): ApiResult<T> = ApiResult.Failure(AppError.Network(IOException("sin red")))
 
@@ -131,7 +131,7 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
     @Test
     fun `el detalle en otro estado la retira aunque ya no se pida prepay-info`() =
         runTest(dispatcher) {
-            for (status in listOf("validando", "preparing", "delivered", "cancelled")) {
+            for (status in listOf("preparing", "delivered", "cancelled")) {
                 memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
                 val env = Env(this, doubts = ProofDoubts(disk))
                 runCurrent()
@@ -142,6 +142,19 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
                 assertEquals(status, emptyList<ProofDoubt>(), memory.data.value.doubts)
                 assertEquals(0, env.gateway.count("info"))
             }
+        }
+
+    @Test
+    fun `el detalle con una captura en revision no la retira - no dice de que aparato es`() =
+        runTest(dispatcher) {
+            memory.data.value = ProofDoubtsSnapshot(doubts = listOf(doubt))
+            val env = Env(this, doubts = ProofDoubts(disk))
+            runCurrent()
+
+            env.viewModel.onPaymentWait(null, PaymentTurn("validando", 1))
+            runCurrent()
+
+            assertEquals(listOf(doubt), memory.data.value.doubts)
         }
 
     @Test
@@ -419,19 +432,20 @@ class PrepayDoubtOnDiskTest : PrepayHarness() {
         }
 
     @Test
-    fun `en el archivo solo van la cuenta, el pedido, el intento, si se perdio y si falto anotar una`() =
+    fun `en el archivo solo van la cuenta, el pedido, el intento, la huella, si se perdio y si se quiso mandar una`() =
         runTest(dispatcher) {
             val file = ByteArrayOutputStream()
             val settled = listOf(SettledOrder(PREPAY_ACCOUNT, "otro"))
-            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero"))
+            val unsaved = listOf(UnsavedOrder(PREPAY_ACCOUNT, "tercero", attempt = 1))
             val snapshot = ProofDoubtsSnapshot(1, listOf(doubt), lost = true, settled, checks = 2, unsaved)
 
             ProofDoubtsSerializer.writeTo(snapshot, file)
 
             assertEquals(
-                """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0}],""" +
+                """{"version":1,"doubts":[{"accountId":"$PREPAY_ACCOUNT","orderId":"$ORDER_ID","attempt":0,""" +
+                    """"print":"${doubt.print}"}],""" +
                     """"lost":true,"settled":[{"accountId":"$PREPAY_ACCOUNT","orderId":"otro"}],"checks":2,""" +
-                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero"}]}""",
+                    """"unsaved":[{"accountId":"$PREPAY_ACCOUNT","orderId":"tercero","attempt":1}]}""",
                 file.toString(Charsets.UTF_8.name()),
             )
             assertEquals(snapshot, ProofDoubtsSerializer.readFrom(file.toByteArray().inputStream()))

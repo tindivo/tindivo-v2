@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
+import com.tindivo.customer.session.sha256Hex
 
 /** La billetera de la cuenta del negocio; [Other] es una que esta versión no conoce (CLI-2). */
 internal enum class PayWallet { Yape, Plin, Other }
@@ -69,6 +70,8 @@ internal data class PaymentTurn(
     val proofAttempts: Int,
     /** El prepago obligatorio; `false`: el pago único con captura opcional, o un pedido que no se paga por adelantado. */
     val prepaid: Boolean = true,
+    /** El detalle ya trae el pago confirmado por el negocio. */
+    val paid: Boolean = false,
 )
 
 private const val URGENT_BELOW_MINUTES = 3
@@ -145,31 +148,30 @@ internal data class PrepayUiState(
      */
     val resendRefused: Boolean = false,
     /**
-     * El registro de capturas inciertas de este celular se perdió, o no se puede leer o escribir: no se sabe si ya se mandó
-     * una de este pedido, así que no se enseña a quién pagar (C1D-005). Lo levanta el servidor, o la persona si dice que
-     * todavía no pagó.
+     * Quizá ya se transfirió, así que no se enseña a quién pagar: se quiso mandar una captura y no consta que llegara
+     * (C1D-003), o el registro de este celular se perdió, o no se puede leer o escribir (C1D-005). Lo levanta el servidor, o
+     * la persona si dice que todavía no pagó.
      */
     val recordUnknown: Boolean = false,
     /** Todavía no se leyó ese registro: no se dice «Paga», porque puede constar una captura incierta (C1D-003). */
     val recordPending: Boolean = false,
     /** Con [recordUnknown], la persona dijo que no pagó y el celular no lo pudo guardar: le falta espacio. */
     val recordBlocked: Boolean = false,
-    /** Se acaba de intentar mandar una captura y el celular no la pudo anotar: quien la eligió dice que ya pagó. */
-    val proofUnsaved: Boolean = false,
+    /** Con [recordUnknown], consta que se quiso mandar una captura y no que llegara (C1D-003). */
+    val tried: Boolean = false,
 ) {
     /** Hay una captura incierta, o no se sabe si la hay. */
     val inDoubt: Boolean
         get() = proofUncertain || recordUnknown
 
     /**
-     * Se puede tocar «Todavía no pagué»: con los datos ya leídos, para que la respuesta enseñe cómo pagar. No justo después de
-     * querer mandar una captura ([proofUnsaved]): queda volver a mandarla, escribir, o entrar otra vez al pedido.
+     * Se puede tocar «Todavía no pagué»: con los datos ya leídos, para que la respuesta enseñe cómo pagar, y sin una captura
+     * que quizá llegó. También justo después de un envío que falló: quien no pagó no tiene que adivinar cómo seguir.
      */
     val canSayNotPaid: Boolean
         get() =
             recordUnknown &&
                 !proofUncertain &&
-                !proofUnsaved &&
                 !reconciling &&
                 info is PrepayInfoState.Ready &&
                 send !is SendState.Sending
@@ -226,16 +228,24 @@ internal data class PrepayUiState(
     val isOptional: Boolean
         get() = info is PrepayInfoState.Ready && info.details.optional
 
-    /** La tarjeta de pago opcional: con la carga fallida (para poder reintentar) o con el modo opcional ya leído. */
+    /**
+     * La tarjeta de pago opcional: con la carga fallida (para poder reintentar), con el modo opcional ya leído, o si la
+     * oferta se retiró con una captura en duda o que no llegó: sin datos para pagar, pero avisando de que no transfiera de
+     * nuevo (C1D-003).
+     */
     val showsOptionalCard: Boolean
-        get() = info is PrepayInfoState.Failed || isOptional
+        get() = info is PrepayInfoState.Failed || isOptional || doubtOutlivesOffer
+
+    /** El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó. */
+    val doubtOutlivesOffer: Boolean
+        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried)
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
         "PrepayUiState(info=$info, countdown=$countdown, photo=${photo?.let { REDACTED }}, send=$send, " +
             "refreshRequests=$refreshRequests, reconciling=$reconciling, proofUncertain=$proofUncertain, " +
             "resendRefused=$resendRefused, recordUnknown=$recordUnknown, recordPending=$recordPending, " +
-            "recordBlocked=$recordBlocked, proofUnsaved=$proofUnsaved)"
+            "recordBlocked=$recordBlocked, tried=$tried)"
 
     /** El servidor ya dijo qué pasó con la captura. */
     fun withoutDoubt(): PrepayUiState =
@@ -244,7 +254,7 @@ internal data class PrepayUiState(
             resendRefused = false,
             recordUnknown = false,
             recordBlocked = false,
-            proofUnsaved = false,
+            tried = false,
         )
 }
 
@@ -252,8 +262,8 @@ internal data class PrepayUiState(
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
  * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
- * (C1D-003) o sin saber si la hubo, también mientras se lee el registro (C1D-005). Con [paid], el detalle ya trae el pago
- * confirmado: manda sobre lo que diga la sección (C1D-002).
+ * (C1D-003) o sin saber si la hubo, también mientras se lee el registro (C1D-005), ni mientras sube. Con [paid], el detalle
+ * ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
  */
 internal fun OrderHeadline.withPrepay(
     prepay: PrepayUiState,
@@ -272,7 +282,7 @@ internal fun OrderHeadline.withPrepay(
             OrderHeadline.Progress(OrderHero.VerifyingProof)
         }
 
-        prepay.proofUncertain -> {
+        prepay.proofUncertain || (prepay.send is SendState.Sending && !prepay.expiredUnpaid) -> {
             OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
@@ -306,6 +316,9 @@ internal enum class ProofPickerUse {
 
     /** Una captura que quizá llegó: se ofrece mandarla de nuevo (C1D-003). */
     Resend,
+
+    /** Una que no llegó: el aviso ya lo dice, así que va sin título y con la foto pequeña, para que «Reintentar» se vea. */
+    Retry,
 }
 
 /** Lo que la sección puede pedirle a su ViewModel. */
@@ -325,11 +338,26 @@ internal data class PrepayActions(
 internal const val AWAITING_PAYMENT = "awaiting_payment"
 private const val PROOF_IN_REVIEW = "validando"
 private const val PENDING_ACCEPTANCE = "pending_acceptance"
+
+/** Antes de que el negocio acepte no se pudo mandar ninguna captura. */
+private const val NO_ATTEMPTS = 0
 private const val PENDING = "pending"
 private const val REJECTED = "rejected"
 
 /** El pedido ya terminó: no queda nada que pagar, ni siquiera «al motorizado» (CAX-002). */
 private val FINISHED_STATUSES = setOf("cancelled", "delivered")
+
+/** En el prepago, el servidor solo pasa a estos estados cuando el negocio aprueba la captura: el pago está confirmado. */
+private val AFTER_PREPAYMENT =
+    setOf(
+        "confirmed",
+        "preparing",
+        "waiting_driver",
+        "heading_to_restaurant",
+        "waiting_at_restaurant",
+        "picked_up",
+        "ready_for_pickup",
+    )
 private const val MILLIS_PER_MINUTE = 60_000L
 
 /**
@@ -345,6 +373,18 @@ internal fun GetPrepayInfo200ResponseData.toPrepayState(): PrepayInfoState {
         PrepayDetails(businessName = businessName, payee = payee(), lastTry = proofAttempt == 1),
     )
 }
+
+/** El pedido terminó, según `prepay-info`. Que solo deje de ofrecer el pago no es esto (C1D-003). */
+internal val GetPrepayInfo200ResponseData.isFinished: Boolean
+    get() = status in FINISHED_STATUSES
+
+/** Ya no queda nada que pagar, así que ninguna captura importa: el pago está confirmado o el pedido terminó. */
+internal val GetPrepayInfo200ResponseData.closesDoubts: Boolean
+    get() = paymentVerifiedAt != null || isFinished
+
+/** Lo que el servidor tiene, para compararlo con lo anotado aquí. `comprobantePrepagoUrl` es la ruta en Storage, no una URL. */
+internal fun GetPrepayInfo200ResponseData.serverProof(): ServerProof =
+    ServerProof(attempts = proofAttempt, print = comprobantePrepagoUrl?.let(::sha256Hex))
 
 /** El servidor tiene una captura de este pedido y el negocio todavía no la revisó. */
 internal fun GetPrepayInfo200ResponseData.hasProofInReview(): Boolean =
@@ -364,14 +404,35 @@ internal val PaymentTurn.proofInReview: Int?
 
 /** Habla de una captura anterior a la que importa: el servidor ya había dicho que llevaba [known] intentos. */
 internal fun PaymentTurn.isLate(known: Int): Boolean =
-    if (status == AWAITING_PAYMENT) proofAttempts <= known else (proofInReview ?: Int.MAX_VALUE) <= known
+    when {
+        paid -> false
+        status == AWAITING_PAYMENT -> proofAttempts <= known
+        else -> (proofInReview ?: Int.MAX_VALUE) <= known
+    }
 
 /**
- * El estado del pedido basta para saber que no queda ninguna captura incierta: terminó, el negocio todavía no lo acepta (no
- * se pudo mandar ninguna) o, en el prepago, ya no espera el pago. El pago opcional sigue su curso con la captura en duda.
+ * Hasta qué intento aclara el detalle las capturas en duda ([ProofDoubts.settle]); `null`: no dice nada de ellas. Todas, con el
+ * pago confirmado o el pedido terminado. Antes de que el negocio acepte no se pudo mandar ninguna: aclara un registro perdido,
+ * pero no borra una que sí consta. Una en revisión, o rechazada, puede ser de otro aparato y el detalle no dice cuál es: lo mira
+ * `prepay-info` ([ProofDoubts.answer]). Que el pedido cambie a otro estado (uno que esta versión no conoce, o el siguiente del
+ * pago opcional) no resuelve nada (C1D-003).
  */
-internal val PaymentTurn.settlesDoubt: Boolean
-    get() = status in FINISHED_STATUSES || status == PENDING_ACCEPTANCE || (prepaid && status != AWAITING_PAYMENT)
+internal val PaymentTurn.settledAttempts: Int?
+    get() =
+        when {
+            paid || status in FINISHED_STATUSES -> ALL_ATTEMPTS
+
+            status == PENDING_ACCEPTANCE -> NO_ATTEMPTS
+
+            !prepaid -> null
+
+            // Sin intentos es la llamada de antes de aceptar; con uno, no dice de qué aparato es.
+            isProofInReview -> NO_ATTEMPTS.takeIf { proofAttempts == 0 }
+
+            status in AFTER_PREPAYMENT -> ALL_ATTEMPTS
+
+            else -> null
+        }
 
 /**
  * El pago único con captura opcional: sin plazo (no hay cancelación por falta de pago) y con lo que dice el servidor
