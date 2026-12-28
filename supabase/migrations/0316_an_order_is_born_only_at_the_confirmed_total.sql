@@ -218,7 +218,8 @@ update public.app_settings s
                jsonb_each(case when jsonb_typeof(a.value) = 'object' then a.value else '{}' end) b
          where a.key = 'delivery_bands' and b.key in ('near', 'far')
            and pg_input_is_valid(b.value #>> '{}', 'numeric') and b.value #>> '{}' !~* 'nan|inf') t
- where s.key = 'delivery_bands' and s.value is distinct from s.value || t.exactas;
+ -- Sin ningún número que redondear, `exactas` es NULL: no hay nada que cambiar.
+ where s.key = 'delivery_bands' and t.exactas is not null and s.value is distinct from s.value || t.exactas;
 
 do $check$
 declare

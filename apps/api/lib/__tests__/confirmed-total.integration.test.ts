@@ -671,4 +671,23 @@ describe('aplicar y revertir la 0316', () => {
     expect(ahora).toBe(despues)
     expect(antes?.split(' ')[1], 'cambió lo que se cobra').toBe(ahora?.split(' ')[1])
   })
+
+  it.each([
+    '{}',
+    '{"near": "abc", "far": null}',
+    'null',
+    '[1.005]',
+    '"x"',
+  ])('con las tarifas guardadas como %s, entra y las deja como están', (guardadas) => {
+    const VER = `select 'tarifas ' || value::text from public.app_settings where key = 'delivery_bands';`
+    const [antes, despues] = sql(
+      [
+        'begin;',
+        `update public.app_settings set value = '${guardadas}' where key = 'delivery_bands';`,
+        ...[VER, leer(`migrations/${MIGRACION}.sql`), VER, 'rollback;'],
+      ].join('\n'),
+    )
+    expect(antes).toMatch(/^tarifas ./)
+    expect(despues).toBe(antes)
+  })
 })
