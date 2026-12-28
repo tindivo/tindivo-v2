@@ -30,7 +30,8 @@ codigo:
 6. Entregado: «Tu entrega llegó.» y «Pedir otra entrega».
 7. Cancelado: el motivo («No hubo motorizado disponible.», «El motorizado no pudo tomar esta entrega.», «El pedido no
    estuvo listo a tiempo.», «No se pudo cobrar el transporte.», «Cancelaste esta entrega.», «No pudimos contactar a
-   quien recibe.», «Esta entrega se canceló.»), «No se cobró nada.» y «Volver a pedir».
+   quien recibe.», «Esta entrega se canceló.») y «Volver a pedir». «No se cobró nada.» sale
+   solo con «No hubo motorizado disponible.» (con otros motivos el transporte pudo haberse cobrado: `negocio/dinero.md`).
 8. Soporte y responsabilidad: los daños y pérdidas se atienden por el soporte de WhatsApp (CUS-ENT-020; falta, a la
    espera de la revisión legal).
 
@@ -46,7 +47,7 @@ codigo:
 | Ya la tomó un motorizado (409) | La app dice que ya no se puede cancelar y refresca el detalle | CUS-ENT-015, CA-ENT-06 |
 | Error al cancelar | «No pudimos cancelar: revisa tu conexión.» / «No se pudo cancelar.» | CUS-ENT-015 |
 | Entregado | «Tu entrega llegó.» y «Pedir otra entrega» | CUS-ENT-018 |
-| Cancelado | El motivo, «No se cobró nada.» y «Volver a pedir» | CUS-ENT-017, CUS-ENT-018 |
+| Cancelado | El motivo y «Volver a pedir»; «No se cobró nada.», solo con «No hubo motorizado disponible.» | CUS-ENT-017, CUS-ENT-018 |
 
 ## Diferencias por plataforma
 
