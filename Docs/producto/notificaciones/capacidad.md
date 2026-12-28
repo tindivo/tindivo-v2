@@ -29,7 +29,8 @@ reglas: [NATIVE_PUSH_PAYLOAD_VERSION, PUSH_ENVIRONMENTS]
   (CUS-TRK-011, Jesús, 2026-11-19).
 - Seguridad y datos personales: el token de FCM o APNs es una credencial. Vive en `push_devices` (solo servidor, RLS sin
   políticas), la API nunca lo devuelve y se borra con la cuenta y con la sesión que lo registró (`session_id`, 0312): cerrar
-  sesión, aquí o en todos, corta los avisos en el servidor. **Todo cambio aquí pasa por Codex** (S04, S02, P02).
+  sesión, aquí o en todos, corta los avisos en el servidor. Un registro de antes de la 0312, sin sesión apuntada, se corta
+  al cerrarse la última sesión de la cuenta (0315). De un envío fallido solo se guardan proveedor, estado y razón, nunca el texto. **Todo cambio aquí pasa por Codex** (S04, S02, P02).
 - Los textos de los avisos salen de `send-push`; la app solo repone los suyos al abrir (backlog: alinearlos, ver Defectos).
 - El estado por plataforma lo da `pnpm spec:traza notificaciones`. El push nativo de Android vive aún en el PR #170
   (sin integrar): al entrar a `develop`, se rellena `codigo.android`. iOS aún no empieza: `codigo.ios` vacío.

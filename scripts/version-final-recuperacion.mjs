@@ -61,6 +61,10 @@ const YA_REVISADAS = {
   '0312_a_push_registration_ends_with_its_session.sql': '653b07f508a4ced12b4180aa8830347bcce59df7d0e72da20a7a9605c0cd0484',
   // Rehace `apply_order_transfer` y `driver_courier_step`, que nada de lo repuesto define. La API de esta entrega, que no se baja, usa la segunda.
   '0313_a_stale_release_does_not_fit_another_trip.sql': '2589f3810b8ccb21a2ee7ba1a9be609b8921e2d60e41ab82bbc2f80cafe43035',
+  // Rehace cuatro funciones de la purga por plazo, que nada de lo repuesto define. Lee `business_charges`; no escribe dinero.
+  '0314_retention_waits_for_open_money.sql': '2f52ef724e5dbf32ae0ba1c10b7f1c501f651561ee47a9d22f1adf2681e09625',
+  // Un trigger propio en `auth.sessions` sobre los registros de avisos sin sesión.
+  '0315_a_signed_out_account_keeps_no_push.sql': '1b1bc0993f88311168cc33488ff3f17c447de54f3b86603db154a2d431232c17',
 }
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',

@@ -39,7 +39,7 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
-### 0.2 La versión final (`0272`–`0313`): qué mirar antes y después
+### 0.2 La versión final (`0272`–`0315`): qué mirar antes y después
 
 La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
 guía**. Aquí queda el detalle de la `0307`.
@@ -347,7 +347,8 @@ configuración manual en dashboards:
      motorizado desde Admin sigue funcionando (`auth.admin.createUser` no pasa por el hook).
    - Marcha atrás: apagar el hook en el panel. La función puede quedarse.
    - `supabase/config.toml` lo activa solo en local; el panel de prod no lo lee.
-4. **Sesiones y avisos (migración 0312)**. Los avisos de cada aparato viven lo que vive su sesión.
+4. **Sesiones y avisos (migraciones 0312 y 0315)**. Los avisos de cada aparato viven lo que vive su sesión. Un registro de antes de
+   la 0312, que no dice de cuál es, se va cuando a la cuenta no le queda ninguna (0315).
    - **Antes** de aplicar la 0312, y siempre después: Authentication → Sessions con «Time-box user sessions» e «Inactivity
      timeout» apagadas (en `0`) y «Single session per user» apagada. Si alguna está puesta, no se aplica la 0312: cada sesión que
      el servidor cierre solo deja un aparato sin avisos. El resto de comprobaciones, en
