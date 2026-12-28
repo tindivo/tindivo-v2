@@ -23,7 +23,10 @@ responsable**. Si un plazo estuviera en «pendiente de decisión», la política
 - **Una cuenta borrada, igual (0317).** Jesús lo decidió el 2026-12-28. El comprobante de un pedido se borra 90 días después de lo
   último que pase: borrar la cuenta, cerrar el reclamo o la revisión, o cobrar la devolución al negocio. Mientras algo de eso siga
   abierto, se queda **solo ese archivo**; todo lo demás de la cuenta se borra a los 90 días, como siempre. «Abierto» es lo mismo que en
-  la 0314 (`retention_order_money_open`). **Pendiente de revisión de Jesús.**
+  la 0314 (`retention_order_money_open`). El plazo y la frase de la política
+  (`packages/legal/content/privacidad.md`, §6) los aprobó Jesús el 2026-12-28; la migración sigue **pendiente de su revisión de dinero**.
+  La frase no se publica en tindivo.com antes de que la 0317 esté aplicada en producción: con la 0269 sola, la política prometería algo
+  que el sistema todavía no hace.
 - **Si nunca se cierra, no se borra nunca.** No hay tope: borrar la prueba no salda la deuda. Lo cierra una persona, y por eso se
   revisa cada mes (abajo, «Comprobantes en espera»).
 
