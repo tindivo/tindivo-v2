@@ -72,7 +72,11 @@ async function enviar(hook: { current: ReturnType<typeof useCreateOrder> }, extr
 }
 
 /** Pasa el rato que se tarda en leer un aviso: antes, otro toque no cuenta. */
-const leerAviso = () => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
+const leerAviso = () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 2000 })
+  const ahora = performance.now()
+  vi.spyOn(performance, 'now').mockReturnValue(ahora + 2000)
+}
 
 describe('useCreateOrder · un corte no duplica el pedido', () => {
   it('tras un corte de red, el reintento lleva la misma clave', async () => {

@@ -78,6 +78,8 @@ export interface Attempt {
   mayBeOther: boolean
   /** Ya antes de este envío la clave había llevado pedidos quizá distintos, o no se sabe qué llevó (la versión anterior). */
   wasMixed: boolean
+  /** La cajera ya dijo que es el mismo pedido que viajó antes con esta clave. */
+  isSameOrder: boolean
   body: Body
   /** Desde cuándo este formulario envía estos mismos datos. */
   bodyAt: number
@@ -300,6 +302,8 @@ export interface FormMemory {
   asked: Question | null
   /** Lo que acaba de contestar a `changed`. Con «Es otro», aquel envío ya no es el de este formulario (`previous`). */
   answer?: Answer | null
+  /** Lo último que envió, si el servidor lo rechazó. Corregirlo no es otro pedido: si dijo «Es el mismo», vale. */
+  rejected?: Attempt | null
 }
 
 /** Cuándo contestó el servidor por primera vez que un envío no consta, con el reloj de la pestaña: ese no salta. */
@@ -319,12 +323,14 @@ function isClosed(name: string, { at, turn }: Stored, said: ServerSays): boolean
   return now - first >= SETTLED_MS
 }
 
+const isWarned = ({ warned }: Pending, body: Body) => warned?.some((b) => isSame(b, body)) === true
+
 /**
  * ¿Hay que avisar de un pendiente que no consta? La primera vez, siempre. Después, solo si no contesta y es del mismo
  * cliente: puede ser este pedido corregido. Una vez por datos.
  */
 function isToWarn(p: Pending, body: Body, said: ServerSays): boolean {
-  if (p.warned?.some((b) => isSame(b, body))) return false
+  if (isWarned(p, body)) return false
   if (p.stored.state !== 'asked') return true
   const isSilent = said === 'unreachable' || said === 'unsupported'
   return isSilent && !p.refused && isOfCustomer(p, body)
@@ -360,7 +366,7 @@ export async function beginAttempt(
   form: FormMemory,
   ask: AskServer,
 ): Promise<Attempt | Stop> {
-  const { previous, told, asked } = form
+  const { previous, told, asked, rejected } = form
   const answer =
     form.answer?.account === account && isSame(form.answer.body, body) ? form.answer : null
   if (answer?.isSameOrder) {
@@ -426,9 +432,21 @@ export async function beginAttempt(
     question: { account, key, body },
     shown: () => null,
   })
+  /**
+   * Ya dijo que es el mismo, y solo corrige lo que el servidor rechazó. Tras «Es otro» sí se vuelve a preguntar: lo que
+   * escribe ahora puede ser aquel que no entró, y saldría doble sin avisar.
+   */
+  const isSameOrder =
+    rejected?.isSameOrder === true &&
+    rejected.key === previous?.key &&
+    isSameCustomer(rejected.body, body)
   /** El de este formulario no entró y los datos cambiaron. Con un 401 no pudo entrar, y no hay nada que preguntar. */
   const isOwnToAsk =
-    previous !== null && own !== undefined && !own.refused && says.get(previous.key) === 'not_found'
+    previous !== null &&
+    own !== undefined &&
+    !own.refused &&
+    !isSameOrder &&
+    says.get(previous.key) === 'not_found'
   if (previous && own) {
     const said = says.get(previous.key)
     if (said === 'created') {
@@ -466,7 +484,9 @@ export async function beginAttempt(
   const chosen = latest(silent.length > 0 ? silent : left)
   if (chosen) {
     if (previous && chosen[0] === previous.key) {
-      return isOwnToAsk ? askIfSame(chosen[0]) : reuse(account, chosen[0], body, previous)
+      return isOwnToAsk
+        ? askIfSame(chosen[0])
+        : reuse(account, chosen[0], body, previous, undefined, isSameOrder)
     }
     // De la API anterior no se sabrá cuál es: se avisa aunque una sea idéntica.
     if (silent.length > 1 ? answered(chosen) : isSure(chosen))
@@ -483,14 +503,16 @@ export async function beginAttempt(
   }
 
   if (previous && isOwnToAsk) return askIfSame(previous.key)
-  // Lo mismo con uno de otro formulario, si consta que era de este cliente y ya no espera respuesta.
+  // Lo mismo con uno de otro formulario, si consta que era de este cliente y ya no espera respuesta. Que se avisara de él
+  // ante otros datos no cuenta (H1): solo calla lo que ya se contestó con estos.
   const corrected = latest(
     others.filter(
       ([k, p]) =>
         says.get(k) === 'not_found' &&
         !isInFlight(p.stored) &&
         isOfCustomer(p, body) &&
-        isToWarn(p, body, 'not_found'),
+        !p.refused &&
+        !isWarned(p, body),
     ),
   )
   if (corrected) return askIfSame(corrected[0])
@@ -551,6 +573,7 @@ export async function beginAttempt(
     isOld: false,
     mayBeOther: false,
     wasMixed: false,
+    isSameOrder: false,
     body,
     bodyAt: at,
   }
@@ -593,7 +616,8 @@ function reuse(
     },
   )
   // Este formulario acaba de enviar estos mismos datos: es su reintento, por antigua que sea la clave.
-  const sentAt = own && isSame(own.body, body) ? own.bodyAt : undefined
+  const again = own && isSame(own.body, body) ? own : null
+  const sentAt = again?.bodyAt
   return {
     key,
     at,
@@ -602,6 +626,7 @@ function reuse(
     isOld: Date.now() - (sentAt ?? at) >= RETRY_WINDOW_MS,
     mayBeOther,
     wasMixed,
+    isSameOrder: isSameOrder || again?.isSameOrder === true,
     body,
     bodyAt: sentAt ?? Date.now(),
   }

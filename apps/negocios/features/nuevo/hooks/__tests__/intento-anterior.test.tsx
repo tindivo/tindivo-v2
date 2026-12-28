@@ -125,7 +125,11 @@ async function enviar(form: ReturnType<typeof abrir>, extra: Partial<typeof pedi
   return form.current.error
 }
 /** El rato que se tarda en leer un aviso: antes, otro toque no cuenta. */
-const leer = () => vi.setSystemTime(Date.now() + 2_000)
+const leer = () => {
+  vi.setSystemTime(Date.now() + 2_000)
+  const ahora = performance.now()
+  vi.spyOn(performance, 'now').mockReturnValue(ahora + 2_000)
+}
 /** Otro formulario que coincide con un envío pendiente, quizá de otro celular: pregunta sin enviar, y el otro toque sale. */
 async function pasarAviso(form: ReturnType<typeof abrir>, extra: Partial<typeof pedido> = {}) {
   const antes = post.mock.calls.length
@@ -161,6 +165,7 @@ beforeEach(async () => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 

@@ -94,7 +94,8 @@ export function useCreateOrder() {
   const memoryRef = useRef<FormMemory>({ previous: null, told: null, asked: null })
   /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
   const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
-  const askedAtRef = useRef(0)
+  /** Con el reloj de la pestaña: si la hora del equipo retrocede, los botones siguen respondiendo. */
+  const askedAtRef = useRef(Number.NEGATIVE_INFINITY)
   /** ¿Sigue la cajera en este formulario? Un aviso que no vio no cuenta como dicho. */
   const isHereRef = useRef(false)
   useEffect(() => {
@@ -137,14 +138,14 @@ export function useCreateOrder() {
 
   const submit = async (payload: CreateOrderPayload, canSubmit: boolean) => {
     if (submittingRef.current || !canSubmit || asking) return
-    if (Date.now() - askedAtRef.current < READ_NOTICE_MS) return
+    if (performance.now() - askedAtRef.current < READ_NOTICE_MS) return
     await send(payload, null)
   }
 
   /** La respuesta de la cajera: el pedido que esperaba sale, con la clave de aquel o con una suya. */
   const answer = async (isSameOrder: boolean) => {
     // El segundo toque de un doble toque en «Pedir moto» cae sobre la pregunta recién abierta: no la contesta.
-    if (submittingRef.current || !asking || Date.now() - asking.at < READ_NOTICE_MS) return
+    if (submittingRef.current || !asking || performance.now() - asking.at < READ_NOTICE_MS) return
     setAsking(null)
     if (sessionOwner() !== asking.question.account) {
       // Entró otra cuenta: este pedido no sale a su nombre (CAX-D-002).
@@ -186,7 +187,7 @@ export function useCreateOrder() {
     const account = sessionOwner()
     /** No se envía nada más: la cajera mira el tablero y decide si este es otro pedido. */
     const avisar = (mensaje: string) => {
-      askedAtRef.current = Date.now()
+      askedAtRef.current = performance.now()
       setError(mensaje)
       setBusy(false)
       submittingRef.current = false
@@ -226,7 +227,7 @@ export function useCreateOrder() {
         return
       }
       if (attempt.stop === 'changed' && attempt.question) {
-        setAsking({ question: attempt.question, payload, at: Date.now() })
+        setAsking({ question: attempt.question, payload, at: performance.now() })
         setBusy(false)
         submittingRef.current = false
         return
@@ -248,6 +249,7 @@ export function useCreateOrder() {
     }
     memory.previous = attempt
     memory.asked = null
+    memory.rejected = null
 
     /** Respuesta definitiva: la clave de este envío, y solo esa, deja de estar pendiente. */
     const soltar = () => {
@@ -324,6 +326,7 @@ export function useCreateOrder() {
       // vuelve a entrar y sigue con el mismo pedido (DA-33).
       const seRechazo =
         err instanceof StaleSessionError || (err instanceof ApiError && err.status < 500)
+      if (seRechazo) memory.rejected = attempt
       if (!seRechazo) keepAttempt(account, attempt.key, 'unsure')
       else if (!attempt.isRetry) {
         if (err instanceof ApiError && err.status === 401) {
