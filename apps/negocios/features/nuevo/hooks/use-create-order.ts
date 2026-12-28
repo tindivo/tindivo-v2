@@ -14,6 +14,7 @@ import {
   type Answer,
   type Attempt,
   beginAttempt,
+  blurOthers,
   type FormMemory,
   keepAttempt,
   type Question,
@@ -215,7 +216,8 @@ export function useCreateOrder() {
         },
       )
     } catch (err) {
-      // No se envió nada, y lo pendiente sigue igual.
+      // No se envió nada, pero ella lee un fallo: si lo corrige, «tu envío anterior» sería este.
+      blurOthers(account, orderPayload)
       setError(mapFormError(err))
       setBusy(false)
       submittingRef.current = false
@@ -250,7 +252,6 @@ export function useCreateOrder() {
     }
     memory.previous = attempt
     memory.asked = null
-    memory.rejected = null
 
     /** Respuesta definitiva: la clave de este envío, y solo esa, deja de estar pendiente. */
     const soltar = () => {
@@ -329,7 +330,6 @@ export function useCreateOrder() {
       const seRechazo =
         err instanceof StaleSessionError || (err instanceof ApiError && err.status < 500)
       if (seRechazo) {
-        memory.rejected = attempt
         rejectAttempt(account, attempt, err instanceof ApiError && err.status === 401)
       } else keepAttempt(account, attempt)
       setError(mapFormError(err))

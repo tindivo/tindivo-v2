@@ -91,8 +91,6 @@ export interface Attempt {
   mayBeOther: boolean
   /** Ya antes de este envío la clave había llevado pedidos quizá distintos, o no se sabe qué llevó (la versión anterior). */
   wasMixed: boolean
-  /** La cajera ya dijo que es el mismo pedido que viajó antes con esta clave. */
-  isSameOrder: boolean
   body: Body
   /** Desde cuándo este formulario envía estos mismos datos. */
   bodyAt: number
@@ -325,8 +323,6 @@ export interface FormMemory {
   asked: Question | null
   /** Lo que acaba de contestar a `changed`. Con «Es otro», aquel envío ya no es el de este formulario (`previous`). */
   answer?: Answer | null
-  /** Lo último que envió, si el servidor lo rechazó. Corregirlo no es otro pedido: si dijo «Es el mismo», vale. */
-  rejected?: Attempt | null
 }
 
 /** Cuándo contestó el servidor por primera vez que un envío no consta, con el reloj de la pestaña: ese no salta. */
@@ -363,8 +359,10 @@ function isToWarn(name: string, p: Pending, body: Body, said: ServerSays): boole
   return mayBeOf(p, body) || (said === 'not_found' && isUnknown(p) && !isSettled(name, p.stored))
 }
 
-/** Se avisó de este pendiente ante `body`. */
+/** Se avisó de este pendiente ante `body`. Se recuerda aunque otra pestaña ya lo soltara: si no, se avisaría siempre. */
 function warn(account: string | null, key: string, { warned = [] }: Pending, body: Body) {
+  const mine = local.get(nameOf(account, key))
+  if (mine) mine.warned = [...warned, body]
   patch(account, key, { state: 'asked' }, { warned: [...warned, body] })
 }
 
@@ -388,7 +386,7 @@ export async function beginAttempt(
   form: FormMemory,
   ask: AskServer,
 ): Promise<Attempt | Stop> {
-  const { previous, told, asked, rejected } = form
+  const { previous, told, asked } = form
   const answer =
     form.answer?.account === account && isSame(form.answer.body, body) ? form.answer : null
   if (answer) {
@@ -475,7 +473,7 @@ export async function beginAttempt(
    */
   const notice = (except?: string): Stop | null => {
     const rest = [...same, ...others]
-    if (previous && own) rest.push([previous.key, own])
+    if (previous && own && !own.gone) rest.push([previous.key, own])
     let isDoubt = false
     let isRegistered = false
     const effects: (() => void)[] = []
@@ -517,16 +515,11 @@ export async function beginAttempt(
 
   // 1. Con una clave que ya viajó: la de lo mismo, o la de este formulario si es seguro corregir con ella.
   const isSilent = (said?: ServerSays) => said === 'unreachable' || said === 'unsupported'
-  /** Ya dijo que es el mismo, y solo corrige lo que el servidor rechazó. */
-  const isSameOrder =
-    rejected?.isSameOrder === true &&
-    rejected.key === previous?.key &&
-    isSameCustomer(rejected.body, body)
   const usable = [...same]
   // Sin respuesta, el envío mismo dirá si aquel entró, y queda un recordatorio. Con un 401 no pudo entrar.
-  if (previous && own?.bodies.every((b) => isSameCustomer(b, body))) {
+  if (previous && own && !isUnknown(own) && own.bodies.every((b) => isSameCustomer(b, body))) {
     const isRefused = own.stored.refused && saidOwn === 'not_found'
-    if (isSilent(saidOwn) || isRefused || (isSameOrder && saidOwn === 'not_found')) {
+    if (isSilent(saidOwn) || isRefused) {
       usable.push([previous.key, own])
     }
   }
@@ -548,9 +541,7 @@ export async function beginAttempt(
     // De la API anterior no se sabrá cuál es: se avisa aunque una sea idéntica.
     if (isOwn || (silent.length > 1 ? answered(chosen) : isSure(chosen))) {
       const first = own ? notice(key) : null
-      return (
-        first ?? reuse(account, key, body, isOwn ? previous : null, undefined, isOwn && isSameOrder)
-      )
+      return first ?? reuse(account, key, body, isOwn ? previous : null)
     }
     return {
       stop: 'doubt',
@@ -606,7 +597,6 @@ export async function beginAttempt(
     isOld: false,
     mayBeOther: false,
     wasMixed: false,
-    isSameOrder: false,
     body,
     bodyAt: at,
   }
@@ -641,7 +631,8 @@ function reuse(
     {
       at,
       sums: [...sums],
-      state: before?.stored.state ?? 'unsure',
+      // El «ya avisado» de un 401 no vale para lo que sale ahora.
+      state: (!isFresh && before?.stored.state) || 'unsure',
       turn,
       ...(wasMixed || mayBeOther ? { mixed: true } : {}),
     },
@@ -663,7 +654,6 @@ function reuse(
     isOld: Date.now() - (sentAt ?? at) >= RETRY_WINDOW_MS,
     mayBeOther,
     wasMixed,
-    isSameOrder: isSameOrder || again?.isSameOrder === true,
     body,
     bodyAt: sentAt ?? Date.now(),
   }
@@ -689,8 +679,16 @@ export function rejectAttempt(
     if (isUnauthorized) patch(account, key, { state: 'asked', refused: true })
     else releaseAttempt(account, key)
   }
+  blurOthers(account, body, key)
+}
+
+/**
+ * La cajera acaba de ver que `body` no salió: desde ahora «tu envío anterior» puede ser ese, y por los demás que pueden ser
+ * de este cliente ya no se pregunta. `except`: su propia clave.
+ */
+export function blurOthers(account: string | null, body: Body, except?: string): void {
   for (const [k, p] of pendingOf(account)) {
-    if (k !== key && (mayBeOf(p, body) || isUnknown(p))) patch(account, k, { unclear: true })
+    if (k !== except && (mayBeOf(p, body) || isUnknown(p))) patch(account, k, { unclear: true })
   }
 }
 

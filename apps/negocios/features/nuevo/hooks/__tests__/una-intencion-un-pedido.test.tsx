@@ -1160,6 +1160,13 @@ describe('la clave que dejó el panel anterior, con la consulta (D-R2-1)', () =>
     expect(red.ordenes.map((o) => o.clave)).toEqual([VIEJA])
   })
 
+  it('hay además un envío de este cliente: no se sabe de cuál se habla, y avisa', async () => {
+    sessionStorage.clear()
+    const form = await cortado('ida')
+    sessionStorage.setItem('tindivo:new-order-attempt', `${VIEJA}|${Date.now()}`)
+    expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
+  })
+
   it('su pedido se canceló: no se usa ni se avisa', async () => {
     red.ordenes.push({ cuenta: 'cajera-a', clave: VIEJA, cuerpo: '{}', estado: 'cancelled' })
     expect(await enviar(abrir(), X)).toBeNull()
@@ -1532,23 +1539,36 @@ describe('H2 · la hora del equipo retrocede: los botones siguen respondiendo', 
   })
 })
 
-describe('H3 · el servidor rechaza los datos y ella los corrige: ya contestó', () => {
+describe('H3 · el servidor rechaza los datos y ella los cambia', () => {
   const X31 = { ...X, amount: '31' }
   const X32 = { ...X, amount: '32' }
   const X33 = { ...X, amount: '33' }
 
-  it('tras «Es el mismo»: sale con la misma clave, también al segundo rechazo', async () => {
+  it('tras «Es el mismo»: lo mismo sale sin preguntar; si lo corrige, se pregunta y sale con la misma clave', async () => {
     const form = await cortado('en camino')
     red.corte = '422'
     expect(await responder(form, X31, 'es el mismo')).toContain(RECHAZO)
     red.corte = '422'
     expect(await enviar(form, X31)).toContain(RECHAZO)
     red.corte = '422'
-    expect(await enviar(form, X32)).toContain(RECHAZO)
-    expect(await enviar(form, X33)).toBeNull()
+    expect(await responder(form, X32, 'es el mismo')).toContain(RECHAZO)
+    expect(await responder(form, X33, 'es el mismo')).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([de(X33)])
     expect(pendientes()).toEqual([])
+  })
+
+  it.each([
+    '422',
+    '401',
+  ] as const)('tras «Es el mismo» y un %s escribe otro pedido de ese cliente: no se lleva la clave del primero', async (corte) => {
+    const form = await cortado('en camino')
+    red.corte = corte
+    await responder(form, X31, 'es el mismo')
+    red.corte = 'en camino'
+    expect(await insistir(form, X32, 'es otro')).toContain(CORTE)
+    for (const llega of red.enCamino) llega()
+    expect(creados()).toEqual([de(X), de(X32)])
   })
 
   it('tras «Es otro» se avisa: puede escribir ahora el que no entró o corregir el rechazado, y no se sabe cuál', async () => {
@@ -1583,7 +1603,7 @@ describe('H3 · el servidor rechaza los datos y ella los corrige: ya contestó',
     red.corte = '422'
     expect(await responder(form, X31, 'es el mismo')).toContain(RECHAZO)
     red.corte = 'ida'
-    expect(await enviar(form, X32)).toContain(CORTE)
+    expect(await responder(form, X32, 'es el mismo')).toContain(CORTE)
     expect(await enviar(form, X33)).toBe(PREGUNTA)
   })
 })
@@ -1869,6 +1889,82 @@ it('corregir tras un 401 olvida lo rechazado: volver a escribirlo no se lleva la
   expect(creados()).toEqual([de(X), de(otro)])
 })
 
+describe('otra pestaña usa la clave de este formulario', () => {
+  /** Lo que se haga dentro pasa en otra pestaña, y se vuelve a esta. */
+  async function enOtraPestana(hacer: () => Promise<void>) {
+    const esta = panel
+    vi.resetModules()
+    panel = await import('../use-create-order')
+    await hacer()
+    panel = esta
+  }
+  const X31 = { ...X, amount: '31' }
+
+  it('ya la resolvió, y el servidor no contesta: el siguiente cliente sale sin avisos', async () => {
+    const form = await cortado('ida')
+    await enOtraPestana(async () => {
+      expect(await insistir(abrir(), X, 'es otro')).toBeNull()
+    })
+    red.consulta = 'sin señal'
+    expect(await enviar(form, OTRO)).toBeNull()
+    expect(creados()).toEqual([de(X), de(OTRO)])
+  })
+
+  it('ya resolvió otra con estos mismos datos, y la API es la anterior: avisa una vez y sale', async () => {
+    await cortado('ida')
+    const form = abrir()
+    red.corte = 'ida'
+    expect(await insistir(form, X31, 'es otro')).toContain(CORTE)
+    red.consulta = 'api anterior'
+    await enOtraPestana(async () => {
+      expect(await insistir(abrir(), X, 'es otro')).toBeNull()
+    })
+    expect(await enviar(form, X)).toContain(DUDA)
+    expect(await enviar(form, X)).toBeNull()
+  })
+
+  it('con ella viajó además otro pedido: corregir sin respuesta del servidor avisa, y no se pierde', async () => {
+    const form = await cortado('ida')
+    const vecino = { ...X, phone: '987654077' }
+    await enOtraPestana(async () => {
+      const suyo = abrir()
+      red.corte = 'ida'
+      expect(await insistir(suyo, vecino, 'es otro')).toContain(CORTE)
+      red.consulta = 'sin señal'
+      red.corte = 'en camino'
+      expect(await enviar(suyo, { ...vecino, amount: '45' })).toContain(CORTE)
+    })
+    expect(await enviar(form, X31)).toContain(DUDA)
+    expect(await enviar(form, X31)).toBeNull()
+    for (const llega of red.enCamino) llega()
+    expect(creados()).toEqual([de(X31), de({ ...vecino, amount: '45' })])
+  })
+})
+
+it('la sesión venció al consultar: «tu envío anterior» puede ser ese, que no salió. Avisa, y no se pierde el otro', async () => {
+  await cortado('en camino')
+  const form = abrir()
+  red.consulta = 'sesión vencida'
+  expect(await enviar(form, { ...X, amount: '50' })).toContain('Sesión vencida')
+  red.consulta = 'normal'
+  const corregido = { ...X, amount: '51' }
+  expect(await insistir(form, corregido, 'es el mismo')).toBeNull()
+  for (const llega of red.enCamino) llega()
+  expect(creados()).toEqual([de(corregido), de(X)])
+})
+
+it('tras un 401 vuelve a salir y se recarga antes de la respuesta: se avisa como de cualquier otro', async () => {
+  const form = abrir()
+  red.corte = '401'
+  expect(await enviar(form, X)).toContain('Sesión vencida')
+  red.corte = 'sin fin'
+  await act(async () => void form.current.submit(X, true))
+  await recargar()
+  pasaDeVerdad(MIN)
+  red.consulta = 'sin señal'
+  expect(await enviar(abrir(), OTRO)).toContain(DUDA)
+})
+
 describe('quién es el mismo cliente', () => {
   it('el nombre y la referencia se comparan sin mayúsculas, tildes ni espacios de más', async () => {
     await cortado('ida')
@@ -1897,20 +1993,22 @@ describe('quién es el mismo cliente', () => {
  * Ante un aviso mira Pedidos, y a veces deja uno esperando a que aparezca.
  *
  * - Un pedido puede quedar doble si insiste, pero nunca sin que el panel se lo haya dicho con esos mismos datos.
- * - Ninguno que ella espera se pierde porque otro salió con su clave. Si al salir ese otro el servidor no contestaba, puede
- *   pasar, y entonces el panel lo avisa después.
+ * - Ninguno que ella espera se pierde porque otro salió con su clave. Si al compartirla el servidor no contestaba,
+ *   puede pasar, y entonces el panel lo avisa después.
  *
- * Con recargas y dos pestañas, los envíos llegan antes de 5 minutos y el servidor siempre contesta: fuera de ahí el aviso
- * no llega a todo (DA-33).
+ * - Nadie se queda atascado: insistiendo, el pedido sale o está en Pedidos.
+ *
+ * Con recargas y dos pestañas, los envíos llegan antes de 5 minutos, y del doble que sale sin que el servidor conteste por
+ * los anteriores no se exige aviso: fuera de ahí no llega a todo (DA-33).
  */
 it.each([
-  [4, ''],
-  [7, ''],
-  [24, ''],
-  [14, ', con recargas y dos pestañas'],
-  [16, ', con recargas y dos pestañas'],
-  [30, ', con recargas y dos pestañas'],
-] as const)('al azar (semilla %i%s): ni dobles callados ni pedidos perdidos', async (semilla, recargas) => {
+  [16, ''],
+  [27, ''],
+  [31, ''],
+  [8, ', con recargas y dos pestañas'],
+  [32, ', con recargas y dos pestañas'],
+  [35, ', con recargas y dos pestañas'],
+] as const)('al azar (semilla %i%s): ni dobles callados, ni pedidos perdidos, ni atascos', async (semilla, recargas) => {
   let azar = semilla
   /** Mulberry32. */
   const dado = () => {
@@ -1946,6 +2044,7 @@ it.each([
   let monto = 100
   let preguntas = 0
   let ultimoAviso = -1
+  const atascos: string[] = []
 
   type Pestana = { panel: Panel; errores: typeof errores; form: Formulario | null }
   const cargar = async (): Promise<Pestana> => {
@@ -1987,7 +2086,7 @@ it.each([
     ultima = esta
     red.corte =
       dado() < 0.6 ? null : uno(['ida', 'vuelta', 'en camino', 'en camino', '422', '401'] as const)
-    red.consulta = !recargas && dado() < 0.1 ? 'sin señal' : 'normal'
+    red.consulta = dado() < 0.8 ? 'normal' : uno(['sin señal', 'sesión vencida'] as const)
 
     const { name } = esta.pedido
     const anterior = sinVer.filter((i) => i.pedido.name === name).at(-1)
@@ -2008,6 +2107,8 @@ it.each([
         })
         sinVer.push(esta)
       }
+      // La sesión venció antes de enviarlo: ella no distingue si salió.
+      if (lee?.includes('Sesión vencida') && sinVer.at(-1) !== esta) sinVer.push(esta)
       if (lee === PREGUNTA) preguntas++
       else if (lee?.includes(DUDA) || lee?.includes(REGISTRADO)) ultimoAviso = turno
       else break
@@ -2018,6 +2119,7 @@ it.each([
       abiertas = abiertas.filter(faltan)
       sinVer = sinVer.filter(faltan)
       if (!abiertas.includes(esta)) break
+      if (toque === 5) atascos.push(esta.pedido.amount)
     }
     if (lee === null) {
       expect(suyos(esta).length).toBeGreaterThan(0)
@@ -2036,28 +2138,24 @@ it.each([
       .map((o) => salidas.findIndex((s) => s.quien === quien && s.clave === o.clave))
       .sort((a, b) => a - b)
       .slice(1)
-      .filter((i) => !salidas[i]?.dicho),
+      .filter((i) => !salidas[i]?.dicho && (!recargas || salidas[i]?.contestaba)),
   )
-  /** No está, y con la clave de uno que no se le rechazó salió después el pedido de otro. */
+  /** Con esa clave salieron pedidos distintos, y no fue a sabiendas: el servidor contestaba, o después no se avisó. */
+  const seMezclo = (clave: string) => {
+    const con = salidas.filter((s) => s.clave === clave)
+    // Lo rechazado antes que nada no pudo entrar.
+    const viajaron = con.slice(con.findIndex((s) => !s.rechazada))
+    const otro = viajaron.find((s) => s.quien !== viajaron[0]?.quien)
+    return otro !== undefined && (otro.contestaba || ultimoAviso <= (con.at(-1)?.turno ?? 0))
+  }
   const perdidos = todas.filter(
     (quien) =>
       !abiertas.includes(quien) &&
       suyos(quien).length === 0 &&
-      salidas.some(
-        (s, i) =>
-          s.quien === quien &&
-          !s.rechazada &&
-          salidas
-            .slice(i)
-            .some(
-              (t) =>
-                t.clave === s.clave &&
-                t.quien !== quien &&
-                (t.contestaba || ultimoAviso <= t.turno),
-            ),
-      ),
+      salidas.some((s) => s.quien === quien && !s.rechazada && seMezclo(s.clave)),
   )
   expect(preguntas).toBeGreaterThan(2)
+  expect(atascos).toEqual([])
   expect(callados).toEqual([])
   expect(perdidos.map((i) => i.pedido.amount)).toEqual([])
 })
