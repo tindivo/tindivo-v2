@@ -173,7 +173,7 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     guardar()
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
     await recargar()
-    const error = await enviar(abrir())
+    const error = await pasarAviso(abrir())
     expect(post.mock.lastCall?.[2]).toBe(VIEJA)
     expect(creados).toHaveLength(1)
     // El de producción no guardaba la hora: cuenta como de hace rato, y puede ser otro igual. Se dice, no se da por creado.
@@ -186,7 +186,7 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
     await recargar()
     const form = abrir()
-    expect(await enviar(form, { name: 'Otro vecino' })).toContain('ya quedó registrado')
+    expect(await pasarAviso(form, { name: 'Otro vecino' })).toContain('ya quedó registrado')
     expect(creados).toHaveLength(1)
     leer()
     expect(await enviar(form, { name: 'Otro vecino' })).toBeNull()
@@ -196,7 +196,7 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
   it('no había entrado: se crea con esa clave, y no se vuelve a usar aunque se recargue', async () => {
     formatos[0]?.[1]()
     await recargar()
-    await enviar(abrir())
+    await pasarAviso(abrir())
     expect(creados).toHaveLength(1)
     await recargar()
     const form = abrir()
@@ -212,10 +212,13 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     formatos[0]?.[1]()
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
     await recargar()
+    const form = abrir()
+    expect(await enviar(form)).toContain('no sabemos si entró')
+    leer()
     corte = 'vuelta'
-    await enviar(abrir())
+    await enviar(form)
     await otraPestana()
-    await enviar(abrir())
+    await pasarAviso(abrir())
     expect(post.mock.lastCall?.[2]).toBe(VIEJA)
     expect(creados).toHaveLength(1)
   })
@@ -224,6 +227,8 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     formatos[0]?.[1]()
     await recargar()
     const form = abrir()
+    expect(await enviar(form)).toContain('no sabemos si entró')
+    leer()
     corte = 'vuelta'
     await enviar(form)
     expect(await enviar(form)).toBeNull()
@@ -238,9 +243,9 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
     await recargar()
     cuenta.id = 'cajera-b'
-    expect(await enviar(abrir(), { name: 'De B' })).toBeNull()
+    expect(await pasarAviso(abrir(), { name: 'De B' })).toBeNull()
     cuenta.id = 'cajera-a'
-    await enviar(abrir())
+    await pasarAviso(abrir())
     expect(creados.map((c) => c.cuenta)).toEqual(['cajera-a', 'cajera-b'])
   })
 })
@@ -434,20 +439,63 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
   })
 
-  it('el aviso vale para esos datos y ese formulario: con otro celular, o en otro formulario, se vuelve a preguntar (CAX-D-006)', async () => {
+  it('el aviso vale para esos datos: con otro celular se vuelve a preguntar (CAX-D-006)', async () => {
     corte = 'ida'
     await enviar(abrir())
     await otraPestana()
     const form = abrir()
-    for (const phone of ['987654002', '987654003']) {
-      expect(await enviar(form, { phone })).toContain('no sabemos si entró')
-      leer()
-    }
-    expect(await enviar(abrir(), { phone: '987654003' })).toContain('no sabemos si entró')
-    expect(post).toHaveBeenCalledTimes(1)
+    expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
     leer()
-    expect(await enviar(form, { phone: '987654003' })).toBeNull()
+    expect(await pasarAviso(form, { phone: '987654003' })).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654003'])
+  })
+
+  it('va a Pedidos, no está, y lo escribe de nuevo: ya respondió, y se crea con la clave de aquel', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    await otraPestana()
+    expect(await enviar(abrir())).toContain('no sabemos si entró')
+    cleanup()
+    leer()
+    expect(await enviar(abrir())).toBeNull()
+    expect(post.mock.calls[1]?.[2]).toBe(post.mock.calls[0]?.[2])
+    expect(creados).toHaveLength(1)
+  })
+
+  it.each([
+    ['el mismo formulario, un rato después', false, 30 * 60_000],
+    ['otro formulario, enseguida', true, 0],
+  ])('mientras se lee el aviso, la otra pestaña lo registra y suelta la clave: desde %s no se crea otro', async (_c, otroForm, espera) => {
+    corte = 'ida'
+    await enviar(abrir())
+    const clave = post.mock.calls[0]?.[2] ?? ''
+    await otraPestana()
+    const form = abrir()
+    expect(await enviar(form)).toContain('no sabemos si entró')
+    // La otra pestaña reintentó: entró, y su clave ya no está pendiente.
+    servidor('cajera-a', cuerpoDe(pedido), clave)
+    localStorage.clear()
+    leer()
+    vi.setSystemTime(Date.now() + espera)
+    expect(await enviar(otroForm ? abrir() : form)).toBeNull()
+    expect(post.mock.lastCall?.[2]).toBe(clave)
+    expect(creados).toHaveLength(1)
+    expect(avisos).toHaveLength(1)
+    // Era un segundo pedido igual: se crea desde Nuevo pedido, como dice ese aviso.
+    expect(await enviar(abrir())).toBeNull()
+    expect(creados).toHaveLength(2)
+  })
+
+  it('entre el aviso y el toque entra otra cajera: la clave de la primera no viaja con ella', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    await otraPestana()
+    const form = abrir()
+    expect(await enviar(form)).toContain('no sabemos si entró')
+    leer()
+    cuenta.id = 'cajera-b'
+    expect(await enviar(form)).toBeNull()
+    expect(post.mock.lastCall?.[2]).not.toBe(post.mock.calls[0]?.[2])
   })
 
   it('el mismo pedido, celular incluido, desde otro formulario de la pestaña: se crea sin dejar avisos (control)', async () => {
@@ -459,12 +507,35 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(await enviar(abrir(), { name: 'Otro vecino' })).toBeNull()
   })
 
-  it('en el MISMO formulario se borra todo y se escribe el de otro cliente: el recordatorio también sigue', async () => {
-    corte = 'ida'
+  it.each([
+    ['nunca entró', 'ida' as const],
+    ['había entrado', 'vuelta' as const],
+  ])('en el MISMO formulario se borra todo y se escribe el de otro cliente, y el primero %s: avisa antes y sale con otra clave (CAX-D-006)', async (_c, primero) => {
+    corte = primero
     const form = abrir()
     await enviar(form)
-    expect(await enviar(form, { ...OTRO, name: 'Otro vecino' })).toBeNull()
-    expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
+    expect(await pasarAviso(form, { ...OTRO, name: 'Otro vecino' })).toBeNull()
+    expect(post.mock.calls[1]?.[2]).not.toBe(post.mock.calls[0]?.[2])
+    expect(creados.at(-1)?.nombre).toBe('Otro vecino')
+    // El primero conserva su clave: volver a escribirlo no lo duplica.
+    await enviar(abrir())
+    expect(post.mock.lastCall?.[2]).toBe(post.mock.calls[0]?.[2])
+    expect(creados.filter((c) => c.nombre === 'Vecina')).toHaveLength(1)
+  })
+
+  it('lo mismo sin poder guardar en el navegador: también avisa antes', async () => {
+    const lleno = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    try {
+      corte = 'ida'
+      const form = abrir()
+      await enviar(form)
+      expect(await pasarAviso(form, { ...OTRO, name: 'Otro vecino' })).toBeNull()
+      expect(creados).toHaveLength(1)
+    } finally {
+      lleno.mockRestore()
+    }
   })
 
   it('en el mismo formulario solo se corrige el celular: es el mismo pedido, sin avisos después (control)', async () => {
