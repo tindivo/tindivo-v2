@@ -14,6 +14,8 @@ interface TrackingPrepayProps {
   ownedId: string | null
   /** La cuenta que abrió la pantalla. */
   account: string | null
+  /** Esa cuenta ya no está dentro: su captura no se enseña. */
+  accountGone: boolean
   /** Ya tocó enviar una captura: quizá ya transfirió. */
   proofInDoubt: boolean
   /** Alguna pestaña la está enviando ahora. */
@@ -37,6 +39,7 @@ export function TrackingPrepay({
   data,
   ownedId,
   account,
+  accountGone,
   proofInDoubt,
   proofSending,
   countdown,
@@ -51,8 +54,9 @@ export function TrackingPrepay({
   // Obtener URL firmada del comprobante para visualización
   useEffect(() => {
     const raw = data.proofUrl
-    if (!raw) {
+    if (!raw || accountGone) {
       setSignedUrl(null)
+      setZoomOpen(false)
       return
     }
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
@@ -72,7 +76,7 @@ export function TrackingPrepay({
     return () => {
       cancelled = true
     }
-  }, [data.proofUrl])
+  }, [data.proofUrl, accountGone])
 
   // Cerrar modal con Escape
   useEffect(() => {
@@ -135,6 +139,7 @@ export function TrackingPrepay({
             orderId={ownedId}
             shortId={data.shortId}
             account={account}
+            accountGone={accountGone}
             inDoubt={proofInDoubt}
             sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}

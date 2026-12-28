@@ -14,9 +14,10 @@ import type {
 import { useActiveOrders } from '@/lib/active-orders'
 import { heirAfterRemoving, pickDefaultAddress, SAVED_ADDRESS_COLUMNS } from '@/lib/address-record'
 import { removeAddress, type SaveAddressResult, setDefaultAddress } from '@/lib/address-save'
-import { NOT_SENT } from '@/lib/api'
+import { isOtherAccountIn, NOT_SENT } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
 import { saveOwnName } from '@/lib/own-name'
+import { isStillIn } from '@/lib/session-account'
 import { type SignOutResult, signOutDevice, signOutEverywhereDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
@@ -69,11 +70,10 @@ function toAppealSummaries(rows: AppealRow[]): AppealSummary[] {
   return summaries
 }
 
-export function useAccountPage() {
+/** `account`: la cuenta que enseña esta pantalla; con otra se monta de nuevo. */
+export function useAccountPage(account: string | null) {
   const router = useRouter()
   const [ready, setReady] = useState(false)
-  /** La cuenta que enseña esta pantalla. */
-  const [shownAccount, setShownAccount] = useState<string | null>(null)
   const [profile, setProfile] = useState<Profile>({
     name: '',
     email: '',
@@ -84,6 +84,10 @@ export function useAccountPage() {
   const [orders, setOrders] = useState<OrderRow[]>([])
   const [appeals, setAppeals] = useState<AppealSummary[]>([])
   const [signingOut, setSigningOut] = useState(false)
+  /** Ya salió y va camino al inicio. */
+  const [left, setLeft] = useState(false)
+  /** Lo que se está guardando: hasta saber si quedó, la pantalla no pasa a otra cuenta. */
+  const [writing, setWriting] = useState(false)
   const [signOutError, setSignOutError] = useState<'error' | 'unconfirmed' | null>(null)
 
   /**
@@ -103,7 +107,7 @@ export function useAccountPage() {
     if (sessionRef.current) return sessionRef.current
     const { data } = await getSupabaseBrowser().auth.getSession()
     const session = data.session
-    if (!session) return null
+    if (!session || session.user.id !== account) return null
     const meta = session.user.user_metadata as { full_name?: string } | undefined
     sessionRef.current = {
       userId: session.user.id,
@@ -111,7 +115,7 @@ export function useAccountPage() {
       metaName: meta?.full_name ?? '',
     }
     return sessionRef.current
-  }, [])
+  }, [account])
 
   const reloadProfile = useCallback(async () => {
     const session = await readSession()
@@ -120,6 +124,8 @@ export function useAccountPage() {
       .from('customer_profiles')
       .select('full_name,phone,phone_verified_at')
       .maybeSingle()
+    // Contestó con la cuenta ya fuera: no es de quien enseña esta pantalla, o ya no se le enseña.
+    if (!isStillIn(session.userId)) return
 
     setProfile({
       name: prof?.full_name ?? session.metaName,
@@ -169,6 +175,7 @@ export function useAccountPage() {
         .eq('customer_user_id', session.userId)
         .order('created_at', { ascending: false }),
     ])
+    if (!isStillIn(session.userId)) return
 
     setAddresses((addrs ?? []) as Address[])
     setOrders((ords ?? []) as OrderRow[])
@@ -180,8 +187,10 @@ export function useAccountPage() {
 
     void (async () => {
       const session = await readSession()
+      if (cancelled) return
       if (!session) {
-        router.replace('/entrar?next=/cuenta')
+        // Con otra ya dentro, la pantalla pasa sola a la suya.
+        if (!isOtherAccountIn(account)) router.replace('/entrar?next=/cuenta')
         return
       }
       // Perfil y datos salen a la vez. Antes el perfil iba primero y `loadData`
@@ -189,14 +198,13 @@ export function useAccountPage() {
       // antes de empezar siquiera a pedir lo demás.
       await Promise.all([reloadProfile(), loadData()])
       if (cancelled) return
-      setShownAccount(session.userId)
       setReady(true)
     })()
 
     return () => {
       cancelled = true
     }
-  }, [router, readSession, reloadProfile, loadData])
+  }, [account, router, readSession, reloadProfile, loadData])
 
   const stats = useMemo<AccountStats>(() => {
     const pending = appeals.filter(
@@ -261,7 +269,10 @@ export function useAccountPage() {
   }, [profile, addresses])
 
   /** Lo que enseña esta pantalla es de una cuenta que ya no está dentro: no se vuelve a leer, que sería de la otra. */
-  async function afterWriting(result: SaveAddressResult): Promise<boolean> {
+  async function afterWriting(write: Promise<SaveAddressResult>): Promise<boolean> {
+    setWriting(true)
+    const result = await write
+    setWriting(false)
     if (!result.ok && result.error === NOT_SENT) setOtherAccountIn(true)
     else await loadData()
     return result.ok
@@ -278,7 +289,7 @@ export function useAccountPage() {
         is_default: a.id === id,
       })),
     )
-    return afterWriting(await setDefaultAddress(session.userId, id))
+    return afterWriting(setDefaultAddress(session.userId, id))
   }
 
   /**
@@ -298,7 +309,7 @@ export function useAccountPage() {
     const session = await readSession()
     if (!session) return false
     const heredera = heirAfterRemoving(addresses, id)
-    return afterWriting(await removeAddress(session.userId, id, heredera?.id ?? null))
+    return afterWriting(removeAddress(session.userId, id, heredera?.id ?? null))
   }
 
   async function updateName(name: string) {
@@ -325,6 +336,7 @@ export function useAccountPage() {
     }
     // Lo que haya a medias de otra cuenta que entró no es suyo.
     if (result === 'ok') clearOnboardingResume()
+    setLeft(true)
     router.replace('/')
   }
 
@@ -360,9 +372,10 @@ export function useAccountPage() {
     setDefault,
     remove,
     updateName,
-    owner: shownAccount,
     otherAccountIn,
-    deleteHref: deleteAccountHref(shownAccount),
+    /** Hay algo en marcha o un aviso que leer. */
+    busy: signingOut || left || writing || otherAccountIn || signOutError === 'unconfirmed',
+    deleteHref: deleteAccountHref(account),
     signOut,
     signOutEverywhere,
     signingOut,

@@ -6,6 +6,7 @@ import { isLineOk, isReferenceOk } from '@/components/address-fields'
 import { pointInPolygon } from '@/lib/coverage'
 import { type GateType, missingGates } from '@/lib/order-gates'
 import { type AppealData, type CancelledOrder, checkPaymentBlock } from '@/lib/payment-block'
+import { isStillIn, useSavedAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export type { GateType }
@@ -40,6 +41,7 @@ export function useOrderReadiness(deliveryMethod: DeliveryMethod): OrderReadines
   const [isAuthenticated, setIsAuthenticated] = useState(false)
 
   const supabase = getSupabaseBrowser()
+  const account = useSavedAccount()
 
   async function fetchReadiness() {
     setLoading(true)
@@ -130,6 +132,8 @@ export function useOrderReadiness(deliveryMethod: DeliveryMethod): OrderReadines
         (orderId) => appealsMap[orderId] ?? null,
       )
 
+      // Contestó con esa cuenta ya fuera: el pedido que la bloquea no se le enseña a nadie más.
+      if (!isStillIn(user.id)) return
       setIsPaymentBlocked(blockResult.blocked)
       setBlockedOrderShortId(blockResult.blockedOrderShortId)
     } catch (err) {
@@ -140,8 +144,8 @@ export function useOrderReadiness(deliveryMethod: DeliveryMethod): OrderReadines
   }
 
   useEffect(() => {
-    fetchReadiness()
-  }, [])
+    if (account !== undefined) fetchReadiness()
+  }, [account])
 
   // La REGLA vive en `lib/order-gates.ts` y se prueba sola; aquí solo se le
   // pasan los cuatro hechos que este hook fue a buscar a la red.

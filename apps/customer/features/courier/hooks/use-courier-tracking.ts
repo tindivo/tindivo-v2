@@ -2,9 +2,10 @@
 
 import { ApiError } from '@tindivo/api-client'
 import type { CourierStatus } from '@tindivo/contracts'
-import { canalUnico } from '@tindivo/supabase'
+import { canalUnico, savedAccount } from '@tindivo/supabase'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { api } from '@/lib/api'
+import { isStillIn, onAccountChange } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export interface CourierTracking {
@@ -61,6 +62,8 @@ class TrackingFeed {
   private listeners = new Set<() => void>()
   private users = 0
   private stop: (() => void) | null = null
+  /** Con qué cuenta se leyó `ownedId`. */
+  private account: string | null = null
 
   constructor(private readonly shortId: string) {}
 
@@ -105,6 +108,7 @@ class TrackingFeed {
     let channel: ReturnType<ReturnType<typeof getSupabaseBrowser>['channel']> | null = null
     const supabase = getSupabaseBrowser()
 
+    if (!isStillIn(this.account)) this.set({ ownedId: null })
     void this.load()
     // Entregada o cancelada ya no cambia (`delivered` es terminal): seguir
     // preguntando cada 8 s solo gastaría datos.
@@ -122,31 +126,45 @@ class TrackingFeed {
 
     // Realtime solo para el dueño: la policy de `courier_orders` no deja ver
     // la fila a nadie más, así que el enlace compartido vive del sondeo.
-    supabase
-      .from('courier_orders')
-      .select('id')
-      .eq('short_id', this.shortId)
-      .maybeSingle()
-      .then(({ data: own }) => {
-        if (!active || !own) return
-        this.set({ ownedId: own.id })
-        channel = supabase
-          .channel(canalUnico(`courier-order-${own.id}`))
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'courier_orders',
-              filter: `id=eq.${own.id}`,
-            },
-            () => void this.load(),
-          )
-          .subscribe()
-      })
+    let turn = 0
+    const askOwner = (account: string | null) => {
+      const mine = ++turn
+      this.account = account
+      supabase
+        .from('courier_orders')
+        .select('id')
+        .eq('short_id', this.shortId)
+        .maybeSingle()
+        .then(({ data: own }) => {
+          if (!active || !own || mine !== turn) return
+          this.set({ ownedId: own.id })
+          channel = supabase
+            .channel(canalUnico(`courier-order-${own.id}`))
+            .on(
+              'postgres_changes',
+              {
+                event: 'UPDATE',
+                schema: 'public',
+                table: 'courier_orders',
+                filter: `id=eq.${own.id}`,
+              },
+              () => void this.load(),
+            )
+            .subscribe()
+        })
+    }
+    askOwner(savedAccount(supabase))
+    // Con otra cuenta, «es tuya» se pregunta de nuevo.
+    const unwatch = onAccountChange((account) => {
+      this.set({ ownedId: null })
+      if (channel) void supabase.removeChannel(channel)
+      channel = null
+      askOwner(account)
+    })
 
     return () => {
       active = false
+      unwatch()
       clearInterval(poll)
       document.removeEventListener('visibilitychange', onVisible)
       if (channel) void supabase.removeChannel(channel)

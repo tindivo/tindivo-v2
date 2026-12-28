@@ -3,7 +3,9 @@
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect } from 'react'
 import { useOnboarding } from '@/lib/onboarding-store'
+import { onAccountChange } from '@/lib/session-account'
 import { openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
+import { useCourierStore } from '../lib/store'
 import { ConfirmSheet } from './confirm-sheet'
 import { PinNoteSheet } from './map/pin-note-sheet'
 import { RouteSheet } from './route-sheet'
@@ -31,6 +33,14 @@ export function CourierHost() {
       unsub()
     }
   }, [])
+
+  useEffect(
+    () =>
+      onAccountChange((_ahora, antes) => {
+        if (antes !== null) useCourierStore.getState().forget()
+      }),
+    [],
+  )
 
   return (
     <>

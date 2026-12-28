@@ -2,9 +2,10 @@
 
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { ACTIVE_ORDER_STATUSES } from '@tindivo/contracts'
-import { canalUnico } from '@tindivo/supabase'
+import { canalUnico, savedAccount } from '@tindivo/supabase'
 import { useEffect } from 'react'
 import { create } from 'zustand'
+import { onAccountChange } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /** Un pedido del cliente que sigue vivo (ni entregado ni cancelado). */
@@ -152,6 +153,16 @@ async function abrirCanal(): Promise<void> {
 function engancharAuth(): void {
   if (bajaAuth) return
   primerEventoAuth = true
+  usuarioConocido = savedAccount(getSupabaseBrowser())
+
+  /** Cambió la persona: lo de antes se quita ya, sin esperar a que cargue lo suyo. */
+  const pasarA = (usuario: string | null) => {
+    if (usuario === usuarioConocido) return
+    usuarioConocido = usuario
+    cerrarCanal()
+    useActiveOrdersStore.setState({ orders: [] })
+    void useActiveOrdersStore.getState().recargar().then(abrirCanal)
+  }
 
   const { data } = getSupabaseBrowser().auth.onAuthStateChange((_evento, sesion) => {
     const usuario = sesion?.user.id ?? null
@@ -167,14 +178,14 @@ function engancharAuth(): void {
     // Después, solo si cambia de persona. `onAuthStateChange` dispara también
     // en cada `TOKEN_REFRESHED` —una vez por hora sin que nadie navegue—, y
     // recargar por eso sería una consulta de más sin nada nuevo detrás.
-    if (usuario === usuarioConocido) return
-    usuarioConocido = usuario
-    cerrarCanal()
-    void useActiveOrdersStore.getState().recargar().then(abrirCanal)
+    pasarA(usuario)
   })
+  // Y lo que se hace en otra pestaña, que no siempre llega como evento.
+  const dejarDeMirar = onAccountChange(pasarA)
 
   bajaAuth = () => {
     data.subscription.unsubscribe()
+    dejarDeMirar()
   }
 }
 

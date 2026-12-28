@@ -85,6 +85,12 @@ async function entraLaOtra(browser: Browser, page: Page) {
   await page.context().addCookies(suyas)
 }
 
+/** Entre que entra la otra y la hoja se retira sola (CA-ACC-13) puede pasar un segundo: tocar en ese hueco tampoco vale. */
+async function guardarSiSeDeja(page: Page) {
+  const guardar = page.getByRole('button', { name: 'Guardar cambios' })
+  await guardar.click({ timeout: 1_000 }).catch(() => {})
+}
+
 async function irAlCheckout(page: Page) {
   await page.goto(`/negocio/${E2E.BUSINESS_ID}`)
   await page.getByText(E2E.ITEM_POLLO_NAME).first().click()
@@ -182,7 +188,7 @@ test('entra otra cuenta con la hoja de direcciones abierta: no cambia ninguna li
   await referencia.fill('Portón verde, al lado de la bodega')
 
   await entraLaOtra(browser, page)
-  await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await guardarSiSeDeja(page)
   await expect(page.getByText(NO_SE_ENVIO)).toBeVisible()
   expect(await libretas()).toEqual(antes)
   await seTocaBien(page, 'Cambiar de cuenta')
@@ -217,7 +223,7 @@ test('entra otra cuenta con el código del celular pedido: no se verifica en la 
   await expect(codigo).toBeVisible()
 
   await entraLaOtra(browser, page)
-  await codigo.fill('123456')
+  await codigo.fill('123456', { timeout: 1_000 }).catch(() => {})
   await expect(page.getByText(NO_SE_ENVIO)).toBeVisible()
   expect(verificaciones).toEqual([])
   await seTocaBien(page, 'Cambiar de cuenta')
@@ -232,7 +238,7 @@ test('entra otra cuenta con Mi cuenta abierta: su nombre no cambia', async ({ br
   await page.getByRole('button', { name: 'Editar perfil' }).click()
   await page.getByPlaceholder(/nombre/i).fill('Nombre Cambiado')
   await entraLaOtra(browser, page)
-  await page.getByRole('button', { name: 'Guardar cambios' }).click()
+  await guardarSiSeDeja(page)
   await expect(page.getByText(NO_SE_ENVIO)).toBeVisible()
   const { data } = await db
     .from('customer_profiles')

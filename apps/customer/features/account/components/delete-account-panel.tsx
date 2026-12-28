@@ -4,9 +4,10 @@ import { ApiError } from '@tindivo/api-client'
 import { TINDIVO_SUPPORT_WHATSAPP } from '@tindivo/core'
 import { Button } from '@tindivo/ui'
 import Link from 'next/link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFor, SessionChangedError } from '@/lib/api'
 import { forgetAccount } from '@/lib/order-attempt'
+import { useSavedAccount } from '@/lib/session-account'
 import { signOutDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
@@ -45,6 +46,7 @@ export function DeleteAccountPanel() {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [wa, setWa] = useState(TINDIVO_SUPPORT_WHATSAPP)
+  const saved = useSavedAccount()
 
   const look = useCallback(async () => {
     const { data } = await getSupabaseBrowser().auth.getSession()
@@ -64,8 +66,18 @@ export function DeleteAccountPanel() {
 
   useEffect(() => {
     getSupportWhatsapp().then(setWa)
+  }, [])
+
+  // Al abrir, y otra vez si cambia la cuenta: el correo de la anterior no se queda. Con el borrado en marcha manda su
+  // respuesta, y ya hecho no hay nada que mirar.
+  const looking = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (saved === undefined || saved === looking.current) return
+    if (phase === 'working' || phase === 'done') return
+    looking.current = saved
+    setTyped('')
     void look()
-  }, [look])
+  }, [saved, phase, look])
 
   const confirmed = typed === CONFIRM_WORD
 

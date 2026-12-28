@@ -5,11 +5,12 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { labelEmoji } from '@/components/address-fields'
 import { AddressSheet } from '@/components/address-sheet'
-import { SwitchAccount } from '@/components/switch-account'
+import { SwitchAccountSheet } from '@/components/switch-account'
 import { pickDefaultAddress } from '@/lib/address-record'
 import { setDefaultAddress } from '@/lib/address-save'
 import { NOT_SENT } from '@/lib/api'
 import { useOnboarding } from '@/lib/onboarding-store'
+import { isStillIn, type ScreenAccount, useScreenAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface Addr {
@@ -28,49 +29,51 @@ const CITY = 'San Jacinto, Áncash'
  * hay sesión o direcciones, muestra la etiqueta de la ciudad (comportamiento previo).
  */
 export function AddressBar() {
-  const [userId, setUserId] = useState<string | null>(null)
+  const screen = useScreenAccount()
+  if (!screen.account) return <City />
+  return <SavedBar key={screen.account} {...screen} account={screen.account} />
+}
+
+function City() {
+  return (
+    <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted">
+      {CITY}
+    </div>
+  )
+}
+
+/** `account`: la única cuenta a la que se le escribe. Con otra dentro, su libreta no se enseña. */
+function SavedBar({ account, now, gone, hold }: ScreenAccount & { account: string }) {
   const [addresses, setAddresses] = useState<Addr[]>([])
   const [refreshTick, setRefreshTick] = useState(0)
   const [open, setOpen] = useState(false)
-  /** La cuenta con la que se abrió la hoja: es la única a la que se le escribe. */
-  const [owner, setOwner] = useState<string | null>(null)
+  const [choosing, setChoosing] = useState(false)
   const [notSent, setNotSent] = useState(false)
   const [addingNew, setAddingNew] = useState(false)
   const onboardingOpen = useOnboarding((s) => s.open)
 
-  // 1) Seguimiento de sesión: solo setState, sin llamadas a Supabase (evita deadlock).
+  // 1) Con la hoja abierta no se pasa a la otra cuenta sin decir que lo de esta no se guardó.
+  const waiting = choosing || (open && now !== null)
   useEffect(() => {
-    const supabase = getSupabaseBrowser()
-    let active = true
-    const apply = (session: { user: { id: string } } | null) => {
-      if (active) setUserId(session?.user.id ?? null)
-    }
-    supabase.auth.getSession().then(({ data }) => apply(data.session))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => apply(session))
-    return () => {
-      active = false
-      sub.subscription.unsubscribe()
-    }
-  }, [])
+    hold(waiting)
+    return () => hold(false)
+  }, [hold, waiting])
 
-  // 2) Carga de direcciones FUERA del callback de auth. Re-consulta con refreshTick.
+  // 2) Carga de direcciones. Re-consulta con refreshTick.
   useEffect(() => {
-    if (!userId) {
-      setAddresses([])
-      return
-    }
     let active = true
     getSupabaseBrowser()
       .from('customer_addresses')
       .select('id,label,line,reference,is_default')
       .order('is_default', { ascending: false })
       .then(({ data }) => {
-        if (active) setAddresses((data ?? []) as Addr[])
+        // Contestó con otra cuenta ya dentro: no es la libreta de esta.
+        if (active && isStillIn(account)) setAddresses((data ?? []) as Addr[])
       })
     return () => {
       active = false
     }
-  }, [userId, refreshTick])
+  }, [account, refreshTick])
 
   // 3) Al cerrar el onboarding, re-consultar
   useEffect(() => {
@@ -80,10 +83,11 @@ export function AddressBar() {
   const selected = pickDefaultAddress(addresses)
 
   async function choose(id: string) {
-    if (!owner) return
     const before = addresses
     setAddresses(before.map((a) => ({ ...a, is_default: a.id === id })))
-    const result = await setDefaultAddress(owner, id)
+    setChoosing(true)
+    const result = await setDefaultAddress(account, id)
+    setChoosing(false)
     if (!result.ok && result.error === NOT_SENT) {
       setAddresses(before)
       setNotSent(true)
@@ -93,60 +97,54 @@ export function AddressBar() {
     setOpen(false)
   }
 
-  if (!userId || !selected) {
+  if (open && !choosing && !addingNew && (notSent || (gone && now))) {
     return (
-      <div className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-ink-muted">
-        {CITY}
-      </div>
+      <>
+        <City />
+        <SwitchAccountSheet title="Entregar en" owner={account} onClose={() => setOpen(false)} />
+      </>
     )
   }
 
+  if (!selected) return <City />
+
   return (
     <>
-      <button
-        type="button"
-        onClick={() => {
-          setOwner(userId)
-          setNotSent(false)
-          setOpen(true)
-        }}
-        className="flex w-full min-w-0 items-center gap-1.5 text-left group"
-        aria-label="Cambiar dirección de entrega"
-      >
-        <span className="shrink-0 text-brand">
-          <Icon name="location_on" size={20} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-muted">
-            Entregar en
+      {gone ? (
+        <City />
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setNotSent(false)
+            setOpen(true)
+          }}
+          className="flex w-full min-w-0 items-center gap-1.5 text-left group"
+          aria-label="Cambiar dirección de entrega"
+        >
+          <span className="shrink-0 text-brand">
+            <Icon name="location_on" size={20} />
           </span>
-          <span className="flex min-w-0 items-center gap-1 font-semibold text-[13px] leading-tight text-ink">
-            <span className="truncate">
-              {labelEmoji(selected.label)} {selected.line || selected.reference}
+          <span className="min-w-0 flex-1">
+            <span className="block font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-ink-muted">
+              Entregar en
             </span>
-            <span
-              aria-hidden
-              className="shrink-0 text-ink-subtle transition-transform group-hover:translate-y-0.5"
-            >
-              ⌄
+            <span className="flex min-w-0 items-center gap-1 font-semibold text-[13px] leading-tight text-ink">
+              <span className="truncate">
+                {labelEmoji(selected.label)} {selected.line || selected.reference}
+              </span>
+              <span
+                aria-hidden
+                className="shrink-0 text-ink-subtle transition-transform group-hover:translate-y-0.5"
+              >
+                ⌄
+              </span>
             </span>
           </span>
-        </span>
-      </button>
-
-      {open && notSent && (
-        <BottomSheet open label="Entregar en" onClose={() => setOpen(false)}>
-          <ScreenHeader title="Entregar en" onBack={() => setOpen(false)} as="h2" />
-          <div className="px-4 pt-1 pb-6">
-            <p role="alert" className="mb-4 font-semibold text-[15px] text-ink leading-snug">
-              {NOT_SENT}
-            </p>
-            <SwitchAccount owner={owner} />
-          </div>
-        </BottomSheet>
+        </button>
       )}
 
-      {open && !notSent && (
+      {open && !gone && (
         <BottomSheet open label="Entregar en" onClose={() => setOpen(false)}>
           <ScreenHeader title="Entregar en" onBack={() => setOpen(false)} as="h2" />
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 pt-1 pb-6">
@@ -224,7 +222,7 @@ export function AddressBar() {
 
       {addingNew && (
         <AddressSheet
-          owner={owner}
+          owner={account}
           address={null}
           isFirst={addresses.length === 0}
           onClose={() => setAddingNew(false)}

@@ -4,6 +4,7 @@ import { ApiError } from '@tindivo/api-client'
 import { useEffect, useState } from 'react'
 import { useActiveCourierOrdersStore } from '@/lib/active-courier-orders'
 import { useOnboarding } from '@/lib/onboarding-store'
+import { isStillIn, useSavedAccount } from '@/lib/session-account'
 import { createCourierOrder, type Requester } from '../lib/api'
 import { type CustomerIdentity, loadFlowContext, loadIdentity } from '../lib/flow-context'
 import { useCourierStore } from '../lib/store'
@@ -29,8 +30,15 @@ export function useCourierRequest() {
   // ya cargada (login al entrar, `open-flow.ts`) tiene que ver su «Soy yo».
   // El seguimiento también abre la hoja, pero no necesita nada de esto.
   const sheetOpen = useCourierStore((s) => s.open && s.step !== 'tracking')
+  const account = useSavedAccount()
   useEffect(() => {
-    if (!sheetOpen) return
+    // La hoja no se desmonta: el nombre y el celular de la cuenta anterior no se quedan.
+    void account
+    setIdentity(null)
+    setError(null)
+  }, [account])
+  useEffect(() => {
+    if (!sheetOpen || account === undefined) return
     let on = true
     void loadFlowContext()
       .then(({ identity: id }) => {
@@ -41,7 +49,7 @@ export function useCourierRequest() {
     return () => {
       on = false
     }
-  }, [sheetOpen])
+  }, [sheetOpen, account])
 
   // Precarga el destino con la dirección por defecto del cliente SOLO cuando
   // el flujo entró desde un negocio (Main.dc.html: "Llevamos a" ya viene
@@ -95,6 +103,8 @@ export function useCourierRequest() {
     setError(null)
     try {
       const result = await createCourierOrder(draft, requester, utmSource)
+      // Contestó cuando esa cuenta ya no estaba: su entrega no se le abre a otra.
+      if (!isStillIn(who.userId)) return null
       submitted(result)
       // El banner «Entrega en curso» y el badge de «Pedidos» no esperan al
       // evento de Realtime: quien acaba de pedir tiene que verla al volver.

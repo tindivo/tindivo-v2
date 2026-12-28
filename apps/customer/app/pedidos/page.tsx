@@ -16,6 +16,7 @@ import { ReviewPromptButton } from '@/features/reviews/components/review-prompt-
 import { usePendingReview } from '@/features/reviews/hooks/use-pending-review'
 import { useActiveCourierOrders } from '@/lib/active-courier-orders'
 import { api } from '@/lib/api'
+import { useSavedAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { getSupportWhatsapp } from '@/lib/support'
 
@@ -100,7 +101,26 @@ function mezclar(orders: OrderRow[], entregas: CourierHistoryRow[]): Fila[] {
   )
 }
 
+/** Con otra cuenta en el navegador se monta de nuevo: ni lo cargado ni lo que llegue tarde pasa de una a otra. */
 export default function PedidosPage() {
+  const account = useSavedAccount()
+  if (account === undefined) return <Cargando />
+  return <Historial key={account ?? ''} />
+}
+
+function Cargando() {
+  const router = useRouter()
+  return (
+    <main className="mx-auto min-h-dvh max-w-[768px] bg-surface pb-4">
+      <ScreenHeader title="Historial de pedidos" onBack={() => router.push('/cuenta')} />
+      <div className="px-4 pt-4">
+        <div className="h-40 animate-pulse rounded-[20px] bg-card" />
+      </div>
+    </main>
+  )
+}
+
+function Historial() {
   const router = useRouter()
   const [ready, setReady] = useState(false)
   const [orders, setOrders] = useState<OrderRow[]>([])
@@ -184,16 +204,7 @@ export default function PedidosPage() {
     })
   }, [router])
 
-  if (!ready) {
-    return (
-      <main className="mx-auto min-h-dvh max-w-[768px] bg-surface pb-4">
-        <ScreenHeader title="Historial de pedidos" onBack={() => router.push('/cuenta')} />
-        <div className="px-4 pt-4">
-          <div className="h-40 animate-pulse rounded-[20px] bg-card" />
-        </div>
-      </main>
-    )
-  }
+  if (!ready) return <Cargando />
 
   return (
     <main className="mx-auto min-h-dvh max-w-[768px] bg-surface pb-16">

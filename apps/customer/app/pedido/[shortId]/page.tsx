@@ -30,6 +30,7 @@ import { paymentExpired } from '@/features/tracking/lib/deadline'
 import { isCancellable, stepsFor } from '@/features/tracking/lib/format'
 import { prepayStage } from '@/features/tracking/lib/prepay-stage'
 import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
+import { useAccountGone } from '@/lib/session-account'
 import { usePrepayInfo } from '@/lib/use-prepay-info'
 import { usePushOffer } from '@/lib/use-push-offer'
 
@@ -53,6 +54,12 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const { data, error, ownedId, ownNote, load, cancel } = useTracking(shortId)
   const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
   const captura = useProofNote(shortId)
+  /**
+   * Quien abrió la pantalla ya no está dentro (salió, o entró otra cuenta en otra pestaña): se retira lo suyo —la nota, la
+   * captura, el caso de pago, cancelar— y queda lo que es público. Lo del pago sigue en pie: quizá ya transfirió.
+   */
+  const seFue = useAccountGone(captura.account)
+  const suyo = seFue ? null : ownedId
   const { wait: plazoDePago, pending: preguntando } = usePaymentWait(
     esperaPago ? ownedId : null,
     captura.account,
@@ -61,7 +68,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   )
   const { view: countdown, fromServer } = useCountdown(data, plazoDePago)
   const { alerta, descartar, sonidoActivo, alternarSonido } = useStatusAlerts(data)
-  const ofertaPush = usePushOffer(data, ownedId)
+  const ofertaPush = usePushOffer(data, suyo)
   /**
    * El pedido sigue vivo: hay algo que avisar todavía.
    *
@@ -92,7 +99,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       sub: string
     })
   const progress = ((currentIdx + 1) / steps.length) * 100
-  const cancellable = data ? isCancellable(data, ownedId) : false
+  const cancellable = data ? isCancellable(data, suyo) : false
   const enRuta = current === 'ontheway' || current === 'delivered'
   const etapaPrepago = data ? prepayStage(data) : null
   /**
@@ -163,7 +170,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
         <div className="px-4 pt-1.5 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5">
           <div className="lg:min-w-0">
             {data.status === 'cancelled' && data.cancelReason === 'proof_rejected_final' ? (
-              <TrackingAppealView data={data} ownedId={ownedId} onAppealCreated={load} />
+              <TrackingAppealView data={data} ownedId={suyo} onAppealCreated={load} />
             ) : (
               <>
                 {/* 1 · Estado */}
@@ -205,6 +212,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   data={data}
                   ownedId={ownedId}
                   account={captura.account}
+                  accountGone={seFue}
                   proofInDoubt={capturaEnDuda}
                   proofSending={captura.sending}
                   countdown={countdown}
@@ -237,7 +245,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
             <TrackingDriver data={data} enRuta={enRuta} />
             {/* Va con el motorizado y no con el detalle del pedido: habla de
                 como llegar a la puerta, no de lo que se pidio. */}
-            <TrackingNote note={ownNote} entregado={data.status === 'delivered'} />
+            <TrackingNote note={seFue ? null : ownNote} entregado={data.status === 'delivered'} />
             <TrackingItems data={data} />
             <TrackingActions
               data={data}
@@ -246,7 +254,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
               helpAbove={capturaEnDuda || vencido}
               noAccount={sinCuenta}
               paymentExpired={paymentExpired(countdown) && !comprobando}
-              holdReviewPopup={ofertaPush.abierta}
+              holdReviewPopup={ofertaPush.abierta || seFue}
             />
           </div>
         </div>

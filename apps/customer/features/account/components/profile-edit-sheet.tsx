@@ -3,8 +3,9 @@
 import { UpdateCustomerProfileRequestSchema } from '@tindivo/contracts'
 import { BottomSheet, Button, ScreenHeader } from '@tindivo/ui'
 import { useState } from 'react'
-import { SwitchAccount } from '@/components/switch-account'
+import { SwitchAccount, SwitchAccountSheet } from '@/components/switch-account'
 import { NOT_SENT } from '@/lib/api'
+import { useOtherAccountIn } from '@/lib/session-account'
 
 interface ProfileEditSheetProps {
   owner: string | null
@@ -17,6 +18,7 @@ export function ProfileEditSheet({ owner, name, onClose, onSave }: ProfileEditSh
   const [value, setValue] = useState(name)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const otherIn = useOtherAccountIn(owner)
   const valid = UpdateCustomerProfileRequestSchema.shape.fullName.safeParse(value).success
 
   async function handleSubmit(e: React.FormEvent) {
@@ -39,6 +41,11 @@ export function ProfileEditSheet({ owner, name, onClose, onSave }: ProfileEditSh
     }
   }
 
+  // Guardando, se espera a saber si quedó antes de decir que no se envió.
+  if (otherIn && !busy) {
+    return <SwitchAccountSheet title="Editar perfil" owner={owner} onClose={onClose} />
+  }
+
   return (
     <BottomSheet open label="Editar perfil" onClose={onClose}>
       <ScreenHeader title="Editar perfil" onBack={onClose} as="h2" />
@@ -53,7 +60,7 @@ export function ProfileEditSheet({ owner, name, onClose, onSave }: ProfileEditSh
           <input
             className="w-full rounded-2xl border border-ink/[0.06] bg-card px-4 py-3.5 text-[16px] font-medium text-ink outline-none transition-colors placeholder:text-ink-subtle focus:border-ink focus:ring-4 focus:ring-ink/[0.08]"
             placeholder="Tu nombre"
-            value={value}
+            value={otherIn ? '' : value}
             maxLength={40}
             autoComplete="name"
             onChange={(e) => setValue(e.target.value)}

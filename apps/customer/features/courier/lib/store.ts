@@ -56,6 +56,8 @@ interface CourierState {
    */
   repeatRoute: (route: CourierRoute) => void
   closeSheet: () => void
+  /** Se fue la cuenta que lo escribió: sus contactos y sus puntos no quedan. El seguimiento es público y sigue abierto. */
+  forget: () => void
   goTo: (step: CourierFlowStep) => void
   updateDraft: (patch: Partial<CourierDraft>) => void
   updatePoint: (which: CourierEditingPoint, patch: Partial<CourierDraft['origin']>) => void
@@ -170,6 +172,14 @@ export const useCourierStore = create<CourierState>((set, get) => ({
     }),
 
   closeSheet: () => set({ open: false }),
+
+  forget: () =>
+    set((s) => ({
+      draft: emptyCourierDraft(),
+      tracking: null,
+      fromBusiness: false,
+      ...(s.step === 'tracking' ? {} : { open: false, editingPoint: null, returnStep: null }),
+    })),
 
   goTo: (step) => set({ step }),
 

@@ -10,10 +10,11 @@ import {
   getMissingLabel,
 } from '@/components/address-fields'
 import type { LatLng } from '@/components/map-picker'
-import { SwitchAccount } from '@/components/switch-account'
+import { SwitchAccount, SwitchAccountSheet } from '@/components/switch-account'
 import { type SavedAddress, toAddressValue } from '@/lib/address-record'
 import { saveAddressRow } from '@/lib/address-save'
 import { NOT_SENT } from '@/lib/api'
+import { useAccountGone, useOtherAccountIn } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface AddressSheetProps {
@@ -41,6 +42,8 @@ export function AddressSheet({
   onDelete,
 }: AddressSheetProps) {
   const [owner] = useState(openedBy)
+  const otherIn = useOtherAccountIn(owner)
+  const gone = useAccountGone(owner)
   const [addr, setAddr] = useState<AddressValue>(() => toAddressValue(address))
   /**
    * ANTES ESTO ERA `isFirst || true`, o sea `true` a secas: la prop `isFirst`
@@ -100,6 +103,9 @@ export function AddressSheet({
   // escribiera dos veces, un cambio de copy dejaría el nombre accesible viejo.
   const titulo = address ? 'Editar dirección' : 'Nueva dirección'
 
+  // Guardando, se espera a saber si quedó antes de decir que no se envió.
+  if (otherIn && !busy) return <SwitchAccountSheet title={titulo} owner={owner} onClose={onClose} />
+
   return (
     <BottomSheet open label={titulo} onClose={onClose}>
       <ScreenHeader title={titulo} onBack={onClose} as="h2" />
@@ -117,51 +123,55 @@ export function AddressSheet({
           scroll nunca tiene tanta altura como para poder cubrirlo.
         */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-2 pb-4">
-          <div className="mb-4">
-            <AddressFields
-              value={addr}
-              onChange={patch}
-              onValidityChange={setInsideZone}
-              frameAt={frameAt}
-            />
-          </div>
-
-          {!esPrimera && (
-            <button
-              type="button"
-              onClick={() => setIsDefault((d) => !d)}
-              className="flex w-full items-center gap-3 rounded-[16px] border border-border bg-card p-3.5 text-left transition-colors hover:bg-surface-low/50"
-            >
-              <span
-                className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
-                  isDefault ? 'bg-brand' : 'bg-ink/[0.15]'
-                }`}
-              >
-                <span
-                  className={`absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-all ${
-                    isDefault ? 'left-[18px]' : 'left-0.5'
-                  }`}
+          {!gone && (
+            <>
+              <div className="mb-4">
+                <AddressFields
+                  value={addr}
+                  onChange={patch}
+                  onValidityChange={setInsideZone}
+                  frameAt={frameAt}
                 />
-              </span>
-              <span className="flex-1 min-w-0">
-                <span className="block font-semibold text-[14px] text-ink">
-                  Usar como predeterminada
-                </span>
-                <span className="block text-[12px] text-ink-muted">
-                  Se seleccionará automáticamente al hacer un pedido.
-                </span>
-              </span>
-            </button>
-          )}
+              </div>
 
-          {onDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              className="mt-3.5 w-full rounded-[14px] bg-danger-soft px-4 py-3.5 font-semibold text-[14px] text-danger transition-colors hover:bg-danger/10 active:scale-[0.99]"
-            >
-              Eliminar dirección
-            </button>
+              {!esPrimera && (
+                <button
+                  type="button"
+                  onClick={() => setIsDefault((d) => !d)}
+                  className="flex w-full items-center gap-3 rounded-[16px] border border-border bg-card p-3.5 text-left transition-colors hover:bg-surface-low/50"
+                >
+                  <span
+                    className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${
+                      isDefault ? 'bg-brand' : 'bg-ink/[0.15]'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-[18px] w-[18px] rounded-full bg-white shadow transition-all ${
+                        isDefault ? 'left-[18px]' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block font-semibold text-[14px] text-ink">
+                      Usar como predeterminada
+                    </span>
+                    <span className="block text-[12px] text-ink-muted">
+                      Se seleccionará automáticamente al hacer un pedido.
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="mt-3.5 w-full rounded-[14px] bg-danger-soft px-4 py-3.5 font-semibold text-[14px] text-danger transition-colors hover:bg-danger/10 active:scale-[0.99]"
+                >
+                  Eliminar dirección
+                </button>
+              )}
+            </>
           )}
         </div>
 

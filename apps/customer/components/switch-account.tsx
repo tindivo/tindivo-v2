@@ -1,9 +1,9 @@
 'use client'
 
-import { Button } from '@tindivo/ui'
+import { BottomSheet, Button, ScreenHeader } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { isOtherAccountIn } from '@/lib/api'
+import { isOtherAccountIn, NOT_SENT } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
 import { SIGN_OUT_MESSAGE, signOutDevice } from '@/lib/sign-out'
 
@@ -75,5 +75,25 @@ export function SwitchAccountScreen({ message, ...switchTo }: SwitchAccountScree
         <SwitchAccount {...switchTo} />
       </div>
     </main>
+  )
+}
+
+interface SwitchAccountSheetProps extends SwitchAccountProps {
+  title: string
+  onClose: () => void
+}
+
+/** En lugar de una hoja con datos de `owner`: entró otra cuenta, y lo que estaba a medias no se envió. */
+export function SwitchAccountSheet({ title, onClose, ...switchTo }: SwitchAccountSheetProps) {
+  return (
+    <BottomSheet open label={title} onClose={onClose}>
+      <ScreenHeader title={title} onBack={onClose} as="h2" />
+      <div className="px-4 pt-1 pb-6">
+        <p role="alert" className="mb-4 font-semibold text-[15px] text-ink leading-snug">
+          {NOT_SENT}
+        </p>
+        <SwitchAccount {...switchTo} />
+      </div>
+    </BottomSheet>
   )
 }

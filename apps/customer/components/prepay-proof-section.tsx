@@ -19,6 +19,8 @@ interface Props {
   shortId: string
   /** La cuenta que abrió la pantalla. */
   account: string | null
+  /** Esa cuenta ya no está dentro: ninguna captura suya se enseña. */
+  accountGone: boolean
   proofAttempt: number
   /** Ya tocó enviar una captura y no consta qué pasó: quizá ya transfirió (`lib/proof-note.ts`). */
   inDoubt: boolean
@@ -53,6 +55,7 @@ export function PrepayProofSection({
   orderId,
   shortId,
   account,
+  accountGone,
   proofAttempt,
   inDoubt,
   sending,
@@ -150,7 +153,7 @@ export function PrepayProofSection({
   // se puede pedir desde el navegador con su sesión.
   useEffect(() => {
     const path = info?.comprobantePrepagoUrl
-    if (!path) {
+    if (!path || accountGone) {
       setSentProofUrl(null)
       return
     }
@@ -164,7 +167,7 @@ export function PrepayProofSection({
     return () => {
       cancelled = true
     }
-  }, [info?.comprobantePrepagoUrl])
+  }, [info?.comprobantePrepagoUrl, accountGone])
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
@@ -364,7 +367,7 @@ export function PrepayProofSection({
         />
 
         <div className="mt-3.5">
-          {previewUrl && (
+          {previewUrl && !accountGone && (
             <div className="rounded-[18px] border border-ink/[0.06] bg-surface p-2.5">
               <div className="flex items-center justify-between gap-2 px-1 pb-2">
                 <span className="text-[12px] font-bold text-ink">Tu captura</span>
@@ -471,7 +474,7 @@ export function PrepayProofSection({
       )}
 
       {/* Lightbox Zoom Modal. El QR abierto en grande también se retira. */}
-      {zoomUrl && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
+      {zoomUrl && !accountGone && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
         <div
           role="dialog"
           aria-modal="true"
