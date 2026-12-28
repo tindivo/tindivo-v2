@@ -166,6 +166,35 @@ class SupabaseSessionStoreCloseFailureTest {
             assertEquals(4, first.localClearFailures)
         }
 
+    /**
+     * LÍMITE DECLARADO (C3-E-R1-03), no una garantía: solo si fallan a la vez la revocación en Auth, el borrado y el
+     * vaciado del archivo, la destrucción de la clave y la nota, y el proceso muere antes de que un reintento salga bien,
+     * el siguiente arranque vuelve a la sesión. En este proceso nunca: no hay token y se ve que el cierre está pendiente.
+     */
+    @Test
+    fun `C3-E-R1-03 limite, sin ninguna barrera en disco y con el proceso muerto la sesion vuelve`() =
+        runTest {
+            val file = FlakyFile()
+            signedInAsA(file)
+            val first = store(file)
+            first.accessToken()
+            server.enqueue(failedRevocation())
+            file.failDelete = true
+            file.failMark = true
+            first.signOutIf("user-a")
+            advanceUntilIdle()
+            assertNull(first.accessToken())
+            assertTrue(first.closePending.value)
+
+            file.failDelete = false
+            file.failMark = false
+            assertEquals("acceso-a", store(file).accessToken())
+
+            // Con el disco de vuelta y el proceso vivo, reintentar sí lo cierra para siempre.
+            assertTrue(first.retryClose())
+            assertNull(store(file).accessToken())
+        }
+
     @Test
     fun `CA-TRK-09 la cuenta B que entra despues se conserva y reiniciar la restaura`() =
         runTest {
