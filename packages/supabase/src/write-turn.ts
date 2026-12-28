@@ -28,6 +28,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  * En el segundo caso se lanza `WriteStuckError`: hace falta que el sistema parara el proceso en el milisegundo que dura
  * la escritura, y se arregla en cuanto esa pestaña despierta o se cierra.
  *
+ * Solo se marca con el candado de ese turno en la mano. Por eso, si el candado está libre, la marca es de una pestaña que
+ * murió, y quien lo toma la puede quitar.
+ *
+ * `SETTLE_MS` no está medido en un navegador de verdad: si una cookie tardara más en verse, volvería la ventana.
+ *
  * El turno y las marcas van en cookies de sesión porque se leen al momento desde cualquier pestaña; `localStorage`, no.
  *
  * Sin Web Locks (están desde Chrome 69 y Safari 15.4, pero solo con HTTPS o en `localhost`) queda, frente a otra pestaña,
@@ -46,6 +51,23 @@ export function createWriteTurn(storageKey: string) {
   const cookies = () => parseCookieHeader(document.cookie)
   const readTurn = () => Number(cookies().find((c) => c.name === turnCookie)?.value) || 0
   const marks = () => cookies().flatMap((c) => (c.name.startsWith(markPrefix) ? [c.name] : []))
+
+  /** Quita las marcas de quien murió escribiendo. Dice si no queda ninguna. */
+  async function clearMarks(locks: LockManager): Promise<boolean> {
+    await sleep(SETTLE_MS)
+    for (const mark of marks()) {
+      const lock = lockOf(Number(mark.slice(markPrefix.length)))
+      await locks
+        .request(lock, { ifAvailable: true }, (free) => {
+          if (!free) return
+          put(mark, '', 0)
+          // El siguiente que tome este turno pone la misma marca: que no se la lleve este borrado si llega después.
+          return sleep(SETTLE_MS)
+        })
+        .catch(() => {})
+    }
+    return marks().length === 0
+  }
 
   /** Hace `use` con el candado del turno. Si se lo quitó una pestaña de la versión anterior, cuenta como cambiado. */
   async function hold(locks: LockManager, turn: number, use: () => Outcome | Promise<Outcome>) {
@@ -115,16 +137,13 @@ export function createWriteTurn(storageKey: string) {
       if (outcome === 'unusable') return task(true)
       if (outcome === 'timeout') {
         timeouts++
-        if (marks().length > 0) {
-          await sleep(SETTLE_MS)
-          if (marks().length > 0) break
-        }
+        if (marks().length > 0 && !(await clearMarks(locks))) break
         if (timeouts === MAX_TIMEOUTS) break
         from = readTurn()
         turn = Math.max(turn, from) + 1
         continue
       }
-      if (outcome === 'busy') await sleep(SETTLE_MS)
+      if (outcome === 'busy') await clearMarks(locks)
       else if (from === null) isLate = true
       from = null
       turn = readTurn()

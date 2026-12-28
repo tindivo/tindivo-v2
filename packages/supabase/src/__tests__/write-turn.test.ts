@@ -166,12 +166,15 @@ it('empezó a escribir justo cuando se cambiaba el turno: se vuelve atrás y se 
 })
 
 it('una marca de otro turno, que todavía escribe: nadie más escribe', async () => {
+  const suelta = await congelada(TURNO)
   tarro.set('k-write-turn', '1')
   tarro.set('k-writing-0', '1')
   const b = escribe()
   await pasan(300)
   expect(b.como).toBe('espera')
+  expect(tarro.get('k-writing-0')).toBe('1')
   tarro.delete('k-writing-0')
+  suelta()
   await pasan(200)
   expect(b.como).toBe('escribió')
 })
@@ -181,6 +184,66 @@ it('la marca de una pestaña que murió escribiendo no estorba: la quita el sigu
   const b = escribe()
   await pasan(0)
   expect(b.como).toBe('escribió')
+  expect(tarro.size).toBe(0)
+})
+
+it('murió al despertar, con el turno ya cambiado: su marca no tiene dueño y se quita', async () => {
+  tarro.set('k-write-turn', '1')
+  tarro.set('k-writing-0', '1')
+  const b = escribe()
+  await pasan(400)
+  expect(b.como).toBe('escribió')
+  expect([...tarro]).toEqual([['k-write-turn', '1']])
+})
+
+it('una marca sin dueño y otra pestaña congelada en la cola: se cambia de turno igual', async () => {
+  await congelada(`${TURNO}:1`)
+  tarro.set('k-write-turn', '1')
+  tarro.set('k-writing-0', '1')
+  const b = escribe()
+  await pasan(5_700)
+  expect(b.como).toBe('escribió')
+  expect([...tarro]).toEqual([['k-write-turn', '2']])
+})
+
+it('al quitar una marca sin dueño retiene ese turno hasta que se vea: nadie lo toma y se queda sin la suya', async () => {
+  tarro.set('k-write-turn', '1')
+  tarro.set('k-writing-0', '1')
+  escribe()
+  await pasan(100)
+  expect(tarro.has('k-writing-0')).toBe(false)
+  const libre = () =>
+    navigator.locks.request(TURNO, { ifAvailable: true }, async (candado) => candado !== null)
+  expect(await libre()).toBe(false)
+  await pasan(150)
+  expect(await libre()).toBe(true)
+})
+
+it('la congelan mientras cambia el turno y otras van más allá: al despertar no lo devuelve atrás', async () => {
+  await congelada(TURNO)
+  const b = escribe()
+  await pasan(5_000)
+  expect(tarro.get('k-write-turn')).toBe('1')
+  await congelada(`${TURNO}:2`)
+  tarro.set('k-write-turn', '2')
+  tarro.set('k-writing-2', '1')
+  await pasan(150)
+  expect(tarro.get('k-write-turn')).toBe('2')
+  expect(b.como).toBe('espera')
+})
+
+it.each([
+  ['esperó despierta', 3_000, false],
+  ['la congelaron en la cola', 60_000, true],
+])('le dan su turno, que no cambió, y %s', async (_c, ms, tarde) => {
+  const suelta = await congelada(TURNO)
+  const a = escribe()
+  await pasan(0)
+  // Pasa el tiempo y ningún reloj suyo corre: es lo que ve una pestaña congelada.
+  vi.setSystemTime(Date.now() + ms)
+  suelta()
+  await pasan(50)
+  expect(a).toEqual({ como: 'escribió', tarde })
   expect(tarro.size).toBe(0)
 })
 
