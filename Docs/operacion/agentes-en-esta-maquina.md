@@ -31,6 +31,7 @@ después de cada ronda `node scripts/codex-audit-scope-check.mjs <eventos.jsonl>
 - **El encargo va por stdin** (`-`). Con `resume`, un prompt pasado como argumento ignora el stdin.
 - El `thread_id` para `resume` sale del evento `thread.started` de la salida `--json`.
 - Modelo y esfuerzo: `-m <modelo>` y `-c model_reasoning_effort=<low|medium|high>`. La configuración no fija modelo.
+- **Cuota:** antes de preparar o lanzar una ronda, [`gastar-poco-codex.md`](gastar-poco-codex.md).
 - `Not logged in` → todo da 401: Jesús hace `codex login`.
 - `turn.failed` por «workspace routing discovery timed out» es un corte de red pasajero: reintentar.
 - **Carga de instrucciones:** los `AGENTS.md` desde la raíz hasta el directorio de lanzamiento. Con `-C <repo>`, solo
