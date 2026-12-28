@@ -12,8 +12,9 @@ import {
   nativeDeviceFilter,
 } from './native.ts'
 import { courierAssignedNote, pickupReadyText } from './customer-text.ts'
-import { must } from './db-result.ts'
+import { dbCode, must } from './db-result.ts'
 import { EXPIRED_TITLE, expiredBody } from './expired-text.ts'
+import { describeFailure, describeWebPushFailure } from './failure-text.ts'
 import { asRecord, classifyRequest } from './request-kind.ts'
 import { withStartedTasks } from './task-group.ts'
 import {
@@ -132,7 +133,7 @@ async function deliverNative(
         error_code: result.status,
         error_message: result.reason,
       })
-      if (logErr) console.error('[send-push] push_delivery_log falló:', logErr.code ?? 'sin_codigo')
+      if (logErr) console.error('[send-push] push_delivery_log falló:', dbCode(logErr))
 
       // El resultado se anota en la base de forma atómica y solo si el dispositivo sigue con el
       // MISMO token que se envió (una respuesta del token viejo no toca al nuevo tras una rotación).
@@ -142,7 +143,7 @@ async function deliverNative(
         p_outcome: result.outcome,
         p_reason: result.reason ?? '',
       })
-      if (recErr) console.error('[send-push] record_native_push_result falló:', recErr.code ?? 'sin_codigo')
+      if (recErr) console.error('[send-push] record_native_push_result falló:', dbCode(recErr))
     },
   )
   if (res.recordFailed > 0) console.error('[send-push] registro nativo falló en dispositivos:', res.recordFailed)
@@ -285,8 +286,7 @@ async function openCashTotal(
  * exactamente el que costó tres días de diagnóstico.
  */
 async function allDriverUserIds(exceptDriverId?: unknown): Promise<string[]> {
-  const { data, error } = await db.from('drivers').select('id,user_id').eq('is_active', true)
-  if (error) throw new Error(`drivers query: ${error.message}`)
+  const data = must(await db.from('drivers').select('id,user_id').eq('is_active', true), 'drivers')
   return (data ?? [])
     .filter((d) => d.user_id && d.id !== exceptDriverId)
     .map((d) => d.user_id as string)
@@ -549,7 +549,7 @@ async function markDone(eventId: string): Promise<void> {
     const { error } = await db.rpc('complete_push_event', { p_event_id: eventId })
     if (!error) return
     if (attempt === 2) {
-      console.error('[send-push] complete_push_event falló:', error.code ?? 'sin_codigo')
+      console.error('[send-push] complete_push_event falló:', dbCode(error))
       return
     }
     await new Promise((resolve) => setTimeout(resolve, waits[attempt]))
@@ -1385,12 +1385,8 @@ async function courierNotes(aggregateId: string, payload: Record<string, unknown
     if (c.status !== 'requested' || c.driver_id) return []
     const cobro = c.payer === 'origin' ? `Cobra ${fee} al recoger` : `Cobra ${fee} al entregar`
     const ruta = `${clip(c.origin_reference_text)} → ${clip(c.destination_reference_text)}`
-    const { data: drivers, error } = await db
-      .from('drivers')
-      .select('user_id')
-      .eq('is_active', true)
     // Igual que `allDriverUserIds`: un fallo no puede parecer «no hay nadie».
-    if (error) throw new Error(`drivers query: ${error.message}`)
+    const drivers = must(await db.from('drivers').select('user_id').eq('is_active', true), 'drivers')
     const except = action === 'release' ? (payload?.actorUserId as string | null) : null
     for (const d of drivers ?? []) {
       const userId = d.user_id as string | null
@@ -1513,7 +1509,7 @@ Deno.serve(async (req: Request) => {
         p_window: OPS_ALERT_WINDOW,
       })
       if (turnoErr) {
-        console.error('[send-push] claim_ops_alert falló:', turnoErr.message)
+        console.error('[send-push] claim_ops_alert falló:', dbCode(turnoErr))
         return new Response(JSON.stringify({ ok: false, error: 'throttle' }), {
           status: 503,
           headers: { 'content-type': 'application/json' },
@@ -1529,7 +1525,7 @@ Deno.serve(async (req: Request) => {
         p_event_id: req_kind.eventId,
       })
       if (claimErr) {
-        console.error('[send-push] claim_push_event falló:', claimErr.message)
+        console.error('[send-push] claim_push_event falló:', dbCode(claimErr))
         return new Response(JSON.stringify({ ok: false, error: 'claim' }), {
           status: 503,
           headers: { 'content-type': 'application/json' },
@@ -1595,13 +1591,14 @@ Deno.serve(async (req: Request) => {
                 .eq('id', sub.id)
             } catch (e) {
               failed++
-              const code = (e as { statusCode?: number })?.statusCode ?? null
+              // Ni el cuerpo de la respuesta ni el mensaje del error: solo proveedor, estado y razón.
+              const { status: code, text } = describeWebPushFailure(e, sub.endpoint)
               await db.from('push_delivery_log').insert({
                 subscription_id: sub.id,
                 event_type,
                 status: 'error',
                 error_code: code,
-                error_message: String((e as { body?: string })?.body ?? (e as Error)?.message ?? e).slice(0, 500),
+                error_message: text,
               })
               if (code === 404 || code === 410) {
                 await db.from('push_subscriptions').delete().eq('id', sub.id)
@@ -1634,7 +1631,7 @@ Deno.serve(async (req: Request) => {
     })
   } catch (e) {
     // Error interno: 500 y SIN marcar el final del evento, para que la base lo reintente.
-    console.error('[send-push] fallo interno:', (e as Error)?.message ?? String(e))
+    console.error('[send-push] fallo interno:', describeFailure(e))
     return new Response(JSON.stringify({ ok: false, error: 'internal' }), {
       status: 500,
       headers: { 'content-type': 'application/json' },

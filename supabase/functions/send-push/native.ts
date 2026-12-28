@@ -184,7 +184,7 @@ export function buildApnsRequest(
 
 // ── Clasificación de respuestas ─────────────────────────────────────────────
 
-const APNS_REASONS: ReadonlySet<string> = new Set([
+export const APNS_REASONS: ReadonlySet<string> = new Set([
   'BadCollapseId',
   'BadDeviceToken',
   'BadExpirationDate',
@@ -218,7 +218,7 @@ const APNS_REASONS: ReadonlySet<string> = new Set([
   'Shutdown',
 ])
 
-const FCM_CODES: ReadonlySet<string> = new Set([
+export const FCM_CODES: ReadonlySet<string> = new Set([
   'UNSPECIFIED_ERROR',
   'INVALID_ARGUMENT',
   'UNREGISTERED',
