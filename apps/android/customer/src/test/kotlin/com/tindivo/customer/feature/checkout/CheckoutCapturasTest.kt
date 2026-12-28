@@ -95,11 +95,18 @@ abstract class CheckoutCapturasDatos(
             pay = PayMethod.Yape,
             quote = cotizacion(envio = "4.00", total = "57.50", opciones = confiable),
             quoteStatus = QuoteStatus.Ready,
+            previousPurchase = true,
         )
 
-    /** Sin compra previa: de la ubicación depende que pueda pagar al recibir, y solo a esta persona se le dice. */
+    /** Sin compra previa: de la ubicación depende que pueda pagar al recibir. */
     protected val clienteNuevo =
-        delivery.copy(quote = cotizacion(envio = "4.00", total = "57.50", opciones = todas))
+        delivery.copy(
+            quote = cotizacion(envio = "4.00", total = "57.50", opciones = todas),
+            previousPurchase = false,
+        )
+
+    /** No se pudo leer si es de confianza: se le pide la ubicación y antes se le explica para qué. */
+    protected val enDuda = delivery.copy(previousPurchase = false)
 
     protected val recojo =
         delivery.copy(
@@ -161,6 +168,9 @@ abstract class CheckoutCapturasBase(
 ) : CheckoutCapturasDatos(perfil) {
     @Test
     fun `CHK-01 delivery con Yape o Plin al recibir`() = checkout("delivery", delivery)
+
+    @Test
+    fun `CA-CHK-16 en duda, la explicacion de la ubicacion junto al boton`() = checkout("ubicacion_en_duda", enDuda)
 
     @Test
     fun `CHK-07 recojo ahora, solo adelantado`() = checkout("recojo", recojo)
@@ -228,6 +238,12 @@ class CheckoutAngostoCapturasTest : CheckoutCapturasDatos(PerfilCaptura.Angosto)
     @Test
     fun `CA-CHK-16 cliente nuevo, el detalle en la seccion de pago`() =
         checkout("cliente_nuevo_pago", clienteNuevo, escalaDeFuente = LETRA_GRANDE, antes = alPago)
+
+    @Test
+    fun `CA-CHK-16 en duda, en un celular angosto`() = checkout("ubicacion_en_duda", enDuda)
+
+    @Test
+    fun `CA-CHK-16 en duda, con letra grande`() = checkout("ubicacion_en_duda", enDuda, escalaDeFuente = LETRA_GRANDE)
 
     @Test
     fun `CA-CHK-15 el pedido anterior si llego`() =

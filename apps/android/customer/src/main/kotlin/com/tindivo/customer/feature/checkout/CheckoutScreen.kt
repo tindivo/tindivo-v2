@@ -256,7 +256,8 @@ private fun CheckoutForm(
         ) {
             bagSection(state, actions.onBack)
             deliverySection(state, form, openSheet)
-            paymentSection(state, form, paymentFocus, explainLocation = confirm.showReason)
+            val explainLocation = confirm.reason == LocationReason.PayDependsOnIt
+            paymentSection(state, form, paymentFocus, explainLocation)
             totalsSection(state)
         }
     }

@@ -5,27 +5,14 @@ import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.tindivo.core.designsystem.TindivoIcons
-import com.tindivo.customer.R
 
 /** Los dos permisos de ubicación en tiempo de uso: con solo el aproximado la lectura también sirve. */
 private val LOCATION_PERMISSIONS =
@@ -49,30 +36,13 @@ internal fun QuoteView?.confirmsTrust(): Boolean {
     return options.isNotEmpty() && options.none { it.method == PayMethod.Prepaid }
 }
 
-/**
- * ¿De la ubicación depende que pueda pagar al recibir? Solo a esa persona se le dice que la comparta (Jesús,
- * 2026-12-27). Lo dice el servidor: a quien ya es de confianza la cotización no le trae `prepaid` junto a las opciones al
- * recibir, y si se lo trae porque los importes son dudosos, `GET /customer/payment-options` ya dijo que lo es
- * ([CheckoutUiState.previousPurchase]). Sin cotización no se sabe y no se dice nada. Es solo lo que se explica: a quién
- * se le pide el permiso lo dice [asksForLocation].
- */
-internal fun CheckoutUiState.payDependsOnLocation(): Boolean =
-    needsLocation() && !previousPurchase && quote?.options.orEmpty().any { it.method == PayMethod.Prepaid }
-
 /** Qué hace un toque en «Confirmar pedido» respecto al permiso de ubicación. */
 internal enum class ConfirmStep { AskPermission, Ignore, Confirm }
 
-/** Lo que explica para qué se lee la ubicación va solo a quien le sirve y antes del primer diálogo del sistema. */
-internal fun confirmReasonVisible(
-    payDependsOnLocation: Boolean,
-    asked: Boolean,
-    granted: Boolean,
-): Boolean = payDependsOnLocation && !asked && !granted
-
-/** El toque de «Confirmar pedido» y si hay que decir antes para qué se pide la ubicación (barra y sección de pago). */
+/** El toque de «Confirmar pedido» y qué hay que decir antes de pedir la ubicación (barra y sección de pago). */
 internal class ConfirmWithLocation(
     val onClick: () -> Unit,
-    val showReason: Boolean,
+    val reason: LocationReason?,
 )
 
 /**
@@ -130,41 +100,8 @@ internal fun rememberConfirmWithLocation(
             }
         }
     }
-    val showReason = confirmReasonVisible(state.payDependsOnLocation(), asked, hasLocationPermission(context))
-    return ConfirmWithLocation(onClick, showReason)
-}
-
-/**
- * Para qué se usa la ubicación, en una línea encima del botón y hasta que se pregunta: lo demás va en la sección de
- * pago ([LocationDetail]), para que la barra no tape cómo se paga (Jesús, 2026-12-26). No dice cuándo ni cuántas veces se
- * lee: con el permiso ya dado se lee al abrir el checkout, y otra vez si esa lectura caducó (C2-004). La
- * ubicación es una de las evidencias para validar el pago al recibir (`antifraude.md`), pero no la única: un cliente
- * conocido paga al recibir sin ella, y el GPS mide la distancia al punto de entrega, no una «zona». Por eso el detalle
- * dice que se puede pedir igual. La de direcciones ([com.tindivo.customer.feature.addresses.LocationReasonLine])
- * conserva la suya, que ahí sí es «llegar a tu puerta».
- */
-@Composable
-internal fun ConfirmLocationReason(modifier: Modifier = Modifier) {
-    // Sin tarjeta: así cabe en una línea a 360 dp y la barra no tapa cómo se paga.
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Decorativo: el texto de al lado ya lo dice todo.
-        Icon(imageVector = TindivoIcons.Place, contentDescription = null, modifier = Modifier.size(16.dp))
-        Text(text = stringResource(R.string.checkout_location_reason), style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-/** El resto de la explicación, en la sección de pago: qué se lee y que sin ella también se puede pedir. */
-@Composable
-internal fun LocationDetail() {
-    Text(
-        text = stringResource(R.string.checkout_location_detail),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    val reason = confirmReason(state.locationReason(), asked, hasLocationPermission(context))
+    return ConfirmWithLocation(onClick, reason)
 }
 
 private fun hasLocationPermission(context: Context): Boolean =
