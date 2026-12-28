@@ -267,7 +267,8 @@ afterAll(async () => {
     await db.from('users').delete().eq('id', c.id)
     await db.auth.admin.deleteUser(c.id)
   }
-})
+  // Borra más de cien clientes uno a uno: medido el 2026-12-28, unos 28 s de los 30 de siempre.
+}, 120_000)
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('POST /customer/checkout/quote', () => {

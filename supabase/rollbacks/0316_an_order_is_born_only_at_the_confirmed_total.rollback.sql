@@ -1,7 +1,8 @@
 -- Rollback de 0316: vuelve `create_order_idempotently` de la 0281, copia literal.
 --
 -- QUÉ SE PIERDE: vuelve C1C-002. La API sigue aceptando `expectedTotal`, pero nadie lo compara: un pedido puede nacer con
--- un total que el cliente no confirmó. Nada falla ni avisa. No toca datos.
+-- un total que el cliente no confirmó. Nada falla ni avisa. Las tarifas de envío se quedan en céntimos completos: es lo que
+-- ya se cobraba.
 -- Va antes que el de la 0281, que repone la función de la 0251.
 -- Sin BEGIN/COMMIT: la CLI ya envuelve el archivo en su transacción, y uno propio la partiría.
 

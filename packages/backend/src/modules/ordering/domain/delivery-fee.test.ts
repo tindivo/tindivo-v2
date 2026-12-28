@@ -255,6 +255,24 @@ describe('CAX-009: isMoneyNumber solo admite céntimos completos del valor recib
   })
 })
 
+describe('C1C-002: la tarifa se redondea como la guarda numeric(10,2)', () => {
+  it.each([
+    [1.005, undefined, 101],
+    [2.005, undefined, 201],
+    [8.325, undefined, 833],
+    [2.004, undefined, 200],
+    ['1.005', undefined, 101],
+    [' 1.005 ', undefined, 101],
+    [-1.005, undefined, -101],
+    [1e-7, undefined, 0],
+    // El texto manda sobre el `double`, que ya perdió los últimos dígitos.
+    [2.005, '2.00499999999999999999', 200],
+    [1.005, '1.005', 101],
+  ])('banda %s con texto %s: %d céntimos', (near, texto, esperado) => {
+    expect(nominalDeliveryFee('near', { near }, 3, texto).cents).toBe(esperado)
+  })
+})
+
 describe('CAX-012: el texto crudo decide si un número tiene céntimos completos', () => {
   it.each([
     ['2', true],

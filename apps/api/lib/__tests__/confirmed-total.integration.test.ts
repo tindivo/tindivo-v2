@@ -13,10 +13,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createClient } from '@supabase/supabase-js'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { PATCH as patchSettings } from '../../app/api/v1/admin/settings/route'
 import { POST as postQuote } from '../../app/api/v1/customer/checkout/quote/route'
 import { POST as postOrder } from '../../app/api/v1/customer/orders/route'
 import { E2E } from '../../scripts/e2e-fixtures'
-import { localClient as db } from './helpers/local-db'
+import { localClient as db, patchAppSettingRaw } from './helpers/local-db'
 
 const LOCAL_URL = 'http://127.0.0.1:54321'
 const LOCAL_ANON_KEY =
@@ -120,11 +121,11 @@ const domicilio = { deliveryMethod: 'delivery', coordinates: PIN }
 const linea = () => [{ menuItemId: platoId, quantity: 1 }]
 
 /** El total que el cliente ve y confirma. */
-async function cotizar(c: Cliente, entrega: object = domicilio): Promise<string> {
+async function cotizar(c: Cliente, extra: object = domicilio): Promise<string> {
   const r = await llamar(postQuote, c, {
     businessId: E2E.BUSINESS_ID,
     items: linea(),
-    ...entrega,
+    ...extra,
   })
   expect(r.status, JSON.stringify(r.body)).toBe(200)
   return r.body.data.total
@@ -272,7 +273,7 @@ afterEach(async () => {
     else
       await db
         .from('app_settings')
-        .update({ value: value as never })
+        .update({ value: value as never, updated_by: null })
         .eq('key', key)
   }
   ajustes.clear()
@@ -489,6 +490,83 @@ describe('la misma clave de un pedido que ya nació', () => {
   })
 })
 
+describe('fracciones de céntimo: la cotización da el total que se guarda', () => {
+  // La tarifa es el único importe del total que no sale de una columna `numeric(10,2)`: está en un JSON.
+  // `Math.round(1.005 * 100)` da 100, porque la cuenta sale 100.49999…; la base guarda 1.01.
+  it.each([
+    ['2.005', 2.01],
+    ['1.005', 1.01],
+    ['2.004', 2],
+    ['8.325', 8.33],
+    ['2.00499999999999999999', 2],
+    ['"2.005"', 2.01],
+  ])('tarifa de envío %s: se cobra %d y el pedido nace', async (near, guardado) => {
+    await ajustar('delivery_bands', { near: 2, far: 2.5 })
+    await patchAppSettingRaw('delivery_bands', `{"near": ${near}, "far": 2.5}`)
+    const c = await crearCliente()
+    const total = await cotizar(c)
+    await esperarPedido(await crear(c, { expectedTotal: total }), c, total)
+    expect(Number((await pedidos(c))[0]?.delivery_fee)).toBe(guardado)
+  })
+
+  it('el panel no deja guardar una tarifa con fracción de céntimo', async () => {
+    await ajustar('delivery_bands', { near: 2, far: 2.5 })
+    const admin = await crearCliente()
+    await db.from('user_roles').insert({ user_id: admin.id, role: 'admin' }).throwOnError()
+    const guardar = (near: number) =>
+      llamar(patchSettings, admin, { key: 'delivery_bands', value: { near, far: 2.5 } })
+    const mal = await guardar(1.005)
+    expect(mal.status).toBe(422)
+    expect(mal.body.errors).toEqual([{ field: 'near', message: 'Máximo dos decimales' }])
+    expect((await guardar(1.05)).status).toBe(200)
+    const { data } = await db
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'delivery_bands')
+      .single()
+      .throwOnError()
+    expect(data.value).toEqual({ near: 1.05, far: 2.5 })
+  })
+
+  it('con el envío regalado, la fracción de la tarifa no cuenta', async () => {
+    await ajustar('delivery_bands', { near: 2.005, far: 2.5 })
+    await promo(true)
+    const c = await crearCliente()
+    expect(await cotizar(c)).toBe('30.00')
+    await esperarPedido(await crear(c, { expectedTotal: '30.00' }), c, '30.00')
+  })
+
+  it('un precio y una opción con fracción se redondean al guardarse, antes de sumar', async () => {
+    const opcion = (additional_price: number) =>
+      db
+        .from('menu_modifier_options')
+        .update({ additional_price })
+        .eq('id', E2E.MODOPT_QUESO_ID)
+        .throwOnError()
+    const { data: antes } = await db
+      .from('menu_modifier_options')
+      .select('additional_price')
+      .eq('id', E2E.MODOPT_QUESO_ID)
+      .single()
+      .throwOnError()
+    await precio(10.005)
+    await opcion(3.005)
+    try {
+      const c = await crearCliente()
+      const items = [
+        { menuItemId: platoId, quantity: 3 },
+        { menuItemId: E2E.ITEM_POLLO_ID, quantity: 3, modifiers: [E2E.MODOPT_QUESO_ID] },
+      ]
+      const total = await cotizar(c, { ...recojo, items })
+      // (10.01 + 45.00 + 3.01) por 3.
+      expect(total).toBe('174.06')
+      await esperarPedido(await crear(c, { ...recojo, items, expectedTotal: total }), c, total)
+    } finally {
+      await opcion(Number(antes.additional_price))
+    }
+  })
+})
+
 describe('el campo en el contrato', () => {
   it.each([
     30,
@@ -520,7 +598,7 @@ describe('aplicar y revertir la 0316', () => {
       { input: texto, encoding: 'utf8', stdio: 'pipe' },
     )
       .split(/\r?\n/)
-      .filter((l) => /^(fn|pedido) /.test(l))
+      .filter((l) => /^(fn|pedido|tarifas) /.test(l))
 
   it('el rollback vuelve a la 0281, que no mira el total; aplicar otra vez la repone', async () => {
     const c = await crearCliente()
@@ -551,5 +629,65 @@ describe('aplicar y revertir la 0316', () => {
     expect(revertida).not.toBe(puesta)
     expect(repuesta).toBe(puesta)
     expect(() => sql(pedir)).toThrow(/total_changed/)
+  })
+
+  it.each([
+    ['2.005', '2.01', 'pedido 2.01 17.99'],
+    ['2.004', '2.00', 'pedido 2.00 18.00'],
+    ['"+0x10"', '16.00', 'pedido 16.00 4.00'],
+    ['"1.5"', '1.50', 'pedido 1.50 18.50'],
+    ['2.50', '2.50', 'pedido 2.50 17.50'],
+  ])('una tarifa guardada como %s pasa a ser %s y se cobra lo mismo que antes', async (near, limpia, despues) => {
+    const c = await crearCliente(true)
+    const args = JSON.stringify({
+      p_customer_user_id: c.id,
+      p_business_id: E2E.BUSINESS_ID,
+      p_delivery_method: 'delivery',
+      p_payment_intent: 'pending_cash',
+      p_client_pays_with: 50,
+      p_customer_name: NOMBRE,
+      p_customer_phone: c.tel9,
+      p_delivery_address: 'Jr. Total 1',
+      p_delivery_reference: 'Portón azul, prueba',
+      p_delivery_lat: PIN.lat,
+      p_delivery_lng: PIN.lng,
+      p_items: [{ menu_item_id: platoId, quantity: 1, modifiers: [] }],
+    })
+    const pedir = `select from public.create_order_idempotently('${c.id}', 'create_order', gen_random_uuid(), 'x',
+        '${args}'::jsonb);
+      select 'pedido ' || delivery_fee || ' ' || change_to_give from public.orders
+       where customer_user_id = '${c.id}' and status <> 'delivered';`
+    const guardada = `'{"near": ${near}, "far": "abc", "otra": 1.005}'`
+    const [antes, tarifas, ahora] = sql(
+      [
+        'begin;',
+        `update public.app_settings set value = ${guardada} where key = 'delivery_bands';`,
+        ...['savepoint a;', pedir, 'rollback to a;', leer(`migrations/${MIGRACION}.sql`)],
+        `select 'tarifas ' || value::text from public.app_settings where key = 'delivery_bands';`,
+        ...[pedir, 'rollback;'],
+      ].join('\n'),
+    )
+    expect(tarifas).toBe(`tarifas {"far": "abc", "near": ${limpia}, "otra": 1.005}`)
+    expect(ahora).toBe(despues)
+    expect(antes?.split(' ')[1], 'cambió lo que se cobra').toBe(ahora?.split(' ')[1])
+  })
+
+  it.each([
+    '{}',
+    '{"near": "abc", "far": null}',
+    'null',
+    '[1.005]',
+    '"x"',
+  ])('con las tarifas guardadas como %s, entra y las deja como están', (guardadas) => {
+    const VER = `select 'tarifas ' || value::text from public.app_settings where key = 'delivery_bands';`
+    const [antes, despues] = sql(
+      [
+        'begin;',
+        `update public.app_settings set value = '${guardadas}' where key = 'delivery_bands';`,
+        ...[VER, leer(`migrations/${MIGRACION}.sql`), VER, 'rollback;'],
+      ].join('\n'),
+    )
+    expect(antes).toMatch(/^tarifas ./)
+    expect(despues).toBe(antes)
   })
 })

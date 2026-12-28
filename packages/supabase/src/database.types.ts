@@ -4203,6 +4203,12 @@ export type Database = {
         Args: { p_customer_user_id: string; p_order_id: string }
         Returns: number
       }
+      proof_purge_kept: {
+        Args: { p_user_id: string }
+        Returns: {
+          name: string
+        }[]
+      }
       proof_purge_precheck: { Args: { p_user_id: string }; Returns: string }
       prune_creation_idempotency: { Args: never; Returns: number }
       prune_push_devices: { Args: never; Returns: number }
@@ -4523,7 +4529,18 @@ export type Database = {
         }
         Returns: boolean
       }
+      retention_fraud_claim_open: {
+        Args: {
+          p_claim: Database["public"]["Tables"]["fraud_coverage_claims"]["Row"]
+          p_cutoff: string
+        }
+        Returns: boolean
+      }
       retention_lock_path: { Args: { p_path: string }; Returns: undefined }
+      retention_order_money_open: {
+        Args: { p_cutoff: string; p_order_id: string }
+        Returns: boolean
+      }
       retention_pending_tombstones: {
         Args: {
           p_after_bucket?: string
@@ -4554,6 +4571,13 @@ export type Database = {
         Returns: boolean
       }
       retention_report_due: {
+        Args: {
+          p_cutoff: string
+          p_report: Database["public"]["Tables"]["reports"]["Row"]
+        }
+        Returns: boolean
+      }
+      retention_report_open: {
         Args: {
           p_cutoff: string
           p_report: Database["public"]["Tables"]["reports"]["Row"]

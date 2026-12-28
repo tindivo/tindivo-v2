@@ -26,7 +26,7 @@
 | # | Decisión | Quién / cuándo |
 |---|---|---|
 | D-39 | **El dinero viaja como texto** (`"12.50"`) en los campos nuevos de la API | Jesús, 2026-10-10 |
-| D-44 | Al borrar una cuenta: **pedidos anonimizados para siempre, comprobantes 90 días, directorio y antifraude por teléfono conservados** | Jesús, 2026-10-10 (recomendación aceptada) |
+| D-44 | Al borrar una cuenta: **pedidos anonimizados para siempre, comprobantes 90 días, directorio y antifraude por teléfono conservados** | Jesús, 2026-10-10 (recomendación aceptada). El 2026-12-28 añadió: el comprobante de un pedido con una devolución o un reclamo abierto espera a que se cierre (0317) |
 | D-45 | El revisor de las tiendas entra con un **negocio de demostración**; vídeo solo de respaldo | Jesús, 2026-10-10 |
 | D-46 | Edad mínima de uso: **18 años** | Jesús, 2026-10-10 |
 | D-47 | Versiones mínimas: **Android 8 (API 26) e iOS 17** | Jesús, 2026-10-10 |

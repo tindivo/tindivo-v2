@@ -20,17 +20,28 @@ responsable**. Si un plazo estuviera en «pendiente de decisión», la política
 - **La evidencia espera al dinero (0314, CAX-BS-001).** El plazo se cuenta desde lo último que pasó, no desde que se creó la
   fila, y no corre mientras el pedido tenga una devolución (`refund_charge` en `business_charges`) por cobrar al negocio.
   Cobrada, cuenta desde el cobro. Una comisión o un delivery pendientes no la retienen. **Pendiente de revisión de Jesús.**
-- **Excepción: una cuenta borrada.** Lo anterior vale para reclamos, reportes y caja. La purga de comprobantes de cuentas
-  borradas (0269) no mira el dinero: a los 90 días borra el comprobante de pago del cliente aunque ese pedido tenga una
-  devolución por cobrar o un reclamo pendiente. El importe y el estado se quedan. Cambiarlo lo decide Jesús: es lo prometido
-  al cliente.
+- **Una cuenta borrada, igual (0317).** Jesús lo decidió el 2026-12-28. El comprobante de un pedido se borra 90 días después de lo
+  último que pase: borrar la cuenta, cerrar el reclamo o la revisión, o cobrar la devolución al negocio. Mientras algo de eso siga
+  abierto, se queda **solo ese archivo**; todo lo demás de la cuenta se borra a los 90 días, como siempre. «Abierto» es lo mismo que en
+  la 0314, pero aquí solo cuentan una devolución o un reclamo (`retention_order_money_open`): una falta (`no_show`) o una petición de
+  levantar un bloqueo (`strike_reactivation`) no retienen nada. Los demás tipos de reporte, sí. El plazo y la frase de la política
+  (`packages/legal/content/privacidad.md`, §6) los aprobó Jesús el 2026-12-28; la migración sigue **pendiente de su revisión de dinero**.
+  La frase no se publica en tindivo.com antes de que la 0317 esté aplicada en producción: con la 0269 sola, la política prometería algo
+  que el sistema todavía no hace.
+- **Límites de la 0317.** El primero está por consultar con Jesús:
+  - Se guarda **solo el último intento** de captura del pedido, que es el que nombran el pedido y su reclamo. Los anteriores se van con
+    lo demás. Si la disputa es por el primer pago, esa captura ya no está.
+  - Un reclamo que se abre cuando el archivo ya se borró, o en los segundos en que se está borrando, llega tarde: no hay captura.
+  - Cada cuenta en espera se vuelve a mirar cada noche. No le quita el turno a otra, pero alarga la corrida.
+- **Si nunca se cierra, no se borra nunca.** No hay tope: borrar la prueba no salda la deuda. Lo cierra una persona, y por eso se
+  revisa cada mes (abajo, «Comprobantes en espera»).
 
 ## Tabla de plazos
 
 | Dato | Tabla y columnas | Plazo y desde cuándo | Qué pasa | Estado |
 |---|---|---|---|---|
 | Comentario de una reseña | `order_reviews.comment` | Al borrar la cuenta | Se borra; quedan nota y etiquetas, sin autor | Automático (`delete_customer_account`, 0284) |
-| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde el borrado | Se borran archivo y referencia, también en `reports.evidence_url`, aunque haya una devolución por cobrar | Automático (0269, 04:30) |
+| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde lo más reciente entre el borrado, el cierre del reclamo y el cobro de la devolución | Se borran archivo y referencia, también en `reports.evidence_url`. El de un pedido con dinero abierto espera; el resto de la cuenta, no | Automático (0269 y 0317, 04:30; la 0317, **pendiente de revisión de Jesús**) |
 | Incidentes antifraude revisados | `customer_incidents`: teléfono, referencia, descripción, `customer_user_id` | 24 meses desde el hecho o su revisión (lo más reciente) | Se anonimizan; el teléfono queda como `eliminado` (la columna no admite NULL). Un incidente sin revisar no se toca | Automático (`anonymize_old_customer_incidents`) |
 | Reportes cerrados | `reports`: teléfono, descripción, nota de resolución, `customer_user_id`, evidencia | 24 meses desde el hecho, la resolución, la devolución o su cobro al negocio (lo más reciente) | Se anonimizan. La base va primero: en una transacción se quita la referencia y se inscribe la ruta de la imagen en una lápida; Storage se borra después, desde la lápida, salvo que otra fila use el archivo. Un reporte abierto, una apelación pendiente o en revisión, una devolución pendiente y una que el negocio todavía debe no se tocan. `refund_proof_path` se conserva (comprobante de dinero) | Automático (`list_report_retention_due` → `report_retention_apply` → borrado desde la lápida) |
 | Restricciones del número levantadas o vencidas | `phone_restrictions` | 24 meses desde `lifted_at` o `until` (el más tardío) | Se eliminan. Una restricción activa nunca se toca | Automático (`purge_old_phone_restrictions`) |
@@ -129,6 +140,28 @@ la base de Tindivo.
    ```
    El job procesa como mucho 10 000 filas por categoría de lote y 1000 reportes por corrida: el primer
    día en producción puede quedar resto, que sale en los días siguientes.
-5. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts` y
+5. **Comprobantes en espera (0317), el primer día hábil de cada mes.** En `purge-deleted-account-proofs-cron`, `waiting` dice cuántas
+   cuentas esperan. Esta consulta, de solo lectura, da una fila por captura en espera y dice qué falta cerrar; cada una se resuelve en el
+   panel, no aquí. Si sale sin pedido, la nombra un reporte cuyo pedido ya no existe:
+   ```sql
+   select u.deleted_at::date as cuenta_borrada, k.name as archivo, o.short_id, b.name as negocio,
+          (select string_agg('S/ ' || c.amount || ' ' || c.status, ', ') from public.business_charges c
+            where c.order_id = o.id and c.charge_type = 'refund_charge') as devolucion,
+          (select string_agg(f.status::text, ', ') from public.fraud_coverage_claims f where f.order_id = o.id) as reclamo,
+          (select string_agg(r.type || ' ' || r.status, ', ') from public.reports r
+            where (r.order_id = o.id or r.evidence_url = k.name) and r.type not in ('no_show', 'strike_reactivation')) as revision
+     from public.users u
+     cross join lateral public.proof_purge_kept(u.id) k
+     cross join lateral (
+       select ord.id from public.orders ord where ord.comprobante_prepago_url = k.name
+       union select r.order_id from public.reports r where r.evidence_url = k.name
+       union select c.order_id from public.fraud_coverage_claims c where c.evidence_url = k.name
+     ) e
+     left join public.orders o on o.id = e.id
+     left join public.businesses b on b.id = o.business_id
+    where u.deleted_at is not null and u.proofs_purged_at is null and public.proof_purge_precheck(u.id) = 'ok'
+    order by u.deleted_at, k.name;
+   ```
+6. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts`, `deleted-account-open-money.integration.test.ts` y
    `apps/api/lib/__tests__/retention-open-money.integration.test.ts` (base local, `pnpm db:cycle`)
    y `packages/backend/src/modules/retention/application/apply-retention-policy.test.ts`.

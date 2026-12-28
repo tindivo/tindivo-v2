@@ -31,6 +31,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { signOutEverywhere } from '@tindivo/supabase'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { cleanup, localClient, type SeededOrder, seedPrepaidOrder } from './helpers/local-db'
 import {
@@ -966,7 +967,7 @@ describe.skipIf(!ENABLED)('send-push · HTTP real contra la Edge Function servid
 
       // «Cerrar en todos» desde otro aparato, sin la baja previa.
       const otro = await abrir(cuentas[0].userId)
-      expect((await otro.auth.signOut({ scope: 'global' })).error).toBeNull()
+      expect((await signOutEverywhere(otro, cuentas[0].userId)).error).toBeNull()
 
       expect(await avisar(cuentas[0].orderId)).toMatchObject({ recipients: 1, sent: 0, failed: 0 })
       expect(await avisar(cuentas[1].orderId)).toMatchObject({ recipients: 1, sent: 0, failed: 1 })

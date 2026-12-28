@@ -3,6 +3,22 @@ import type { DISTANCE_BANDS } from '@tindivo/contracts'
 /** Soles -> céntimos enteros: la suma no arrastra error de coma flotante. */
 export const cents = (soles: number): number => Math.round(soles * 100)
 
+/**
+ * Céntimos de una tarifa tal como los guarda `orders.delivery_fee` (`numeric(10,2)`): redondeo decimal, la mitad hacia
+ * afuera. `cents` no sirve aquí: `1.005 * 100` es 100.49999… en JavaScript y daría 1.00 donde la base guarda 1.01 (C1C-002).
+ * `text` es el valor sin pasar por `JSON.parse`, que pierde dígitos; si no es un decimal simple, se usa el número.
+ */
+const storedCents = (value: number, text?: string | null): number => {
+  const decimal = /^([+-]?)(\d*)\.?(\d*)$/
+  const plain = text?.trim() ?? ''
+  const m = decimal.exec(/\d/.test(plain) && decimal.test(plain) ? plain : String(value))
+  if (!m) return cents(value)
+  const [, sign, whole = '', fraction = ''] = m
+  const digits = fraction.padEnd(3, '0')
+  const total = Number(`${whole}${digits.slice(0, 2)}`) + (digits.charAt(2) >= '5' ? 1 : 0)
+  return sign === '-' ? 0 - total : total
+}
+
 export type DeliveryBand = (typeof DISTANCE_BANDS)[number]
 
 export interface NominalDeliveryFee {
@@ -90,12 +106,14 @@ export function nominalDeliveryFee(
 ): NominalDeliveryFee {
   let reliable = true
   let fromBands = Number.NaN
+  let bandText: string | null | undefined
   if (bandsSetting !== null && bandsSetting !== undefined) {
     if (typeof bandsSetting !== 'object' || Array.isArray(bandsSetting)) {
       reliable = false
     } else {
       const raw = (bandsSetting as Record<string, unknown>)[band]
       if (raw !== null && raw !== undefined) {
+        bandText = typeof raw === 'string' ? raw : rawBandValueText
         if (isMoneyNumber(raw)) {
           fromBands = raw
           if (rawBandValueText !== undefined && !isExactCentsText(rawBandValueText))
@@ -109,6 +127,7 @@ export function nominalDeliveryFee(
   }
   let fee = fromBands
   if (!Number.isFinite(fee)) {
+    bandText = undefined
     if (businessDeliveryFee === null || businessDeliveryFee === undefined) fee = 2
     else if (isMoneyNumber(businessDeliveryFee)) fee = businessDeliveryFee
     else {
@@ -117,5 +136,5 @@ export function nominalDeliveryFee(
       fee = Number.isFinite(text) ? text : 2
     }
   }
-  return { cents: cents(fee), reliable }
+  return { cents: storedCents(fee, bandText), reliable }
 }

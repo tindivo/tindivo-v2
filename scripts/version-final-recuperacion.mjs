@@ -3,10 +3,10 @@
  * Apagar, revertir, recuperar y encender la versión final (migraciones 0302–0311) por la CLI (CAX-A2-005).
  * Procedimiento: Docs/operacion/revertir-la-version-final.md.
  *
- *   node scripts/version-final-recuperacion.mjs armar apagar 0314      escribe supabase/migrations/0314_….sql
- *   node scripts/version-final-recuperacion.mjs armar revertir 0315
- *   node scripts/version-final-recuperacion.mjs armar recuperar 0316
- *   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
+ *   node scripts/version-final-recuperacion.mjs armar apagar <n>      escribe supabase/migrations/<n>_….sql
+ *   node scripts/version-final-recuperacion.mjs armar revertir <n+1>
+ *   node scripts/version-final-recuperacion.mjs armar recuperar <n+2>
+ *   node scripts/version-final-recuperacion.mjs armar encender <n+3> --motorizados-renovados --recuperada <n+2>
  *   node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ensayo.log
  *
  * Por qué un archivo y no diez: la CLI aplica cada archivo en su propia transacción. Con las migraciones sueltas,
@@ -65,8 +65,10 @@ const YA_REVISADAS = {
   '0314_retention_waits_for_open_money.sql': '2f52ef724e5dbf32ae0ba1c10b7f1c501f651561ee47a9d22f1adf2681e09625',
   // Un trigger propio en `auth.sessions` sobre los registros de avisos sin sesión.
   '0315_a_signed_out_account_keeps_no_push.sql': '5b9cf9ad6075965febeb1044bfd48e7fb9f2b39505ae37650e5f1dc4343a554d',
-  // Rehace `create_order_idempotently`, que nada de lo repuesto define: compara el total confirmado antes de dar el pedido por creado.
-  '0316_an_order_is_born_only_at_the_confirmed_total.sql': '9e28a2089808ce4a9997e2bebe7062dbbec7ac8e1fb4809d2e0c93d93675b417',
+  // Rehace `create_order_idempotently`, que nada de lo repuesto define: compara el total confirmado antes de dar el pedido por creado. Redondea `delivery_bands`, que tampoco se repone.
+  '0316_an_order_is_born_only_at_the_confirmed_total.sql': '0a3e04ca9cad83534e58eaaa8c1bd7c62bf289efef4a6114e56028bcb99f4099',
+  // Rehace la purga de cuentas borradas y dos funciones de la 0314, que nada de lo repuesto define. Lee `business_charges`; no escribe dinero.
+  '0317_a_deleted_accounts_proof_waits_for_open_money.sql': 'eb1c96b32e6d48930c8f2657c2d3ad37b617da9e21b3147fa1f6a15f00ace6e0',
 }
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',

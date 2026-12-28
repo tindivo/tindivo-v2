@@ -12,10 +12,11 @@ const ACCOUNTS_PER_BATCH = 100
 /** Archivos por llamada a Storage. */
 const OBJECTS_PER_REMOVE = 100
 /**
- * Presupuesto por corrida: hasta 10 lotes (1000 cuentas). La lista avanza por cursor estable, así
- * que una cuenta que siempre falla no tapa a las de atrás; lo que sobre sigue vencido para mañana.
+ * Presupuesto por corrida: unas 1000 cuentas. La lista avanza por cursor estable, así que una cuenta
+ * que siempre falla no tapa a las de atrás; lo que sobre sigue vencido para mañana. Una en espera ya
+ * sin nada que borrar no gasta: vuelve cada noche, y mil así taparían a todas las demás (0317).
  */
-const MAX_BATCHES = 10
+const MAX_ACCOUNTS = 1000
 
 export interface PurgeSummary {
   /** Cuentas cuya purga terminó en esta corrida. */
@@ -24,6 +25,8 @@ export interface PurgeSummary {
   objects: number
   /** Filas a las que se les quitó una referencia (pedidos y reportes). */
   rows: number
+  /** Cuentas que conservan el comprobante de un pedido con dinero abierto (0317). No es un fallo. */
+  waiting: number
   /** Cuentas que fallaron y se reintentan en la próxima corrida. */
   failed: number
 }
@@ -52,10 +55,11 @@ function groupByBucket(objects: ProofObject[]): Map<string, string[]> {
  */
 export async function purgeDeletedAccountProofs(deps: PurgeDeps): Promise<PurgeSummary> {
   const { retention, storage, logger } = deps
-  const summary: PurgeSummary = { accounts: 0, objects: 0, rows: 0, failed: 0 }
+  const summary: PurgeSummary = { accounts: 0, objects: 0, rows: 0, waiting: 0, failed: 0 }
   let cursor: DueCursor | undefined
+  let spent = 0
 
-  for (let batch = 0; batch < MAX_BATCHES; batch++) {
+  while (spent < MAX_ACCOUNTS) {
     const due = await retention.listDueAccounts(ACCOUNTS_PER_BATCH, cursor)
     const last = due.at(-1)
     if (!last) break
@@ -73,11 +77,14 @@ export async function purgeDeletedAccountProofs(deps: PurgeDeps): Promise<PurgeS
           }
         }
         const outcome = await retention.finishPurge(userId)
-        summary.accounts += 1
+        if (outcome.status === 'waiting') summary.waiting += 1
+        else summary.accounts += 1
+        if (outcome.status !== 'waiting' || objects.length > 0) spent += 1
         summary.objects += objects.length
         summary.rows += outcome.orders + outcome.reports
       } catch (error) {
         summary.failed += 1
+        spent += 1
         if (error instanceof PurgeAbortedError) {
           // La base se negó por una razón de negocio: la cuenta queda pendiente. Solo viaja la razón (campo `abort`: `reason` lo describe el logger como un fallo).
           logger.warn('proof_purge_account_aborted', { abort: error.reason })

@@ -1,3 +1,4 @@
+import { isMoneyNumber } from '@tindivo/backend/ordering'
 import { ClientFeaturesSettingsSchema } from '@tindivo/contracts'
 import { DomainError } from '@tindivo/core'
 import type { Database } from '@tindivo/supabase'
@@ -15,6 +16,8 @@ export const dynamic = 'force-dynamic'
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:MM)')
 const money = z.number().nonnegative().max(1000)
+/** Lo que se suma al total de un pedido: con más decimales, la cuenta y lo guardado difieren en un céntimo. */
+const wholeCents = money.refine(isMoneyNumber, 'Máximo dos decimales')
 const minutes = z.number().int().positive().max(1440)
 
 /** Solo estos ajustes son editables desde el panel; cada uno valida su forma. */
@@ -23,7 +26,7 @@ const EDITABLE: Record<string, z.ZodTypeAny> = {
   // mezclado dentro. Ya no hay clave por banda: `delivery` vale igual para near
   // y para far, y el envío se suma aparte desde `orders.delivery_fee`.
   commissions: z.object({ delivery: money, pickup: money }),
-  delivery_bands: z.object({ near: money, far: money }),
+  delivery_bands: z.object({ near: wholeCents, far: wholeCents }),
   prepay_threshold: z.number().positive().max(10000),
   // Límite de crédito que se le ANUNCIA al negocio en su pantalla de saldo.
   // Es informativo: alcanzarlo no suspende a nadie (la 0178 lo conectó con la

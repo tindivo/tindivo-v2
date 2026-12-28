@@ -27,6 +27,7 @@ function build(options: {
   objects: Record<string, ProofObject[]>
   failRemoveFor?: (bucket: string, paths: string[]) => boolean
   failFinishFor?: (userId: string) => boolean
+  waitingFor?: (userId: string) => boolean
   precheckFor?: (userId: string) => 'ok' | PurgeAbortReason
 }): Fakes & { pages: (DueCursor | undefined)[]; listed: string[] } {
   const pages: (DueCursor | undefined)[] = []
@@ -61,7 +62,7 @@ function build(options: {
       if (options.failFinishFor?.(userId)) throw new PurgeAbortedError('non_canonical_refs')
       finished.push(userId)
       done.add(userId)
-      return { status: 'purged', orders: 1, reports: 1 }
+      return { status: options.waitingFor?.(userId) ? 'waiting' : 'purged', orders: 1, reports: 1 }
     },
   }
   const storage: ProofStorage = {
@@ -95,7 +96,7 @@ describe('purgeDeletedAccountProofs', () => {
       storage: f.storage,
       logger: loggerInto(f.lines),
     })
-    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 2, failed: 0 })
+    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 2, waiting: 0, failed: 0 })
     expect(f.removed.map((r) => r.bucket).sort()).toEqual(['payment-proofs', 'receipts'])
     expect(f.finished).toEqual([USER_A])
   })
@@ -111,7 +112,20 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([])
-    expect(summary).toEqual({ accounts: 0, objects: 0, rows: 0, failed: 1 })
+    expect(summary).toEqual({ accounts: 0, objects: 0, rows: 0, waiting: 0, failed: 1 })
+  })
+
+  it('una cuenta con dinero abierto cuenta como en espera, no como cerrada ni como fallida (0317)', async () => {
+    const f = build({
+      objects: { [USER_A]: objectsOf(USER_A, 2), [USER_B]: objectsOf(USER_B, 1) },
+      waitingFor: (userId) => userId === USER_A,
+    })
+    const summary = await purgeDeletedAccountProofs({
+      retention: f.retention,
+      storage: f.storage,
+      logger: loggerInto(f.lines),
+    })
+    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 4, waiting: 1, failed: 0 })
   })
 
   it('si una cuenta falla, sigue con la siguiente', async () => {
@@ -125,7 +139,7 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([USER_B])
-    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, failed: 1 })
+    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, waiting: 0, failed: 1 })
   })
 
   it('avanza por cursor: 100 cuentas que siempre fallan no tapan a la 101', async () => {
@@ -146,7 +160,7 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([ids[100]])
-    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, failed: 100 })
+    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, waiting: 0, failed: 100 })
     // La segunda página parte del cursor de la última cuenta de la primera.
     expect(f.pages[0]).toBeUndefined()
     expect(f.pages[1]?.userId).toBe(ids[99])
@@ -165,6 +179,42 @@ describe('purgeDeletedAccountProofs', () => {
     })
     expect(summary.accounts).toBe(1000)
     expect(f.pages).toHaveLength(10)
+  })
+
+  it('mil cuentas en espera, ya sin nada que borrar, no tapan a la que viene detrás (0317)', async () => {
+    const ids = Array.from(
+      { length: 1001 },
+      (_, i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`,
+    )
+    const ultima = ids[1000] as string
+    const f = build({
+      objects: Object.fromEntries(ids.map((id) => [id, id === ultima ? objectsOf(id, 1) : []])),
+      waitingFor: (id) => id !== ultima,
+    })
+    const summary = await purgeDeletedAccountProofs({
+      retention: f.retention,
+      storage: f.storage,
+      logger: loggerInto(f.lines),
+    })
+    expect(summary).toMatchObject({ waiting: 1000, accounts: 1, objects: 1 })
+    expect(f.removed.flatMap((r) => r.paths)).toEqual([`${ultima}/0/attempt.jpg`])
+  })
+
+  it('una cuenta en espera a la que sí se le borró algo gasta presupuesto', async () => {
+    const ids = Array.from(
+      { length: 1050 },
+      (_, i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`,
+    )
+    const f = build({
+      objects: Object.fromEntries(ids.map((id) => [id, objectsOf(id, 1)])),
+      waitingFor: () => true,
+    })
+    const summary = await purgeDeletedAccountProofs({
+      retention: f.retention,
+      storage: f.storage,
+      logger: loggerInto(f.lines),
+    })
+    expect(summary).toMatchObject({ waiting: 1000, objects: 1000 })
   })
 
   it('un aborto de la base al cerrar (por ejemplo non_canonical_refs) deja la cuenta pendiente y sigue', async () => {

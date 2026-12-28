@@ -890,6 +890,59 @@ describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', (
       expect(abierta.lineas).toEqual(['ABIERTA|true'])
     })
 
+    // Lo que dice `deploy.md` para salir de ahí: `quitar` va en la migración y `reponer`, en su rollback.
+    const ACL = `SELECT 'ACL|' || d.defaclnamespace || '|' || x.grantee || '|' || x.privilege_type || '|' || x.is_grantable
+      FROM pg_default_acl d, aclexplode(d.defaclacl) x WHERE d.defaclrole = 'postgres'::regrole AND d.defaclobjtype = 'r'
+      ORDER BY 1;`
+    it.each([
+      ['globales', `${GLOBAL} GRANT INSERT, TRUNCATE ON TABLES TO authenticated;`, 1],
+      [
+        'globales, con permiso de darlos',
+        `${GLOBAL} GRANT UPDATE ON TABLES TO anon WITH GRANT OPTION;`,
+        1,
+      ],
+      [
+        'globales y de `public` para PUBLIC',
+        `${GLOBAL} GRANT SELECT, INSERT ON TABLES TO PUBLIC; ${GLOBAL} IN SCHEMA public GRANT DELETE ON TABLES TO PUBLIC;`,
+        2,
+      ],
+    ])('K15c. %s: con el SQL que da la guía la 0307 entra, y el de reponer los deja como estaban', async (_caso, abrir, filas) => {
+      const vistas = (await ensayo(abrir, consultaPrevia)).lineas.map((l) => l.split('|'))
+      expect(vistas).toHaveLength(filas)
+      const quitar = vistas.map((f) => f[3]).join('\n')
+      const reponer = vistas.map((f) => f[4]).join('\n')
+      expect(quitar).toMatch(/^alter default privileges for role postgres /)
+
+      const entra = await ensayo(abrir, quitar, consultaPrevia, migracion('0307'))
+      expect(entra.code, entra.stderr).toBe(0)
+      expect(entra.lineas).toEqual([])
+
+      const antes = await ensayo(abrir, ACL)
+      const despues = await ensayo(abrir, quitar, reponer, ACL)
+      expect(despues.code, despues.stderr).toBe(0)
+      expect(antes.lineas.length).toBeGreaterThan(0)
+      expect(despues.lineas).toEqual(antes.lineas)
+    })
+
+    it('K15d. uno legítimo en otro esquema se cambia por el de ese esquema: allí sigue y en `public` no', async () => {
+      const enSuEsquema =
+        guia.match(/^ *alter default privileges .* in schema <esquema> grant .*;$/m)?.[0] ?? ''
+      expect(enSuEsquema).not.toBe('')
+      const r = await ensayo(
+        `CREATE SCHEMA k15_otro; ${GLOBAL} GRANT INSERT ON TABLES TO authenticated;`,
+        enSuEsquema
+          .replace('<esquema>', 'k15_otro')
+          .replace('<permisos>', 'insert')
+          .replace('<para>', 'authenticated'),
+        `${GLOBAL} REVOKE INSERT ON TABLES FROM authenticated;`,
+        migracion('0307'),
+        'CREATE TABLE k15_otro.t (id int); CREATE TABLE public.k15_nueva (id int);',
+        `SELECT t || '|' || has_table_privilege('authenticated', t, 'INSERT') FROM unnest(ARRAY['k15_otro.t', 'public.k15_nueva']) t;`,
+      )
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual(['k15_otro.t|true', 'public.k15_nueva|false'])
+    })
+
     it('K15b. los globales de lectura, o de escritura para service_role, no estorban; sin ellos la consulta sale vacía', async () => {
       const r = await ensayo(
         `${GLOBAL} GRANT SELECT ON TABLES TO anon; ${GLOBAL} GRANT INSERT ON TABLES TO service_role;`,
