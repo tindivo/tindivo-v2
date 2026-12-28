@@ -11,10 +11,12 @@ import { StaleSessionError, sessionOwner } from '@/lib/session-scope'
 import { createKitchenSoundTrigger } from '@/lib/sound'
 import { mapFormError, num } from '../lib/format'
 import {
+  type Answer,
   type Attempt,
   beginAttempt,
   type FormMemory,
   keepAttempt,
+  type Question,
   releaseAttempt,
   type ServerSays,
   type Stop,
@@ -103,6 +105,12 @@ export function useCreateOrder() {
   }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** «¿Es el mismo pedido corregido o es otro?», y el pedido que espera la respuesta. */
+  const [asking, setAsking] = useState<{
+    question: Question
+    payload: CreateOrderPayload
+    at: number
+  } | null>(null)
 
   /**
    * CREAR ES LA ÚNICA MUTACIÓN QUE NO REFRESCABA EL TABLERO, Y POR ESO EL
@@ -128,8 +136,25 @@ export function useCreateOrder() {
   const { refetchOrders } = useDashboard()
 
   const submit = async (payload: CreateOrderPayload, canSubmit: boolean) => {
-    if (submittingRef.current || !canSubmit) return
+    if (submittingRef.current || !canSubmit || asking) return
     if (Date.now() - askedAtRef.current < READ_NOTICE_MS) return
+    await send(payload, null)
+  }
+
+  /** La respuesta de la cajera: el pedido que esperaba sale, con la clave de aquel o con una suya. */
+  const answer = async (isSameOrder: boolean) => {
+    // El segundo toque de un doble toque en «Pedir moto» cae sobre la pregunta recién abierta: no la contesta.
+    if (submittingRef.current || !asking || Date.now() - asking.at < READ_NOTICE_MS) return
+    setAsking(null)
+    if (sessionOwner() !== asking.question.account) {
+      // Entró otra cuenta: este pedido no sale a su nombre (CAX-D-002).
+      setError(mapFormError(new StaleSessionError()))
+      return
+    }
+    await send(asking.payload, { ...asking.question, isSameOrder })
+  }
+
+  const send = async (payload: CreateOrderPayload, answered: Answer | null) => {
     const triggerKitchenSound = createKitchenSoundTrigger()
     submittingRef.current = true
     setBusy(true)
@@ -170,14 +195,23 @@ export function useCreateOrder() {
     }
 
     const memory = memoryRef.current
+    // «Es otro»: aquel queda pendiente por su cuenta, y este formulario ya no lo corrige.
+    if (answered && !answered.isSameOrder && memory.previous?.key === answered.key) {
+      memory.previous = null
+    }
     let attempt: Attempt | Stop
     try {
-      attempt = await beginAttempt(account, orderPayload, memory, async (key) => {
-        const says = await askServer(key)
-        // Entró otra cuenta mientras se preguntaba: este pedido no sale a su nombre (CAX-D-002).
-        if (sessionOwner() !== account) throw new StaleSessionError()
-        return says
-      })
+      attempt = await beginAttempt(
+        account,
+        orderPayload,
+        { ...memory, answer: answered },
+        async (key) => {
+          const says = await askServer(key)
+          // Entró otra cuenta mientras se preguntaba: este pedido no sale a su nombre (CAX-D-002).
+          if (sessionOwner() !== account) throw new StaleSessionError()
+          return says
+        },
+      )
     } catch (err) {
       // No se envió nada, y lo pendiente sigue igual.
       setError(mapFormError(err))
@@ -187,6 +221,12 @@ export function useCreateOrder() {
     }
     if ('stop' in attempt) {
       if (!isHereRef.current) {
+        setBusy(false)
+        submittingRef.current = false
+        return
+      }
+      if (attempt.stop === 'changed' && attempt.question) {
+        setAsking({ question: attempt.question, payload, at: Date.now() })
         setBusy(false)
         submittingRef.current = false
         return
@@ -296,5 +336,5 @@ export function useCreateOrder() {
     }
   }
 
-  return { submit, busy, error }
+  return { submit, busy, error, isAsking: asking !== null, answer }
 }

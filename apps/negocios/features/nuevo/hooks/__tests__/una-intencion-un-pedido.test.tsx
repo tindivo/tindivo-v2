@@ -154,6 +154,8 @@ const DUDA = 'Hay un envío anterior que no sabemos si entró'
 const REGISTRADO = 'Tu envío anterior ya quedó registrado'
 const IGUAL = 'Un pedido igual ya quedó registrado antes'
 const CORTE = 'No sabemos si el pedido entró'
+/** Lo que devuelve `enviar` cuando el panel pregunta en vez de enviar. */
+const PREGUNTA = '¿es el mismo o es otro?'
 const MIN = 60_000
 
 type Panel = typeof import('../use-create-order')
@@ -176,9 +178,33 @@ async function enviar(form: Formulario, pedido: Pedido): Promise<string | null> 
   await act(async () => {
     await form.current.submit(pedido, true)
   })
-  expect(form.current.busy && form.current.error !== null).toBe(false)
+  return loQueSeVe(form, antes)
+}
+function loQueSeVe(form: Formulario, antes: number) {
+  expect(form.current.busy && (form.current.isAsking || form.current.error !== null)).toBe(false)
+  if (form.current.isAsking) {
+    expect(form.current.error).toBeNull()
+    expect(tablero.veces).toBe(antes)
+    return PREGUNTA
+  }
   if (form.current.error === null) expect(tablero.veces).toBe(antes + 1)
   return form.current.error
+}
+/** Contesta la pregunta. Devuelve lo que se lee después, como `enviar`. */
+async function contestar(form: Formulario, cual: 'es el mismo' | 'es otro') {
+  expect(form.current.isAsking).toBe(true)
+  pasa(2_000)
+  const antes = tablero.veces
+  await act(async () => {
+    await form.current.answer(cual === 'es el mismo')
+  })
+  return loQueSeVe(form, antes)
+}
+
+/** Toca el botón, el panel pregunta y se contesta. */
+async function responder(form: Formulario, pedido: Pedido, cual: 'es el mismo' | 'es otro') {
+  expect(await enviar(form, pedido)).toBe(PREGUNTA)
+  return contestar(form, cual)
 }
 
 /** Lo que hay en el servidor, en el orden en que se creó. */
@@ -242,11 +268,10 @@ describe('A · dos envíos pendientes con los mismos datos', () => {
   async function dosPendientes() {
     await cortado('ida')
     const form = abrir()
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(CORTE)
+    expect(await responder(form, { ...X, amount: '31' }, 'es otro')).toContain(CORTE)
     red.corte = 'vuelta'
-    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
     expect(creados()).toEqual([de(X)])
     expect(pendientes()).toHaveLength(2)
   }
@@ -283,11 +308,10 @@ describe('A · qué clave sale cuando ninguna de las dos consta como creada', ()
   it('la segunda sigue en camino: sale con la del último envío, y no se crea otro', async () => {
     await cortado('ida')
     const form = abrir()
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(CORTE)
+    expect(await responder(form, { ...X, amount: '31' }, 'es otro')).toContain(CORTE)
     red.corte = 'en camino'
-    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
     expect(await enviar(abrir(), X)).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([de(X)])
@@ -299,11 +323,10 @@ describe('A · qué clave sale cuando ninguna de las dos consta como creada', ()
   ])('no contesta solo por %s, que es la que entró: sale con esa', async (_c, cual) => {
     await cortado(cual === 0 ? 'en camino' : 'ida')
     const form = abrir()
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(CORTE)
+    expect(await responder(form, { ...X, amount: '31' }, 'es otro')).toContain(CORTE)
     red.corte = cual === 1 ? 'vuelta' : 'ida'
-    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
     for (const llega of red.enCamino) llega()
     red.mudas = red.ordenes.map((o) => o.clave)
     expect(await enviar(abrir(), X)).toBeNull()
@@ -314,11 +337,10 @@ describe('A · qué clave sale cuando ninguna de las dos consta como creada', ()
     await cortado('ida')
     pasa(-60 * MIN)
     const form = abrir()
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(form, { ...X, amount: '31' })).toContain(CORTE)
+    expect(await responder(form, { ...X, amount: '31' }, 'es otro')).toContain(CORTE)
     red.corte = 'en camino'
-    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
     expect(await enviar(abrir(), X)).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([de(X)])
@@ -331,12 +353,11 @@ describe('el último envío no es siempre el de la clave más nueva', () => {
   it('se reintentó la primera y sigue en camino: lo corregido sale con ella, y no se crea otro', async () => {
     const primero = await cortado('ida')
     const segundo = abrir()
-    expect(await enviar(segundo, X31)).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(segundo, X31)).toContain(CORTE)
+    expect(await responder(segundo, X31, 'es otro')).toContain(CORTE)
     red.corte = 'en camino'
     expect(await enviar(primero, X)).toContain(CORTE)
-    expect(await enviar(primero, X31)).toBeNull()
+    expect(await responder(primero, X31, 'es el mismo')).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([de(X31)])
   })
@@ -346,9 +367,8 @@ describe('el último envío no es siempre el de la clave más nueva', () => {
     red.corte = 'ida'
     expect(await enviar(primero, X)).toContain(CORTE)
     const segundo = abrir()
-    expect(await enviar(segundo, X31)).toContain(DUDA)
     red.corte = 'en camino'
-    expect(await enviar(segundo, X31)).toContain(CORTE)
+    expect(await responder(segundo, X31, 'es otro')).toContain(CORTE)
     expect(await enviar(primero, X31)).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([de(X31)])
@@ -358,11 +378,10 @@ describe('el último envío no es siempre el de la clave más nueva', () => {
     await cortado('ida')
     const primera = pendientes()[0]
     const form = abrir()
-    expect(await enviar(form, X31)).toContain(DUDA)
     red.corte = 'ida'
-    expect(await enviar(form, X31)).toContain(CORTE)
+    expect(await responder(form, X31, 'es otro')).toContain(CORTE)
     red.corte = 'ida'
-    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
     for (const n of Object.keys(localStorage)) {
       const { turn: _, ...antes } = JSON.parse(localStorage.getItem(n) ?? '{}')
       localStorage.setItem(n, JSON.stringify(antes))
@@ -382,9 +401,8 @@ describe('se corrige a lo mismo que ya salió desde otro formulario', () => {
   async function dosFormularios(corte: 'ida' | 'vuelta' | 'en camino') {
     const form = await cortado('ida')
     const otro = abrir()
-    expect(await enviar(otro, X31)).toContain(DUDA)
     red.corte = corte
-    expect(await enviar(otro, X31)).toContain(CORTE)
+    expect(await responder(otro, X31, 'es otro')).toContain(CORTE)
     return form
   }
 
@@ -711,7 +729,9 @@ describe('la cajera sale mientras se consulta: el aviso no cuenta como dicho', (
 
   it('un recordatorio tampoco se pierde', async () => {
     const form = await cortado('ida')
+    red.consulta = 'sin señal'
     expect(await enviar(form, { ...X, amount: '55' })).toBeNull()
+    red.consulta = 'normal'
     await recargar()
     await seVa(OTRO)
     expect(await enviar(abrir(), OTRO)).toContain(DUDA)
@@ -729,11 +749,11 @@ describe('un solo aviso y una sola espera por toque', () => {
     return clave
   }
 
-  it('en el mismo formulario otro cliente, con otro pendiente de otra pestaña: un aviso por los dos', async () => {
+  it('en el mismo formulario otro cliente, con otro pendiente de otra pestaña: se pregunta por el suyo y se avisa del otro', async () => {
     const form = await cortado('ida')
     const suya = pendientes()[0]
     const ajena = deOtraPestana()
-    expect(await enviar(form, OTRO)).toContain(DUDA)
+    expect(await responder(form, OTRO, 'es otro')).toContain(DUDA)
     expect(await enviar(form, OTRO)).toBeNull()
     expect(creados()).toEqual([de(OTRO)])
     expect(pendientes().sort()).toEqual([suya, ajena].sort())
@@ -894,19 +914,21 @@ describe('D · otro pedido en el mismo formulario que conserva dos de tres datos
 
   it.each(
     variantes,
-  )('%s, y el primero no entró: se crea este y el primero no se olvida', async (_c, y) => {
+  )('%s, y el primero no entró: «Es otro» crea este y el primero conserva su clave', async (_c, y) => {
     const form = await cortado('ida')
-    expect(await enviar(form, y)).toBeNull()
+    const clave = pendientes()[0]
+    expect(await responder(form, y, 'es otro')).toBeNull()
     expect(creados()).toEqual([de(y)])
 
     await recargar()
-    const siguiente = abrir()
-    expect(await enviar(siguiente, OTRO)).toContain(DUDA)
-    expect(await enviar(siguiente, OTRO)).toBeNull()
+    // Ya se contestó por él: no se repite.
+    expect(await enviar(abrir(), OTRO)).toBeNull()
     expect(creados()).toEqual([de(y), de(OTRO)])
-    // Se dice una vez, y el primero se puede volver a escribir.
-    expect(pendientes()).toEqual([])
-    expect(await enviar(abrir(), X)).toBeNull()
+    expect(pendientes()).toEqual([clave])
+    const otraVez = abrir()
+    expect(await enviar(otraVez, X)).toContain(DUDA)
+    expect(await enviar(otraVez, X)).toBeNull()
+    expect(red.ordenes.at(-1)?.clave).toBe(clave)
     expect(creados()).toEqual([de(y), de(OTRO), de(X)])
   })
 
@@ -930,18 +952,23 @@ describe('D · otro pedido en el mismo formulario que conserva dos de tres datos
 
   it('el segundo también se corta y se reintenta: el primero sigue sin olvidarse', async () => {
     const form = await cortado('ida')
+    // Sin respuesta no se pregunta: sale con la misma clave, y pudieron viajar dos.
+    red.consulta = 'sin señal'
     red.corte = 'vuelta'
     const y = { ...X, amount: '55' }
     expect(await enviar(form, y)).toContain(CORTE)
     expect(await enviar(form, y)).toBeNull()
     expect(creados()).toEqual([de(y)])
+    red.consulta = 'normal'
     expect(await enviar(abrir(), OTRO)).toContain(DUDA)
   })
 
   it('con esa clave viajaron dos, entró uno y se escribe un tercero: lo dice, y al insistir no pregunta otra vez', async () => {
     const form = await cortado('ida')
+    red.consulta = 'sin señal'
     red.corte = 'vuelta'
     expect(await enviar(form, { ...X, amount: '55' })).toContain(CORTE)
+    red.consulta = 'normal'
     const z = { ...X, amount: '70' }
     expect(await enviar(form, z)).toContain(REGISTRADO)
     expect(await enviar(form, z)).toBeNull()
@@ -950,8 +977,9 @@ describe('D · otro pedido en el mismo formulario que conserva dos de tres datos
     expect(await enviar(abrir(), OTRO)).toContain(DUDA)
   })
 
-  it('la primera petición llega tarde, después de la corregida: no crea otro', async () => {
+  it('sin saber del primero, llega tarde, después del corregido: no crea otro', async () => {
     const form = await cortado('en camino')
+    red.consulta = 'sin señal'
     expect(await enviar(form, { ...X, amount: '55' })).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(creados()).toEqual([['Vecina', '987654001', 55]])
@@ -960,17 +988,17 @@ describe('D · otro pedido en el mismo formulario que conserva dos de tres datos
   it('la primera llega entre la consulta y el envío: tampoco', async () => {
     const form = await cortado('en camino')
     const llega = red.enCamino[0]
-    // Después de contestar `not_found`.
+    // La consulta no contesta, y llega antes de que salga el corregido.
+    red.consulta = 'sin señal'
     red.alConsultar = () => queueMicrotask(() => llega?.())
     expect(await enviar(form, { ...X, amount: '55' })).toContain(REGISTRADO)
     expect(creados()).toEqual([de(X)])
   })
 
-  it('cambian los tres datos y el primero no entró: avisa, sale con otra clave y el primero conserva la suya', async () => {
+  it('cambian los tres datos y el primero no entró: pregunta, sale con otra clave y el primero conserva la suya', async () => {
     const form = await cortado('ida')
     const clave = pendientes()[0]
-    expect(await enviar(form, OTRO)).toContain(DUDA)
-    expect(await enviar(form, OTRO)).toBeNull()
+    expect(await responder(form, OTRO, 'es otro')).toBeNull()
     expect(pendientes()).toEqual([clave])
     expect(await enviar(abrir(), X)).toBeNull()
     expect(red.ordenes.map((o) => o.clave).at(-1)).toBe(clave)
@@ -1024,8 +1052,10 @@ describe('otro pedido con uno pendiente de otro formulario', () => {
 
   it('con esa clave viajaron dos y entró uno: del otro se avisa', async () => {
     const primero = await cortado('ida')
+    red.consulta = 'sin señal'
     red.corte = 'vuelta'
     expect(await enviar(primero, { ...X, amount: '55' })).toContain(CORTE)
+    red.consulta = 'normal'
     await recargar()
     const form = abrir()
     expect(await enviar(form, OTRO)).toContain(DUDA)
@@ -1079,11 +1109,10 @@ describe('la clave que dejó el panel anterior, con la consulta (D-R2-1)', () =>
 it('dos pendientes iguales, uno de un pedido que se canceló: sale con la otra clave', async () => {
   await cortado('en camino')
   const form = abrir()
-  expect(await enviar(form, { ...X, amount: '31' })).toContain(DUDA)
   red.corte = 'ida'
-  expect(await enviar(form, { ...X, amount: '31' })).toContain(CORTE)
+  expect(await responder(form, { ...X, amount: '31' }, 'es otro')).toContain(CORTE)
   red.corte = 'ida'
-  expect(await enviar(form, X)).toContain(CORTE)
+  expect(await responder(form, X, 'es el mismo')).toContain(CORTE)
   for (const llega of red.enCamino) llega()
   if (red.ordenes[0]) red.ordenes[0].estado = 'cancelled'
   expect(pendientes()).toHaveLength(2)
@@ -1177,4 +1206,197 @@ it('sin poder guardar en el navegador, otro formulario de la pestaña tampoco du
   const form = abrir()
   expect(await enviar(form, OTRO)).toContain(DUDA)
   expect(await enviar(form, OTRO)).toBeNull()
+})
+
+describe('el envío anterior no entró y los datos cambiaron: se pregunta si es el mismo pedido', () => {
+  const X31 = { ...X, amount: '31' }
+  const llegaTarde = () => {
+    for (const llega of red.enCamino) llega()
+  }
+
+  it.each([
+    ['un dato', X31],
+    ['todo', OTRO],
+  ])('en el mismo formulario cambió %s: pregunta y no envía nada hasta que se conteste', async (_c, nuevo) => {
+    const form = await cortado('ida')
+    expect(await enviar(form, nuevo)).toBe(PREGUNTA)
+    // Con la pregunta abierta el botón no envía, ni siquiera lo de antes.
+    expect(await enviar(form, X)).toBe(PREGUNTA)
+    expect(creados()).toEqual([])
+    expect(pendientes()).toHaveLength(1)
+    expect(await contestar(form, 'es el mismo')).toBeNull()
+    expect(creados()).toEqual([de(nuevo)])
+  })
+
+  it('«Es el mismo»: sale con la clave de aquel, no queda ningún recordatorio, y si el viejo llega tarde no crea otro', async () => {
+    const form = await cortado('en camino')
+    const [clave] = pendientes()
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    expect(await contestar(form, 'es el mismo')).toBeNull()
+    expect(red.ordenes[0]?.clave).toBe(clave)
+    llegaTarde()
+    expect(creados()).toEqual([de(X31)])
+    expect(pendientes()).toEqual([])
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+  })
+
+  it('«Es el mismo», y el viejo llega mientras ella lo piensa: dice que ya quedó registrado y hay uno solo', async () => {
+    const form = await cortado('en camino')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    llegaTarde()
+    expect(await contestar(form, 'es el mismo')).toContain(REGISTRADO)
+    expect(creados()).toEqual([de(X)])
+  })
+
+  it('«Es otro»: sale con una clave nueva, y si el viejo llega tarde están los dos', async () => {
+    const form = await cortado('en camino')
+    const [clave] = pendientes()
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    expect(await contestar(form, 'es otro')).toBeNull()
+    expect(red.ordenes[0]?.clave).not.toBe(clave)
+    expect(pendientes()).toEqual([clave])
+    llegaTarde()
+    expect(creados()).toEqual([de(X31), de(X)])
+    // El viejo se vuelve a escribir, porque «no entró»: su clave dice que ya está.
+    expect(await enviar(abrir(), X)).toBeNull()
+    expect(avisos[0]).toContain('ya estaba registrado')
+    expect(creados()).toHaveLength(2)
+  })
+
+  it('«Es otro», y el viejo llega mientras ella lo piensa: ya no es verdad que no entró, y se dice antes de crear el otro', async () => {
+    const form = await cortado('en camino')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    llegaTarde()
+    expect(await contestar(form, 'es otro')).toContain(REGISTRADO)
+    expect(creados()).toEqual([de(X)])
+    expect(await enviar(form, X31)).toBeNull()
+    expect(creados()).toEqual([de(X), de(X31)])
+  })
+
+  it('«Es otro» y se va la señal al contestar: sale con la clave nueva', async () => {
+    const form = await cortado('en camino')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    red.consulta = 'sin señal'
+    expect(await contestar(form, 'es otro')).toBeNull()
+    llegaTarde()
+    expect(creados()).toEqual([de(X31), de(X)])
+  })
+
+  it('«Es el mismo» y se corta otra vez: repetirlo no pregunta; cambiarlo de nuevo, sí, y sigue siendo uno', async () => {
+    const form = await cortado('en camino')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    red.corte = 'en camino'
+    expect(await contestar(form, 'es el mismo')).toContain(CORTE)
+    red.corte = 'ida'
+    expect(await enviar(form, X31)).toContain(CORTE)
+    const X32 = { ...X, amount: '32' }
+    expect(await enviar(form, X32)).toBe(PREGUNTA)
+    expect(await contestar(form, 'es el mismo')).toBeNull()
+    llegaTarde()
+    expect(creados()).toEqual([de(X32)])
+    expect(pendientes()).toEqual([])
+  })
+
+  it('«Es otro» y se corta: repetirlo no vuelve a preguntar por el primero', async () => {
+    const form = await cortado('ida')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    red.corte = 'ida'
+    expect(await contestar(form, 'es otro')).toContain(CORTE)
+    expect(await enviar(form, X31)).toBeNull()
+    expect(creados()).toEqual([de(X31)])
+    expect(await enviar(abrir(), { ...X, amount: '33' })).toBeNull()
+  })
+
+  it.each([
+    'es el mismo',
+    'es otro',
+  ] as const)('desde otro formulario, del mismo cliente: también pregunta, y con «%s» cuadra aunque llegue tarde', async (cual) => {
+    await cortado('en camino')
+    cleanup()
+    const form = abrir()
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    expect(await contestar(form, cual)).toBeNull()
+    llegaTarde()
+    expect(creados()).toEqual(cual === 'es otro' ? [de(X31), de(X)] : [de(X31)])
+  })
+
+  it('los datos no cambiaron: no pregunta, ni aquí ni en otro formulario', async () => {
+    const form = await cortado('ida')
+    red.corte = 'ida'
+    expect(await enviar(form, X)).toContain(CORTE)
+    expect(await enviar(abrir(), X)).toBeNull()
+    expect(creados()).toEqual([de(X)])
+  })
+
+  it.each<[string, () => Promise<Formulario>, Pedido]>([
+    [
+      'no se sabe si entró',
+      async () => {
+        const form = await cortado('ida')
+        red.consulta = 'sin señal'
+        return form
+      },
+      X31,
+    ],
+    ['entró', () => cortado('vuelta'), X31],
+    [
+      'es de otro cliente y otro formulario',
+      async () => {
+        await cortado('ida')
+        return abrir()
+      },
+      OTRO,
+    ],
+    [
+      'fue un 401, que no pudo entrar',
+      async () => {
+        const form = abrir()
+        red.corte = '401'
+        expect(await enviar(form, X)).not.toBeNull()
+        return form
+      },
+      X31,
+    ],
+  ])('no pregunta si %s (control)', async (_c, preparar, nuevo) => {
+    const form = await preparar()
+    expect(await enviar(form, nuevo)).not.toBe(PREGUNTA)
+  })
+
+  it('un doble toque en «Pedir moto» no contesta la pregunta', async () => {
+    const form = await cortado('ida')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    await act(async () => {
+      await form.current.answer(false)
+    })
+    expect(form.current.isAsking).toBe(true)
+    expect(creados()).toEqual([])
+  })
+
+  it('un doble toque en la respuesta crea uno solo', async () => {
+    const form = await cortado('ida')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    pasa(2_000)
+    const { answer } = form.current
+    await act(async () => {
+      await Promise.all([answer(false), answer(false)])
+    })
+    expect(creados()).toEqual([de(X31)])
+  })
+
+  it('entra otra cuenta con la pregunta abierta: contestar no crea nada a su nombre', async () => {
+    const form = await cortado('ida')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    cuenta.id = 'cajera-b'
+    await contestar(form, 'es otro')
+    expect(form.current.isAsking).toBe(false)
+    expect(form.current.error).not.toBeNull()
+    expect(creados()).toEqual([])
+  })
+
+  it('se va sin contestar: la próxima vez se le pregunta', async () => {
+    const form = await cortado('ida')
+    expect(await enviar(form, X31)).toBe(PREGUNTA)
+    cleanup()
+    expect(await enviar(abrir(), X31)).toBe(PREGUNTA)
+  })
 })
