@@ -101,14 +101,9 @@ internal fun PrepaySection(
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
-            // La captura no llegó y ya no se puede subir otra: sin este aviso la tarjeta desaparecería sin decir nada.
-            if (optionalOrder && state.doubtOutlivesOffer) {
-                HoldNotice(title = R.string.prepay_not_sent_title, body = R.string.prepay_uncertain_help)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
-                return@Column
-            }
-            // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001).
-            if (state.holdsTransfer) {
+            // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001). Y si se dejó
+            // de ofrecer el pago con una captura que no llegó o sin enviar, la tarjeta no desaparece sin decir nada.
+            if (state.holdsTransfer || (optionalOrder && state.doubtOutlivesOffer)) {
                 val hold = transferHold(state = state, atDoor = atDoor)
                 TransferHeld(state = state, hold = hold, actions = actions, door = door)
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = hold.help)

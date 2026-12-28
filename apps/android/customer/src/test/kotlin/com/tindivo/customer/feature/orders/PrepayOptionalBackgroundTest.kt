@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** CAX-003: la consulta periódica solo pregunta mientras alguien observa `state` (la pantalla a la vista). */
@@ -46,6 +48,33 @@ class PrepayOptionalBackgroundTest : PrepayHarness() {
 
             passTime(1)
             assertEquals(3, env.gateway.count("info"))
+            env.store.signOutLocally(PREPAY_ACCOUNT)
+            runCurrent()
+        }
+
+    @Test
+    fun `el prepago sin cuenta la enseña al volver de un minuto en segundo plano, y deja de preguntar`() =
+        runTest {
+            val env = Env(this)
+            env.gateway.infoResult =
+                ApiResult.Success(prepayInfo().copy(yapeNumber = null, qrUrl = null, paymentQr = null))
+            env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 600), PaymentTurn("awaiting_payment", 0))
+            env.viewModel.load()
+            runCurrent()
+            assertTrue(env.state.holdsTransfer)
+            env.stopObserving()
+            passTime(8)
+            assertEquals(1, env.gateway.count("info"))
+
+            env.gateway.infoResult = ApiResult.Success(prepayInfo())
+            env.startObserving()
+            env.viewModel.onForeground()
+            runCurrent()
+
+            assertFalse(env.state.holdsTransfer)
+            assertEquals(2, env.gateway.count("info"))
+            passTime(3)
+            assertEquals(2, env.gateway.count("info"))
             env.store.signOutLocally(PREPAY_ACCOUNT)
             runCurrent()
         }

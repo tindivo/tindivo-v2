@@ -49,22 +49,24 @@ internal data class TransferHold(
 )
 
 /**
- * Una sola indicación por caso ([PrepayUiState.holdsTransfer]). A quien ya eligió su captura y no la puede enviar no se le
- * dice que le pague al motorizado: quizá ya transfirió. Si eligió [atDoor], ya dijo que no.
+ * Una sola indicación por caso ([PrepayUiState.holdsTransfer], o la oferta retirada con [PrepayUiState.doubtOutlivesOffer]). A
+ * quien ya eligió su captura y no la puede enviar no se le dice que le pague al motorizado: quizá ya transfirió. Si eligió
+ * [atDoor], ya dijo que no.
  */
 internal fun transferHold(
     state: PrepayUiState,
     atDoor: Boolean,
 ): TransferHold {
     val details = (state.info as? PrepayInfoState.Ready)?.details
-    val onlyAtDoor = details != null && details.optional && !details.canUpload
+    val onlyAtDoor = details == null || (details.optional && !details.canUpload)
+    val maybePaid = state.tried || (state.photo != null && !atDoor)
     val paidHelp = R.string.prepay_expired_paid_help
     return when {
         details?.outOfTries == true -> {
             TransferHold(R.string.prepay_refused_title, R.string.prepay_pay_at_door_only, paidHelp)
         }
 
-        onlyAtDoor && state.photo != null && !atDoor -> {
+        onlyAtDoor && maybePaid -> {
             TransferHold(R.string.prepay_not_sent_title, R.string.prepay_uncertain_help, R.string.prepay_help)
         }
 
@@ -79,8 +81,8 @@ internal fun transferHold(
 }
 
 /**
- * La tarjeta sin a quién pagar ni cuánto transferir. En el pago opcional sigue preguntando y enseña cómo pagar cuando el
- * servidor lo mande. Quien ya transfirió sube su captura, si el servidor la admite, o escribe.
+ * La tarjeta sin a quién pagar ni cuánto transferir. Sigue preguntando y enseña cómo pagar cuando el servidor lo mande.
+ * Quien ya transfirió sube su captura, si el servidor la admite, o escribe.
  */
 @Composable
 internal fun TransferHeld(
@@ -89,8 +91,8 @@ internal fun TransferHeld(
     actions: PrepayActions,
     door: DoorChoice,
 ) {
-    val details = (state.info as? PrepayInfoState.Ready)?.details ?: return
     HoldNotice(title = hold.title, body = hold.body)
+    val details = (state.info as? PrepayInfoState.Ready)?.details ?: return
     if (details.lastTry) LastTryNotice()
     if (!state.showsProofPicker) return
     if (details.optional) {

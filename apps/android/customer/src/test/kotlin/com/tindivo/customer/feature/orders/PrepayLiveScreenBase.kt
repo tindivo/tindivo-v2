@@ -1,0 +1,158 @@
+package com.tindivo.customer.feature.orders
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.network.ApiResult
+import com.tindivo.core.network.ClientInfo
+import com.tindivo.core.network.SystemRepository
+import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.core.network.generated.model.GetPrepayInfo200ResponseData
+import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.push.MemoryDataStore
+import com.tindivo.customer.session.FakeSessionStore
+import com.tindivo.customer.session.SessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import org.junit.After
+import org.junit.Rule
+
+/** El detalle con su ViewModel de pago real, leyendo lo que el servidor va contestando y con un reloj que mueve la prueba. */
+internal abstract class PrepayLiveScreenBase {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val scopeJob = Job()
+    protected var nanos = START_NANOS
+    protected val polls = Channel<Unit>(Channel.UNLIMITED)
+    protected val gateway = FakePrepayGateway()
+
+    /** El pedido abierto; cambiarlo por otro ViewModel es salir y volver a abrirlo. */
+    protected var opened by mutableStateOf<PrepayViewModel?>(null)
+    protected var urgentColor = Color.Unspecified
+    protected var calmColor = Color.Unspecified
+
+    @After
+    fun tearDown() {
+        scopeJob.cancel()
+    }
+
+    protected fun viewModel(): PrepayViewModel {
+        val client = createOkHttpClient(ClientInfo("customer", "0.1.0", "1"))
+        val config =
+            ConfigService(
+                SystemRepository("http://127.0.0.1:9/api/v1", client, Dispatchers.Unconfined),
+                "0.1.0",
+                CoroutineScope(Dispatchers.Unconfined + scopeJob),
+            )
+        return PrepayViewModel(
+            SavedStateHandle(mapOf("id" to ORDER_ID.toString())),
+            gateway,
+            FakeProofEncoder(StepGates()),
+            FakeSessionStore(SessionState.SignedIn(PREPAY_ACCOUNT)),
+            config,
+            { nanos },
+            { polls.receive() },
+            ProofDoubts(MemoryDataStore(ProofDoubtsSnapshot())),
+        )
+    }
+
+    protected val order =
+        OrderDetailUi(
+            id = ORDER_ID,
+            shortId = "ABCD2345",
+            businessName = "Pollería Rosa",
+            phase = OrderPhase.Active(TrackingStep.Preparing),
+            headline = OrderHeadline.Progress(OrderHero.Preparing),
+            isPickup = false,
+            lines = emptyList(),
+            deliveryFee = "S/ 4.00",
+            total = "S/ 43.50",
+            totalPaid = false,
+            cash = null,
+            address = "Jr. Lima 214",
+            reference = null,
+            customerNotes = null,
+            driver = null,
+            appealViaSupport = false,
+            offersOptionalProof = true,
+            status = "preparing",
+        )
+
+    protected fun prepaidOrder(totalMinutes: Int) =
+        order.copy(
+            headline = OrderHeadline.Progress(OrderHero.PayNow),
+            offersOptionalProof = false,
+            awaitingPrepayment = true,
+            status = "awaiting_payment",
+            prepaid = true,
+            currentWait = CurrentWait(WaitKind.Payment, totalMinutes, totalMinutes * SECONDS_PER_MINUTE, nanos),
+        )
+
+    protected fun answer(info: GetPrepayInfo200ResponseData) {
+        gateway.infoResult = ApiResult.Success(info)
+    }
+
+    protected fun mount(shown: OrderDetailUi) {
+        opened = viewModel()
+        composeRule.setContent {
+            TindivoTheme {
+                urgentColor = MaterialTheme.colorScheme.errorContainer
+                calmColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                val viewModel = checkNotNull(opened)
+                key(viewModel) {
+                    PaymentWaitEffect(shown, viewModel::onPaymentWait)
+                    OrderDetailScreen(
+                        state = OrderDetailUiState.Loaded(shown),
+                        onRetry = {},
+                        onOpenLink = {},
+                        onBack = {},
+                        prepay = viewModel.state.collectAsStateWithLifecycle().value,
+                        prepayActions =
+                            PrepayActions(
+                                load = viewModel::load,
+                                onPhotoPicked = viewModel::onPhotoPicked,
+                                onForeground = viewModel::onForeground,
+                            ),
+                        nanoClock = { nanos },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    protected fun reopen() {
+        composeRule.runOnIdle { opened = viewModel() }
+        composeRule.waitForIdle()
+    }
+
+    /** El sondeo de la tarjeta vuelve a preguntar y el servidor contesta eso. */
+    protected fun poll(info: GetPrepayInfo200ResponseData) = poll(ApiResult.Success(info))
+
+    protected fun poll(result: ApiResult<GetPrepayInfo200ResponseData>) {
+        gateway.infoResult = result
+        val before = gateway.count("info")
+        polls.trySend(Unit)
+        composeRule.waitUntil { gateway.count("info") > before }
+        composeRule.waitForIdle()
+    }
+
+    protected fun count(text: String) = composeRule.onAllNodesWithText(text, substring = true)
+
+    protected companion object {
+        const val START_NANOS = 7_000_000_000L
+        const val NANOS_PER_SECOND = 1_000_000_000L
+        const val SECONDS_PER_MINUTE = 60L
+    }
+}

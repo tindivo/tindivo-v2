@@ -241,15 +241,18 @@ internal data class PrepayUiState(
 
     /**
      * La tarjeta de pago opcional: con la carga fallida (para poder reintentar), con el modo opcional ya leído, o si la
-     * oferta se retiró con una captura en duda o que no llegó: sin datos para pagar, pero avisando de que no transfiera de
-     * nuevo (C1D-003).
+     * oferta se retiró con una captura en duda, que no llegó o sin enviar: sin datos para pagar, pero avisando de que no
+     * transfiera de nuevo (C1D-003).
      */
     val showsOptionalCard: Boolean
         get() = info is PrepayInfoState.Failed || isOptional || doubtOutlivesOffer
 
-    /** El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó. */
+    /**
+     * El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó o si
+     * solo se había elegido ([photo]).
+     */
     val doubtOutlivesOffer: Boolean
-        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried)
+        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried || photo != null)
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =

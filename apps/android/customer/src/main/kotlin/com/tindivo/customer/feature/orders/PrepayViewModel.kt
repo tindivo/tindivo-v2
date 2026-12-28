@@ -455,14 +455,18 @@ internal class PrepayViewModel
          * La pantalla volvió a la vista, en STARTED o en RESUMED (C1-002). Si el aparato durmió, la espera de la cuenta
          * no despertó, y el detalle puede no traer un plazo nuevo (la consulta tarda o falla): la cuenta se publica ya,
          * en esta misma llamada, con el reloj monótono de ahora, sin esperar a ningún toque ni a ninguna corrutina, y la
-         * siguiente espera se cuenta desde aquí. Así no se invita a pagar con minutos de antes de dormir. Llamarla dos
-         * veces seguidas no cambia nada.
+         * siguiente espera se cuenta desde aquí. Así no se invita a pagar con minutos de antes de dormir. Si falta a quién
+         * pagar, se pregunta ya, sin esperar el intervalo. Llamarla dos veces seguidas no cambia nada.
          */
         fun onForeground() {
             if (ended) return
             refreshCountdown()
             startCountdown()
             refreshRecord()
+            if (mutableState.value.holdsTransfer && !askingNow) {
+                pollJob?.cancel()
+                startPolling(now = true)
+            }
         }
 
         /** El pedido espera el pago: pide (o vuelve a pedir) cómo pagar. Mientras se envía no hace nada. */
@@ -472,7 +476,10 @@ internal class PrepayViewModel
             val current = mutableState.value
             // Una oferta que se retiró: se empieza de cero. Un comprobante enviado sigue enviado hasta que una lectura diga que
             // se vuelve a esperar el pago ([settle]): esta puede fallar, o el detalle que la pidió venir atrasado.
-            if (current.send !is SendState.Sent && current.info is PrepayInfoState.NotAwaiting) forgetSent()
+            // Y una captura elegida sin enviar en el pago opcional se queda: quizá ya se transfirió.
+            val unsent = current.photo != null && !current.inDoubt && paymentTurn?.prepaid == false
+            val withdrawn = current.info is PrepayInfoState.NotAwaiting && !unsent
+            if (current.send !is SendState.Sent && withdrawn) forgetSent()
             accountId?.let(::startLoad)
         }
 
@@ -607,7 +614,7 @@ internal class PrepayViewModel
 
         /**
          * Publica un `prepay-info` recién leído. Una captura que siga en duda, o que no llegó, conserva su foto, salvo que haya un
-         * rechazo nuevo ([noteAnswer]).
+         * rechazo nuevo ([noteAnswer]). Si ya no queda nada que pagar, no.
          */
         private fun settle(
             data: GetPrepayInfo200ResponseData,
@@ -624,6 +631,11 @@ internal class PrepayViewModel
                 answered -> {
                     forgetSent()
                     mutableState.update { it.copy(refreshRequests = it.refreshRequests + 1) }
+                }
+
+                data.closesDoubts -> {
+                    sender.forget()
+                    mutableState.update { it.copy(photo = null) }
                 }
             }
         }
@@ -663,40 +675,60 @@ internal class PrepayViewModel
         /**
          * La tarjeta del pago opcional sigue a la vista y vale la pena preguntar: hay oferta (`Ready` opcional) y el pago
          * aún no está confirmado. Haya o no captura enviada: una confirmación del negocio debe llegar siempre (CAX-001).
-         * Si la oferta se retiró con una captura en duda, o que no llegó, también: la tarjeta sigue ahí con el aviso, y solo
-         * así se sabe en qué quedó (C1D-003). En el prepago eso lo dice el detalle, que se consulta solo.
+         * Si la oferta se retiró con una captura en duda, que no llegó o sin enviar, también: la tarjeta sigue ahí con el aviso,
+         * y solo así se sabe en qué quedó (C1D-003). En el prepago eso lo dice el detalle, que se consulta solo; pero el detalle no
+         * trae la cuenta, así que mientras falte también se pregunta: el plazo corre y nadie debería cerrar y abrir el pedido.
          */
         private fun shouldPoll(state: PrepayUiState): Boolean {
             val details = (state.info as? PrepayInfoState.Ready)?.details
             if (details == null) return state.doubtOutlivesOffer && paymentTurn?.prepaid == false
-            return details.optional && !details.paymentConfirmed
+            return if (details.optional) !details.paymentConfirmed else state.holdsTransfer
         }
 
         /**
-         * Mientras la tarjeta del pago opcional esté a la vista y el pedido no haya terminado, vuelve a pedir
+         * Mientras valga la pena ([shouldPoll]), la tarjeta esté a la vista y el pedido no haya terminado, vuelve a pedir
          * `prepay-info` cada [ORDER_POLL_MILLIS], en silencio: sin pasar por `Loading` y, si falla, dejando el estado
-         * como está. Lo que diga el servidor se publica con [applyPolled]. Se detiene al confirmarse el pago, al
-         * terminar el pedido, ante un 401 o ante un 4xx definitivo; va atado a la sesión y al orden de lecturas
-         * ([isFresh]) como [startLoad]: un [load] nuevo lo reemplaza.
+         * como está. Lo que diga el servidor se publica con [applyPolled], y en el prepago con [settle], como al abrir. Se
+         * detiene al aparecer la cuenta del prepago, al confirmarse el pago, al terminar el pedido, ante un 401 o ante un 4xx
+         * definitivo; va atado a la sesión y al orden de lecturas ([isFresh]) como [startLoad]: un [load] nuevo lo reemplaza.
+         * Con [now], la primera vuelta no espera el intervalo.
          *
          * Solo pregunta mientras alguien observa [state] (CAX-003): antes de cada petición espera a que haya un
          * suscriptor. La pantalla usa `collectAsStateWithLifecycle`, que se desuscribe en segundo plano. [PollingDelay]
          * NO lo detiene: su binding productivo es un `delay` simple (`di/PollingModule.kt`), que corre aunque la
          * pantalla no se vea; lo que corta el sondeo es la espera del suscriptor.
          */
-        private fun startPolling() {
+        private fun startPolling(now: Boolean = false) {
             if (!shouldPoll(mutableState.value) || pollJob?.isActive == true) return
             val account = accountId ?: return
             val id = orderId ?: return
             val started = generation
             pollJob =
                 viewModelScope.launch {
+                    if (now && !askNow(started, account, id)) return@launch
                     while (shouldPoll(mutableState.value)) {
                         pollingDelay.await(ORDER_POLL_MILLIS)
                         mutableState.subscriptionCount.first { it > 0 }
                         if (!pollOnce(started, account, id)) return@launch
                     }
                 }
+        }
+
+        /** Hay una vuelta sin espera en curso ([onForeground]): volver a la vista otra vez no la repite. */
+        private var askingNow = false
+
+        private suspend fun askNow(
+            started: Int,
+            account: String,
+            id: UUID,
+        ): Boolean {
+            askingNow = true
+            try {
+                mutableState.subscriptionCount.first { it > 0 }
+                return pollOnce(started, account, id)
+            } finally {
+                askingNow = false
+            }
         }
 
         /**
@@ -712,6 +744,7 @@ internal class PrepayViewModel
             if (!isCurrent(started, account) || !shouldPoll(mutableState.value)) return false
             // Mientras se envía o se relee tras un envío incierto, la relectura es la que pregunta.
             if (mutableState.value.send is SendState.Sending || mutableState.value.reconciling) return true
+            val mandatory = (mutableState.value.info as? PrepayInfoState.Ready)?.details?.optional == false
             val request = newRead()
             val result = gateway.info(account, id)
             if (!isCurrent(started, account)) return false
@@ -723,7 +756,7 @@ internal class PrepayViewModel
                     val applies = isCurrent(started, account) && isFresh(request)
                     if (applies) {
                         appliedSeq = request
-                        applyPolled(result.data, record)
+                        if (mandatory) settle(result.data, record) else applyPolled(result.data, record)
                         refreshRecord()
                     }
                     // Solo decide cuándo dejar de preguntar, no qué se permite: lo demás lo dice `canUploadProof`.
@@ -738,9 +771,10 @@ internal class PrepayViewModel
 
         /**
          * Publica lo que dijo el servidor. Una captura en revisión pasa a «enviada» (o no cambia nada si ya lo está). Si no,
-         * la foto elegida y sin enviar ([SendState.Idle] o [SendState.Failed]) se conserva salvo que el pago esté
-         * confirmado, la oferta se haya retirado o se haya rechazado una captura; una captura enviada que ya no está en
-         * revisión se olvida. Mientras se envía no se toca nada. La duda solo la levanta [recordAfter]: que la captura
+         * la foto elegida y sin enviar ([SendState.Idle] o [SendState.Failed]) se conserva, también si la oferta se retiró
+         * (quizá ya se transfirió), salvo que el pago esté confirmado, el pedido haya terminado, la oferta se haya retirado con
+         * una captura en duda o se haya rechazado una; una captura enviada que ya no está en revisión se olvida.
+         * Mientras se envía no se toca nada. La duda solo la levanta [recordAfter]: que la captura
          * todavía no se vea, en esta vuelta o en cualquiera, no la levanta (M-1).
          */
         private fun applyPolled(
@@ -762,7 +796,7 @@ internal class PrepayViewModel
                 }
                 return
             }
-            val offerGone = details == null || details.paymentConfirmed
+            val offerGone = data.closesDoubts || (details == null && mutableState.value.inDoubt)
             val keepsPhoto = !offerGone && !answered && (send is SendState.Idle || send is SendState.Failed)
             if (!keepsPhoto) sender.forget()
             mutableState.update {
