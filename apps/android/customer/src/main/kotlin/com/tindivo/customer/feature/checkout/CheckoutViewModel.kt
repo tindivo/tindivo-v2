@@ -66,6 +66,12 @@ class CheckoutViewModel
         private var loadedFor: String? = null
         private var lastFingerprint: String? = null
 
+        /** De qué negocio son los datos que se leyeron (o se están leyendo) para el formulario. */
+        private var loadedBusiness: String? = null
+
+        /** La huella de la bolsa de la que sale la cotización que se enseña. */
+        private var quotedFor: String? = null
+
         /**
          * Cómo se iba a pagar antes de pasar de delivery a recojo (o al revés): el cambio lo suelta a la espera de la
          * cotización nueva, y si con ella queda otro, se avisa.
@@ -212,8 +218,22 @@ class CheckoutViewModel
             mutableState.update { it.copy(lines = current.toBagLines()) }
             val changed = lastFingerprint != null && lastFingerprint != current.fingerprint()
             lastFingerprint = current.fingerprint()
-            if (changed && mutableState.value.phase == CheckoutPhase.Form) requote(debounced = true)
+            // Mientras carga no hace falta nada: al terminar, la carga mira la bolsa de ese momento ([load]).
+            if (changed && mutableState.value.phase == CheckoutPhase.Form) {
+                if (current.businessId == loadedBusiness) requote(debounced = true) else reloadForOtherBusiness()
+            }
             startIfReady()
+        }
+
+        /**
+         * La bolsa pasó a ser de otro negocio: su nombre, su recojo y su tiempo de llegada también se leen de nuevo, y la
+         * cotización de antes no se enseña. Mientras se envía, espera a que el envío termine ([settleBag]).
+         */
+        private fun reloadForOtherBusiness(notice: CheckoutMessage? = null) {
+            if (locked()) return
+            quoteJob?.cancel()
+            mutableState.update { it.copy(quote = null, quoteStatus = QuoteStatus.Loading) }
+            reload(prefer = null, notice = notice)
         }
 
         /** Se fue al pedido que bloquea y todavía no se volvió ([onReturn]). */
@@ -231,11 +251,14 @@ class CheckoutViewModel
         fun retryLoad() = reload(prefer = null)
 
         /** Como [retryLoad]; si la dirección [prefer] llega en la lista, queda elegida. */
-        private fun reload(prefer: String?) {
+        private fun reload(
+            prefer: String?,
+            notice: CheckoutMessage? = null,
+        ) {
             val current = cart ?: return
             val account = accountId ?: return
             if (current.isEmpty()) return
-            load(current, account, prefer)
+            load(current, account, prefer, notice)
         }
 
         /** Abre una hoja encima del checkout. Mientras se envía no se abre ninguna: el formulario no se edita. */
@@ -361,11 +384,14 @@ class CheckoutViewModel
             phoneRefresh = null
         }
 
+        /** Con [notice], el formulario se abre diciéndolo (el cambio de bolsa que frenó un envío). */
         private fun load(
             current: Cart,
             account: String,
             prefer: String? = null,
+            notice: CheckoutMessage? = null,
         ) {
+            loadedBusiness = current.businessId
             mutableState.update { it.copy(phase = CheckoutPhase.Loading, sheet = null) }
             val started = generation
             loadJob?.cancel()
@@ -400,9 +426,18 @@ class CheckoutViewModel
                         }
 
                         is LoadOutcome.Loaded -> {
+                            // La bolsa pudo cambiar durante la carga: el formulario se arma con la de ahora, que es la que
+                            // se cotiza y se envía, y con los datos de SU negocio (C1C-001).
+                            val bag = cart ?: return@launch
+                            if (bag.businessId != current.businessId) {
+                                load(bag, account, prefer, notice)
+                                return@launch
+                            }
                             lastIntent = outcome.data.lastIntent
                             val now = clock.instant()
-                            mutableState.update { it.withLoaded(outcome.data, current, now).preferring(prefer) }
+                            mutableState.update {
+                                it.withLoaded(outcome.data, bag, now).preferring(prefer).copy(message = notice)
+                            }
                             if (mutableState.value.phase == CheckoutPhase.Form) {
                                 prefetchLocation(trusted = outcome.data.previousPurchase)
                                 requote(debounced = false)
@@ -499,8 +534,10 @@ class CheckoutViewModel
             quoteJob =
                 viewModelScope.launch {
                     if (debounced) debounce.await()
-                    val outcome = fetchQuote(cart, account)
+                    val bag = cart
+                    val outcome = fetchQuote(bag, account)
                     if (!isCurrent(started, account)) return@launch
+                    quotedFor = bag?.fingerprint()
                     val switchedFrom = payBeforeSwitch
                     mutableState.update {
                         it.withQuote(outcome, lastIntent).warningIfPayChanged(before = it.pay ?: switchedFrom)
@@ -546,7 +583,7 @@ class CheckoutViewModel
             mutableState.update { it.copy(sending = true, message = null) }
             viewModelScope.launch {
                 submit(started, account, bag, skipGpsSheet, afterRetry)
-                emptyBagIfNothingLeft()
+                settleBag()
             }
         }
 
@@ -563,40 +600,51 @@ class CheckoutViewModel
                 return
             }
             val shown = mutableState.value.quote?.total
+            val fingerprint = bag?.fingerprint()
+            val shownFor = quotedFor
             val outcome = fetchQuote(bag, account)
             if (!isCurrent(started, account)) return
+            val bagChanged = cart?.fingerprint() != fingerprint
             val fresh = (outcome as? QuoteOutcome.Ok)?.view
-            if (fresh == null) {
-                mutableState.update { it.withQuote(outcome, lastIntent).copy(sending = false) }
+            if (bagChanged || fresh == null) {
+                // Si la bolsa cambió mientras se recotizaba, esta cotización es de la anterior y no se enseña: la de la nueva
+                // ya va en camino ([onCart]).
+                if (bagChanged) {
+                    stop(CheckoutMessage.OptionsChanged)
+                } else {
+                    mutableState.update { it.withQuote(outcome, lastIntent).copy(sending = false) }
+                }
                 return
             }
+            quotedFor = fingerprint
             val before = mutableState.value
             val next = before.withQuote(outcome, lastIntent)
             mutableState.value = next
-            val ready = next.copy(sending = false).cta.canConfirm
-            when {
-                // La bolsa cambio mientras se recotizaba: el total mostrado no es el de lo que se enviaria.
-                cart?.fingerprint() != bag?.fingerprint() -> stop(CheckoutMessage.OptionsChanged)
-
-                shown == null || fresh.total.compareTo(shown) != 0 -> stop(CheckoutMessage.TotalChanged(fresh.total))
-
-                next.pay != before.pay || !ready -> stop(CheckoutMessage.OptionsChanged)
-
-                else -> place(started, account, bag, next, fresh, skipGpsSheet, afterRetry)
+            val review = next.mustReview(before, shown, fresh.total, sameBag = shownFor == fingerprint)
+            if (review != null) {
+                stop(review)
+            } else {
+                place(started, account, bag, next, fresh, skipGpsSheet, afterRetry)
             }
         }
 
         /**
          * Al terminar un envío, sea cual sea la rama por la que salió: si el formulario sigue ahí pero la bolsa ya se
-         * vació (la consumió el libro, o la vació otro lado mientras `sending` frenaba el aviso), pasa a «bolsa vacía».
+         * vació (la consumió el libro, o la vació otro lado mientras `sending` frenaba el aviso), pasa a «bolsa vacía»; y
+         * si ya es de otro negocio, se leen los datos de ese y se avisa del cambio.
          * Una bolsa vacía es del dispositivo, así que vale aunque la generación haya cambiado. No pisa `Opening` ni
          * `Reconcile`.
          */
-        private fun emptyBagIfNothingLeft() {
-            if (cart?.isEmpty() != false) {
-                mutableState.update {
-                    if (it.phase == CheckoutPhase.Form && !it.sending) it.copy(phase = CheckoutPhase.EmptyBag) else it
-                }
+        private fun settleBag() {
+            val current = mutableState.value
+            if (current.phase != CheckoutPhase.Form || current.sending) return
+            val bag = cart
+            if (bag == null || bag.isEmpty()) {
+                mutableState.update { it.copy(phase = CheckoutPhase.EmptyBag) }
+            } else if (bag.businessId != loadedBusiness) {
+                // De un pedido que quizá siga en camino se sigue avisando; cualquier otro aviso era del negocio anterior.
+                val pending = current.message.takeIf { it == CheckoutMessage.StillProcessing }
+                reloadForOtherBusiness(notice = pending ?: CheckoutMessage.OptionsChanged)
             }
         }
 
@@ -811,7 +859,7 @@ class CheckoutViewModel
             when (cartStore.reserve(account, current.fingerprint()) { isCurrent(started, account) }) {
                 ReserveResult.Foreign -> {
                     // La escritura de `reserve` ya vació la bolsa. La fase la resuelven el colector de la bolsa y
-                    // `emptyBagIfNothingLeft`, en cualquiera de los dos órdenes.
+                    // `settleBag`, en cualquiera de los dos órdenes.
                     if (isCurrent(started, account)) mutableState.update { it.copy(sending = false) }
                     false
                 }
@@ -905,7 +953,7 @@ class CheckoutViewModel
                     return@launch
                 }
                 submit(started, account, bag)
-                emptyBagIfNothingLeft()
+                settleBag()
             }
         }
     }

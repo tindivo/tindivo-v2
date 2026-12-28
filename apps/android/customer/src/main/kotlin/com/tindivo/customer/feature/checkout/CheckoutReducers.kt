@@ -4,6 +4,7 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.customer.feature.cart.Cart
+import java.math.BigDecimal
 import java.time.Instant
 
 /** Espera entre un cambio y la cotización siguiente. Se inyecta para probar sin esperar de verdad (KT-4). */
@@ -74,6 +75,24 @@ internal fun CheckoutUiState.withQuote(
  */
 internal fun CheckoutUiState.warningIfPayChanged(before: PayMethod?): CheckoutUiState =
     if (before == null || pay == null || pay == before) this else copy(message = CheckoutMessage.OptionsChanged)
+
+/**
+ * Con la cotización de ahora ya aplicada: qué cambió desde lo que se enseñó ([before], con su total [shown]) y obliga a
+ * revisar antes de enviar, o `null` si es lo mismo. Sin [sameBag], lo que se enseñó era de otra bolsa: el total puede
+ * coincidir y los platos no (C1C-001).
+ */
+internal fun CheckoutUiState.mustReview(
+    before: CheckoutUiState,
+    shown: BigDecimal?,
+    total: BigDecimal,
+    sameBag: Boolean,
+): CheckoutMessage? =
+    when {
+        shown != null && !sameBag -> CheckoutMessage.OptionsChanged
+        shown == null || total.compareTo(shown) != 0 -> CheckoutMessage.TotalChanged(total)
+        pay != before.pay || !copy(sending = false).cta.canConfirm -> CheckoutMessage.OptionsChanged
+        else -> null
+    }
 
 private val BLOCKED = Regex("bloquead", RegexOption.IGNORE_CASE)
 private const val FIRST_CLIENT_ERROR = 400
