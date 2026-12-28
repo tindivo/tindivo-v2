@@ -297,7 +297,10 @@ describe('(k) privacidad real', () => {
       }
       check(['ME', 'FullControl', ALL]).not.toThrow()
       check(['ME', 'FullControl', ALL], [ORPHAN, 'Read', 'None']).toThrow(/no es privado/)
-      check([ORPHAN, 'Read', 'None'], ['ME', 'FullControl', ALL]).toThrow(/no es privado/)
+      // Se guardan ordenadas por SID: este, más largo, queda detrás del propio.
+      check(['ME', 'FullControl', ALL], ['S-1-5-21-1-2-3-4-1001', 'Read', 'None']).toThrow(
+        /no es privado/,
+      )
       check([ORPHAN, 'FullControl', ALL]).toThrow(/no es privado/)
       check(['ME', 'Modify', ALL]).toThrow(/no es privado/)
       check(['ME', 'FullControl', 'None']).toThrow(/no es privado/)
