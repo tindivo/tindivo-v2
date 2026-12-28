@@ -18,6 +18,8 @@ const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/endpoint-sintetico-abcdef'
 const TEXTO = `fallo para ${SECRETOS.telefono} (${SECRETOS.celular}) codigo ${SECRETOS.codigo} token ${SECRETOS.token} ${SECRETOS.jwt} en ${ENDPOINT} con ${SECRETOS.firmada}`
 
 const estado = vi.hoisted(() => ({
+  /** `setVapidDetails`: lanza si la configuración está mal. */
+  configurar: () => {},
   enviar: (async () => ({})) as (sub: { endpoint: string }) => Promise<unknown>,
   /** Lo que devuelve cada tabla o RPC; una función que lanza simula que ni siquiera hubo respuesta. */
   respuestas: {} as Record<string, () => { data: unknown; error: unknown }>,
@@ -28,7 +30,7 @@ const estado = vi.hoisted(() => ({
 vi.mock('jsr:@supabase/functions-js/edge-runtime.d.ts', () => ({}))
 vi.mock('npm:web-push@3.6.7', () => ({
   default: {
-    setVapidDetails: () => {},
+    setVapidDetails: () => estado.configurar(),
     sendNotification: (sub: { endpoint: string }) => estado.enviar(sub),
   },
 }))
@@ -149,6 +151,7 @@ describe('Web Push: del fallo queda una descripción cerrada', () => {
       'fcm http_400 unknown_reason',
     ],
     ['un cuerpo vacío', delProveedor(500, ''), 500, 'fcm http_500'],
+    ['la suscripción ya no existe', delProveedor(404, TEXTO), 404, 'fcm http_404 unknown_reason'],
     [
       'la suscripción caducó',
       delProveedor(410, `push subscription has unsubscribed or expired. ${TEXTO}`),
@@ -213,7 +216,7 @@ describe('Web Push: del fallo queda una descripción cerrada', () => {
       },
     ])
     // Solo un 404 o un 410 borran la suscripción, como antes.
-    expect(estado.borrados).toEqual(codigo === 410 ? ['push_subscriptions'] : [])
+    expect(estado.borrados).toEqual(codigo === 404 || codigo === 410 ? ['push_subscriptions'] : [])
     sinSecretos(r.texto)
   })
 
@@ -252,12 +255,14 @@ describe('el fallo interno: 500 y una línea que dice qué falló y dónde, sin 
 
   it('un error cualquiera: su tipo y la línea del código', async () => {
     estado.respuestas.cash_settlements = () => {
-      throw new TypeError(`${TEXTO}\n    at x (file:///index.ts:${SECRETOS.celular}:1)`)
+      // La segunda línea del mensaje imita un punto de la traza: de ahí tampoco se saca nada.
+      throw new TypeError(`${TEXTO}\n    at x (file:///send-push/index.ts:48151:6)`)
     }
     const r = await correr()
     expect(r).toEqual({ status: 500, texto: '{"ok":false,"error":"internal"}' })
     expect(linea()).toHaveLength(1)
     expect(linea()[0]).toMatch(/^\[send-push\] fallo interno: TypeError( en [a-z-]+\.ts:\d{1,5})?$/)
+    expect(linea()[0]).not.toContain('48151')
     sinSecretos(r.texto)
   })
 
@@ -306,5 +311,43 @@ describe('el fallo interno: 500 y una línea que dice qué falló y dónde, sin 
     expect(r.status).toBe(503)
     expect(salida).toEqual(['[send-push] claim_push_event falló: 42501'])
     sinSecretos(r.texto)
+  })
+})
+
+/** Los mensajes son los de web-push 3.6.7; con la librería real, `send-push-config-http.integration.test.ts`. */
+describe('configuración rota: 500 que dice qué variable está mal, sin su valor', () => {
+  it.each([
+    [`Vapid subject is not a valid URL. ${TEXTO}`, 'VAPID_SUBJECT no es una URL'],
+    [
+      `Vapid subject is not an https: or mailto: URL. ${TEXTO}`,
+      'VAPID_SUBJECT no empieza por https: ni mailto:',
+    ],
+    ['Vapid public key should be 65 bytes long when decoded.', 'VAPID_PUBLIC_KEY no mide 65 bytes'],
+    [
+      'Vapid private key must be a URL safe Base 64 (without "=")',
+      'VAPID_PRIVATE_KEY no es base64url sin «=»',
+    ],
+    [TEXTO, 'Error'],
+  ])('caso %#', async (mensaje, detalle) => {
+    const sano = handler
+    estado.configurar = () => {
+      throw new Error(mensaje)
+    }
+    vi.resetModules()
+    try {
+      await import('../../../../supabase/functions/send-push/index.ts')
+      const r = await correr()
+      expect(r.status).toBe(500)
+      expect(JSON.parse(r.texto)).toEqual({
+        ok: false,
+        error: 'config',
+        detail: `setVapidDetails: ${detalle}`,
+      })
+      expect(salida).toContain(`[send-push] config invalida: setVapidDetails: ${detalle}`)
+      sinSecretos(r.texto)
+    } finally {
+      estado.configurar = () => {}
+      handler = sano
+    }
   })
 })

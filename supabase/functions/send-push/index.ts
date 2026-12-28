@@ -14,7 +14,7 @@ import {
 import { courierAssignedNote, pickupReadyText } from './customer-text.ts'
 import { dbCode, must } from './db-result.ts'
 import { EXPIRED_TITLE, expiredBody } from './expired-text.ts'
-import { describeFailure, describeWebPushFailure } from './failure-text.ts'
+import { describeConfigFailure, describeFailure, describeWebPushFailure } from './failure-text.ts'
 import { asRecord, classifyRequest } from './request-kind.ts'
 import { withStartedTasks } from './task-group.ts'
 import {
@@ -54,10 +54,8 @@ if (!vapidPublic || !vapidPrivate) {
   try {
     webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate)
   } catch (e) {
-    // Los mensajes de web-push describen la FORMA del defecto ("should be 65
-    // bytes long when decoded", "must be a URL safe Base 64") y nunca incluyen
-    // el valor de la llave, así que son seguros de propagar en la respuesta.
-    bootError = `setVapidDetails: ${(e as Error)?.message ?? String(e)}`
+    // Qué variable está mal y cómo, nunca el mensaje: el de VAPID_SUBJECT lleva su valor.
+    bootError = `setVapidDetails: ${describeConfigFailure(e)}`
   }
 }
 
@@ -65,7 +63,7 @@ let dbOrNull: ReturnType<typeof createClient> | null = null
 try {
   dbOrNull = createClient(url, serviceKey)
 } catch (e) {
-  bootError = `createClient: ${(e as Error)?.message ?? String(e)}`
+  bootError = `createClient: ${describeConfigFailure(e)}`
 }
 // El handler corta con 500 en cuanto hay `bootError`, así que a partir de aquí
 // `db` solo se toca cuando la construcción sí funcionó.

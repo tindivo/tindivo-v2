@@ -106,6 +106,28 @@ export function describeFailure(e: unknown): string {
   return e instanceof DbReadError ? e.message : `${kindOf(e)}${whereOf(e)}`
 }
 
+/**
+ * Por qué no se pudo arrancar, por el principio de los mensajes de `setVapidDetails` (web-push 3.6.7) y `createClient`.
+ * El mensaje no se copia: los de `VAPID_SUBJECT` llevan dentro su valor.
+ */
+const CONFIG_DEFECTS: readonly [RegExp, string][] = [
+  [/^No subject set/, 'VAPID_SUBJECT vacío'],
+  [/^Vapid subject is not a valid URL/, 'VAPID_SUBJECT no es una URL'],
+  [/^Vapid subject is not an https: or mailto: URL/, 'VAPID_SUBJECT no empieza por https: ni mailto:'],
+  [/^Vapid public key must be a URL safe Base 64/, 'VAPID_PUBLIC_KEY no es base64url sin «=»'],
+  [/^Vapid public key should be 65 bytes/, 'VAPID_PUBLIC_KEY no mide 65 bytes'],
+  [/^Vapid private key must be a URL safe Base 64/, 'VAPID_PRIVATE_KEY no es base64url sin «=»'],
+  [/^Vapid private key should be 32 bytes/, 'VAPID_PRIVATE_KEY no mide 32 bytes'],
+  [/^supabaseUrl is required/, 'SUPABASE_URL vacía'],
+  [/^Invalid supabaseUrl/, 'SUPABASE_URL no es una URL http(s)'],
+  [/^supabaseKey is required/, 'SUPABASE_SERVICE_ROLE_KEY vacía'],
+]
+
+export function describeConfigFailure(e: unknown): string {
+  const message = String(field(e, 'message') ?? '')
+  return CONFIG_DEFECTS.find(([start]) => start.test(message))?.[1] ?? kindOf(e)
+}
+
 function providerOf(endpoint: string): string {
   let host = ''
   try {
