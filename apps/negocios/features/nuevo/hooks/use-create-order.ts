@@ -13,6 +13,7 @@ import {
   type Attempt,
   beginAttempt,
   keepAttempt,
+  type Question,
   type Reminder,
   releaseAttempt,
   settleAttempt,
@@ -68,6 +69,8 @@ export function useCreateOrder() {
   const attemptRef = useRef<Attempt | null>(null)
   /** El recordatorio de otro envío que este formulario acaba de dejar: su propio aviso ya pidió mirar Pedidos. */
   const toldRef = useRef<Reminder | null>(null)
+  /** El envío que quizá es este mismo pedido y por el que este formulario ya preguntó (`beginAttempt`). */
+  const askedRef = useRef<Question | null>(null)
   /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
   const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
   const askedAtRef = useRef(0)
@@ -139,14 +142,22 @@ export function useCreateOrder() {
       if (sessionOwner() === account) void refetchOrders({ force: true })
     }
 
-    const attempt = beginAttempt(account, orderPayload, attemptRef.current, toldRef.current)
-    if (!attempt) {
+    const attempt = beginAttempt(
+      account,
+      orderPayload,
+      attemptRef.current,
+      toldRef.current,
+      askedRef.current,
+    )
+    if ('ask' in attempt) {
+      askedRef.current = attempt.ask
       avisar(
         'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
       )
       return
     }
     attemptRef.current = attempt
+    askedRef.current = null
 
     /** Respuesta definitiva: la clave de este envío, y solo esa, deja de estar pendiente. */
     const soltar = () => {

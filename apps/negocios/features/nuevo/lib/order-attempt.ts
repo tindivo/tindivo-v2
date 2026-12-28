@@ -20,7 +20,7 @@ const KEPT_MS = 7 * 24 * 60 * 60_000
 
 /**
  * `sending`: salió y no volvió respuesta. `unsure`: volvió un fallo que no dice si entró. `asked`: ya se avisó a la
- * cajera, o el servidor no llegó a mirarlo (401); se conserva la clave, pero no se vuelve a preguntar.
+ * cajera, o el servidor no llegó a mirarlo (401); se conserva la clave, y no se pregunta por él ante un pedido distinto.
  */
 type State = 'sending' | 'unsure' | 'asked'
 
@@ -63,8 +63,9 @@ const nameOf = (account: string | null, key: string) => `${PREFIX}:${account}:${
 
 /**
  * FNV-1a de 32 bits, con la clave delante: la misma dirección en dos pedidos no da la misma huella. Sin el celular, dos
- * pedidos que solo difieren en él comparten clave: si el primero entró, el servidor responde conflicto y el panel avisa;
- * si no entró, el segundo se crea con ella y el recordatorio del primero se conserva (`mayBeOther`).
+ * pedidos que solo difieren en él coinciden: por eso, desde otro formulario, se avisa antes de reutilizar la clave
+ * (`beginAttempt`). Si la cajera sigue, y el primero entró, el servidor responde conflicto y no crea nada; si no entró, el
+ * segundo se crea con ella y el recordatorio del primero se conserva (`mayBeOther`).
  */
 function fingerprint(key: string, body: unknown): string {
   let hash = 0x811c9dc5
@@ -78,13 +79,36 @@ function fingerprint(key: string, body: unknown): string {
 interface Body {
   customerName?: string
   customerPhone?: string
+  deliveryReference?: string
 }
 
 /** Lo que esta pestaña envió con cada clave, celular incluido: solo en memoria, para saber si es el mismo pedido. */
 const sentHere = new Map<string, Body[]>()
+/** Un envío que quizá es este mismo pedido, por el que ya se preguntó a la cajera, y los datos con que se preguntó. */
+export interface Question extends Reminder {
+  account: string | null
+  at: number
+}
+
+/**
+ * Las preguntas de esta pestaña que siguen sin usarse. Quien fue a Pedidos, no lo encontró y volvió a escribirlo ya
+ * respondió: preguntarle en cada formulario no le dejaría crearlo nunca.
+ */
+const questions = new Map<string, Question>()
+function ask(account: string | null, key: string, body: Body): { ask: Question } {
+  const question = { account, key, body, at: Date.now() }
+  questions.set(key, question)
+  return { ask: question }
+}
+
 const isSame = (a: Body, b: Body) => JSON.stringify(a) === JSON.stringify(b)
+/** Dos de tres: hay varias Marías en el pueblo, y un mismo celular pide para casas distintas. */
 const isSameCustomer = (a: Body, b: Body) =>
-  a.customerName === b.customerName || a.customerPhone === b.customerPhone
+  [
+    a.customerPhone === b.customerPhone,
+    a.customerName === b.customerName,
+    a.deliveryReference === b.deliveryReference,
+  ].filter(Boolean).length >= 2
 
 /**
  * Donde guardaba su clave la versión anterior del panel: una sola por pestaña, sin cuenta ni datos. La primera es la de
@@ -158,8 +182,13 @@ function parse(raw: string | null): Stored | null {
  * formulario: es la misma intención aunque la cajera corrija los datos. En un formulario nuevo, los mismos datos que un
  * envío sin confirmar son su reintento.
  *
- * Devuelve `null` si hay OTRO envío sin confirmar con otros datos: puede ser este mismo pedido escrito distinto, así que
- * no se envía y lo decide la cajera. Solo se pregunta una vez; ese envío conserva su clave.
+ * Devuelve `{ ask }` si no se envía y lo decide la cajera (CAX-D-006):
+ *
+ * - `null`: hay OTRO envío sin confirmar con otros datos, de otro formulario o de este mismo antes de escribir a otro
+ *   cliente. Se pregunta una vez; ese envío conserva su clave y el siguiente toque sale con una nueva.
+ * - una pregunta: puede ser este mismo pedido, y no consta (la huella no lleva el celular, y de la clave de la versión
+ *   anterior no se sabe nada). Si la cajera sigue, sale con ESA clave aunque otra pestaña ya la haya soltado: si aquel
+ *   entró, el servidor lo dice en vez de crear otro. `asked` es la pregunta que recibió este formulario.
  *
  * `told` es el recordatorio que acaba de dejar este formulario junto con un aviso que ya pide mirar Pedidos: con los
  * mismos datos no se pregunta otra vez. Queda para el siguiente pedido.
@@ -169,11 +198,36 @@ export function beginAttempt(
   body: Body,
   previous: Attempt | null,
   told: Reminder | null = null,
-): Attempt | null {
+  asked: Question | null = null,
+): Attempt | { ask: Question | null } {
   const pending = pendingOf(account)
-  let key =
-    previous?.key ?? [...pending].find(([k, s]) => s.sums.includes(fingerprint(k, body)))?.[0]
-  let oldAt: number | undefined
+  // Lo que se corrige en este formulario es el mismo pedido mientras siga siendo del mismo cliente.
+  const own =
+    previous &&
+    [previous.body, ...(sentHere.get(previous.key) ?? [])].some((s) => isSameCustomer(s, body))
+      ? previous
+      : null
+  if (previous && !own && !pending.has(previous.key) && !askedInMemory.has(previous.key)) {
+    askedInMemory.add(previous.key)
+    return { ask: null }
+  }
+  let key = own?.key
+  const old = oldKey(account)
+
+  if (!key) {
+    const isMine = (q: Question) => q.account === account && isSame(q.body, body)
+    const matches = [...pending].filter(([k, s]) => s.sums.includes(fingerprint(k, body)))
+    const known = matches.find(([k]) => sentHere.get(k)?.some((s) => isSame(s, body)))
+    const answered =
+      asked && isMine(asked)
+        ? asked
+        : [...questions.values()].find(
+            (q) => isMine(q) && (pending.has(q.key) || Date.now() - q.at < RETRY_WINDOW_MS),
+          )
+    // Con varios que coinciden no consta cuál es: se pregunta, aunque uno sea idéntico a algo que salió de aquí.
+    key = matches.length > 1 ? answered?.key : (known?.[0] ?? answered?.key)
+    if (!key && matches[0]) return ask(account, matches[0][0], body)
+  }
 
   if (!key) {
     const doubtful = [...pending].filter(
@@ -183,13 +237,18 @@ export function beginAttempt(
         (s.state === 'unsure' || (s.state === 'sending' && Date.now() - s.at >= IN_FLIGHT_MS)),
     )
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
-    if (doubtful.length > 0) return null
-    const old = oldKey(account)
+    if (doubtful.length > 0) return { ask: null }
     if (old && !pending.has(old.key)) {
+      // Podría ser de cualquier pedido: se pregunta una vez por cliente, aunque después se corrijan los datos.
+      const said = questions.get(old.key)
+      if (said?.account !== account || !isSameCustomer(said.body, body)) {
+        return ask(account, old.key, body)
+      }
       key = old.key
-      oldAt = old.at
     }
   }
+  const oldAt = key && key === old?.key && !pending.has(key) ? old.at : undefined
+  if (key) questions.delete(key)
 
   if (!key) {
     const fresh = crypto.randomUUID()
@@ -209,20 +268,19 @@ export function beginAttempt(
     }
   }
 
-  // Corregir los datos en el mismo formulario no lo vuelve otro pedido, salvo que ya no coincidan ni el nombre ni el
-  // celular. Desde otro formulario, solo es seguro que es el mismo si esta pestaña lo envió idéntico, celular incluido.
+  // Corregir los datos en el mismo formulario no lo vuelve otro pedido. Desde otro formulario, solo es seguro que es el
+  // mismo si esta pestaña lo envió idéntico, celular incluido.
   const sent = sentHere.get(key) ?? []
-  const mayBeOther = previous
-    ? previous.mayBeOther || !sent.some((s) => isSameCustomer(s, body))
+  const mayBeOther = own
+    ? own.mayBeOther || !sent.some((s) => isSameCustomer(s, body))
     : !sent.some((s) => isSame(s, body))
   // Con la duda no se apunta: el siguiente formulario tampoco sabría de cuál de los dos es la clave.
   if (!mayBeOther) sentHere.set(key, [...sent, body])
 
   const stored = pending.get(key)
-  const at = stored?.at ?? previous?.at ?? oldAt ?? Date.now()
+  const at = stored?.at ?? own?.at ?? oldAt ?? Date.now()
   const sums = new Set(stored?.sums).add(fingerprint(key, body))
-  const wasMixed =
-    oldAt !== undefined || stored?.mixed === true || previous?.wasMixed || previous?.mayBeOther
+  const wasMixed = oldAt !== undefined || stored?.mixed === true || own?.wasMixed || own?.mayBeOther
   save(account, key, {
     at,
     sums: [...sums],
@@ -230,12 +288,12 @@ export function beginAttempt(
     ...(wasMixed || mayBeOther ? { mixed: true } : {}),
   })
   // Este formulario acaba de enviar estos mismos datos: es su reintento, por antigua que sea la clave.
-  const sentAt = previous && isSame(previous.body, body) ? previous.bodyAt : undefined
+  const sentAt = own && isSame(own.body, body) ? own.bodyAt : undefined
   return {
     key,
     at,
     isRetry: true,
-    isFromOtherForm: previous?.isFromOtherForm ?? true,
+    isFromOtherForm: own?.isFromOtherForm ?? true,
     isOld: Date.now() - (sentAt ?? at) >= RETRY_WINDOW_MS,
     mayBeOther,
     wasMixed: wasMixed === true,
