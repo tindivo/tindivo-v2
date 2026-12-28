@@ -38,7 +38,7 @@ vi.mock('@/lib/api', () => ({
   api: { get: () => lee() },
   apiWithToken: () => ({
     post: (...a: [string, unknown, string?]) => post(...a),
-    get: () => pedido(),
+    get: (path: string) => (path.includes('/courier-orders/') ? lee() : pedido()),
   }),
 }))
 vi.mock('@/lib/supabase/client', async () => {
@@ -58,6 +58,7 @@ vi.mock('@/lib/supabase/client', async () => {
 
 const { flushQueue, postTransition } = await import('@/lib/transitions')
 const { resetDiscardedDeliveriesMemoryForTests } = await import('@/lib/discarded-deliveries')
+const { resetCourierAttemptsForTests } = await import('@/lib/courier-attempts')
 const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/session-scope')
 const { DiscardedDeliveriesNotice } = await import('../discarded-deliveries-notice')
 const { CourierMineItem } = await import('../home/courier-section')
@@ -81,6 +82,7 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   resetDiscardedDeliveriesMemoryForTests()
+  resetCourierAttemptsForTests()
   resetSessionScopeForTests()
 })
 
@@ -374,7 +376,8 @@ it.each([
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /Efectivo/ }))
   })
-  act(() => CIERRES['tocando fuera']())
+  // Si salió bien ya no hay nada que cobrar: se cierra sola.
+  if (err) act(() => CIERRES['tocando fuera']())
   expect(hoja()).toBeNull()
 })
 

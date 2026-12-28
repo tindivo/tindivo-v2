@@ -12,8 +12,13 @@ vi.mock('@/lib/orders/detail-cache', () => ({
   fetchOrderDetail: vi.fn(() => new Promise(() => {})),
 }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
+let espera = 5
 vi.mock('@/hooks/use-queue-lead', () => ({
-  useDriverTimers: () => ({ queueLeadMinutes: 5, deliveryLateMinutes: 20, noShowWaitMinutes: 5 }),
+  useDriverTimers: () => ({
+    queueLeadMinutes: 5,
+    deliveryLateMinutes: 20,
+    noShowWaitMinutes: espera,
+  }),
 }))
 vi.mock('../customer-card', () => ({ CustomerCard: () => null }))
 vi.mock('../destination-card', () => ({ DestinationCard: () => null }))
@@ -155,4 +160,45 @@ it('la hoja llena se desplaza hasta el final: la confirmación se ve entera y «
 it('la ficha no deja ni abrir la confirmación antes de que se cumpla la espera', () => {
   render(sitios['la ficha'].ui(detalle({ arrivedAtCustomerAt: new Date(AHORA).toISOString() })))
   expect(boton(/Cliente no responde/).disabled).toBe(true)
+})
+
+/** CAX-DE-005: el plazo lo decide el admin (`timers.noShowWaitMinutes`), y los textos decían siempre cinco. */
+describe.each([
+  [10, '10 minutos', '10 min'],
+  [3, '3 minutos', '3 min'],
+  [1, '1 minuto', '1 min'],
+])('con un plazo de %i', (minutos, largo, corto) => {
+  const llego = (hace: number) =>
+    detalle({ arrivedAtCustomerAt: new Date(AHORA - hace * 60_000).toISOString() })
+  beforeEach(() => {
+    espera = minutos
+    vi.useFakeTimers({ now: AHORA })
+  })
+  afterEach(() => {
+    espera = 5
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['sin pagar', {}, `Espera ${largo} y llámalo. Si lo reportas, al cliente le queda una falta.`],
+    [
+      'pagado',
+      { paymentVerifiedAt: '2026-12-20T00:00:00Z' },
+      `Espera ${corto} e intenta contactar. Este pedido ya está pagado, así que no le queda ninguna falta al cliente.`,
+    ],
+  ])('la confirmación dice ese plazo (%s)', (_n, over, texto) => {
+    render(<NoShowConfirm order={detalle(over).order} onConfirm={() => {}} onCancel={() => {}} />)
+    expect(screen.getByText(texto)).toBeTruthy()
+  })
+
+  it('la ficha dice que se cumplió ese plazo, y solo entonces deja reportar', () => {
+    render(<MomentPickedUp detail={llego(minutos)} onReport={() => {}} onNoShow={() => {}} />)
+    expect(screen.getByText(`Se ha cumplido la ventana de espera de ${largo}.`)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Reportar que no apareció/ })).toBeTruthy()
+    cleanup()
+
+    render(<MomentPickedUp detail={llego(minutos - 0.5)} onReport={() => {}} onNoShow={() => {}} />)
+    expect(screen.getByText('Esperando respuesta del cliente (0:30 restante).')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Reportar que no apareció/ })).toBeNull()
+  })
 })

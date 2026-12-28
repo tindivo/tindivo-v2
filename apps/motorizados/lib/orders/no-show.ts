@@ -22,6 +22,11 @@ export interface NoShowCountdown {
   canReport: boolean
 }
 
+/** «10 minutos», para decir el plazo vigente y no uno escrito a mano (CAX-DE-005). */
+export function minutesText(minutes: number): string {
+  return `${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`
+}
+
 export function computeNoShowCountdown(
   arrivedAtCustomerAt: string | null | undefined,
   noShowWaitMinutes: number,

@@ -1,6 +1,6 @@
 'use client'
 
-import { ApiError, DEFAULT_TIMEOUT_MS } from '@tindivo/api-client'
+import { ApiError } from '@tindivo/api-client'
 import type {
   CourierPaymentMethod,
   DriverCourierFailReason,
@@ -9,6 +9,7 @@ import type {
 } from '@tindivo/contracts'
 import { BottomSheet, Button, Icon } from '@tindivo/ui'
 import { apiWithToken } from '@/lib/api'
+import { type CourierAttempt, signerInTime, startCourierAttempt } from '@/lib/courier-attempts'
 import { withAlreadyCharged } from '@/lib/orders/already-charged'
 import { sessionEpoch } from '@/lib/session-scope'
 import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
@@ -39,10 +40,13 @@ const FAIL_REASONS: { value: DriverCourierFailReason; label: string }[] = [
  * teléfono dio por fallido y llega tarde no vale en el viaje nuevo.
  *
  * Con el cobro, la hoja no se deja cerrar mientras esto no conteste: leer la sesión también tiene plazo
- * (`signerForCharge`).
+ * (`signerInTime`).
+ *
+ * Todo menos «Aceptar» se apunta antes de enviarse (`courier-attempts.ts`, CAX-DE-001): la pantalla puede no estar cuando
+ * se sepa qué pasó.
  */
 export async function sendStep(
-  order: Pick<DriverCourierOrderView, 'id' | 'acceptedAt'>,
+  order: Pick<DriverCourierOrderView, 'id' | 'acceptedAt'> & { shortId?: string },
   step: DriverCourierStepRequest,
   touch: Touch = captureTouch(),
 ): Promise<'ok' | 'stale'> {
@@ -50,34 +54,27 @@ export async function sendStep(
     step.step !== 'accept' && order.acceptedAt
       ? { ...step, expectedAcceptedAt: order.acceptedAt }
       : step
+  const attempt =
+    step.step === 'accept'
+      ? null
+      : startCourierAttempt(order, { ...step, step: step.step }, touch.owner)
+  let sent = false
   try {
-    const signer = await (step.paymentMethod ? signerForCharge(touch) : signerForTouch(touch))
-    if (signer === 'stale') return 'stale'
+    const signer = await (step.paymentMethod ? signerInTime(touch) : signerForTouch(touch))
+    if (signer === 'stale') {
+      attempt?.failed(null, false)
+      return 'stale'
+    }
+    if (signer) attempt?.owned(signer.ownerId)
+    sent = true
     await apiWithToken(signer?.token ?? null).post(`/driver/courier-orders/${order.id}/step`, body)
   } catch (err) {
+    attempt?.failed(err, sent)
     if (sessionEpoch() !== touch.epoch) return 'stale'
     throw err
   }
+  attempt?.ok()
   return sessionEpoch() !== touch.epoch ? 'stale' : 'ok'
-}
-
-/**
- * Quién firma un cobro, con el plazo de una petición. Con el token vencido y sin señal, leer la sesión lo renueva y
- * reintenta sin tope. Pasado el plazo falla y no se envía nada, tampoco cuando la lectura acabe.
- */
-async function signerForCharge(touch: Touch): ReturnType<typeof signerForTouch> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('La sesión no se pudo leer a tiempo')),
-      DEFAULT_TIMEOUT_MS,
-    )
-  })
-  try {
-    return await Promise.race([signerForTouch(touch), late])
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 export function errorText(err: unknown, fallback: string): string {
@@ -92,6 +89,38 @@ export function errorText(err: unknown, fallback: string): string {
 export function stepErrorText(err: unknown, step: DriverCourierStepRequest): string {
   const text = errorText(err, 'No se pudo guardar. Intenta de nuevo.')
   return step.paymentMethod ? withAlreadyCharged(text) : text
+}
+
+const isUnsure = (a: CourierAttempt) => a.state === 'sent' || a.state === 'lost'
+
+/** Un paso que falló, o que no se sabe si quedó, con la pantalla que lo envió ya cerrada: el aviso general y la ficha. */
+export function courierNoticeText(a: CourierAttempt): string {
+  const number = a.shortId ? ` #${a.shortId}` : ''
+  const unsure = isUnsure(a)
+  if (a.step === 'release') {
+    return unsure
+      ? `No sabemos si se soltó la entrega${number}.`
+      : `No se soltó la entrega${number}: ${a.detail}`
+  }
+  const of = number && ` de${number}`
+  const what = a.charge
+    ? `cobro de la entrega${number}`
+    : a.step === 'pick_up'
+      ? `recojo de la entrega${number}`
+      : a.step === 'deliver'
+        ? `entrega${of}`
+        : `reporte de «No se pudo»${of}`
+  if (unsure)
+    return `No sabemos si tu ${what} se registró.${a.charge ? ' No vuelvas a cobrar.' : ''}`
+  const rejected = `Tu ${what} no se registró: ${a.detail}`
+  return a.charge ? withAlreadyCharged(rejected) : rejected
+}
+
+/** Lo que dice la pantalla de un cobro que falló, o del que aún no se sabe. */
+export function chargeText(attempt: CourierAttempt): string {
+  return withAlreadyCharged(
+    isUnsure(attempt) ? 'No sabemos si se registró' : (attempt.detail ?? ''),
+  )
 }
 
 export function needsPayment(o: DriverCourierOrderView, step: 'pick_up' | 'deliver'): boolean {

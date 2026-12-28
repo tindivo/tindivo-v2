@@ -6,6 +6,9 @@ import { resetDoorConfirmationsForTests } from '@/lib/orders/door-confirmations'
 import type { OrderDetailResponse } from '@/lib/types'
 import { DeliverSheet } from '../deliver-sheet'
 
+vi.mock('@/hooks/use-queue-lead', () => ({
+  useDriverTimers: () => ({ queueLeadMinutes: 5, deliveryLateMinutes: 20, noShowWaitMinutes: 5 }),
+}))
 vi.mock('@/lib/orders/detail-cache', () => ({ fetchOrderDetail: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
 const fetchMock = vi.mocked(fetchOrderDetail)

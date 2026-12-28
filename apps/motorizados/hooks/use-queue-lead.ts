@@ -81,7 +81,12 @@ function subscribe(onChange: () => void): () => void {
       .select('value')
       .eq('key', 'timers')
       .maybeSingle()
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        // Sin señal al arrancar no puede quedarse el de fábrica toda la sesión: la siguiente pantalla lo vuelve a pedir.
+        if (error) {
+          cargando = false
+          return
+        }
         snapshot = normaliza(data?.value as Partial<DriverTimers> | null)
         for (const l of listeners) l()
       })

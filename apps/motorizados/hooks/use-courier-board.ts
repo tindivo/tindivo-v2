@@ -3,6 +3,8 @@
 import type { DriverCourierBoard } from '@tindivo/contracts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
+import { courierRead } from '@/lib/courier-attempts'
+import { sessionEpoch } from '@/lib/session-scope'
 import { playCourierChime } from '@/lib/sound'
 
 /**
@@ -32,12 +34,14 @@ export function useCourierBoard() {
   const seen = useRef<Set<string> | null>(null)
 
   const refetch = useCallback(async () => {
+    const epoch = sessionEpoch()
     try {
       const { data } = await api.get<{ data: DriverCourierBoard }>('/driver/courier-orders')
       if (!alive.current) return
       const ids = data.available.map((o) => o.id)
       if (seen.current && ids.some((id) => !seen.current?.has(id))) playCourierChime()
       seen.current = new Set(ids)
+      courierRead(data.mine, epoch)
       setBoard(data)
     } catch {
       // Un fallo pasajero deja el último tablero bueno en pantalla; el

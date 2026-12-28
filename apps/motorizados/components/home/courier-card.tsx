@@ -2,6 +2,7 @@
 
 import type { DriverCourierOrderView } from '@tindivo/contracts'
 import { cn, Icon } from '@tindivo/ui'
+import type { CourierView } from '@/lib/courier-attempts'
 import { hourOf } from '@/lib/format'
 import { CourierAcceptClock, CourierElapsed, CourierExpiryWarning } from './courier-accept-clock'
 import { TakeHint } from './take-hint'
@@ -28,13 +29,18 @@ export function isPicked(o: Pick<DriverCourierOrderView, 'status'>): boolean {
   return PICKED.has(o.status)
 }
 
-/** Lo que dice la cifra de abajo: cuánto, y si falta cobrarlo o ya se cobró. */
-export function moneyLine(o: DriverCourierOrderView): { headline: string; detail: string } {
+/**
+ * Lo que dice la cifra de abajo: cuánto, y si falta cobrarlo o ya se cobró. `unsure`: se tocó el cobro y no se sabe si
+ * quedó. El método es siempre el que dice el servidor (CAX-DE-002).
+ */
+export function moneyLine(o: CourierView, unsure = false): { headline: string; detail: string } {
   const headline = `S/ ${o.feeAmount.toFixed(2)}`
   if (o.transportCollected) {
+    if (o.methodUnread) return { headline, detail: 'Cobrado · falta confirmar cómo' }
     const how = o.paymentMethod === 'yape' ? 'Yape' : o.paymentMethod === 'cash' ? 'efectivo' : null
     return { headline, detail: how ? `Cobrado · ${how}` : 'Cobrado' }
   }
+  if (unsure) return { headline, detail: 'Falta confirmar' }
   return {
     headline,
     detail: o.payer === 'origin' ? 'Cobrar al recoger' : 'Cobrar al entregar',
@@ -102,15 +108,18 @@ export function CourierCard({
   order,
   variant,
   blockedReason,
+  unsure = false,
   onOpen,
 }: {
-  order: DriverCourierOrderView
+  order: CourierView
   /** `delivered`: el historial. Sin gesto: ya no hay nada que hacer, solo consultar. */
   variant: 'available' | 'mine' | 'delivered'
   blockedReason?: string
+  /** Se tocó el cobro y no se sabe si quedó. */
+  unsure?: boolean
   onOpen?: () => void
 }) {
-  const money = moneyLine(order)
+  const money = moneyLine(order, unsure)
   const picked = isPicked(order)
 
   return (
