@@ -873,7 +873,6 @@ describe('se acabó el tiempo para pagar', () => {
           }),
       ],
       ['es de otro intento', () => contesta({ ...detalle(), proofAttempt: 1 })],
-      ['es de otro estado', () => contesta({ ...detalle(), status: 'validando' })],
     ])('%s: no se esconde cómo pagar, y en cuanto se sabe manda el servidor', async (_n, falla) => {
       const bien = red.responde[DETALLE]
       red.responde[DETALLE] = falla
@@ -887,6 +886,131 @@ describe('se acabó el tiempo para pagar', () => {
       if (bien) red.responde[DETALLE] = bien
       await avanza(p, 8_000)
       vencido(p)
+    })
+
+    describe('el servidor confirma que ya no espera el pago y el seguimiento va atrás', () => {
+      const FUERA = 'Tu pedido ya no está esperando el pago. Estamos actualizando su estado.'
+      const QR = 'https://x.test/qr-la-florencia.png'
+      const paymentQr = { wallet: 'yape', accountNumber: NUMERO, accountName: 'La F', qrUrl: QR }
+      const cobro = (status?: string) => () =>
+        contesta({ businessName: 'La Florencia', yapeNumber: NUMERO, paymentQr, total: 53, status })
+      function retirado(p: Pestana) {
+        noMandaPagar(p)
+        expect(qr()).toBe(0)
+        expect(p.texto()).toContain(FUERA)
+        expect(p.texto()).not.toMatch(
+          /subir|se acabó el tiempo|no pudimos|te queda|todavía no pagué/i,
+        )
+        expect(cuantas(p, 'scríbenos')).toBe(1)
+      }
+      beforeEach(() => {
+        red.responde['/prepay-info'] = cobro('awaiting_payment')
+      })
+
+      it.each([
+        ['validando', { proofAttempt: 0 }],
+        ['validando', { proofAttempt: 1 }],
+        ['cancelled', {}],
+        ['confirmed', {}],
+        ['delivered', {}],
+      ])('%s %j: se retiran número, QR e instrucciones, y no reaparecen', async (status, cambio) => {
+        const p = await abrir()
+        sePuedePagar(p)
+        await p.agrandarQr()
+        const alDia = red.responde[DETALLE]
+        red.responde[DETALLE] = () => contesta({ ...detalle(), status, ...cambio })
+        await avanza(p, 8_000)
+        retirado(p)
+        // Ni si deja de contestar, ni si una respuesta vieja dice que espera, ni pasado el plazo; tampoco sin seguimiento.
+        red.responde[DETALLE] = sinRed
+        await avanza(p, 8_000)
+        retirado(p)
+        if (alDia) red.responde[DETALLE] = alDia
+        red.responde[`/public/orders/${CORTO}`] = sinRed
+        await avanza(p, 8_000)
+        retirado(p)
+        await avanza(p, 60_000)
+        noMandaPagar(p)
+        expect(qr()).toBe(0)
+      })
+
+      it('al abrir: no llega a enseñarse en cuanto contesta', async () => {
+        red.responde[DETALLE] = () => contesta({ ...detalle(), status: 'validando' })
+        retirado(await abrir())
+      })
+
+      it('lo dice la lectura de a quién se paga, y la otra no contesta', async () => {
+        red.responde[DETALLE] = sinRed
+        red.responde['/prepay-info'] = cobro('cancelled')
+        const p = await abrir()
+        retirado(p)
+        red.responde['/prepay-info'] = sinRed
+        await avanza(p, 8_000)
+        retirado(p)
+      })
+
+      it('una respuesta de antes que llega tarde no lo trae de vuelta, ni una vieja tapa el turno siguiente', async () => {
+        red.responde[DETALLE] = sinRed
+        red.responde['/prepay-info'] = cobro('cancelled')
+        const p = await abrir()
+        retirado(p)
+        red.responde['/prepay-info'] = cobro('awaiting_payment')
+        await avanza(p, 8_000)
+        retirado(p)
+
+        pedido = { ...rechazada(AJENA), awaitingPaymentAt: hace(0) }
+        await avanza(p, 8_000)
+        expect(p.texto()).toContain(NUMERO)
+        expect(p.texto()).not.toContain(FUERA)
+      })
+
+      it('lo dijo la lectura de a quién se paga y empieza otro turno: se ve cómo pagar en cuanto se sabe', async () => {
+        red.responde[DETALLE] = sinRed
+        red.responde['/prepay-info'] = cobro('validando')
+        const p = await abrir()
+        retirado(p)
+        red.responde['/prepay-info'] = cobro('awaiting_payment')
+        pedido = { ...rechazada(AJENA), awaitingPaymentAt: hace(0) }
+        await p.volver()
+        expect(p.texto()).toContain(NUMERO)
+      })
+
+      it('una lectura que falla no lo dice: se sigue pudiendo pagar', async () => {
+        const p = await abrir()
+        for (const falla of [
+          sinRed,
+          () => problema(500, 'internal'),
+          () => problema(404, 'not_found'),
+        ]) {
+          red.responde[DETALLE] = falla
+          await avanza(p, 8_000)
+          sePuedePagar(p)
+        }
+      })
+
+      it('rechazan la captura que mandó otro aparato: con el turno nuevo se vuelve a pagar', async () => {
+        const p = await abrir()
+        const alDia = red.responde[DETALLE]
+        red.responde[DETALLE] = () =>
+          contesta({ ...detalle(), status: 'validando', proofAttempt: 1 })
+        await avanza(p, 8_000)
+        retirado(p)
+        if (alDia) red.responde[DETALLE] = alDia
+        pedido = { ...rechazada(AJENA), awaitingPaymentAt: hace(0) }
+        await avanza(p, 8_000)
+        sePuedePagar(p)
+      })
+
+      it('con una captura elegida o en duda ya no se ofrece enviarla', async () => {
+        red.responde[CONFIRMAR] = sinRed
+        const p = await abrir()
+        await enviar(p)
+        expect(p.boton('Volver a enviar la captura')).toBeDefined()
+        red.responde[DETALLE] = () => contesta({ ...detalle(), status: 'cancelled' })
+        await avanza(p, 8_000)
+        retirado(p)
+        expect(p.boton('Volver a enviar la captura')).toBeUndefined()
+      })
     })
 
     it('si después falla la lectura, sigue contando con la última', async () => {

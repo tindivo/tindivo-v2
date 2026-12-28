@@ -44,6 +44,8 @@ interface Props {
   countdown: CountdownBarView | null
   /** El servidor dice que ese tiempo se acabó, y todavía no cancela. */
   expired: boolean
+  /** El servidor confirmó que ya no espera el pago: ni a quién pagar ni otra captura. */
+  over: boolean
   /** Falta que el servidor diga si está a tiempo: como mientras cargan los datos, y sin la subida. */
   checking: boolean
   onProofUploaded: () => void
@@ -61,6 +63,7 @@ export function PrepayProofSection({
   sending,
   countdown,
   expired,
+  over,
   checking,
   onProofUploaded,
   prepayInfo,
@@ -94,8 +97,10 @@ export function PrepayProofSection({
   const [volvioDePagar, setVolvioDePagar] = useState(false)
 
   // «Ya no espera el pago» vale para el intento en que se dijo: con uno más, el pedido volvió a esperarlo.
-  const result =
+  const sent =
     last?.result === 'notAwaiting' && last.attempt !== proofAttempt ? 'uncertain' : last?.result
+  // La captura que se está enviando dirá ella en qué quedó.
+  const result = over && sent !== 'sent' && !uploading ? 'notAwaiting' : sent
   const closed = result === 'sent' || result === 'notAwaiting'
   const busy = uploading || sending
   const hold = inDoubt || busy || closed

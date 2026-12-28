@@ -1,7 +1,7 @@
 'use client'
 
 import type { PaymentQrView } from '@tindivo/contracts'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/api'
 
 export interface PrepayInfo {
@@ -20,8 +20,10 @@ export interface PrepayInfo {
 export interface PrepayInfoView {
   /** Solo con una cuenta a la que pagar. `null` mientras no se tenga. */
   info: PrepayInfo | null
-  /** Por qué falta. `null` también mientras se lee. */
+  /** Por qué falta. `null` también mientras se lee, y si el pedido ya no espera el pago. */
   problem: 'unreachable' | 'no-account' | null
+  /** El servidor confirmó que el pedido ya no espera el pago: no hay a quién pagar. Un fallo de lectura no lo dice. */
+  over: boolean
   reload: () => Promise<void>
 }
 
@@ -30,10 +32,14 @@ const SONDEO_MS = 8000
 /**
  * A quién y cuánto se paga un prepago. Si la lectura falla se repite con el sondeo, y al volver a la pestaña: hasta
  * tenerla, la pantalla no manda pagar. `orderId`: `null` si el pedido no espera el pago o no consta que sea suyo.
+ * `turn`: de qué turno de pago se habla. Con otro se vuelve a leer, y `over` no pasa de uno a otro ni se deshace.
  */
-export function usePrepayInfo(orderId: string | null): PrepayInfoView {
+export function usePrepayInfo(orderId: string | null, turn: string): PrepayInfoView {
   const [info, setInfo] = useState<PrepayInfo | null>(null)
   const [problem, setProblem] = useState<PrepayInfoView['problem']>(null)
+  const [overTurn, setOverTurn] = useState<string | null>(null)
+  const current = useRef(turn)
+  current.current = turn
 
   const reload = useCallback(async () => {
     if (!orderId) return
@@ -41,17 +47,28 @@ export function usePrepayInfo(orderId: string | null): PrepayInfoView {
       const { data } = await api.get<{ data: PrepayInfo }>(
         `/customer/orders/${orderId}/prepay-info`,
       )
+      // Contestó tarde: habla de otro turno.
+      if (current.current !== turn) return
+      if (data.status && data.status !== 'awaiting_payment') {
+        setOverTurn(turn)
+        setInfo(null)
+        setProblem(null)
+        return
+      }
       const account = data.paymentQr?.accountNumber ?? data.yapeNumber
       if (account) setInfo(data)
       setProblem(account ? null : 'no-account')
     } catch {
       setProblem('unreachable')
     }
-  }, [orderId])
+  }, [orderId, turn])
 
   useEffect(() => {
+    void orderId
     setInfo(null)
     setProblem(null)
+  }, [orderId])
+  useEffect(() => {
     void reload()
   }, [reload])
 
@@ -69,5 +86,5 @@ export function usePrepayInfo(orderId: string | null): PrepayInfoView {
     }
   }, [missing, reload])
 
-  return { info, problem: info ? null : problem, reload }
+  return { info, problem: info ? null : problem, over: overTurn === turn, reload }
 }

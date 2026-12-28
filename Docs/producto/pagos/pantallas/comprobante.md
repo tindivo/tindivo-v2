@@ -54,7 +54,7 @@ Es la pantalla de la **captura obligatoria**: la del cliente no confiable, o la 
 | Imagen ilegible o muy pesada | «No pudimos leer esa imagen. Elige otra captura.» o «La imagen es demasiado pesada. Elige otra captura.» y «Elegir otra captura» | CUS-PAY-003 |
 | Android 8 con una foto HEIC | «No pudimos leer esa foto. Haz una captura de pantalla del pago y súbela de nuevo.» | CUS-PAY-003 |
 | Corte de red durante la subida (Android) | La app reintenta una vez sola; si vuelve a fallar: «No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.» | CUS-PAY-003, CUS-PAY-004 |
-| El pedido ya no espera pago | Se retira la pantalla y se refresca el seguimiento: «Tu pedido ya no está esperando el pago. Estamos actualizando su estado.» | CUS-PAY-001 |
+| El pedido ya no espera pago | Se retira la pantalla y se refresca el seguimiento: «Tu pedido ya no está esperando el pago. Estamos actualizando su estado.» | CUS-PAY-001, CA-PAY-13 |
 | Sin cuenta publicada | «Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.» | CUS-PAY-002 |
 
 ## Movimiento
