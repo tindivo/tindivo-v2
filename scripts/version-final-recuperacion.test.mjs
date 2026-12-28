@@ -50,6 +50,17 @@ test('recuperar termina con la confirmación apagada: encenderla es otro archivo
   })
 })
 
+test('con un «encender» viejo sin apagado posterior no se arma otro; tras apagar de nuevo, sí', () => {
+  const encender = armar('encender')
+  const apagar = armar('apagar')
+  conMigraciones({ '0318_a.sql': apagar, '0319_e.sql': encender }, (raiz) => {
+    assert.throws(() => armar('encender', raiz), /ya está la 0319 \(encender\)[\s\S]*git rm/)
+  })
+  conMigraciones({ '0318_a.sql': apagar, '0319_e.sql': encender, '0320_a.sql': apagar }, (raiz) => {
+    assert.ok(armar('encender', raiz))
+  })
+})
+
 test('sin decir que los motorizados ya renovaron su app, la orden de encender no escribe nada (CAX-A2-007)', () => {
   const script = fileURLToPath(new URL('./version-final-recuperacion.mjs', import.meta.url))
   const r = spawnSync(process.execPath, [script, 'armar', 'encender', '9999'], { encoding: 'utf8' })
@@ -58,13 +69,28 @@ test('sin decir que los motorizados ya renovaron su app, la orden de encender no
   assert.equal(r.stdout, '')
 })
 
+const SALIDA_DEL_FRENO = /<!-- salida-del-freno[\s\S]*?<!-- fin: salida-del-freno -->/
+
+test('las dos guías dicen lo mismo de cómo se sale del freno (CAX-A2-010)', () => {
+  const bloques = ['ventana-prod.md', 'revertir-la-version-final.md'].map(
+    (guia) => readFileSync(new URL(`../Docs/operacion/${guia}`, import.meta.url), 'utf8').match(SALIDA_DEL_FRENO)?.[0],
+  )
+  assert.ok(bloques[0])
+  assert.equal(bloques[1], bloques[0])
+})
+
 test('las órdenes `armar` de las guías, tal cual y en su orden, las acepta el script', () => {
   const repo = fileURLToPath(new URL('..', import.meta.url))
+  // En revertir-la-version-final.md, volver a encender sin haber revertido es otro camino: va detrás de `apagar`, no en la cadena.
+  const texto = (guia) => {
+    const t = readFileSync(join(repo, 'Docs/operacion', guia), 'utf8')
+    return guia === 'ventana-prod.md' ? t : t.replace(SALIDA_DEL_FRENO, '')
+  }
   const ordenes = (guia) =>
-    [...readFileSync(join(repo, 'Docs/operacion', guia), 'utf8').matchAll(/^ *node (scripts\/\S+) (armar .*?)\r?$/gm)].map(
+    [...texto(guia).matchAll(/^ *node (scripts\/\S+) (armar .*?)\r?$/gm)].map(
       (m) => [m[1], ...m[2].trim().split(/\s+/)],
     )
-  const guias = { 'revertir-la-version-final.md': MODOS, 'ventana-prod.md': ['apagar'] }
+  const guias = { 'revertir-la-version-final.md': MODOS, 'ventana-prod.md': ['apagar', 'encender'] }
   for (const [guia, modos] of Object.entries(guias)) {
     assert.deepEqual(ordenes(guia).map((o) => o[2]), modos, guia)
     // Una copia: `armar` escribe en `supabase/migrations`.
