@@ -135,6 +135,7 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `driver_businesses` | función | sin asignar |  |
 | `driver_courier_step` | función | sin asignar |  |
 | `driver_remit_courier_fee` | función | sin asignar |  |
+| `drop_push_of_signed_out_accounts` | función | notifications | 0315; la llama solo el trigger `trg_drop_push_of_signed_out_accounts` de `auth.sessions`: al cerrarse la última sesión de una cuenta quita sus registros de avisos sin sesión |
 | `effective_max_change` | función | sin asignar |  |
 | `enqueue_overdue_orders` | función | sin asignar |  |
 | `enqueue_queued_orders` | función | sin asignar |  |

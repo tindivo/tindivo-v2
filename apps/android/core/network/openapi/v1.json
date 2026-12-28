@@ -61,9 +61,10 @@
               "business_unavailable",
               "out_of_coverage",
               "cash_amount_invalid",
-              "payment_blocked"
+              "payment_blocked",
+              "total_changed"
             ],
-            "description": "Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que no la conoce la ignora. Valores conocidos: account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid, payment_blocked. Puede llegar uno nuevo; trátalo como desconocido."
+            "description": "Razón estable de un pedido rechazado (POST /customer/orders y /customer/checkout/quote), en cualquiera de sus respuestas de error (422 validation_error, 403 forbidden, 409 conflict). No sustituye a `code`. Un cliente que no la conoce la ignora. Valores conocidos: account_blocked, prepay_required, item_unavailable, business_unavailable, out_of_coverage, cash_amount_invalid, payment_blocked, total_changed. Puede llegar uno nuevo; trátalo como desconocido."
           },
           "detail": {
             "type": "string"
@@ -3740,6 +3741,11 @@
                       "now",
                       "later"
                     ]
+                  },
+                  "expectedTotal": {
+                    "description": "El `total` de la última cotización, tal cual, p. ej. `\"32.50\"`. Si el total de ahora es otro, más alto o más bajo, responde 409 `conflict` con `reason: total_changed` y no crea nada: hay que cotizar y confirmar otra vez, y vale la misma `Idempotency-Key`. Sin este campo el pedido se crea con el total de ahora. No cuenta para decidir si una clave repetida trae el mismo pedido.",
+                    "type": "string",
+                    "pattern": "^\\d{1,8}\\.\\d{2}$"
                   },
                   "items": {
                     "minItems": 1,

@@ -6,7 +6,8 @@ Runbook de los plazos de conservación que fijó Jesús el 2026-11-12. La polít
 promete lo que esta página describe como **automático** o como **procedimiento manual con
 responsable**. Si un plazo estuviera en «pendiente de decisión», la política no puede prometerlo todavía (hoy no hay ninguno).
 
-- Mecanismo: migraciones `supabase/migrations/0284_los_datos_tienen_plazo_de_conservacion.sql` y `0285_la_caja_y_los_reclamos_tienen_plazo_de_conservacion.sql` (esta, de dinero) y `0286_el_antifraude_solo_cuenta_lo_de_los_ultimos_24_meses.sql`,
+- Mecanismo: migraciones `supabase/migrations/0284_los_datos_tienen_plazo_de_conservacion.sql` y `0285_la_caja_y_los_reclamos_tienen_plazo_de_conservacion.sql` (esta, de dinero), `0286_el_antifraude_solo_cuenta_lo_de_los_ultimos_24_meses.sql` y
+  `0314_retention_waits_for_open_money.sql` (de dinero: la purga espera a que el dinero esté cerrado),
   módulo `packages/backend/src/modules/retention/` (`applyRetentionPolicy`) y job Inngest
   `apply-data-retention-cron` (`apps/api/lib/inngest/functions.ts`), todos los días a las **04:45 de
   Lima**. La purga de comprobantes de cuentas borradas (0269, 90 días) es otro job, a las 04:30.
@@ -16,20 +17,28 @@ responsable**. Si un plazo estuviera en «pendiente de decisión», la política
   plazo); lo del mismo día de corte se queda hasta el día siguiente.
 - Ninguna purga toca importes, estados ni fechas de negocio, ni borra filas de dinero (invariante 9). El plazo de caja está en años (`cashRecordsYears`, 1 a 100).
 
+- **La evidencia espera al dinero (0314, CAX-BS-001).** El plazo se cuenta desde lo último que pasó, no desde que se creó la
+  fila, y no corre mientras el pedido tenga una devolución (`refund_charge` en `business_charges`) por cobrar al negocio.
+  Cobrada, cuenta desde el cobro. Una comisión o un delivery pendientes no la retienen. **Pendiente de revisión de Jesús.**
+- **Excepción: una cuenta borrada.** Lo anterior vale para reclamos, reportes y caja. La purga de comprobantes de cuentas
+  borradas (0269) no mira el dinero: a los 90 días borra el comprobante de pago del cliente aunque ese pedido tenga una
+  devolución por cobrar o un reclamo pendiente. El importe y el estado se quedan. Cambiarlo lo decide Jesús: es lo prometido
+  al cliente.
+
 ## Tabla de plazos
 
 | Dato | Tabla y columnas | Plazo y desde cuándo | Qué pasa | Estado |
 |---|---|---|---|---|
 | Comentario de una reseña | `order_reviews.comment` | Al borrar la cuenta | Se borra; quedan nota y etiquetas, sin autor | Automático (`delete_customer_account`, 0284) |
-| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde el borrado | Se borran archivo y referencia | Automático (0269, 04:30) |
+| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde el borrado | Se borran archivo y referencia, también en `reports.evidence_url`, aunque haya una devolución por cobrar | Automático (0269, 04:30) |
 | Incidentes antifraude revisados | `customer_incidents`: teléfono, referencia, descripción, `customer_user_id` | 24 meses desde el hecho o su revisión (lo más reciente) | Se anonimizan; el teléfono queda como `eliminado` (la columna no admite NULL). Un incidente sin revisar no se toca | Automático (`anonymize_old_customer_incidents`) |
-| Reportes cerrados | `reports`: teléfono, descripción, nota de resolución, `customer_user_id`, evidencia | 24 meses desde el hecho, la resolución o la devolución (lo más reciente) | Se anonimizan. La base va primero: en una transacción se quita la referencia y se inscribe la ruta de la imagen en una lápida; Storage se borra después, desde la lápida, salvo que otra fila use el archivo. Un reporte abierto, una apelación pendiente o en revisión y una devolución pendiente no se tocan. `refund_proof_path` se conserva (comprobante de dinero) | Automático (`list_report_retention_due` → `report_retention_apply` → borrado desde la lápida) |
+| Reportes cerrados | `reports`: teléfono, descripción, nota de resolución, `customer_user_id`, evidencia | 24 meses desde el hecho, la resolución, la devolución o su cobro al negocio (lo más reciente) | Se anonimizan. La base va primero: en una transacción se quita la referencia y se inscribe la ruta de la imagen en una lápida; Storage se borra después, desde la lápida, salvo que otra fila use el archivo. Un reporte abierto, una apelación pendiente o en revisión, una devolución pendiente y una que el negocio todavía debe no se tocan. `refund_proof_path` se conserva (comprobante de dinero) | Automático (`list_report_retention_due` → `report_retention_apply` → borrado desde la lápida) |
 | Restricciones del número levantadas o vencidas | `phone_restrictions` | 24 meses desde `lifted_at` o `until` (el más tardío) | Se eliminan. Una restricción activa nunca se toca | Automático (`purge_old_phone_restrictions`) |
 | Eventos de la tienda | `store_events` | 13 meses desde `created_at` | Se eliminan | Automático (`purge_old_store_events`) |
 | Registro de envío de avisos | `push_delivery_log` | 13 meses desde `at` | Se eliminan | Automático (`purge_old_push_delivery_log`) |
 | Alertas de administración resueltas | `admin_alerts` | 13 meses desde `resolved_at` | Se eliminan; una alerta sin resolver no se toca | Automático (`purge_old_admin_alerts`) |
-| Notas de liquidaciones de caja | `cash_settlements.dispute_note`, `resolution_note` | 5 años desde el 1 de enero siguiente a `created_at` (hora de Lima) | Se borran las notas; importes, estado y fechas se quedan. Una liquidación en disputa no se toca | Automático (`anonymize_old_cash_settlement_notes`, 0285; **pendiente de revisión de Jesús**) |
-| Reclamos económicos antifraude | `fraud_coverage_claims`: `reason`, `resolution_note`, `evidence_url` | 5 años desde el 1 de enero siguiente a `created_at` (hora de Lima) | El motivo queda como `Dato eliminado`, se borran nota e imagen (la base primero, Storage después desde la lápida); el importe y el estado se quedan. Un reclamo pendiente no se toca | Automático (`list_fraud_claim_retention_due` → `fraud_claim_retention_apply` → borrado desde la lápida, 0285; **pendiente de revisión de Jesús**) |
+| Notas de liquidaciones de caja | `cash_settlements.dispute_note`, `resolution_note` | 5 años desde el 1 de enero siguiente a lo más reciente entre `created_at`, la disputa, la confirmación y la resolución (hora de Lima) | Se borran las notas; importes, estado y fechas se quedan. Una liquidación sin cerrar o en disputa no se toca | Automático (`anonymize_old_cash_settlement_notes`, 0285 y 0314; **pendiente de revisión de Jesús**) |
+| Reclamos económicos antifraude | `fraud_coverage_claims`: `reason`, `resolution_note`, `evidence_url` | 5 años desde el 1 de enero siguiente a lo más reciente entre `created_at`, `resolved_at` y el cobro de la devolución (hora de Lima) | El motivo queda como `Dato eliminado`, se borran nota e imagen (la base primero, Storage después desde la lápida); el importe y el estado se quedan. Un reclamo pendiente, o con su devolución por cobrar, no se toca | Automático (`list_fraud_claim_retention_due` → `fraud_claim_retention_apply` → borrado desde la lápida, 0285 y 0314; **pendiente de revisión de Jesús**) |
 | Strikes antifraude | `customer_strikes` | 24 meses desde `created_at` (`strikesMonths`) | Dejan de contar para el prepago y se anonimizan: teléfono → `eliminado`, sin referencia, coordenadas, cuenta ni pedido | Automático (`anonymize_old_customer_strikes`, 0286) |
 | Directorio de la cajera | `address_directory` | 24 meses sin uso: lo último entre `last_used_at`, `updated_at` y `created_at` (`addressDirectoryMonths`) | Deja de hacer «confiable» al número y se elimina; los pedidos no se pierden (`ON DELETE SET NULL`) | Automático (`purge_old_address_directory`, 0286) |
 | Historial de dueños del número | `phone_assignments` y sus `phone_transfer_challenges` | 24 meses desde `ended_at` (`phoneAssignmentsMonths`) | La asignación terminada deja de contar y se elimina con sus desafíos. Una asignación abierta nunca se toca | Automático (`purge_old_phone_assignments`, 0286) |
@@ -120,5 +129,6 @@ la base de Tindivo.
    ```
    El job procesa como mucho 10 000 filas por categoría de lote y 1000 reportes por corrida: el primer
    día en producción puede quedar resto, que sale en los días siguientes.
-5. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts` (base local, `pnpm db:cycle`)
+5. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts` y
+   `apps/api/lib/__tests__/retention-open-money.integration.test.ts` (base local, `pnpm db:cycle`)
    y `packages/backend/src/modules/retention/application/apply-retention-policy.test.ts`.

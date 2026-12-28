@@ -26,9 +26,15 @@
  *        lectura y el primer DCL no entra nadie; si lo estaban cambiando ya, aborta entero o falla por su límite.
  *   K11 · la 0307 no captura una preimagen que otro cambie antes de su REVOKE.
  *   K12 · la 0307 solo guarda lo que tomó: si mientras corre otra sesión crea, borra o renombra una tabla o una vista,
- *        aunque no haya confirmado, aborta entera; al repetirla entra todo.
+ *        aunque no haya confirmado, aborta entera; al repetirla entra todo. Lo creado tras el último control no se puede
+ *        frenar: lo encuentra la consulta de `deploy.md`.
  *   K13 · la 0307 se niega si hay permisos de escritura por columna, que no guarda, o si al terminar `anon` o
  *        `authenticated` siguen escribiendo en algo que no es una de las diez excepciones.
+ *   K14 · un permiso por columna que otra sesión da mientras corre la 0307 o su rollback no se pierde en silencio: o ya
+ *        estaba y aborta entera, o espera y falla él. Tomar las columnas no cambia ningún permiso ni frena a quien lee o
+ *        escribe datos.
+ *   K15 · la 0307 se niega si los privilegios por defecto de `postgres`, globales o en `public`, seguirían dando escritura
+ *        a los clientes en las tablas nuevas.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -693,6 +699,208 @@ describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', (
     })
   })
 
+  describe('K14. permisos por columna que otra sesión da a la vez', () => {
+    const DAR = 'GRANT UPDATE (customer_name) ON public.orders TO authenticated;'
+    const QUITAR = 'REVOKE UPDATE (customer_name) ON public.orders FROM authenticated;'
+    const TIENE = `SELECT 'COL|' || has_column_privilege('authenticated', 'public.orders', 'customer_name', 'UPDATE');`
+    /** Repetir la 0307 sobre la base al día no cambia nada: aquí sí se confirma, que es donde se perdía el permiso. */
+    const confirmada = (app: string, sql: string) =>
+      psql(`BEGIN; SET LOCAL application_name = '${app}'; ${sql} COMMIT;`)
+    const DURMIENDO = 'SELECT pg_sleep(3);'
+
+    afterEach(async () => {
+      expect((await psql(QUITAR)).code).toBe(0)
+    })
+
+    it.each([
+      [
+        'entre el control de columnas y el REVOKE',
+        () =>
+          conPausa(
+            migracion('0307'),
+            'revoke insert, update, delete, truncate on all tables in schema public from anon;',
+            DURMIENDO,
+          ),
+      ],
+      ['entre el último control y el COMMIT', () => `${migracion('0307')} ${DURMIENDO}`],
+    ])(
+      'K14a. dado %s: no se confirma uno que se vaya a perder',
+      async (_caso, sql) => {
+        const aplicar = confirmada('k14a', sql())
+        await dormida('k14a')
+        const otra = await psql(DAR)
+        const r = await aplicar
+        expect(r.code, r.stderr).toBe(0)
+        // Confirmado y conservado, o rechazado: nunca «dado» para quien lo dio y borrado por la 0307.
+        const [queda] = await valor(TIENE)
+        expect({ dado: otra.code === 0, queda }).toEqual({ dado: false, queda: 'COL|false' })
+        expect(otra.stderr).toMatch(/tuple concurrently updated/)
+        expect(otra.ms, 'no esperó').toBeGreaterThan(1500)
+        // Repetido después, entra.
+        expect((await psql(DAR)).code).toBe(0)
+        expect(await valor(TIENE)).toEqual(['COL|true'])
+      },
+      40_000,
+    )
+
+    it('K14b. dado antes y confirmado mientras la 0307 lo espera: aborta entera, el permiso se queda y al repetirla lo nombra', async () => {
+      const { terminado } = await sesionRetenida('k14b', DAR)
+      const r = await confirmada('k14b-2', migracion('0307'))
+      await terminado
+      expect(r.code, 'debió abortar').not.toBe(0)
+      expect(r.stderr).toMatch(/tuple concurrently updated/)
+      expect(await valor(TIENE)).toEqual(['COL|true'])
+      const otra = await ensayo(migracion('0307'))
+      expect(otra.code).not.toBe(0)
+      expect(otra.stderr).toMatch(/0307: .*por columna.*public\.orders\.customer_name/)
+    }, 40_000)
+
+    it('K14c. sin confirmar durante más de 10 s: la 0307 falla por su límite', async () => {
+      const { terminado } = await sesionRetenida('k14c', `${DAR} SELECT pg_sleep(13);`, 'ROLLBACK')
+      const r = await ensayo(migracion('0307'))
+      await terminado
+      expect(r.code, 'debió fallar por sí sola').not.toBe(0)
+      expect(r.stderr).toMatch(/lock timeout/i)
+      expect(r.ms).toBeLessThan(13_000)
+    }, 40_000)
+
+    it('K14d. tomar las columnas deja cada permiso exactamente igual, también los del dueño y los de columnas del sistema', async () => {
+      const FOTO = `SELECT 'ACL|' || md5(string_agg(concat_ws(' ', a.attrelid, a.attnum, a.attacl::text), ',' ORDER BY a.attrelid, a.attnum))
+          || '|' || count(a.attacl)
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f');`
+      const r = await ensayo(
+        `CREATE TABLE public."K14 rara" (id int, "Con Mayúsculas" text, del_duenio text, con_opcion text, quitada int);
+         ALTER TABLE public."K14 rara" DROP COLUMN quitada;
+         GRANT SELECT (del_duenio), UPDATE (del_duenio) ON public."K14 rara" TO postgres;
+         GRANT SELECT (con_opcion) ON public."K14 rara" TO service_role WITH GRANT OPTION;
+         GRANT SELECT ("Con Mayúsculas", ctid) ON public."K14 rara" TO anon;
+         CREATE VIEW public.k14_vista WITH (security_invoker = true) AS SELECT id FROM public."K14 rara";
+         GRANT SELECT (id) ON public.k14_vista TO anon;`,
+        FOTO,
+        migracion('0307'),
+        FOTO,
+      )
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toHaveLength(2)
+      expect(r.lineas[1]).toBe(r.lineas[0])
+      expect(Number(r.lineas[0]?.split('|')[2])).toBeGreaterThanOrEqual(5)
+    })
+
+    it('K14e. con las columnas tomadas, leer y escribir datos no espera', async () => {
+      const aplicar = ensayo(`SET LOCAL application_name = 'k14e';`, migracion('0307'), DURMIENDO)
+      await dormida('k14e')
+      const datos = await psql(`BEGIN;
+        SELECT count(*) >= 0 FROM public.orders;
+        UPDATE public.app_settings SET value = value WHERE key = 'timers';
+        INSERT INTO public.creation_idempotency (user_id, scope, key, request_hash)
+          VALUES ('${FIXTURES.CUSTOMER_USER_ID}', 'create_order', '${crypto.randomUUID()}', 'k');
+        ROLLBACK;`)
+      const r = await aplicar
+      expect(r.code, r.stderr).toBe(0)
+      expect(datos.code, datos.stderr).toBe(0)
+      expect(datos.ms, 'esperó a la 0307').toBeLessThan(1500)
+    }, 40_000)
+
+    it('K14f. una columna renombrada entre leerla y tomarla: aborta entera', async () => {
+      expect((await psql('CREATE TABLE public.k14_nueva (a int, b int);')).code).toBe(0)
+      try {
+        const aplicar = ensayo(
+          `SET LOCAL application_name = 'k14f';`,
+          conPausa(
+            migracion('0307'),
+            "  execute format('grant select (%s) on table %s to %s', v_todas, v_rel, v_dueno);",
+            "  if v_rel = 'public.k14_nueva' then perform pg_sleep(3); end if;",
+          ),
+        )
+        await dormida('k14f')
+        // Los nombres siguen existiendo, pero son otras columnas.
+        const otra = await psql(`BEGIN; ALTER TABLE public.k14_nueva RENAME a TO c;
+          ALTER TABLE public.k14_nueva RENAME b TO a; ALTER TABLE public.k14_nueva RENAME c TO b; COMMIT;`)
+        const r = await aplicar
+        expect(otra.code, otra.stderr).toBe(0)
+        expect(r.code, 'debió abortar entera').not.toBe(0)
+        expect(r.stderr).toMatch(
+          /cambiaron los permisos por columna de public\.k14_nueva|tuple concurrently updated/,
+        )
+      } finally {
+        expect((await psql('DROP TABLE public.k14_nueva;')).code).toBe(0)
+      }
+    }, 40_000)
+
+    it('K14g. el rollback conserva un permiso por columna dado después de la 0307', async () => {
+      const r = await ensayo(DAR, rollback('0307'), TIENE)
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual(['COL|true'])
+      expect(r.stderr).toMatch(/escritura de (public\.)?orders cambiaron después; se conserva/)
+    })
+
+    it('K14h. dado entre que el rollback lee la tabla y su REVOKE: espera y se conserva', async () => {
+      const aplicar = ensayo(
+        `SET LOCAL application_name = 'k14h';`,
+        conPausa(
+          rollback('0307'),
+          TABLA.marca,
+          "    IF v_rel = 'public.orders'::regclass THEN PERFORM pg_sleep(3); END IF;",
+        ),
+      )
+      await dormida('k14h')
+      const otra = await psql(DAR)
+      const r = await aplicar
+      expect(r.code, r.stderr).toBe(0)
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(otra.ms, 'confirmó entre la lectura y el REVOKE').toBeGreaterThan(1500)
+      expect(await valor(TIENE)).toEqual(['COL|true'])
+    }, 40_000)
+  })
+
+  it('K14i. el rollback repone también cuando antes no había privilegios por defecto', async () => {
+    const r = await ensayo(
+      `UPDATE public.migration_preimages SET existed = false, value = NULL
+         WHERE migration = '0307' AND item = 'default_acl:postgres:public:r';`,
+      rollback('0307'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+  })
+
+  describe('K15. privilegios por defecto que abrirían las tablas nuevas (CAX-AI-001)', () => {
+    const GLOBAL = 'ALTER DEFAULT PRIVILEGES FOR ROLE postgres'
+    /** La primera consulta de `deploy.md` §0.2 sobre los privilegios por defecto, tal cual está escrita. */
+    const guia = readFileSync(join(SUPABASE_DIR, '../Docs/operacion/deploy.md'), 'utf8')
+    const consulta = guia.split('-- Privilegios por defecto')[1]?.split('```')[0] ?? ''
+    const consultaPrevia = `-- ${consulta}`
+
+    it.each([
+      ['globales para authenticated', `${GLOBAL} GRANT INSERT ON TABLES TO authenticated;`],
+      ['globales para anon', `${GLOBAL} GRANT TRUNCATE ON TABLES TO anon;`],
+      ['globales para PUBLIC', `${GLOBAL} GRANT UPDATE ON TABLES TO PUBLIC;`],
+      ['de `public` para PUBLIC', `${GLOBAL} IN SCHEMA public GRANT DELETE ON TABLES TO PUBLIC;`],
+    ])('K15a. %s: una tabla nueva nacería abierta, así que se niega y la consulta previa lo ve', async (_caso, abrir) => {
+      const r = await ensayo(abrir, consultaPrevia, migracion('0307'))
+      expect(r.code, 'debió negarse').not.toBe(0)
+      expect(r.stderr).toMatch(/0307: los privilegios por defecto de postgres/)
+      expect(r.lineas).toHaveLength(1)
+
+      // El daño que evita: sin la negativa, esto es lo que recibe la tabla siguiente.
+      const abierta = await ensayo(
+        `${abrir} CREATE TABLE public.k15_nueva (id int);`,
+        `SELECT 'ABIERTA|' || bool_or(has_table_privilege(rol, 'public.k15_nueva', p))
+           FROM unnest(ARRAY['anon', 'authenticated']) rol, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) p;`,
+      )
+      expect(abierta.lineas).toEqual(['ABIERTA|true'])
+    })
+
+    it('K15b. los globales de lectura, o de escritura para service_role, no estorban; sin ellos la consulta sale vacía', async () => {
+      const r = await ensayo(
+        `${GLOBAL} GRANT SELECT ON TABLES TO anon; ${GLOBAL} GRANT INSERT ON TABLES TO service_role;`,
+        consultaPrevia,
+        migracion('0307'),
+      )
+      expect(r.code, r.stderr).toBe(0)
+      expect(r.lineas).toEqual([])
+    })
+  })
+
   describe('K12. tablas y vistas que aparecen, desaparecen o cambian de nombre mientras corre la 0307', () => {
     const SIN_PREIMAGEN = `DELETE FROM public.migration_preimages WHERE migration = '0307';`
     const TRAS_ENUMERAR =
@@ -827,6 +1035,23 @@ describe('permisos que otra sesión cambia a la vez (CAX-A2-003 y CAX-A-005)', (
       },
       40_000,
     )
+
+    it('K12f. LÍMITE: una tabla creada entre el último control y el COMMIT no espera; la encuentra la consulta de después', async () => {
+      const despues = readFileSync(join(SUPABASE_DIR, '../Docs/operacion/deploy.md'), 'utf8')
+        .split('**Después del push**')[1]
+        ?.split('```sql')[1]
+        ?.split('```')[0]
+      const aplicar = psql(
+        `BEGIN; SET LOCAL application_name = 'k12f'; ${migracion('0307')} SELECT pg_sleep(3); COMMIT;`,
+      )
+      await dormida('k12f')
+      const otra = await psql('CREATE TABLE public.k12_nueva (id int);')
+      const r = await aplicar
+      expect(otra.code, otra.stderr).toBe(0)
+      expect(otra.ms, 'esperó: el límite declarado en la 0307 ya no existe').toBeLessThan(1500)
+      expect(r.code, r.stderr).toBe(0)
+      expect((await valor(despues ?? '')).map((l) => l.split('|')[0])).toEqual(['k12_nueva'])
+    }, 40_000)
 
     it('K12e. el rollback tampoco repone permisos si le cambian la tabla antes de tomarla', async () => {
       expect((await psql('CREATE TABLE public.k12_nueva (id int);')).code).toBe(0)

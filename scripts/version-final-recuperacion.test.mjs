@@ -114,6 +114,18 @@ for (const { numero, nombre, suyo, retoque } of [
     suyo: /apply_order_transfer|driver_courier_step/,
     retoque: 'grant execute on function public.apply_order_transfer to authenticated;',
   },
+  {
+    numero: '0314',
+    nombre: '0314_retention_waits_for_open_money.sql',
+    suyo: /retention_\w+_due|retention_refund_open|anonymize_old_cash_settlement_notes/,
+    retoque: 'grant execute on function public.retention_refund_open to authenticated;',
+  },
+  {
+    numero: '0315',
+    nombre: '0315_a_signed_out_account_keeps_no_push.sql',
+    suyo: /drop_push_of_signed_out_accounts/,
+    retoque: 'grant execute on function public.drop_push_of_signed_out_accounts to authenticated;',
+  },
 ]) {
   test(`la ${numero} ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse`, () => {
     const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')

@@ -30,16 +30,23 @@
 --       updated»): nadie pisa a nadie en silencio. Cada espera tiene 10 s como mucho; si no entra,
 --       falla sin cambiar nada y se repite el push.
 --       Cada tabla se guarda en cuanto se toma, y solo esas (CAX-A-005). Ya tomada, no cambia de nombre, de dueño ni de
---       permisos de tabla hasta el final. Falla entera, y se repite, si al llegar al control del final ve en `public` una
+--       permisos hasta el final. Falla entera, y se repite, si al llegar al control del final ve en `public` una
 --       tabla o vista que no tomó, o a otra sesión creando algo.
+--       Los permisos por columna viven en otra fila, la de cada columna en `pg_attribute`, y el REVOKE de tabla los borra.
+--       También se toman todas: se da al dueño un SELECT por columna y se le quita, y cada permiso queda igual que estaba.
+--       Con eso, uno confirmado antes se ve en el control de abajo, y uno que llegue después espera y falla él. No frena a
+--       quien lee o escribe datos; sí, hasta el final, a quien cambie la definición de esas tablas.
 --       También se niega, y ahí no basta con repetir:
 --         · si `anon` o `authenticated` tienen INSERT o UPDATE sobre columnas sueltas: el REVOKE de tabla los borra y la
 --           preimagen no los guarda;
 --         · si al terminar siguen pudiendo escribir en algo que no es una de las diez tablas del punto 2: una tabla de
---           otro dueño, donde el REVOKE solo da un WARNING, o un permiso dado a PUBLIC.
---       LO QUE NO CUBRE: lo que otra sesión haga entre ese control y el COMMIT, y un permiso por columna dado entre su
---       control y el REVOKE. Son instantes, pero nada los bloquea: las consultas de antes y después del push están en
---       `Docs/operacion/deploy.md` §0.2.
+--           otro dueño, donde el REVOKE solo da un WARNING, o un permiso dado a PUBLIC;
+--         · si los privilegios por defecto de `postgres` seguirían dando escritura a los clientes en una tabla nueva: los
+--           globales, que se suman a los de `public` y valen en todos los esquemas, o los de `public` dados a PUBLIC. No se
+--           quitan aquí porque cambiarían otros esquemas (CAX-AI-001).
+--       LO QUE NO CUBRE: una tabla o vista que otra sesión cree entre el control del final y el COMMIT. Es un instante, pero
+--       `postgres` no puede impedir que se cree. No pierde ningún permiso, porque el REVOKE ya pasó, pero nace abierta: la
+--       encuentra la consulta de después del push (`Docs/operacion/deploy.md` §0.2).
 --   1 · `anon` y `authenticated` pierden INSERT, UPDATE, DELETE y TRUNCATE en todas las tablas de
 --       `public`.
 --   2 · `authenticated` recupera INSERT, UPDATE y DELETE solo en las tablas donde hay una política
@@ -71,6 +78,51 @@
 -- =============================================================================
 
 -- 0 · Preimagen (antes de cualquier REVOKE), con cada permiso ya tomado.
+-- Toma hasta el COMMIT la fila de cada columna de una tabla que ya se tomó. PostgreSQL no escribe la fila si el permiso
+-- queda vacío y ya lo estaba; por eso primero da y luego quita. Una columna no se puede añadir a una tabla ya tomada.
+create or replace function pg_temp.tomar_columnas_0307(p_rel oid) returns void
+  language plpgsql set search_path = ''
+as $$
+declare
+  v_rel    text := p_rel::regclass::text;
+  v_dueno  regrole;
+  v_antes  jsonb;
+  v_todas  text;
+  v_quitar text;
+begin
+  select c.relowner::regrole into v_dueno from pg_catalog.pg_class c where c.oid = p_rel;
+  -- En una tabla de otro dueño el REVOKE no quita nada, así que no hay nada que perder.
+  if not pg_catalog.pg_has_role(current_user, v_dueno, 'USAGE') then
+    return;
+  end if;
+
+  select jsonb_object_agg(a.attnum, jsonb_build_array(a.attname, a.attacl::text[])),
+         string_agg(format('%I', a.attname), ', '),
+         string_agg(format('%I', a.attname), ', ') filter (where not exists (
+           select 1 from pg_catalog.aclexplode(a.attacl) x where x.grantee = v_dueno and x.privilege_type = 'SELECT'))
+    into v_antes, v_todas, v_quitar
+    from pg_catalog.pg_attribute a where a.attrelid = p_rel and not a.attisdropped;
+  if v_todas is null then
+    return;
+  end if;
+
+  execute format('grant select (%s) on table %s to %s', v_todas, v_rel, v_dueno);
+  if v_quitar is not null then
+    execute format('revoke select (%s) on table %s from %s', v_quitar, v_rel, v_dueno);
+  end if;
+
+  -- Todas quedaron escritas por esta transacción, como la fila de su tabla, y con lo mismo que tenían.
+  if exists (select 1 from pg_catalog.pg_attribute a
+              where a.attrelid = p_rel and not a.attisdropped
+                and a.xmin <> (select c.xmin from pg_catalog.pg_class c where c.oid = p_rel))
+     or v_antes is distinct from (
+       select jsonb_object_agg(a.attnum, jsonb_build_array(a.attname, a.attacl::text[]))
+         from pg_catalog.pg_attribute a where a.attrelid = p_rel and not a.attisdropped) then
+    raise exception '0307: cambiaron los permisos por columna de % mientras se tomaban. No se cambió nada: repítelo.', v_rel;
+  end if;
+end
+$$;
+
 do $tomar$
 declare
   r record;
@@ -90,6 +142,7 @@ begin
     if not found then
       raise exception '0307: % cambió mientras se aplicaba esta migración. Repite el push.', r.rel;
     end if;
+    perform pg_temp.tomar_columnas_0307(r.oid);
     v_tomadas := v_tomadas || r.oid;
     insert into public.migration_preimages (migration, item, existed, value)
     select '0307', 'relacl:' || r.rel, true, to_jsonb(c.relacl::text[]) from pg_class c where c.oid = r.oid
@@ -100,6 +153,7 @@ begin
   alter default privileges for role postgres in schema public grant select on tables to postgres;
 end
 $tomar$;
+drop function pg_temp.tomar_columnas_0307(oid);
 
 insert into public.migration_preimages (migration, item, existed, value)
 select '0307', 'default_acl:postgres:public:r', d.defaclacl is not null, to_jsonb(d.defaclacl::text[])
@@ -170,6 +224,7 @@ do $check$
 declare
   v_sin text;
   v_abiertas text;
+  v_por_defecto text;
 begin
   -- Primero, lo que otra sesión está creando sin confirmar: no se ve, pero quien crea en un esquema lo tiene bloqueado
   -- hasta que termina. Lo que haya confirmado antes de esta mirada lo ve la siguiente.
@@ -205,6 +260,20 @@ begin
      and not (r.rol = 'authenticated' and p.permiso = 'INSERT' and c.relname = 'order_review_dismissals');
   if v_abiertas is not null then
     raise exception '0307: %: anon o authenticated siguen con escritura directa después del REVOKE. O la tabla es de otro dueño, o el permiso viene de PUBLIC. No basta con repetir el push: ciérralo antes (Docs/operacion/deploy.md §0.2).', v_abiertas;
+  end if;
+
+  -- Una tabla nueva de `postgres` en `public` suma los privilegios por defecto globales (0) y los de ese esquema.
+  select string_agg(format('%s a %s (%s)', x.privilege_type,
+                           case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end,
+                           case when d.defaclnamespace = 0 then 'global' else 'en public' end), ', ') into v_por_defecto
+    from pg_default_acl d
+    cross join lateral aclexplode(d.defaclacl) x
+   where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
+     and d.defaclnamespace in (0, 'public'::regnamespace)
+     and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole)
+     and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');
+  if v_por_defecto is not null then
+    raise exception '0307: los privilegios por defecto de postgres seguirían dando escritura a los clientes en cada tabla nueva: %. No se cambió nada. No basta con repetir el push: decide cada uno y quítalo antes (Docs/operacion/deploy.md §0.2).', v_por_defecto;
   end if;
 end
 $check$;

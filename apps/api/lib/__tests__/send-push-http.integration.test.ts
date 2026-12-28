@@ -923,4 +923,73 @@ describe.skipIf(!ENABLED)('send-push · HTTP real contra la Edge Function servid
     }
     expect(await claimedAt(id)).toBeNull()
   })
+
+  // ── CAX-B-009 (0315) y CAX-BS-002 ──────────────────────────────────────────
+  it('un aparato perdido con un registro sin sesión no recibe después de «cerrar en todos», aunque la baja no llegara; otra cuenta sí, y de su fallo no queda texto', async () => {
+    await setCut(iso(-5 * MIN))
+    const secreto = `credencial-sintetica-${crypto.randomUUID()}`
+    const cuentas = [
+      await seedPrepaidOrder({ status: 'pending_acceptance' }),
+      await seedPrepaidOrder({ status: 'pending_acceptance' }),
+    ] as const
+    const abrir = async (userId: string) => {
+      const { data } = await localClient.auth.admin.getUserById(userId)
+      const cliente = createClient(BASE, ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+      const { error } = await cliente.auth.signInWithPassword({
+        email: data.user?.email ?? '',
+        password: 'test-password-12345',
+      })
+      expect(error).toBeNull()
+      return cliente
+    }
+    const avisar = async (orderId: string) => {
+      const id = await track(await insertEvent({ eventType: 'OrderCreated', aggregateId: orderId }))
+      const r = await post({ event_id: id })
+      expect(r.status).toBe(200)
+      return r.json
+    }
+    try {
+      for (const c of cuentas) {
+        await abrir(c.userId)
+        const { error } = await localClient.from('push_subscriptions').insert({
+          user_id: c.userId,
+          endpoint: `http://127.0.0.1:9/${secreto}`,
+          p256dh:
+            'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM',
+          auth: 'tBHItJI5svbpez7KI4CCXg',
+        })
+        expect(error).toBeNull()
+        expect(await avisar(c.orderId)).toMatchObject({ recipients: 1, sent: 0, failed: 1 })
+      }
+
+      // «Cerrar en todos» desde otro aparato, sin la baja previa.
+      const otro = await abrir(cuentas[0].userId)
+      expect((await otro.auth.signOut({ scope: 'global' })).error).toBeNull()
+
+      expect(await avisar(cuentas[0].orderId)).toMatchObject({ recipients: 1, sent: 0, failed: 0 })
+      expect(await avisar(cuentas[1].orderId)).toMatchObject({ recipients: 1, sent: 0, failed: 1 })
+
+      const { data: filas } = await localClient
+        .from('push_delivery_log')
+        .select('error_message,error_code')
+        .eq('status', 'error')
+        .order('at', { ascending: false })
+        .limit(3)
+      expect(filas).toHaveLength(3)
+      for (const f of filas ?? []) {
+        expect(f.error_code).toBeNull()
+        expect(f.error_message).toMatch(/^otro sin_respuesta [A-Za-z_]+$/)
+      }
+      const registro = execFileSync(
+        'bash',
+        ['-c', 'docker logs --since 2m supabase_edge_runtime_zpnipajgwfthxhdtzhly 2>&1'],
+        { encoding: 'utf8' },
+      )
+      expect(registro).not.toContain(secreto)
+    } finally {
+      for (const c of cuentas) await cleanup(c)
+    }
+  })
 })

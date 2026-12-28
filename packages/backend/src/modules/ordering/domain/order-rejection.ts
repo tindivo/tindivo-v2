@@ -53,6 +53,20 @@ export function orderRejectionReason(message: string): ProblemReason | undefined
   return undefined
 }
 
+const TOTAL_CHANGED = /^total_changed:(\d+\.\d{2})$/
+
+/**
+ * El total de ahora si `create_order_idempotently` no creó el pedido porque ya no es el que el cliente confirmó (0316:
+ * P0001 `total_changed` con `detail = 'total_changed:<total>'`); si no, `undefined`.
+ */
+export function changedTotal(error: {
+  message: string
+  details?: string | null
+}): string | undefined {
+  if (error.message !== 'total_changed') return undefined
+  return TOTAL_CHANGED.exec(error.details ?? '')?.[1]
+}
+
 const PAYMENT_BLOCK = /^payment_block:([A-Za-z0-9]+)$/
 
 /**

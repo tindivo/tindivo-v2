@@ -54,6 +54,9 @@ export const PROBLEM_REASONS = [
   // PB-1 (0304): un pedido cancelado por el 2.º rechazo del comprobante sigue sin resolverse; va con `conflict` (409)
   // y con `blockingShortId`, el pedido que hay que resolver.
   'payment_blocked',
+  // C1C-002 (0316): con `expectedTotal`, el total de ahora es otro. No se creó nada: se cotiza y se confirma otra vez. Va
+  // con `conflict` (409).
+  'total_changed',
 ] as const
 export type ProblemReason = (typeof PROBLEM_REASONS)[number]
 
