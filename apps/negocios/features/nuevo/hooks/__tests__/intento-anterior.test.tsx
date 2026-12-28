@@ -238,6 +238,22 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
     expect(await enviar(abrir(), { name: 'Otro vecino' })).toContain('no sabemos si entró')
   })
 
+  it('se pregunta por ella a cada cuenta y a cada cliente, y no por corregir un dato', async () => {
+    formatos[0]?.[1]()
+    await recargar()
+    expect(await enviar(abrir())).toContain('no sabemos si entró')
+    cuenta.id = 'cajera-b'
+    expect(await enviar(abrir())).toContain('no sabemos si entró')
+    const form = abrir()
+    expect(await enviar(form, { name: 'Don Pepe', phone: '911111111' })).toContain(
+      'no sabemos si entró',
+    )
+    expect(post).not.toHaveBeenCalled()
+    leer()
+    expect(await enviar(form, { name: 'Don Pepe', phone: '911111111', amount: '31' })).toBeNull()
+    expect(post.mock.lastCall?.[2]).toBe(VIEJA)
+  })
+
   it('en esa pestaña entra antes otra cajera: su pedido se crea, y a la primera no se le pierde la clave', async () => {
     formatos[0]?.[1]()
     servidor('cajera-a', cuerpoDe(pedido), VIEJA)
@@ -536,6 +552,53 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     } finally {
       lleno.mockRestore()
     }
+  })
+
+  it('en el mismo formulario, otra clienta con el mismo NOMBRE: avisa antes y sale con otra clave (CAX-D-006)', async () => {
+    corte = 'ida'
+    const form = abrir()
+    await enviar(form)
+    const tocaya = { ...OTRO, reference: 'Casa azul', amount: '55' }
+    expect(await pasarAviso(form, tocaya)).toBeNull()
+    expect(post.mock.calls[1]?.[2]).not.toBe(post.mock.calls[0]?.[2])
+    expect(await enviar(abrir())).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654002', '987654001'])
+  })
+
+  it('dos envíos pendientes que coinciden: pregunta antes, aunque uno saliera idéntico de esta pestaña', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    const form = abrir()
+    expect(await enviar(form, { amount: '31' })).toContain('no sabemos si entró')
+    leer()
+    corte = 'ida'
+    await enviar(form, { amount: '31' })
+    corte = 'vuelta'
+    await enviar(form)
+    expect(creados).toHaveLength(1)
+    const enviados = post.mock.calls.length
+    expect(await enviar(abrir())).toContain('no sabemos si entró')
+    expect(post).toHaveBeenCalledTimes(enviados)
+  })
+
+  it('el plazo de la pregunta: con la clave pendiente vale a los 40 minutos; si ya se soltó, a los 11 es un pedido nuevo', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    const clave = post.mock.calls[0]?.[2]
+    await otraPestana()
+    await enviar(abrir())
+    vi.setSystemTime(Date.now() + 40 * 60_000)
+    corte = 'ida'
+    await enviar(abrir())
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.lastCall?.[2]).toBe(clave)
+
+    await otraPestana()
+    await enviar(abrir())
+    localStorage.clear()
+    vi.setSystemTime(Date.now() + 11 * 60_000)
+    expect(await enviar(abrir())).toBeNull()
+    expect(post.mock.lastCall?.[2]).not.toBe(clave)
   })
 
   it('en el mismo formulario solo se corrige el celular: es el mismo pedido, sin avisos después (control)', async () => {

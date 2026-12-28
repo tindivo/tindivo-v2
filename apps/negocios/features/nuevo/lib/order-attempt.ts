@@ -79,6 +79,7 @@ function fingerprint(key: string, body: unknown): string {
 interface Body {
   customerName?: string
   customerPhone?: string
+  deliveryReference?: string
 }
 
 /** Lo que esta pestaña envió con cada clave, celular incluido: solo en memoria, para saber si es el mismo pedido. */
@@ -101,8 +102,10 @@ function ask(account: string | null, key: string, body: Body): { ask: Question }
 }
 
 const isSame = (a: Body, b: Body) => JSON.stringify(a) === JSON.stringify(b)
+/** El nombre solo no basta: en un pueblo hay varias Marías. */
 const isSameCustomer = (a: Body, b: Body) =>
-  a.customerName === b.customerName || a.customerPhone === b.customerPhone
+  a.customerPhone === b.customerPhone ||
+  (a.customerName === b.customerName && a.deliveryReference === b.deliveryReference)
 
 /**
  * Donde guardaba su clave la versión anterior del panel: una sola por pestaña, sin cuenta ni datos. La primera es la de
@@ -195,7 +198,7 @@ export function beginAttempt(
   asked: Question | null = null,
 ): Attempt | { ask: Question | null } {
   const pending = pendingOf(account)
-  // Ya no coinciden ni el nombre ni el celular con nada de lo que envió este formulario: es otro cliente.
+  // Lo que se corrige en este formulario es el mismo pedido mientras siga siendo del mismo cliente.
   const own =
     previous &&
     [previous.body, ...(sentHere.get(previous.key) ?? [])].some((s) => isSameCustomer(s, body))
@@ -218,7 +221,8 @@ export function beginAttempt(
         : [...questions.values()].find(
             (q) => isMine(q) && (pending.has(q.key) || Date.now() - q.at < RETRY_WINDOW_MS),
           )
-    key = known?.[0] ?? answered?.key
+    // Con varios que coinciden no consta cuál es: se pregunta, aunque uno sea idéntico a algo que salió de aquí.
+    key = matches.length > 1 ? answered?.key : (known?.[0] ?? answered?.key)
     if (!key && matches[0]) return ask(account, matches[0][0], body)
   }
 
@@ -232,8 +236,11 @@ export function beginAttempt(
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
     if (doubtful.length > 0) return { ask: null }
     if (old && !pending.has(old.key)) {
-      // Podría ser de cualquier pedido: basta con haberlo dicho una vez, aunque después se corrijan los datos.
-      if (questions.get(old.key)?.account !== account) return ask(account, old.key, body)
+      // Podría ser de cualquier pedido: se pregunta una vez por cliente, aunque después se corrijan los datos.
+      const said = questions.get(old.key)
+      if (said?.account !== account || !isSameCustomer(said.body, body)) {
+        return ask(account, old.key, body)
+      }
       key = old.key
     }
   }
