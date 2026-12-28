@@ -7,13 +7,17 @@ import { PaymentChangeAlertHost } from '@/components/dashboard/payment-change-al
 import { bindSessionOwner } from '@/lib/session-scope'
 import { type CreateOrderPayload, useCreateOrder } from '../use-create-order'
 
-const { post, refetchOrders, replace, sonar } = vi.hoisted(() => ({
+const { post, request, refetchOrders, replace, sonar } = vi.hoisted(() => ({
   sonar: vi.fn(),
   post: vi.fn<(path: string, body: unknown, key?: string) => Promise<unknown>>(),
+  /** La consulta por un envío anterior: aquí nunca contesta. */
+  request: vi.fn(async () => {
+    throw new TypeError('Failed to fetch')
+  }),
   refetchOrders: vi.fn(async () => {}),
   replace: vi.fn(),
 }))
-vi.mock('@/lib/api', () => ({ api: { post } }))
+vi.mock('@/lib/api', () => ({ api: { post, request } }))
 vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => sonar }))
 vi.mock('@/components/dashboard/chrome', () => ({ useDashboard: () => ({ refetchOrders }) }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
@@ -397,7 +401,7 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     }
   })
 
-  it('lo que el servidor ya olvidó (7 días) se borra y no se pregunta', async () => {
+  it('pasados 7 días según el reloj del equipo no se borra: se dice una vez y conserva su clave (CAX-DE-003)', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-12-01T20:00:00Z'))
     post.mockRejectedValueOnce(corte()).mockResolvedValue({})
@@ -405,9 +409,14 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     await enviar(antes.result)
     antes.unmount()
     vi.setSystemTime(new Date('2026-12-09T20:00:00Z'))
-    await enviar(abrir().result, { name: 'Otro vecino' })
+    const { result } = abrir()
+    await enviar(result, { name: 'Otro vecino' })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(result.current.error).toContain('no sabemos si entró')
+    leerAviso()
+    await enviar(result, { name: 'Otro vecino' })
     expect(post).toHaveBeenCalledTimes(2)
-    expect(localStorage).toHaveLength(0)
+    expect(Object.keys(localStorage)).toEqual([expect.stringContaining(claveDe(0) ?? '-')])
   })
 
   it('sin almacenamiento se puede pedir igual, y el reintento del formulario lleva la misma clave', async () => {
@@ -447,7 +456,8 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     for (const phone of ['987654001', '912345678']) {
       localStorage.clear()
       const h = abrir()
-      await enviar(h.result, { phone })
+      // La memoria de la pestaña pasa de una prueba a otra: estos datos no los envió ninguna.
+      await enviar(h.result, { phone, name: 'Sin huella' })
       guardado.push(JSON.stringify(Object.entries(localStorage)))
       h.unmount()
     }
@@ -496,8 +506,8 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     expect(claveDe(2)).not.toBe(claveDe(0))
   })
 
-  it('dos pedidos que solo difieren en el celular: el servidor ve el conflicto y el panel avisa', async () => {
-    post.mockRejectedValueOnce(corte()).mockRejectedValueOnce(yaRegistrado()).mockResolvedValue({})
+  it('dos pedidos que solo difieren en el celular: avisa y sale con otra clave', async () => {
+    post.mockRejectedValueOnce(corte()).mockResolvedValue({})
     const antes = abrir()
     await enviar(antes.result)
     antes.unmount()
@@ -507,11 +517,8 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     expect(otro.result.current.error).toContain('no sabemos si entró')
     leerAviso()
     await enviar(otro.result, { phone: '987654002' })
-    expect(claveDe(1)).toBe(claveDe(0))
-    expect(otro.result.current.error).toContain('ya quedó registrado')
-    leerAviso()
-    await enviar(otro.result, { phone: '987654002' })
-    expect(claveDe(2)).not.toBe(claveDe(0))
+    expect(claveDe(1)).not.toBe(claveDe(0))
+    expect(replace).toHaveBeenCalledWith('/')
   })
 
   it.each([
