@@ -8,6 +8,7 @@ import {
   stringToBase64URL,
 } from '@supabase/ssr'
 import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js'
+import { createWriteTurn, WriteStuckError } from './write-turn'
 
 /**
  * Las cookies de la sesión son una sola para todas las pestañas, y auth-js decide con lo que leyó ANTES de esperar a la
@@ -21,8 +22,8 @@ import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supa
  *
  * 1. `fetch` mira la sesión guardada al llegar la respuesta. Casi siempre basta, y deja que auth-js adopte la nueva.
  * 2. `protect` decide en la escritura misma (CAX-B-007): comparar y guardar o borrar van juntos bajo un candado que
- *    toman todos los que escriben desde el navegador, también los ingresos. No es el candado de auth-js, siempre se
- *    toma después de ese y dentro no se espera nada: no se pueden bloquear entre sí.
+ *    toman todos los que escriben desde el navegador, también los ingresos (`write-turn.ts`). No es el candado de
+ *    auth-js y siempre se toma después de ese: no se pueden bloquear entre sí.
  */
 interface StoredSession {
   access_token: string
@@ -139,8 +140,9 @@ interface AuthInternals {
   ): Promise<void>
 }
 
-/** Lo que se espera el turno. Dentro no se espera nada: quien lo retenga más está congelado (un móvil en segundo plano). */
-const TURN_MS = 5_000
+/** Reintentable para auth-js: con cualquier otro error iría a borrar la sesión guardada. */
+const notWritten = (status: number) =>
+  new AuthRetryableFetchError('Otra sesión entró en este navegador', status)
 
 const PROTECTED = Symbol.for('tindivo.session-guard')
 
@@ -180,49 +182,7 @@ export function createSessionGuard(
   }
   const stored = () => remember(storedSession(storageKey))
 
-  /**
-   * Comparar y escribir, de uno en uno entre todas las pestañas. `task` es síncrona: dentro de una pestaña nada se cuela,
-   * y quien tuvo el turno congelado compara al despertar con lo que haya entonces, aunque se lo hayan quitado. Le llega
-   * `late` si se lo quitaron o si pasó de su plazo.
-   *
-   * Sin Web Locks (están desde Chrome 69 y Safari 15.4, pero solo con HTTPS o en `localhost`) queda, frente a otra
-   * pestaña, la ventana de una escritura.
-   */
-  const alone = (task: (late: boolean) => void) =>
-    new Promise<void>((resolve, reject) => {
-      const start = Date.now()
-      let done = false
-      const run = (late = false) => {
-        if (done) return
-        done = true
-        try {
-          task(late)
-          resolve()
-        } catch (e) {
-          reject(e)
-        }
-      }
-      const locks = globalThis.navigator?.locks
-      if (!locks) return run()
-      const name = `tindivo:${storageKey}:write`
-      const wait = new AbortController()
-      const timer = setTimeout(() => wait.abort(), TURN_MS)
-      // El segundo de margen es para que quien espera despierto y se cansa no cuente como congelado.
-      const isLate = () => Date.now() - start > TURN_MS + (wait.signal.aborted ? 1_000 : 0)
-      locks
-        .request(name, { signal: wait.signal }, () => {
-          clearTimeout(timer)
-          run(isLate())
-        })
-        .catch(() => {
-          clearTimeout(timer)
-          // Se lo quitaron antes de usarlo.
-          if (done || !wait.signal.aborted) return run(true)
-          // Venció el plazo: se quita el turno a quien lo retiene, para que nadie más tenga que esperar.
-          return locks.request(name, { steal: true }, () => run(isLate()))
-        })
-        .catch(() => run(true))
-    })
+  const turn = createWriteTurn(storageKey)
 
   const protectStorage = (storage: AuthInternals['storage']) => {
     const getItem = storage.getItem.bind(storage)
@@ -241,31 +201,36 @@ export function createSessionGuard(
       const login = loginId(next)
       const isNew = !login || !known.has(login)
       const before = sessionId(stored())
-      return alone((late) => {
+      return turn((late) => {
         const now = stored()
         // Un ingreso trae una sesión nunca vista y se guarda, salvo que se quedara congelado y entrara otra cuenta. Lo
         // demás (un refresco, unos datos cambiados) continúa la suya: si ya no está, ni pisa a quien entró ni la revive.
         const isReplaced = isNew
           ? late && now !== null && sessionId(now) !== before
           : loginId(now) !== login
-        // Reintentable para auth-js: con cualquier otro error iría a borrar la sesión guardada.
-        if (isReplaced)
-          throw new AuthRetryableFetchError('Otra sesión entró en este navegador', 409)
+        if (isReplaced) throw notWritten(409)
         // Otra pestaña ya la renovó y la de aquí es más vieja.
         if (!isNew && now && next && now.expires_at > next.expires_at) return
         writeCookies(storageKey, value)
         // Se relee antes de soltar el turno, para que la escritura ya esté donde la leen las otras pestañas.
         stored()
+      }).catch((e) => {
+        // Otra pestaña está congelada a mitad de escribir. No se tocó nada: se puede repetir.
+        throw e instanceof WriteStuckError ? notWritten(503) : e
       })
     }
 
     storage.removeItem = (key) => {
       if (key !== storageKey) return removeItem(key)
-      return alone(() => {
+      return turn(() => {
         const now = stored()
         if (now && !closed.has(sessionId(now) ?? '') && !closed.has(now.refresh_token)) return
         writeCookies(storageKey, null)
         stored()
+      }).catch((e) => {
+        // Aquí no se lanza: auth-js dejaría colgado a quien espera la misma renovación. La sesión sigue guardada, y eso
+        // es lo que miran el aviso de abajo (no dice que se salió) y `sign-out-local.ts`.
+        if (!(e instanceof WriteStuckError)) throw e
       })
     }
   }

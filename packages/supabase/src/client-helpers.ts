@@ -26,6 +26,16 @@ export const STORAGE_KEYS = {
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]
 
+/**
+ * Lo que auth-js espera por SU candado antes de quitárselo a otra pestaña. Hay que decirlo: `supabase-js` 2.106.2 le pasa
+ * `undefined` y eso anula sus 5 s, así que una pestaña congelada dejaba a las demás sin leer la sesión ni salir.
+ *
+ * Es largo para no quitárselo a quien solo tiene mala señal, pero puede pasar: una renovación empieza su último intento
+ * antes de los 30 s, y ni ese intento ni `/logout` tienen un límite. Quitarlo no mezcla sesiones (lo que se guarda lo
+ * decide `write-turn.ts`), y a quien estaba saliendo se le dice que no se pudo (`sign-out-local.ts`).
+ */
+const AUTH_LOCK_MS = 35_000
+
 export type TindivoBrowserClient = ReturnType<typeof createBrowserClient<Database>>
 
 export interface BrowserClientOptions {
@@ -61,7 +71,7 @@ export function createTindivoBrowserClient({
     () => confirmRevokedEverywhere(client),
   )
   const client: TindivoBrowserClient = createBrowserClient<Database>(url, anonKey, {
-    auth: { storageKey },
+    auth: { storageKey, lockAcquireTimeout: AUTH_LOCK_MS },
     global: { fetch: guard.fetch },
   })
   guard.protect(client)

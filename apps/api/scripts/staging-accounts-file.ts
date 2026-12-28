@@ -41,46 +41,31 @@ function writeAll(fd: number, text: string, write: WriteFn = defaultWrite): void
   }
 }
 
-function currentUser(): string {
-  const domain = process.env.USERDOMAIN ?? ''
-  const name = process.env.USERNAME ?? ''
-  if (!domain || !name) {
-    throw new Error('No se pudo determinar el usuario actual (USERDOMAIN/USERNAME).')
-  }
-  return `${domain}\\${name}`
-}
-
-/** Entradas de acceso (`usuario`, `permisos`) que imprime `icacls <path>`. */
-function readAcl(path: string): { who: string; perms: string }[] {
-  const out = execFileSync('icacls', [path], { encoding: 'utf8' })
-  const entries: { who: string; perms: string }[] = []
-  for (const raw of out.split(/\r?\n/)) {
-    let line = raw.trim()
-    if (line.toLowerCase().startsWith(path.toLowerCase())) line = line.slice(path.length).trim()
-    const m = /^(.+?):((?:\([^)]*\))+)$/.exec(line)
-    if (m?.[1] && m[2]) entries.push({ who: m[1], perms: m[2] })
-  }
-  return entries
-}
+/** `FileSystemRights.FullControl`. */
+const FULL_CONTROL = 0x1f01ff
 
 /**
  * Verifica leyendo el sistema que `path` es privado para el usuario actual: en Windows una sola
- * entrada de ACL, la del usuario, con control total (`(OI)(CI)(F)` si es carpeta; en un archivo
- * vale la heredada `(I)(F)`); en otro SO, modo 700 (carpeta) o 600 (archivo).
+ * entrada de ACL, la del usuario, con control total (si es carpeta, heredable a carpetas y archivos;
+ * en un archivo vale la heredada); en otro SO, modo 700 (carpeta) o 600 (archivo).
+ *
+ * Quién es el usuario lo dice Windows (el SID del proceso), no `USERDOMAIN`/`USERNAME`: Turbo no las
+ * pasa a las pruebas, y cualquiera puede cambiarlas.
  */
 export function assertPrivateAcl(path: string, kind: 'file' | 'dir'): void {
   if (process.platform === 'win32') {
-    const user = currentUser()
-    const entries = readAcl(path)
-    const only = entries[0]
-    const needed = kind === 'dir' ? '(OI)(CI)(F)' : '(F)'
+    const { me, aces } = readWindowsAces(path)
+    const only = aces[0]
+    const inherits = kind === 'file' || (only?.containerInherit && only.objectInherit)
     if (
-      entries.length !== 1 ||
-      !only ||
-      only.who.toLowerCase() !== user.toLowerCase() ||
-      !only.perms.includes(needed)
+      aces.length !== 1 ||
+      !only?.allow ||
+      only.sid !== me ||
+      only.inheritOnly ||
+      (only.rights & FULL_CONTROL) !== FULL_CONTROL ||
+      !inherits
     ) {
-      throw new Error(`El acceso a ${path} no es privado (ACL: ${entries.length} entradas).`)
+      throw new Error(`El acceso a ${path} no es privado (ACL: ${aces.length} entradas).`)
     }
     return
   }
@@ -93,7 +78,8 @@ export function assertPrivateAcl(path: string, kind: 'file' | 'dir'): void {
 /** Restringe la carpeta al usuario actual y lo verifica; lanza si no se logra. */
 export function securePrivateDir(path: string): void {
   if (process.platform === 'win32') {
-    execFileSync('icacls', [path, '/inheritance:r', '/grant:r', `${currentUser()}:(OI)(CI)F`], {
+    const { me } = readWindowsAces(path)
+    execFileSync('icacls', [path, '/inheritance:r', '/grant:r', `*${me}:(OI)(CI)F`], {
       stdio: 'pipe',
     })
   } else {

@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   closeSync,
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -14,9 +13,9 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   type Ace,
   assertPrivateAcl,
@@ -39,6 +38,8 @@ const openPrivateAccountsFile = (
 ) => openReal(dir, nowIso, secure, { boundary: () => {}, ...hooks })
 
 const NOW = '2026-10-22T10:00:00.000Z'
+/** Una cuenta de otro equipo, o ya borrada: Windows no sabe su nombre. Así es la que hay en el `Temp` de la PC de Jesús. */
+const ORPHAN = 'S-1-5-21-1-2-3-1001'
 const SUB = 'staging-credenciales-2026-10-22T10-00-00-000Z'
 let root: string
 let n = 0
@@ -58,6 +59,47 @@ const exists = (p: string) => {
     return false
   }
 }
+/** `equipo\usuario` según Windows: Turbo no pasa `USERDOMAIN` ni `USERNAME` a las pruebas. */
+const windowsUser = () =>
+  execFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), {
+    encoding: 'utf8',
+  })
+    .trim()
+    .toLowerCase()
+/**
+ * Deja en la carpeta estas entradas y ninguna más: `[SID, derechos, herencia]`, con `ME` para quien ejecuta. Con
+ * PowerShell porque `icacls` no acepta un SID que Windows no conoce.
+ */
+const setAcl = (dir: string, rules: [sid: string, rights: string, inherit: string][]) =>
+  execFileSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        "$ErrorActionPreference = 'Stop'",
+        '$acl = New-Object Security.AccessControl.DirectorySecurity',
+        '$acl.SetAccessRuleProtection($true, $false)',
+        "foreach ($r in $env:TINDIVO_ACL_RULES -split ';') {",
+        "  $sid, $rights, $inherit = $r -split '\\|'",
+        "  if ($sid -eq 'ME') { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }",
+        '  $who = New-Object Security.Principal.SecurityIdentifier $sid',
+        "  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who, $rights, $inherit, 'None', 'Allow')))",
+        '}',
+        '(Get-Item -LiteralPath $env:TINDIVO_ACL_PATH).SetAccessControl($acl)',
+      ].join('\n'),
+    ],
+    {
+      env: {
+        ...process.env,
+        TINDIVO_ACL_PATH: dir,
+        TINDIVO_ACL_RULES: rules.map((x) => x.join('|')).join(';'),
+      },
+      stdio: 'pipe',
+    },
+  )
+const ALL = 'ContainerInherit, ObjectInherit'
 const canLink = (dir: string): boolean => {
   try {
     symlinkSync(join(dir, 'sonda-destino'), join(dir, 'sonda'))
@@ -228,6 +270,49 @@ describe('openPrivateAccountsFile', () => {
 })
 
 describe('(k) privacidad real', () => {
+  it.skipIf(process.platform !== 'win32').each([
+    ['no están', undefined],
+    ['mienten', 'Invitado'],
+  ])('Windows: USERDOMAIN y USERNAME %s, y el dueño del acceso es quien ejecuta', (_c, valor) => {
+    vi.stubEnv('USERDOMAIN', valor)
+    vi.stubEnv('USERNAME', valor)
+    try {
+      const { dir: sub, fd } = openPrivateAccountsFile(freshDir(), NOW, securePrivateDir)
+      closeSync(fd)
+      const entries = aclEntries(sub)
+      expect(entries).toHaveLength(1)
+      expect(entries[0]?.toLowerCase().startsWith(`${windowsUser()}:`)).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'Windows: solo vale una entrada, la de quien ejecuta, entera y heredable',
+    () => {
+      const d = freshDir()
+      const check = (...rules: Parameters<typeof setAcl>[1]) => {
+        setAcl(d, rules)
+        return expect(() => assertPrivateAcl(d, 'dir'))
+      }
+      try {
+        check(['ME', 'FullControl', ALL]).not.toThrow()
+        check(['ME', 'FullControl', ALL], [ORPHAN, 'Read', 'None']).toThrow(/no es privado/)
+        // Se guardan ordenadas por SID: este, más largo, queda detrás del propio.
+        check(['ME', 'FullControl', ALL], ['S-1-5-21-1-2-3-4-1001', 'Read', 'None']).toThrow(
+          /no es privado/,
+        )
+        check([ORPHAN, 'FullControl', ALL]).toThrow(/no es privado/)
+        check(['ME', 'Modify', ALL]).toThrow(/no es privado/)
+        check(['ME', 'FullControl', 'None']).toThrow(/no es privado/)
+      } finally {
+        // Aunque falle a mitad: sin acceso, `afterAll` no la podría borrar.
+        setAcl(d, [['ME', 'FullControl', ALL]])
+      }
+    },
+    60_000,
+  )
+
   it('la carpeta y el archivo son privados aunque el padre dé lectura a Todos', (ctx) => {
     const dir = freshDir()
     if (process.platform === 'win32') {
@@ -245,7 +330,7 @@ describe('(k) privacidad real', () => {
     const { path, dir: sub, fd } = openPrivateAccountsFile(dir, NOW, securePrivateDir)
     closeSync(fd)
     if (process.platform === 'win32') {
-      const user = `${process.env.USERDOMAIN}\\${process.env.USERNAME}`.toLowerCase()
+      const user = windowsUser()
       const d = aclEntries(sub)
       const f = aclEntries(path)
       expect(d).toHaveLength(1)
@@ -458,14 +543,25 @@ describe('boundaryViolations', () => {
 
 describe('assertStorageBoundary (real)', () => {
   it.skipIf(process.platform !== 'win32')(
-    'Windows: el temporal del perfil es privado desde la raíz; una carpeta con Authenticated Users:M no',
+    'Windows: una carpeta del perfil es privada desde la raíz; si entra otra cuenta, conocida o no, deja de serlo',
     () => {
-      expect(() => assertStorageBoundary(tmpdir())).not.toThrow()
-      const mine = join(process.env.USERPROFILE ?? '', 'tindivo-secretos')
-      if (existsSync(mine)) expect(() => assertStorageBoundary(mine)).not.toThrow()
-      const d = freshDir()
-      execFileSync('icacls', [d, '/grant', '*S-1-5-11:(OI)(CI)M'], { stdio: 'pipe' })
-      expect(() => assertStorageBoundary(d)).toThrow(/S-1-5-11/)
+      // No en el temporal: puede dejar escribir a otra cuenta, y entonces la frontera hace bien en rechazarlo.
+      const d = mkdtempSync(join(homedir(), 'AppData', 'Local', 'tindivo-frontera-'))
+      try {
+        expect(() => assertStorageBoundary(d)).not.toThrow()
+        setAcl(d, [
+          ['ME', 'FullControl', ALL],
+          [ORPHAN, 'Modify', ALL],
+        ])
+        expect(() => assertStorageBoundary(d)).toThrow(/S-1-5-21-1-2-3-1001 lo hereda/)
+        setAcl(d, [
+          ['ME', 'FullControl', ALL],
+          ['S-1-5-11', 'Modify', ALL],
+        ])
+        expect(() => assertStorageBoundary(d)).toThrow(/S-1-5-11/)
+      } finally {
+        rmSync(d, { recursive: true, force: true })
+      }
     },
     60_000,
   )

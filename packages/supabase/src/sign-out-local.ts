@@ -1,4 +1,9 @@
-import { AuthApiError, type AuthError, isAuthRetryableFetchError } from '@supabase/supabase-js'
+import {
+  AuthApiError,
+  type AuthError,
+  AuthRetryableFetchError,
+  isAuthRetryableFetchError,
+} from '@supabase/supabase-js'
 
 /**
  * Lo mínimo que `signOutLocal` necesita del cliente, tipado por estructura.
@@ -40,6 +45,9 @@ export function savedAccount(client: object): string | null {
   return savedSession.get(client)?.()?.account ?? null
 }
 
+/** Perder el candado de auth-js no para lo que estaba en marcha: la sesión se puede cerrar después. */
+const LOCK_LOST = 409
+
 /** A qué clientes les confirmó el servidor el último cierre en todos los dispositivos. Lo apunta `session-guard.ts`. */
 const revokedEverywhere = new WeakSet<object>()
 
@@ -51,8 +59,8 @@ export function confirmRevokedEverywhere(client: object): void {
  * Sale quien pulsó, o quien tenía la sesión al llamar: se fija antes de la primera espera, porque durante una renovación
  * puede entrar otra cuenta. Si no había nadie, nadie sale (`''` no es ninguna cuenta).
  *
- * Si auth-js dice que cerró y queda una sesión guardada, es de quien entró entretanto: `session-guard.ts` no dejó
- * borrarla (CAX-B-007). Entonces es un error, no un cierre.
+ * Si auth-js dice que cerró y queda una sesión guardada, es un error, no un cierre (CAX-B-007): `session-guard.ts` no
+ * dejó borrar la de quien entró entretanto, o no pudo borrar la de quien sale porque otra pestaña está congelada.
  *
  * Y se calla el 401, 403 o 404 de `/logout`, y ni lo llama si no hay sesión: contesta sin error y borra la de aquí. Para
  * «este dispositivo» eso es haber salido; para «todos» no prueba nada, así que manda la respuesta HTTP (CAX-D-014).
@@ -65,9 +73,18 @@ async function signOut(
   const saved = savedSession.get(client)
   leaving.set(client, account ?? (saved && (saved() ?? { account: '' }).account))
   revokedEverywhere.delete(client)
-  const result = await client.auth.signOut({ scope })
+  const result = await client.auth.signOut({ scope }).catch((error: unknown) => {
+    // Otra pestaña se cansó de esperar y le quitó el candado a auth-js, que lanza en vez de devolver.
+    const lost = (error as { isAcquireTimeout?: boolean; message: string } | null)?.isAcquireTimeout
+    if (lost) return { error: new AuthRetryableFetchError((error as Error).message, LOCK_LOST) }
+    throw error
+  })
   if (result.error || !saved) return result
-  if (saved()) {
+  const left = saved()
+  if (left) {
+    if (left.account === leaving.get(client)) {
+      return { error: new AuthRetryableFetchError('La sesión de aquí no se pudo borrar', 503) }
+    }
     const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
     return { error }
   }
@@ -122,8 +139,8 @@ export interface CloseSessionCapableClient extends SignOutCapableClient {
  * quien pulsó sigue dentro, `stale` si la sesión que hay ya es de otra cuenta que `account`.
  *
  * Con un refresh inválido auth-js devuelve error Y borra la sesión: eso es `ok`, no «no se pudo cerrar». Se relee la
- * sesión solo si el fallo no es de red: sin red la conserva siempre, y releer sumaría otros 25 s de espera. Una
- * excepción (otra pestaña le quitó el candado a auth-js) se trata como cualquier otro error.
+ * sesión solo si el fallo no es de red: sin red la conserva siempre, y releer sumaría otros 25 s de espera. Si otra
+ * pestaña le quitó el candado a auth-js también se relee: espera a que termine lo que estaba en marcha.
  */
 export async function closeLocalSession(
   client: CloseSessionCapableClient,
@@ -132,7 +149,7 @@ export async function closeLocalSession(
   try {
     const { error } = await signOutLocal(client, account)
     if (!error) return 'ok'
-    if (isAuthRetryableFetchError(error)) return 'error'
+    if (isAuthRetryableFetchError(error) && error.status !== LOCK_LOST) return 'error'
   } catch {
     // Se decide abajo, leyendo si la sesión sigue ahí.
   }
