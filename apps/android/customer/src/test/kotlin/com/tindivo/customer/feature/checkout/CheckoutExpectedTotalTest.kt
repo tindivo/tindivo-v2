@@ -233,13 +233,22 @@ class CheckoutExpectedTotalTest : CheckoutHarness() {
             assertNull(vm.state.value.bornWithTotal)
         }
 
-    /** Un envío sin respuesta y, antes del siguiente toque, el precio pasa a S/ 35.00. [found]: lo que dice su clave. */
-    private suspend fun TestScope.unansweredThenPriceMoves(found: LookupResult): CheckoutViewModel {
+    /**
+     * Un envío sin respuesta y, [after] milisegundos después, otro toque con el precio ya en S/ 35.00. [found]: lo que dice
+     * su clave.
+     */
+    private suspend fun TestScope.unansweredThenPriceMoves(
+        found: LookupResult,
+        after: Long = 0,
+    ): CheckoutViewModel {
+        var now = START
+        ledgerClock = { now }
         val vm = ready()
         handlers["POST /customer/orders"] = { reply(500, problem(500, "internal_error", "x")) }
         tap(vm)
         assertEquals(CheckoutPhase.Form, vm.state.value.phase)
         lookup.next = found
+        now += after
         quoteTotal = "35.00"
         val sent = orders().size
 
@@ -262,13 +271,36 @@ class CheckoutExpectedTotalTest : CheckoutHarness() {
         }
 
     @Test
-    fun `sin respuesta y con otro precio, si no nacio enseña el total nuevo y espera otro toque`() =
+    fun `sin respuesta y con otro precio, si consta que no nacio enseña el total nuevo y espera otro toque`() =
         runTest(dispatcher) {
-            val vm = unansweredThenPriceMoves(LookupResult.NotFound)
+            val vm = unansweredThenPriceMoves(LookupResult.NotFound, after = DEFAULT_FLIGHT_WINDOW_MS)
 
             assertShows(vm, "35.00", CheckoutMessage.TotalChanged(BigDecimal("35.00")))
             assertNotNull(cartStore.current())
         }
+
+    /** «No hay fila» no prueba nada mientras aquel envío pueda seguir en curso, y sin poder preguntar tampoco se sabe. */
+    private fun doubtIsNotHidden(found: LookupResult) =
+        runTest(dispatcher) {
+            val vm = unansweredThenPriceMoves(found)
+            assertShows(vm, "35.00", CheckoutMessage.StillProcessing)
+            assertNotNull(cartStore.current())
+
+            // Y si al final sí nació, el siguiente toque abre ese: nunca hay dos.
+            val sent = orders().size
+            lookup.next = created(OrderLife.Open)
+            tap(vm)
+            assertEquals(ORDER_ID, vm.state.value.createdOrderId)
+            assertEquals(sent, orders().size)
+        }
+
+    @Test
+    fun `sin respuesta y con otro precio, si aquel envio puede seguir en curso no se tapa la duda`() =
+        doubtIsNotHidden(LookupResult.NotFound)
+
+    @Test
+    fun `sin respuesta y con otro precio, si no se pudo preguntar tampoco se tapa la duda`() =
+        doubtIsNotHidden(LookupResult.Unknown)
 
     @Test
     fun `sin respuesta y con otro precio, si aquel pedido ya termino enseña el total nuevo`() =
@@ -278,4 +310,8 @@ class CheckoutExpectedTotalTest : CheckoutHarness() {
             assertShows(vm, "35.00", CheckoutMessage.TotalChanged(BigDecimal("35.00")))
             assertNotNull(cartStore.current())
         }
+
+    private companion object {
+        const val START = 1_000_000_000_000L
+    }
 }

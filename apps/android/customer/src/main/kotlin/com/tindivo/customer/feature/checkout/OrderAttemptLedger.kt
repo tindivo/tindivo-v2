@@ -184,40 +184,70 @@ class OrderAttemptLedger(
     }
 
     /**
-     * El pedido en curso que ya creó un envío sin respuesta de ESTA bolsa, con la bolsa consumida y el intento olvidado, como
-     * en [place]; o `null` sin cambiar nada: con cualquier otra cosa decide el siguiente [place]. Nunca envía. Es para cuando
-     * no se puede enviar todavía (cambió el total) y aun así ese pedido manda (C1C-002).
+     * Mira en qué quedó un envío sin respuesta, con las mismas reglas que [place] y sin enviar nunca. Solo con
+     * [EarlierOrder.Arrived] cambia algo: consume la bolsa y olvida el intento. Es para cuando no se puede enviar todavía
+     * (cambió el total) y aun así ese pedido manda (C1C-002). Con el registro perdido no consta ningún envío: es
+     * [EarlierOrder.None], y el siguiente [place] lleva a «Mis pedidos».
      */
     suspend fun openEarlier(
         accountId: String,
         cart: Cart,
         onCreated: suspend (String) -> Unit,
-    ): AttemptOrder? {
+    ): EarlierOrder {
         val lock = accountLocks.getOrPut(accountId) { Mutex() }
-        if (!lock.tryLock()) return null
+        if (!lock.tryLock()) return EarlierOrder.Unknown
         try {
-            val fingerprint = cart.fingerprint()
-            val key = store.read().keyInDoubt(accountId, fingerprint)
-            val found = key?.let { lookup.lookup(it, accountId) } as? LookupResult.Created
-            val open = found?.order?.takeIf { it.life == OrderLife.Open }
-            if (key != null && open != null) consumeAndForget(accountId, key, fingerprint, onCreated)
-            return open
+            val ledger = store.read()
+            val readable = !ledger.hasInvalidKey() && (!ledger.lost || accountId in ledger.acknowledged)
+            val attempt = ledger.attempts[accountId]?.takeIf { readable && it.possibleCreators().isNotEmpty() }
+            val key = attempt?.key?.toUuidOrNull()
+            return if (key == null) {
+                EarlierOrder.None
+            } else {
+                settleEarlier(accountId, key, attempt, cart.fingerprint(), onCreated)
+            }
         } finally {
             lock.unlock()
         }
     }
 
-    /** La clave de [accountId], si todos los envíos que pudieron crear su pedido eran de la bolsa [fingerprint]. */
-    private fun Ledger.keyInDoubt(
+    private suspend fun settleEarlier(
         accountId: String,
+        key: UUID,
+        attempt: Attempt,
         fingerprint: String,
-    ): UUID? {
-        val readable = !hasInvalidKey() && (!lost || accountId in acknowledged)
-        val attempt = attempts[accountId]?.takeIf { readable && it.possibleCreators() == setOf(fingerprint) }
-        val sentAt = attempt?.sentAtEpochMs
-        val tooOld = sentAt != null && clock() - sentAt > retentionLimitMs
-        return attempt?.key?.toUuidOrNull()?.takeUnless { tooOld }
+        onCreated: suspend (String) -> Unit,
+    ): EarlierOrder {
+        val now = clock()
+        val found = if (attempt.isTooOld(now)) LookupResult.Unknown else lookup.lookup(key, accountId)
+        val order = (found as? LookupResult.Created)?.order
+        val sameBag = attempt.possibleCreators() == setOf(fingerprint)
+        return when {
+            order?.life == OrderLife.Open && sameBag -> {
+                consumeAndForget(accountId, key, fingerprint, onCreated)
+                EarlierOrder.Arrived(order)
+            }
+
+            order?.life == OrderLife.Closed -> {
+                EarlierOrder.None
+            }
+
+            found == LookupResult.NotFound && !attempt.maybeInFlight(now) -> {
+                EarlierOrder.None
+            }
+
+            else -> {
+                EarlierOrder.Unknown
+            }
+        }
     }
+
+    /** Pasada la retención, la consulta ya no prueba nada. */
+    private fun Attempt.isTooOld(now: Long): Boolean = sentAtEpochMs != null && now - sentAtEpochMs > retentionLimitMs
+
+    /** Su respuesta no llegó y el servidor aún puede estar creando el pedido: que no haya fila no prueba nada. */
+    private fun Attempt.maybeInFlight(now: Long): Boolean =
+        !lastResponseDefinitive && sentAtEpochMs != null && now - sentAtEpochMs < flightWindowMs
 
     /**
      * La persona revisó «Mis pedidos» y confirmó que puede seguir: olvida el intento de [accountId] y, si el archivo se
@@ -326,8 +356,7 @@ class OrderAttemptLedger(
         onCreated: suspend (String) -> Unit,
     ): Gate {
         val now = clock()
-        val sentAt = existing.sentAtEpochMs
-        if (sentAt != null && now - sentAt > retentionLimitMs) return Gate.Stop(PlaceResult.NeedsReconciliation)
+        if (existing.isTooOld(now)) return Gate.Stop(PlaceResult.NeedsReconciliation)
         return when (val found = lookup.lookup(key, accountId)) {
             is LookupResult.Created -> {
                 if (found.order.life == OrderLife.Closed) {
@@ -343,8 +372,14 @@ class OrderAttemptLedger(
             }
 
             LookupResult.NotFound -> {
-                val maybeInFlight = !existing.lastResponseDefinitive && sentAt != null && now - sentAt < flightWindowMs
-                if (maybeInFlight) Gate.Stop(PlaceResult.StillProcessing) else authorize(accountId, key, cart)
+                if (existing.maybeInFlight(
+                        now,
+                    )
+                ) {
+                    Gate.Stop(PlaceResult.StillProcessing)
+                } else {
+                    authorize(accountId, key, cart)
+                }
             }
         }
     }

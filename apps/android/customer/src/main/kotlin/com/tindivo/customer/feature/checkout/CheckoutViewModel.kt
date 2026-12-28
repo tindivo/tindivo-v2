@@ -638,38 +638,35 @@ class CheckoutViewModel
             if (review == null) {
                 // [fresh] trae el mismo total que se enseñó ([shown]): es el que viaja como `expectedTotal`.
                 place(started, account, bag, next, fresh, skipGpsSheet, afterRetry)
-            } else if (!openedEarlier(started, account, bag)) {
-                stop(review)
+            } else {
+                reviewUnlessEarlier(started, account, bag, review)
             }
         }
 
         /**
-         * Hay que revisar algo antes de enviar, pero un envío sin respuesta de esta bolsa pudo crear ya el pedido: entonces se
-         * abre ese, cueste lo que cueste ahora, en vez de pedir que se confirme otro total. `false`: no consta; se revisa.
+         * Hay que avisar de [review] antes de enviar, pero un envío sin respuesta manda más: si ya creó el pedido de esta bolsa
+         * se abre ese, cueste lo que cueste ahora, y si no se sabe se sigue avisando de él, con el total nuevo ya a la vista.
          */
-        private suspend fun openedEarlier(
+        private suspend fun reviewUnlessEarlier(
             started: Int,
             account: String,
             bag: Cart?,
-        ): Boolean {
-            val current = bag ?: return false
+            review: CheckoutMessage,
+        ) {
             val earlier =
                 try {
                     // Como al enviar: si el pedido existe, vaciar la bolsa y olvidar el intento no se corta a medias.
-                    ledger.openEarlier(account, current) { fp -> cartStore.consume(account, fp) }
+                    bag?.let { ledger.openEarlier(account, it) { fp -> cartStore.consume(account, fp) } }
                 } catch (ignored: IOException) {
-                    if (isCurrent(started, account)) {
-                        unanswered = true
-                        stop(CheckoutMessage.StillProcessing)
-                    }
-                    return true
+                    EarlierOrder.Unknown
                 }
-            if (!isCurrent(started, account)) return true
-            if (earlier != null) {
-                unanswered = false
-                opened(earlier.id)
+            if (!isCurrent(started, account)) return
+            unanswered = earlier == EarlierOrder.Unknown
+            when (earlier) {
+                is EarlierOrder.Arrived -> opened(earlier.order.id)
+                EarlierOrder.Unknown -> stop(CheckoutMessage.StillProcessing)
+                EarlierOrder.None, null -> stop(review)
             }
-            return earlier != null
         }
 
         /**

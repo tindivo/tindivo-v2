@@ -4,7 +4,6 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
@@ -37,37 +36,45 @@ class OrderAttemptLedgerOpenEarlierTest : LedgerTestBase() {
     @Test
     fun `el pedido en curso de esta bolsa se abre, la consume y olvida el intento`() =
         runTest {
-            assertEquals(order, after(network, found = LookupResult.Created(order)).open())
+            assertEquals(EarlierOrder.Arrived(order), after(network, found = LookupResult.Created(order)).open())
 
             assertEquals(1, consumed.size)
             assertTrue(store.ledger.attempts.isEmpty())
         }
 
+    /** Sin tocar la bolsa ni el registro. */
+    private suspend fun assertLeaves(
+        expected: EarlierOrder,
+        ledger: OrderAttemptLedger,
+        label: String,
+        quantity: Int = 1,
+    ) {
+        val before = store.ledger
+        assertEquals(label, expected, ledger.open(quantity))
+        assertEquals(label, before, store.ledger)
+        assertTrue(label, consumed.isEmpty())
+    }
+
     @Test
-    fun `si no consta que siga en curso no cambia nada`() =
+    fun `solo consta que no hay duda si su pedido termino, o si no nacio y ya no puede estar en curso`() =
         runTest {
-            val orders = listOf(closedOrder, order.copy(life = OrderLife.Unknown)).map { LookupResult.Created(it) }
-            for (found in orders + LookupResult.NotFound + LookupResult.Unknown) {
-                val ledger = after(network, found = found)
-                val before = store.ledger
-
-                assertNull(found.toString(), ledger.open())
-
-                assertEquals(before, store.ledger)
-            }
-            assertTrue(consumed.isEmpty())
+            assertLeaves(EarlierOrder.None, after(network, found = LookupResult.Created(closedOrder)), "terminado")
+            assertLeaves(EarlierOrder.None, after(network, found = LookupResult.NotFound), "no nació")
         }
 
     @Test
-    fun `si es el de otra bolsa no cambia nada`() =
+    fun `en cualquier otro caso no se sabe`() =
         runTest {
-            val ledger = after(network, found = LookupResult.Created(order))
-            val before = store.ledger
+            val lifeless = LookupResult.Created(order.copy(life = OrderLife.Unknown))
+            assertLeaves(EarlierOrder.Unknown, after(network, found = lifeless), "estado desconocido")
+            assertLeaves(EarlierOrder.Unknown, after(network, found = LookupResult.Unknown), "sin contestar")
 
-            assertNull(ledger.open(quantity = 2))
+            val recent = after(network, found = LookupResult.NotFound)
+            now--
+            assertLeaves(EarlierOrder.Unknown, recent, "puede seguir en curso")
 
-            assertEquals(before, store.ledger)
-            assertTrue(consumed.isEmpty())
+            val other = after(network, found = LookupResult.Created(order))
+            assertLeaves(EarlierOrder.Unknown, other, "el de otra bolsa", quantity = 2)
         }
 
     @Test
@@ -75,22 +82,25 @@ class OrderAttemptLedgerOpenEarlierTest : LedgerTestBase() {
         runTest {
             val rejected = known(ApiErrorCode.ValidationError, 422)
 
-            assertEquals(order, after(network, rejected, found = LookupResult.Created(order)).open())
+            val ledger = after(network, rejected, found = LookupResult.Created(order))
+
+            assertEquals(EarlierOrder.Arrived(order), ledger.open())
         }
 
     @Test
     fun `sin un envio en duda, con el registro perdido o el intento demasiado viejo ni pregunta`() =
         runTest {
-            assertNull(ledger().open())
-            assertNull(after(known(ApiErrorCode.ValidationError, 422), found = LookupResult.Created(order)).open())
+            assertLeaves(EarlierOrder.None, ledger(), "sin intentos")
+            val rejected = after(known(ApiErrorCode.ValidationError, 422), found = LookupResult.Created(order))
+            assertLeaves(EarlierOrder.None, rejected, "rechazado")
 
             val old = after(network, found = LookupResult.Created(order))
             now += RETENTION + 1
-            assertNull(old.open())
+            assertLeaves(EarlierOrder.Unknown, old, "demasiado viejo")
 
             val lost = after(network, found = LookupResult.Created(order))
             store.ledger = store.ledger.copy(lost = true)
-            assertNull(lost.open())
+            assertLeaves(EarlierOrder.None, lost, "registro perdido")
 
             assertEquals(emptyList<UUID>(), lookup.asked)
         }
