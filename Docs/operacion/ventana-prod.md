@@ -1,10 +1,10 @@
-# Ventana de producción: de `main` (0271) a la versión final (0315)
+# Ventana de producción: de `main` (0271) a la versión final (0316)
 
 > Verificado: 2026-12-27 · contra `origin/main` = `a0ef7091` y `fix/vf-r4-guia` (base `b4589d08`), con la base local en la
 > `0313` y la documentación oficial de Vercel, Supabase e Inngest · **nunca se ha ejecutado; ninguna consulta se ha corrido
-> contra producción (sin verificar)** · sin firmar por Codex · el 2026-12-28 se sumaron la `0314` y la `0315`, con sus filas y consultas
+> contra producción (sin verificar)** · sin firmar por Codex · el 2026-12-28 se sumaron la `0314`, la `0315` y la `0316`, con sus filas y consultas
 
-Lleva producción (`tindivo-prod`, `zpnipajgwfthxhdtzhly`) de lo que hay hoy a la versión final: 36 migraciones, los avisos
+Lleva producción (`tindivo-prod`, `zpnipajgwfthxhdtzhly`) de lo que hay hoy a la versión final: 37 migraciones, los avisos
 (`send-push`), la API, las cuatro webs y, al final, la app Android. Sustituye a la guía firmada para `66658c34` y 22
 migraciones, que nunca se ejecutó y ya no vale.
 
@@ -33,7 +33,7 @@ salidas contigo y no toca nada.
 
 | Parte | Tiempo |
 |---|---|
-| Aplicar las 36 migraciones | 2,5 s con las 34 primeras, en un ensayo local con datos inventados. En producción, **sin medir** |
+| Aplicar las 37 migraciones | 2,5 s con las 34 primeras, en un ensayo local con datos inventados. En producción, **sin medir** |
 | Esperas fijas | 1 min (paso 8) y 16 min (paso 9, mientras Vercel construye) |
 | Copia de respaldo | **Sin medir.** Su guía calcula unos 15 min |
 | Construir las 5 apps | **Sin medir.** Lo sabrás la víspera (A7) |
@@ -60,11 +60,11 @@ git worktree add --detach ../tindivo-v2-ventana <FIRMADO>
 cd ../tindivo-v2-ventana
 git status --short                                              # nada
 git merge-base --is-ancestor origin/main HEAD && echo "bien"    # bien
-ls supabase/migrations | awk 'substr($0,1,4) >= "0272"' | wc -l # 36
-ls supabase/migrations | tail -1                                # 0315_…
+ls supabase/migrations | awk 'substr($0,1,4) >= "0272"' | wc -l # 37
+ls supabase/migrations | tail -1                                # 0316_…
 ```
 
-**Si no sale 36 o la última no es la `0315`:** para. Alguien añadió una migración y esta guía hay que actualizarla.
+**Si no sale 37 o la última no es la `0316`:** para. Alguien añadió una migración y esta guía hay que actualizarla.
 
 `<FIRMADO>` tiene que incluir `c7f367e4` (dos envíos a la vez del mismo cliente ya no crean dos pedidos; va dentro de la `0304`, no añade
 ninguna migración): `git merge-base --is-ancestor c7f367e4 HEAD && echo "bien"`. Falta un cambio que tampoco mueve ningún paso:
@@ -76,12 +76,12 @@ hoy, aparte, porque sin firma no se puede usar:
 ```bash
 git worktree add -b ventana/apagar ../tindivo-v2-apagar <FIRMADO>
 cd ../tindivo-v2-apagar
-node scripts/version-final-recuperacion.mjs armar apagar 0316
+node scripts/version-final-recuperacion.mjs armar apagar 0317
 git add supabase/migrations && git commit -m "ventana: apagar la confirmacion del pago unico"
 supabase link --project-ref zpnipajgwfthxhdtzhly
 ```
 
-**Debes ver:** un archivo nuevo, `0316_se_apaga_la_confirmacion_del_pago.sql`. Codex firma ese commit. **No lo apliques ni lo subas a
+**Debes ver:** un archivo nuevo, `0317_se_apaga_la_confirmacion_del_pago.sql`. Codex firma ese commit. **No lo apliques ni lo subas a
 `main`:** solo se usa si el paso 20 lo manda, y nunca antes del 7. **Sin el freno firmado no hay ventana.**
 
 ### A2 · Enlazar el proyecto correcto
@@ -92,7 +92,7 @@ supabase link --project-ref zpnipajgwfthxhdtzhly
 supabase migration list --linked
 ```
 
-**Debes ver:** la columna del remoto llega a `0271`, y de la `0272` a la `0315` está vacía. **Si no:** para. Si aparece alguna
+**Debes ver:** la columna del remoto llega a `0271`, y de la `0272` a la `0316` está vacía. **Si no:** para. Si aparece alguna
 `0302` o mayor en el remoto, tiene una versión vieja y el cambio tiene que ir de otra forma.
 
 ### A3 · Copia de respaldo
@@ -167,8 +167,8 @@ con el proyecto en pausa, así que en el paso 15 tendrías que reanudarlo primer
 **Quién:** Jesús.
 
 ```bash
-git push origin <FIRMADO>:refs/heads/ventana/0315
-gh pr create --draft --base main --head ventana/0315 --title "Ventana 0315" --body "No unir: se publica con la guía de la ventana."
+git push origin <FIRMADO>:refs/heads/ventana/0316
+gh pr create --draft --base main --head ventana/0316 --title "Ventana 0316" --body "No unir: se publica con la guía de la ventana."
 ```
 
 El PR hace falta: subir solo la rama no lanza las pruebas (`.github/workflows/ci.yml` corre con un PR o en `main`, `staging` y
@@ -417,7 +417,7 @@ git rev-parse HEAD                      # <FIRMADO>, completo
 supabase db push --linked --dry-run
 ```
 
-**Debes ver:** exactamente 36 archivos, de la `0272` a la `0315`. **Si lista otros, o pide `--include-all`:** para. Nunca uses
+**Debes ver:** exactamente 37 archivos, de la `0272` a la `0316`. **Si lista otros, o pide `--include-all`:** para. Nunca uses
 `--include-all`.
 
 **Para abandonar aquí** (o en cualquier punto antes del 6), deshaz las tres cosas, en este orden:
@@ -438,13 +438,13 @@ supabase db push --linked --dry-run
 ---
 
 ### 6 · ⛔ PUNTO DE NO RETORNO · Aplicar la base
-**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia hecha, web cerrada, 36 archivos».
+**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia hecha, web cerrada, 37 archivos».
 
 ```bash
 supabase db push --linked
 ```
 
-Pregunta una vez; responde `y`. **Debes ver:** 36 líneas `Applying migration…` y `Finished`. **Espera:** en local son 2 s; en
+Pregunta una vez; responde `y`. **Debes ver:** 37 líneas `Applying migration…` y `Finished`. **Espera:** en local son 2 s; en
 producción, sin medir. Copia toda la salida en el registro.
 
 **Si pasa un minuto sin avanzar**, otra sesión ocupa una tabla. Las migraciones esperan **sin límite** y la CLI no deja
@@ -483,7 +483,7 @@ select (select max(version) from supabase_migrations.schema_migrations) as ultim
 ```
 
 **Debes ver**, dos veces seguidas con 30 segundos en medio: `esperando` y `trabajando` en 0, y la misma `ultima`. Si no, puede haber una
-migración viva: espérala o cancélala como arriba. `ultima` dice por dónde vas; si es `0315`, ya terminó: ve al 7.
+migración viva: espérala o cancélala como arriba. `ultima` dice por dónde vas; si es `0316`, ya terminó: ve al 7.
 
 **Si falla**, las anteriores quedan aplicadas y la que falló no deja nada a medias. Después de la consulta de arriba, el mismo comando
 sigue desde ahí:
@@ -503,9 +503,9 @@ sigue desde ahí:
 ```sql
 -- ventana:post-semaforo
 select n, que, dio, debe, dio is not distinct from debe as bien from (
-  select 1, 'Última migración', (select max(version) from supabase_migrations.schema_migrations), '0315'
+  select 1, 'Última migración', (select max(version) from supabase_migrations.schema_migrations), '0316'
   union all select 2, 'Migraciones nuevas',
-    (select count(*)::text from supabase_migrations.schema_migrations where version between '0272' and '0315'), '36'
+    (select count(*)::text from supabase_migrations.schema_migrations where version between '0272' and '0316'), '37'
   union all select 3, 'Funciones con una sola versión',
     (select count(*)::text from (select p.proname from pg_proc p
       where p.pronamespace = 'public'::regnamespace and p.proname in (
@@ -672,7 +672,7 @@ No abras ni compartas las direcciones `….vercel.app` (A4). **Espera:** lo que 
 |---|---|
 | `check:deploy` no da `OK` | Para. No subas nada |
 | `origin/main` no es `a0ef7091` | Para. Alguien subió algo y `<FIRMADO>` no lo tiene |
-| GitHub rechaza el push a `main` | Une la rama `ventana/0315` desde un PR con **«Create a merge commit»**, nunca *squash* ni *rebase* (el commit `b87e5aa1` tiene que seguir existiendo, `deploy.md` §3.1). Comprueba que `git diff --stat <FIRMADO> origin/main` sale vacío |
+| GitHub rechaza el push a `main` | Une la rama `ventana/0316` desde un PR con **«Create a merge commit»**, nunca *squash* ni *rebase* (el commit `b87e5aa1` tiene que seguir existiendo, `deploy.md` §3.1). Comprueba que `git diff --stat <FIRMADO> origin/main` sale vacío |
 | Una construcción falla | La web sigue cerrada y lo demás igual. Si faltaba una variable: ponla y «Redeploy» de ese despliegue. Si es el código: para |
 | Alguna salió **Current** sin promoverla | El interruptor de A4 estaba encendido. Si fue el **panel** (`tindivo-negocios`): *Instant Rollback* ya mismo. Si fue otra: sigue el orden desde donde estés, sin saltarte las llamadas |
 
@@ -882,11 +882,11 @@ select o.short_id, o.status, o.payment_verified_at,
 
 ```bash
 cd "/d/Tinkuy Creativo/Proyectos/Tindivo/Code/tindivo-v2-apagar"
-supabase db push --linked --dry-run   # solo la 0316
+supabase db push --linked --dry-run   # solo la 0317
 supabase db push --linked
 ```
 
-   **Si la lista trae otra cosa que la `0316`:** no la apliques. **Debes ver:** `Finished`.
+   **Si la lista trae otra cosa que la `0317`:** no la apliques. **Debes ver:** `Finished`.
 5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban **y por los que cambiaron de motorizado**: alguien pudo confirmar o traspasar mientras llamabas. Repítelas cada
    5 minutos hasta que no quede ninguno de los pedidos creados antes de apagar.
 
@@ -941,7 +941,7 @@ las webs y la app nuevas no sirven con la API de hoy.
 | `0272`, `0279`, `0280`, `0281`, `0290`, `0292`, `0295` | Hay archivo, pero no se usa en la ventana. El de la `0272` perdería avisos; el de la `0279` exige apagar antes el hook |
 | `0302` a `0310` (el pago único) | Sí, con [`revertir-la-version-final.md`](revertir-la-version-final.md) y fuera del horario de pedidos |
 | `0311` a `0313` | Se quedan: la API nueva las necesita |
-| `0314`, `0315` | Se quedan: sin ellas la purga borra evidencia de dinero abierto y un teléfono perdido puede seguir recibiendo avisos. Hay archivo, pero no hace falta para revertir nada |
+| `0314`, `0315`, `0316` | Se quedan: sin ellas la purga borra evidencia de dinero abierto y un teléfono perdido puede seguir recibiendo avisos, y un pedido puede nacer con un total que el cliente no confirmó. Hay archivo, pero no hace falta para revertir nada |
 | Vercel | Hasta el paso 11, la API. Después, solo versiones nuevas |
 | El hook de Google, el reintento de avisos, la regla del Firewall | Sí, se apagan en el acto |
 
@@ -949,8 +949,8 @@ las webs y la app nuevas no sirven con la API de hoy.
 
 - **`supabase db push`, nunca.** El revisor de esta guía repitió el ensayo el 2026-12-27 sobre `570348c3`, ya con el candado de la `0304`:
   34 migraciones en 2,5 s, en una base local, con `migration up` y **datos inventados** (cinco cargos). No prueba el volumen, los datos
-  reales ni la conexión de producción. La `0314` y la `0315` son
-  posteriores: se repite con las 36 antes de la ventana, y siempre que `<FIRMADO>` cambie alguna.
+  reales ni la conexión de producción. La `0314`, la `0315` y la `0316` son
+  posteriores: se repite con las 37 antes de la ventana, y siempre que `<FIRMADO>` cambie alguna.
 - Las consultas se ejecutaron en la base local; contra producción, ninguna.
 - Que cerrar la terminal no detiene una migración, y que `pg_cancel_backend` sí, se comprobó con una tabla bloqueada en la base local, no con
   `db push` contra producción.

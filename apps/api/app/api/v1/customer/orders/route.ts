@@ -1,5 +1,6 @@
 import {
   cents,
+  changedTotal,
   findOwnOrderId,
   isMoneyNumber,
   orderRejectionReason,
@@ -79,9 +80,11 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     const { token, user } = await requireRole(req, 'customer')
-    const body = CreateOrderRequestSchema.parse(await req.json())
+    const { expectedTotal, ...body } = CreateOrderRequestSchema.parse(await req.json())
     // El hash va sobre el cuerpo tal como llegó, igual que antes de normalizar: así un
     // reintento de un pedido ya guardado sigue encontrando su respuesta original.
+    // `expectedTotal` se queda fuera: es una condición del envío, no parte del pedido. Quien
+    // perdió la respuesta y cotizó otra vez recibe el pedido que ya existe, no un conflicto.
     const requestHash = await sha256Hex(JSON.stringify(body))
     // Postgres compara UUID sin distinguir mayúsculas; consultas, subtotal y RPC usan la misma identidad.
     body.items = body.items.map((item) => ({
@@ -411,6 +414,8 @@ export async function POST(req: Request): Promise<Response> {
           // DESDE DÓNDE se pidió (D-33, 0281): lo lee el envoltorio y lo guarda en
           // `orders.client_platform`. Sin cabecera (la PWA de hoy) no se manda y queda NULL.
           ...(clientPlatform ? { client_platform: clientPlatform } : {}),
+          // El total que el cliente confirmó (0316): lo compara el envoltorio con el que guardó.
+          ...(expectedTotal ? { expected_total: expectedTotal } : {}),
         },
       })
       if (error) {
@@ -447,6 +452,14 @@ export async function POST(req: Request): Promise<Response> {
             })
         }
         if (error.code === 'P0002') throw new DomainError(error.message, 'not_found')
+        const currentTotal = error.code === 'P0001' ? changedTotal(error) : undefined
+        if (currentTotal) {
+          throw new DomainError(
+            `El total de tu pedido cambió: ahora es S/ ${currentTotal}. Revísalo y vuelve a confirmar.`,
+            'conflict',
+            'total_changed',
+          )
+        }
         // PB-1 (0304): un pago rechazado sin resolver bloquea pedir otro. 409 con el pedido que hay que resolver.
         const blockingShortId = error.code === 'P0001' ? paymentBlockShortId(error) : undefined
         if (blockingShortId) {

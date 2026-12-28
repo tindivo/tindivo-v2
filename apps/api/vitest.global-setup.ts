@@ -105,6 +105,8 @@ const USUARIOS_FIXTURE = [
   'Vecino Borrado',
   // one-active-order-race: un cliente por ronda, porque cada ronda deja un pedido activo.
   'Vecino Doble Envío',
+  // confirmed-total: un cliente por caso. Sus pedidos caen por el 4c.
+  'Vecino Total',
 ]
 
 /**

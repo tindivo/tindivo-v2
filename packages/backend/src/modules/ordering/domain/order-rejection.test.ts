@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderRejectionReason, paymentBlockShortId } from './order-rejection'
+import { changedTotal, orderRejectionReason, paymentBlockShortId } from './order-rejection'
 
 describe('orderRejectionReason', () => {
   it.each([
@@ -52,6 +52,16 @@ describe('orderRejectionReason', () => {
   it('un mensaje que no se reconoce no lleva razón', () => {
     expect(orderRejectionReason('Modificador no valido para este item')).toBeUndefined()
     expect(orderRejectionReason('Ya tienes un pedido activo en este restaurante.')).toBeUndefined()
+  })
+})
+
+describe('changedTotal (C1C-002, 0316)', () => {
+  it('da el total de ahora solo con el mensaje y el detail exactos', () => {
+    const details = 'total_changed:32.50'
+    expect(changedTotal({ message: 'total_changed', details })).toBe('32.50')
+    expect(changedTotal({ message: 'total_changed', details: null })).toBeUndefined()
+    expect(changedTotal({ message: 'total_changed', details: `${details}0` })).toBeUndefined()
+    expect(changedTotal({ message: 'otro', details })).toBeUndefined()
   })
 })
 

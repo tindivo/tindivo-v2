@@ -39,7 +39,7 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
-### 0.2 La versión final (`0272`–`0315`): qué mirar antes y después
+### 0.2 La versión final (`0272`–`0316`): qué mirar antes y después
 
 La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
 guía**. Aquí queda el detalle de la `0307`.

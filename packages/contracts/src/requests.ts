@@ -114,6 +114,21 @@ export const CreateOrderRequestSchema = z
      *               en este camino ya no se fía ninguna.
      */
     pickupTiming: PickupTimingSchema.optional(),
+    /**
+     * El total que el cliente vio y confirmó: `total` de la última cotización, tal cual (D-39). Es una condición, no un
+     * precio: lo pone siempre el servidor, y si no le sale el mismo no crea nada (0316).
+     */
+    expectedTotal: z
+      .string()
+      .regex(/^\d{1,8}\.\d{2}$/)
+      .optional()
+      .meta({
+        description:
+          'El `total` de la última cotización, tal cual, p. ej. `"32.50"`. Si el total de ahora es otro, más alto o más ' +
+          'bajo, responde 409 `conflict` con `reason: total_changed` y no crea nada: hay que cotizar y confirmar otra ' +
+          'vez, y vale la misma `Idempotency-Key`. Sin este campo el pedido se crea con el total de ahora. No cuenta ' +
+          'para decidir si una clave repetida trae el mismo pedido.',
+      }),
     items: z.array(CreateOrderItemSchema).min(1).max(CART_MAX_LINES),
   })
   .refine((d) => d.deliveryMethod === 'pickup' || d.pickupTiming === undefined, {
