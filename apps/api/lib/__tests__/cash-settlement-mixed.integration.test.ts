@@ -19,6 +19,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import {
+  cleanup,
   localClient as db,
   E2E,
   seedContraentregaOrder,
@@ -195,12 +196,15 @@ describe('la entrega es por pedido y de un solo dueño (0157)', () => {
   })
 
   it('un pedido que no está entregado tampoco', async () => {
-    const { orderId } = await seedContraentregaOrder(E2E.BUSINESS_ID)
+    const sembrado = await seedContraentregaOrder(E2E.BUSINESS_ID)
+    const { orderId } = sembrado
     await db
       .from('orders')
       .update({ driver_id: E2E.DRIVER_ID, status: 'picked_up' })
       .eq('id', orderId)
     const { error } = await entregarEfectivo(orderId)
+    // Si se quedara en `picked_up` ocuparía la mochila del motorizado e2e en las pruebas de otros archivos.
+    await cleanup(sembrado)
     expect(error?.message).toMatch(/todavía no está entregado/i)
   })
 

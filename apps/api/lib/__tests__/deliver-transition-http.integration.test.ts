@@ -13,9 +13,15 @@
  * motorizado del mundo e2e: es lo que corre en producción salvo el enrutado.
  */
 import { createClient } from '@supabase/supabase-js'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { handleOrderTransition } from '../http/order-transition'
-import { localClient as db, E2E, seedContraentregaOrder } from './helpers/local-db'
+import {
+  cleanup,
+  localClient as db,
+  E2E,
+  type SeededOrder,
+  seedContraentregaOrder,
+} from './helpers/local-db'
 
 const LOCAL_URL = 'http://127.0.0.1:54321'
 const LOCAL_ANON_KEY =
@@ -36,8 +42,16 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ??= LOCAL_SERVICE_ROLE_KEY
 
 let accessToken = ''
 
+/** Un pedido que se queda en `picked_up` ocupa la mochila del motorizado e2e y rompe pruebas de otros archivos. */
+const sembrados: SeededOrder[] = []
+afterEach(async () => {
+  for (const s of sembrados.splice(0)) await cleanup(s)
+})
+
 async function pickedUp(overrides: Record<string, unknown> = {}) {
-  const { orderId } = await seedContraentregaOrder(E2E.BUSINESS_ID)
+  const sembrado = await seedContraentregaOrder(E2E.BUSINESS_ID)
+  sembrados.push(sembrado)
+  const { orderId } = sembrado
   await db
     .from('orders')
     .update({ driver_id: E2E.DRIVER_ID, status: 'picked_up', ...overrides })
