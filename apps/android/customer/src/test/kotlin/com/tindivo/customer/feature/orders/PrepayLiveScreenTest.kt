@@ -178,10 +178,18 @@ class PrepayLiveScreenTest {
         count("Espera antes de pagar").assertCountEquals(0)
     }
 
-    private fun assertDoesNotInviteToPay() {
+    private fun assertDoesNotInviteToPay(
+        title: String = "Espera antes de pagar",
+        help: String = "Si ya pagaste, escríbenos",
+    ) {
         for (invitation in INVITATIONS) count(invitation).assertCountEquals(0)
-        count("Espera antes de pagar").assertCountEquals(1)
-        count("Si ya pagaste, escríbenos").assertCountEquals(1)
+        count(title).assertCountEquals(1)
+        count(help).assertCountEquals(1)
+    }
+
+    private fun pickPhoto() {
+        composeRule.runOnIdle { checkNotNull(opened).onPhotoPicked("content://captura/1") }
+        composeRule.waitForIdle()
     }
 
     @Test
@@ -218,17 +226,72 @@ class PrepayLiveScreenTest {
     }
 
     @Test
-    fun `C1P-R1-001 intentos agotados no es lo mismo, con cuenta la tarjeta sigue igual y sin ella no invita`() {
+    fun `con los intentos agotados hay una sola indicacion, pagarle al motorizado, con cuenta o sin ella`() {
         answer(EXHAUSTED)
         mount(order)
-        count("Paga a Pollería Rosa").assertCountEquals(1)
-        count("987654321").assertCountEquals(1)
+        assertDoesNotInviteToPay(title = "No se aceptó tu captura")
         count("Le pagas al motorizado cuando llegue.").assertCountEquals(1)
         count("Espera antes de pagar").assertCountEquals(0)
 
         poll(EXHAUSTED.withoutAccount())
-        assertDoesNotInviteToPay()
+        assertDoesNotInviteToPay(title = "No se aceptó tu captura")
         count("Le pagas al motorizado cuando llegue.").assertCountEquals(1)
+    }
+
+    @Test
+    fun `a quien ya eligio su captura y pierde la cuenta no se le dice que le pague al motorizado`() {
+        answer(AVAILABLE)
+        mount(order)
+        pickPhoto()
+        count("Enviar comprobante").assertCountEquals(1)
+
+        poll(UNCERTAIN)
+        assertDoesNotInviteToPay(title = "Tu captura no se envió", help = "Escríbenos por WhatsApp")
+        count("No transfieras de nuevo. Escríbenos para revisarlo.").assertCountEquals(1)
+        count("al motorizado").assertCountEquals(0)
+
+        // Vuelve la cuenta: la captura elegida sigue ahí para enviarla.
+        poll(AVAILABLE)
+        count("Enviar comprobante").assertCountEquals(1)
+        count("Adjunta la captura para enviar").assertCountEquals(0)
+    }
+
+    @Test
+    fun `Pagare al motorizado se recuerda si la cuenta desaparece y vuelve`() {
+        answer(AVAILABLE)
+        mount(order)
+        composeRule.onNodeWithText("Pagaré al motorizado al llegar").performScrollTo().performClick()
+        count("Listo: le pagas al motorizado cuando llegue.").assertCountEquals(1)
+
+        poll(UNCERTAIN)
+        assertDoesNotInviteToPay()
+        poll(AVAILABLE)
+        count("Listo: le pagas al motorizado cuando llegue.").assertCountEquals(1)
+        count("Enviar comprobante").assertCountEquals(0)
+    }
+
+    @Test
+    fun `el prepago obligatorio sin cuenta publicada no manda transferir y deja subir la captura`() {
+        answer(prepayInfo().withoutAccount())
+        mount(prepaidOrder(totalMinutes = 15))
+        assertDoesNotInviteToPay()
+        count("Paga tu pedido").assertCountEquals(0)
+        count("Ahora te toca pagar").assertCountEquals(0)
+        count("Paga ahora").assertCountEquals(0)
+        count("al motorizado").assertCountEquals(0)
+        count("Todavía no vemos a qué número pagar.").assertCountEquals(1)
+        count("¿Ya pagaste? Sube tu captura").assertCountEquals(1)
+        count("Te quedan 15 min").assertCountEquals(1)
+    }
+
+    @Test
+    fun `el prepago obligatorio con cuenta sigue diciendo a quien pagar`() {
+        answer(prepayInfo())
+        mount(prepaidOrder(totalMinutes = 15))
+        count("Paga tu pedido").assertCountEquals(1)
+        count("Paga ahora").assertCountEquals(1)
+        count("987654321").assertCountEquals(1)
+        count("Espera antes de pagar").assertCountEquals(0)
     }
 
     @Test

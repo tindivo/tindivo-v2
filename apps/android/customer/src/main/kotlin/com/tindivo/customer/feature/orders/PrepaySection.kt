@@ -21,6 +21,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +58,9 @@ internal fun PrepaySection(
     onOpenLink: (String) -> Unit,
     optionalOrder: Boolean = false,
 ) {
+    // Se decide aquí y no junto al selector para que no se olvide si la cuenta desaparece y vuelve.
+    var atDoor by rememberSaveable { mutableStateOf(false) }
+    val door = DoorChoice(chosen = atDoor, choose = { atDoor = it })
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Con la captura ya enviada no se vuelve a ordenar pagar, diga lo que diga `prepay-info` (que quizá ya no espera
@@ -101,9 +108,10 @@ internal fun PrepaySection(
                 return@Column
             }
             // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001).
-            if (state.payeeMissing) {
-                PayeeMissing(state = state, actions = actions)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_expired_paid_help)
+            if (state.holdsTransfer) {
+                val hold = transferHold(state = state, atDoor = atDoor)
+                TransferHeld(state = state, hold = hold, actions = actions, door = door)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = hold.help)
                 return@Column
             }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
@@ -128,7 +136,13 @@ internal fun PrepaySection(
 
                 is PrepayInfoState.Ready -> {
                     if (info.details.optional) {
-                        OptionalContent(state = state, details = info.details, amount = amount, actions = actions)
+                        OptionalContent(
+                            state = state,
+                            details = info.details,
+                            amount = amount,
+                            actions = actions,
+                            door = door,
+                        )
                     } else {
                         ReadyContent(state = state, details = info.details, amount = amount, actions = actions)
                     }
@@ -169,8 +183,9 @@ private fun ReadyContent(
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
     if (details.lastTry) LastTryNotice()
-    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, PrepaySection no llega aquí.
-    PrepayPayeeCard(amount = amount, payee = details.payee)
+    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, o si no hay a quién pagar,
+    // PrepaySection no llega aquí.
+    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it) }
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions)
 }
 

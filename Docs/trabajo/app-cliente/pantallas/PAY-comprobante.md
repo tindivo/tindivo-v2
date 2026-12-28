@@ -19,8 +19,8 @@
 
 ## Contenido, de arriba abajo
 
-1. **Barra superior:** volver · «Pagar y subir comprobante» · reloj «Quedan [PLAZO]» (rojo `#991B1B` sobre `#FEE2E2` con
-   menos de 2 min).
+1. **Barra superior:** volver · «Pagar y subir comprobante» · reloj «Quedan [PLAZO]» (rojo `#991B1B` sobre `#FEE2E2` en
+   el último tercio del plazo, con tope de 3 minutos, CUS-TRK-005).
 2. **Monto:** «Paga exacto a La Florencia» y «S/ [TOTAL]» grande.
 3. **Tarjeta de cuenta:** rótulo «Yape o Plin» (con logos), número «987 123 456», titular «Rosa M. Huamán», «Copiar»
    (cambia a «Copiado» con check) y «Ver QR» (hoja con el QR grande y «Guardar»).
@@ -41,7 +41,7 @@
 | Sin captura | «Subir captura»; CTA gris con «Adjunta la captura para enviar» | CUS-PAY-003 |
 | Captura lista | Miniatura, «Captura lista», «Cambiar»; CTA naranja | CUS-PAY-003 |
 | Cuenta secundaria abierta | Acordeón con la primera colapsada; sigue sin captura | PATRONES-V2 §12 |
-| Quedan menos de 2 min | Reloj rojo | CUS-TRK-005 |
+| Último tercio del plazo, con tope de 3 minutos | Reloj rojo | CUS-TRK-005 |
 | Enviando | CTA con progreso circular («Subiendo…») y luego check | CUS-PAY-004 |
 | Enviado | «Recibimos tu comprobante. El negocio lo está revisando.» | CUS-PAY-004 |
 | Comprobante inválido, 1.er intento | «Tu comprobante no fue válido. Revisa e intenta de nuevo. Te queda 1 intento.» | CUS-PAY-005 |
@@ -68,7 +68,7 @@ CA-PAY-P5 · «Usa otra cuenta» alterna las cuentas
 
 CA-PAY-P6 · Se paga exacto y a tiempo
   Dado el plazo de pago vigente (⚙ 15 min)
-  Entonces el reloj cuenta hacia atrás; con menos de 2 min el reloj pasa a rojo
+  Entonces el reloj cuenta hacia atrás; en el último tercio del plazo, con tope de 3 minutos, pasa a rojo (CUS-TRK-005)
   Y al llegar a 0 el pedido se cancela y la pantalla lo dice
 
 CA-PAY-P7 · Máximo dos intentos
@@ -81,7 +81,7 @@ CA-PAY-P7 · Máximo dos intentos
 
 Al abrir, la tarjeta de cuenta entra con subida de 8 px y fundido (200 ms). «Copiar» cambia a «Copiado» con check (escala 0,97
 al tocar). «Ver QR» abre una hoja inferior (radio 28). La cuenta secundaria se despliega con altura animada de 200 ms y
-colapsa la principal a una línea. El reloj pasa a rojo con menos de 2 min. Al elegir la captura, la miniatura entra con escala
+colapsa la principal a una línea. El reloj pasa a rojo en el último tercio del plazo, con tope de 3 minutos. Al elegir la captura, la miniatura entra con escala
 0,9 a 1 y el CTA pasa de gris a naranja. Al enviar, el CTA muestra progreso circular y luego check. Con «reducir
 movimiento»: sin animaciones.
 

@@ -22,7 +22,8 @@ internal data class PrepayPayee(
  *
  * Pago único con captura opcional (`proofOptional`): [optional] es ese modo (no tiene plazo);
  * [canUpload] es `canUploadProof`, lo que el servidor deja hacer; [proofInReview], que ya hay una captura pendiente
- * de revisión; [paymentConfirmed], que el negocio ya confirmó el pago. La app no lo deduce del estado del pedido.
+ * de revisión; [paymentConfirmed], que el negocio ya confirmó el pago; [outOfTries], que rechazó las dos capturas y ya solo
+ * queda pagar en la puerta (CA-PAY-P9). La app no lo deduce del estado del pedido.
  */
 internal data class PrepayDetails(
     val businessName: String,
@@ -32,6 +33,7 @@ internal data class PrepayDetails(
     val canUpload: Boolean = true,
     val proofInReview: Boolean = false,
     val paymentConfirmed: Boolean = false,
+    val outOfTries: Boolean = false,
 )
 
 internal sealed interface PrepayInfoState {
@@ -221,14 +223,16 @@ internal data class PrepayUiState(
                 !info.details.optional
 
     /**
-     * El pago opcional sin cuenta a la que pagar, ni pago confirmado ni captura en revisión: no se manda transferir. Pasa
-     * cuando el servidor no sabe si el negocio puede confirmar el ingreso (retira número y QR y no deja subir) o si no hay
-     * cuenta publicada. Se mira la cuenta y no `canUpload`, que también es `false` con los intentos agotados (C1P-R1-001).
+     * No se manda transferir ni se enseña a quién, sin pago confirmado ni captura en revisión, porque no hay cuenta a la que
+     * pagar (no hay una publicada, o el servidor la retira al no saber si el negocio puede confirmar el ingreso, C1P-R1-001),
+     * o porque en el pago opcional ya no se puede subir la captura: queda pagarle al motorizado (CA-PAY-P9).
      */
-    val payeeMissing: Boolean
+    val holdsTransfer: Boolean
         get() =
             info is PrepayInfoState.Ready &&
-                info.details.run { optional && payee == null && !proofInReview && !paymentConfirmed } &&
+                info.details.run {
+                    !proofInReview && !paymentConfirmed && (payee == null || (optional && !canUpload))
+                } &&
                 send !is SendState.Sent
 
     /** El modo opcional ya leído. */
@@ -268,7 +272,7 @@ internal data class PrepayUiState(
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001) o a quién pagar, ni con una captura que quizá llegó
  * (C1D-003) o sin saber si la hubo, también mientras se lee el registro (C1D-005), ni mientras sube. Con [paid], el detalle
  * ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
  */
@@ -297,7 +301,7 @@ internal fun OrderHeadline.withPrepay(
             OrderHeadline.Progress(OrderHero.PaymentExpired)
         }
 
-        !prepay.hasTimeLeft || prepay.recordUnknown || prepay.recordPending -> {
+        !prepay.hasTimeLeft || prepay.recordUnknown || prepay.recordPending || prepay.holdsTransfer -> {
             OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
@@ -456,8 +460,12 @@ private fun GetPrepayInfo200ResponseData.optionalState(): PrepayInfoState.Ready 
             // Un ingreso ya confirmado nunca está «en revisión», diga lo que diga el estado de la captura.
             proofInReview = paymentProofStatus == PENDING && paymentVerifiedAt == null,
             paymentConfirmed = paymentVerifiedAt != null,
+            outOfTries = !canUploadProof && proofAttempt >= MAX_PROOF_ATTEMPTS && paymentProofStatus == REJECTED,
         ),
     )
+
+/** Dos capturas por pedido (CUS-PAY-005): las cuenta y las corta el servidor. */
+private const val MAX_PROOF_ATTEMPTS = 2
 
 private fun GetPrepayInfo200ResponseData.payee(): PrepayPayee? {
     val qr = paymentQr
