@@ -15,6 +15,7 @@
  *    siguiente toque sí crea, y dos pedidos iguales hechos con esta API no avisan nunca (CAX-B-006).
  *  · Ese aviso es del envío que lo recibió: ninguna otra caja crea por él. El panel actual lo confirma con
  *    `previousNotice`; al anterior, que no lo manda, se le reconoce por su sesión (CAX-A-006).
+ *  · `GET /business/orders/attempts/{key}` dice qué hizo cada clave, solo a su negocio (CAX-D-006).
  */
 import { createClient } from '@supabase/supabase-js'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -28,6 +29,8 @@ process.env.NEXT_PUBLIC_SUPABASE_URL ??= LOCAL_URL
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= LOCAL_ANON_KEY
 process.env.SUPABASE_SERVICE_ROLE_KEY ??= LOCAL_SERVICE_ROLE_KEY
 
+import { ManualOrderAttemptSchema } from '@tindivo/contracts'
+import { GET as consultarIntento } from '../../app/api/v1/business/orders/attempts/[key]/route'
 import { POST } from '../../app/api/v1/business/orders/route'
 import { E2E as FIXTURES } from '../../scripts/e2e-fixtures'
 import { localClient as db } from './helpers/local-db'
@@ -334,6 +337,67 @@ const conNombre = (customerName: string, extra: Record<string, unknown> = {}) =>
   pedido({ customerName, ...extra })
 const AVISO =
   /¿Ya lo registraste\? Mira en Pedidos o Historial: #\w{8} \(S\/ [\d.]+\).*Si es otro, toca de nuevo\./
+
+describe('GET /business/orders/attempts/{key}: qué hizo una clave (CAX-D-006)', () => {
+  async function consultar(key: string, token: string | null = tokens.a) {
+    const res = await consultarIntento(
+      new Request(`${LOCAL_URL}/api/v1/business/orders/attempts/${key}`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      }),
+      { params: Promise.resolve({ key }) },
+    )
+    return { status: res.status, cache: res.headers.get('cache-control'), json: await res.json() }
+  }
+
+  it('creó un pedido: cuál es y cómo está ahora, sin caché', async () => {
+    const key = clave()
+    const creado = await enviar(pedido(), key)
+    const antes = await consultar(key)
+    expect(antes.status).toBe(200)
+    expect(antes.cache).toBe('private, no-store')
+    const orden = { id: creado.data?.id, shortId: creado.data?.shortId }
+    const { state, order } = ManualOrderAttemptSchema.parse(antes.json.data)
+    expect({ state, order }).toEqual({
+      state: 'created',
+      order: { ...orden, status: expect.not.stringMatching(/^cancelled$/) },
+    })
+
+    await db
+      .from('orders')
+      .update({ status: 'cancelled' })
+      .eq('id', creado.data?.id as string)
+    expect((await consultar(key)).json.data).toEqual({
+      state: 'created',
+      order: { ...orden, status: 'cancelled' },
+    })
+  })
+
+  it('una clave sin usar, una rechazada y la de otro negocio: no consta', async () => {
+    const nada = { state: 'not_found', order: null }
+    expect((await consultar(crypto.randomUUID())).json.data).toEqual(nada)
+
+    const rechazada = clave()
+    expect((await enviar(pedido({ totalAmount: 0.5 }), rechazada)).status).not.toBe(201)
+    expect((await consultar(rechazada)).json.data).toEqual(nada)
+
+    const ajena = clave()
+    expect((await enviar(pedido(), ajena)).status).toBe(201)
+    expect((await consultar(ajena, tokens.b)).json.data).toEqual(nada)
+  })
+
+  it('solo recibió el aviso de un posible repetido: lo dice, y no nombra ese pedido como suyo', async () => {
+    const body = pedido()
+    await crearConApiVieja(body)
+    const key = clave()
+    expect((await enviar(body, key)).previousShortId).toBeTruthy()
+    expect((await consultar(key)).json.data).toEqual({ state: 'notice', order: null })
+  })
+
+  it('sin sesión, 401; con una clave que no es UUID, 422', async () => {
+    expect((await consultar(crypto.randomUUID(), null)).status).toBe(401)
+    expect((await consultar('no-es-uuid')).status).toBe(422)
+  })
+})
 
 describe('un pedido de la API anterior, sin clave (CAX-B-006)', () => {
   it('se perdió la respuesta: el reintento avisa y no crea; el siguiente toque sí crea', async () => {

@@ -18,6 +18,8 @@ export function isIdempotencyKey(value: string): boolean {
 }
 
 export type CreationScope = 'create_order' | 'create_courier_order'
+/** El pedido manual tiene su propia función para crear (0311): aquí solo se lee. */
+type ReadableScope = CreationScope | 'create_manual_order'
 
 /**
  * Replay temprano de una CREACIÓN (restaurantes / Entregas), aislado por usuario:
@@ -85,7 +87,7 @@ export class CreationRecordReadError extends Error {
  */
 export async function readCreationRecord(
   supabase: TypedSupabaseClient,
-  args: { userId: string; scope: CreationScope; key: string },
+  args: { userId: string; scope: ReadableScope; key: string },
 ): Promise<CreationRecord | null> {
   const { data, error } = await supabase
     .from('creation_idempotency')

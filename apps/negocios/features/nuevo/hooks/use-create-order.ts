@@ -1,8 +1,9 @@
 'use client'
 
-import { ApiError } from '@tindivo/api-client'
+import { ApiError, ApiHttpError } from '@tindivo/api-client'
+import type { ManualOrderAttempt } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
 import { notifyPaymentChanged } from '@/lib/payment-change-bus'
@@ -12,10 +13,11 @@ import { mapFormError, num } from '../lib/format'
 import {
   type Attempt,
   beginAttempt,
+  type FormMemory,
   keepAttempt,
-  type Question,
-  type Reminder,
   releaseAttempt,
+  type ServerSays,
+  type Stop,
   settleAttempt,
 } from '../lib/order-attempt'
 import type { Payment } from '../types'
@@ -61,19 +63,44 @@ export interface CreateOrderPayload {
 
 /** Un doble toque no responde a un aviso que nadie alcanzó a leer. */
 const READ_NOTICE_MS = 1000
+/** Lo que se espera por los envíos anteriores, consultados a la vez: con mala señal, mejor avisar que tener a la cajera esperando. */
+const ASK_MS = 5000
+
+const YA_REGISTRADO =
+  'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.'
+
+/** Lo que consta de un envío anterior. Una sesión vencida se deja pasar: tampoco saldría el pedido. */
+async function askServer(key: string): Promise<ServerSays> {
+  try {
+    const { data } = await api.request<{ data: ManualOrderAttempt }>(
+      `/business/orders/attempts/${key}`,
+      { timeoutMs: ASK_MS },
+    )
+    if (data.state === 'created' && data.order?.status === 'cancelled') return 'cancelled'
+    return data.state === 'unknown' ? 'unreachable' : data.state
+  } catch (err) {
+    if (err instanceof StaleSessionError) throw err
+    const status = err instanceof ApiError || err instanceof ApiHttpError ? err.status : null
+    if (status === 401) throw err
+    return status === 404 ? 'unsupported' : 'unreachable'
+  }
+}
 
 export function useCreateOrder() {
   const router = useRouter()
   const submittingRef = useRef(false)
-  /** El envío sin confirmar de ESTE formulario: corregir los datos y reenviar es la misma intención. */
-  const attemptRef = useRef<Attempt | null>(null)
-  /** El recordatorio de otro envío que este formulario acaba de dejar: su propio aviso ya pidió mirar Pedidos. */
-  const toldRef = useRef<Reminder | null>(null)
-  /** El envío que quizá es este mismo pedido y por el que este formulario ya preguntó (`beginAttempt`). */
-  const askedRef = useRef<Question | null>(null)
+  const memoryRef = useRef<FormMemory>({ previous: null, told: null, asked: null })
   /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
   const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
   const askedAtRef = useRef(0)
+  /** ¿Sigue la cajera en este formulario? Un aviso que no vio no cuenta como dicho. */
+  const isHereRef = useRef(false)
+  useEffect(() => {
+    isHereRef.current = true
+    return () => {
+      isHereRef.current = false
+    }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -142,31 +169,52 @@ export function useCreateOrder() {
       if (sessionOwner() === account) void refetchOrders({ force: true })
     }
 
-    const attempt = beginAttempt(
-      account,
-      orderPayload,
-      attemptRef.current,
-      toldRef.current,
-      askedRef.current,
-    )
-    if ('ask' in attempt) {
-      askedRef.current = attempt.ask
+    const memory = memoryRef.current
+    let attempt: Attempt | Stop
+    try {
+      attempt = await beginAttempt(account, orderPayload, memory, async (key) => {
+        const says = await askServer(key)
+        // Entró otra cuenta mientras se preguntaba: este pedido no sale a su nombre (CAX-D-002).
+        if (sessionOwner() !== account) throw new StaleSessionError()
+        return says
+      })
+    } catch (err) {
+      // No se envió nada, y lo pendiente sigue igual.
+      setError(mapFormError(err))
+      setBusy(false)
+      submittingRef.current = false
+      return
+    }
+    if ('stop' in attempt) {
+      if (!isHereRef.current) {
+        setBusy(false)
+        submittingRef.current = false
+        return
+      }
+      memory.told = attempt.shown() ?? memory.told
+      memory.asked = attempt.question
+      if (attempt.stop === 'unreachable') {
+        setError(mapFormError(null))
+        setBusy(false)
+        submittingRef.current = false
+        return
+      }
       avisar(
-        'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
+        attempt.stop === 'registered'
+          ? YA_REGISTRADO
+          : 'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
       )
       return
     }
-    attemptRef.current = attempt
-    askedRef.current = null
+    memory.previous = attempt
+    memory.asked = null
 
     /** Respuesta definitiva: la clave de este envío, y solo esa, deja de estar pendiente. */
     const soltar = () => {
       releaseAttempt(account, attempt.key)
-      attemptRef.current = null
+      memory.previous = null
     }
-    const avisarYaRegistrado = (
-      mensaje = 'Tu envío anterior ya quedó registrado. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
-    ) => {
+    const avisarYaRegistrado = (mensaje = YA_REGISTRADO) => {
       soltar()
       avisar(mensaje)
     }
@@ -180,7 +228,7 @@ export function useCreateOrder() {
       )
       const replayed = res?.data?.replayed === true
       // Si con esta clave pudo viajar otro pedido, de aquel sigue sin saberse, también cuando la respuesta es repetida.
-      toldRef.current = settleAttempt(account, attempt, replayed ? 'replayed' : 'new')
+      memory.told = settleAttempt(account, attempt, replayed ? 'replayed' : 'new')
       // Mismos datos que un envío de hace rato: puede ser el pedido repetido del mismo vecino. Darlo
       // por creado lo perdería; crear otro sin preguntar podría duplicarlo.
       if (attempt.isOld && replayed) {
@@ -215,10 +263,10 @@ export function useCreateOrder() {
       // (CAX-B-006). Lo que antes viajó con ella sigue sin confirmarse.
       if (err instanceof ApiError && err.problem.previousShortId) {
         noticeRef.current = { key: attempt.key, shortId: err.problem.previousShortId }
-        toldRef.current = settleAttempt(account, attempt, 'new')
+        memory.told = settleAttempt(account, attempt, 'new')
       } else if (err instanceof ApiError && err.status === 409 && attempt.wasMixed) {
         // Con esta clave viajaron dos pedidos y entró uno solo: del otro sigue sin saberse (D-R2-2).
-        toldRef.current = settleAttempt(account, attempt, 'replayed')
+        memory.told = settleAttempt(account, attempt, 'replayed')
       }
       if (err instanceof ApiError && err.status === 409) {
         // Se mira el estado y no el `code`, que cambió de `idempotency_conflict` a `conflict`: todos los

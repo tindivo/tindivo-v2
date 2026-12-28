@@ -7,16 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  * D-R2-1 y D-R2-2, contra un servidor que decide como la `0311`: la clave es de una cuenta; con el mismo cuerpo repite la
  * respuesta, con otro responde 409, y si no la conoce crea el pedido.
  *
+ * La API de aquí es la anterior: no conoce la consulta por una clave (404), y la clave es lo único que protege. Con la
+ * consulta: `una-intencion-un-pedido.test.tsx`.
+ *
  * `recargar` deja vacía la memoria del panel (módulos nuevos) y conserva la pestaña: es lo que pasa al publicar una
  * versión. `otraPestana`, además, empieza sin `sessionStorage`.
  */
 
-const { post, cuenta, avisos } = vi.hoisted(() => ({
+const { post, request, cuenta, avisos } = vi.hoisted(() => ({
+  request: vi.fn<(path: string) => Promise<unknown>>(),
   avisos: [] as string[],
   post: vi.fn<(path: string, body: unknown, key: string) => Promise<unknown>>(),
   cuenta: { id: 'cajera-a' },
 }))
-vi.mock('@/lib/api', () => ({ api: { post } }))
+vi.mock('@/lib/api', () => ({ api: { post, request } }))
 vi.mock('@/lib/sound', () => ({ createKitchenSoundTrigger: () => () => {} }))
 vi.mock('@/lib/payment-change-bus', () => ({
   notifyPaymentChanged: (texto: string) => {
@@ -102,10 +106,11 @@ function servidor(
 
 let useCreateOrder: typeof import('../use-create-order')['useCreateOrder']
 let ApiError: typeof import('@tindivo/api-client')['ApiError']
+let ApiHttpError: typeof import('@tindivo/api-client')['ApiHttpError']
 async function recargar() {
   cleanup()
   vi.resetModules()
-  ApiError = (await import('@tindivo/api-client')).ApiError
+  ;({ ApiError, ApiHttpError } = await import('@tindivo/api-client'))
   useCreateOrder = (await import('../use-create-order')).useCreateOrder
 }
 async function otraPestana() {
@@ -148,6 +153,9 @@ beforeEach(async () => {
     const res = servidor(cuenta.id, JSON.parse(JSON.stringify(cuerpo)), clave)
     if (este === 'vuelta') throw new TypeError('Failed to fetch')
     return res
+  })
+  request.mockReset().mockImplementation(async (path) => {
+    throw new ApiHttpError(path, 404)
   })
   await recargar()
 })
@@ -269,13 +277,21 @@ describe('el envío sin confirmar lo dejó la versión anterior del panel (D-R2-
 describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   const OTRO = { phone: '987654002' }
 
-  it.each([
-    ['en la misma pestaña', async () => cleanup()],
-    ['en otra pestaña', otraPestana],
-  ])('%s: el primero nunca entró y el segundo se crea; el recordatorio del primero sigue', async (_c, seguir) => {
+  it('en la misma pestaña consta el celular: avisa, y cada uno sale con su clave', async () => {
     corte = 'ida'
     await enviar(abrir())
-    await seguir()
+    expect(await pasarAviso(abrir(), OTRO)).toBeNull()
+    expect(await enviar(abrir())).toBeNull()
+    expect(post.mock.calls[1]?.[2]).not.toBe(post.mock.calls[0]?.[2])
+    expect(post.mock.calls[2]?.[2]).toBe(post.mock.calls[0]?.[2])
+    expect(creados.map((c) => c.celular)).toEqual(['987654002', '987654001'])
+    expect(localStorage).toHaveLength(0)
+  })
+
+  it('en otra pestaña: el primero nunca entró y el segundo se crea; el recordatorio del primero sigue', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    await otraPestana()
     expect(await pasarAviso(abrir(), OTRO)).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654002'])
 
@@ -293,6 +309,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('con otro corte en medio del segundo, tampoco se pierde', async () => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     const form = abrir()
     expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
     leer()
@@ -310,6 +327,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   ])('el primero nunca entró; el segundo sí, con la respuesta perdida, y se reintenta en %s: el recordatorio sigue', async (_c, donde, espera) => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     const form = abrir()
     expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
     leer()
@@ -318,7 +336,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     vi.setSystemTime(Date.now() + espera)
     if (donde === 'pestana') await otraPestana()
     const reintento = donde === 'mismo' ? form : abrir()
-    const error = await (donde === 'mismo' ? enviar : pasarAviso)(reintento, OTRO)
+    const error = await (donde === 'pestana' ? pasarAviso : enviar)(reintento, OTRO)
     expect(error ?? '').toContain(espera ? 'Un pedido igual ya quedó registrado' : '')
     if (espera) {
       // Era otro igual, y ya se le pidió mirar Pedidos: se crea sin preguntar de nuevo.
@@ -332,6 +350,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el primero nunca entró; el segundo sí, con la respuesta perdida, y se corrige: el 409 no borra el recordatorio del primero', async () => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     const form = abrir()
     expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
     leer()
@@ -373,6 +392,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el segundo recibe el 409 de un pedido sin clave: se avisa una vez, se crea al tocar otra, y el primero sigue pendiente', async () => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     sinClave = ['Vecina']
     const form = abrir()
     // El texto lo pone el panel o, desde CAX-B-006, el servidor.
@@ -386,6 +406,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el mismo 409, y en ese formulario se escribe otro pedido: ese sí pregunta', async () => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     sinClave = ['Vecina']
     const form = abrir()
     await pasarAviso(form, OTRO)
@@ -399,6 +420,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el mismo 409, y la cajera se va sin tocar otra vez: el primero sigue pendiente', async () => {
     corte = 'ida'
     await enviar(abrir())
+    await otraPestana()
     sinClave = ['Vecina']
     await pasarAviso(abrir(), OTRO)
     await otraPestana()
@@ -446,6 +468,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el primero sí había entrado: el servidor lo dice y no se crea nada con su clave', async () => {
     corte = 'vuelta'
     await enviar(abrir())
+    await otraPestana()
     const form = abrir()
     expect(await pasarAviso(form, OTRO)).toContain('ya quedó registrado')
     expect(creados.map((c) => c.celular)).toEqual(['987654001'])
@@ -493,10 +516,12 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     localStorage.clear()
     leer()
     vi.setSystemTime(Date.now() + espera)
-    expect(await enviar(otroForm ? abrir() : form)).toBeNull()
+    const error = await enviar(otroForm ? abrir() : form)
     expect(post.mock.lastCall?.[2]).toBe(clave)
     expect(creados).toHaveLength(1)
-    expect(avisos).toHaveLength(1)
+    // Enseguida, al tablero con su aviso; pasado un rato se dice en el formulario.
+    if (espera) expect(error).toContain('Un pedido igual ya quedó registrado')
+    else expect(avisos).toHaveLength(1)
     // Era un segundo pedido igual: se crea desde Nuevo pedido, como dice ese aviso.
     expect(await enviar(abrir())).toBeNull()
     expect(creados).toHaveLength(2)
@@ -594,7 +619,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(post).toHaveBeenCalledTimes(enviados + 1)
   })
 
-  it('el plazo de la pregunta: con la clave pendiente vale a los 40 minutos; si ya se soltó, a los 11 es un pedido nuevo', async () => {
+  it('la pregunta no caduca: vale a los 40 minutos, y también si otra pestaña ya soltó la clave (caso B)', async () => {
     corte = 'ida'
     await enviar(abrir())
     const clave = post.mock.calls[0]?.[2]
@@ -610,16 +635,17 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     await enviar(abrir())
     localStorage.clear()
     vi.setSystemTime(Date.now() + 11 * 60_000)
-    expect(await enviar(abrir())).toBeNull()
-    expect(post.mock.lastCall?.[2]).not.toBe(clave)
+    await enviar(abrir())
+    expect(post.mock.lastCall?.[2]).toBe(clave)
   })
 
-  it('en el mismo formulario solo se corrige el celular: es el mismo pedido, sin avisos después (control)', async () => {
+  it('en el mismo formulario solo se cambia el celular: sale con la misma clave, y lo de antes se recuerda (caso D)', async () => {
     corte = 'ida'
     const form = abrir()
     await enviar(form)
     expect(await enviar(form, OTRO)).toBeNull()
-    expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
+    expect(post.mock.calls[1]?.[2]).toBe(post.mock.calls[0]?.[2])
+    expect(await pasarAviso(abrir(), { name: 'Un tercero' })).toBeNull()
   })
 
   it('el celular sigue sin guardarse', async () => {
