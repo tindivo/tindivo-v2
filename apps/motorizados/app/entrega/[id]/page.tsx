@@ -20,6 +20,7 @@ import {
 import { COURIER_ACCENT, isPicked, moneyLine } from '@/components/home/courier-card'
 import {
   chargeText,
+  courierNoticeText,
   errorText,
   needsPayment,
   PaymentSheet,
@@ -37,11 +38,13 @@ import {
   afterCourierStep,
   type CourierView,
   courierFailureTold,
+  courierRead,
   courierView,
 } from '@/lib/courier-attempts'
 import { courierCategory } from '@/lib/courier-category'
 import { isValidPePhone, telLink } from '@/lib/deeplinks'
 import { prettyPhone } from '@/lib/format'
+import { sessionEpoch } from '@/lib/session-scope'
 import { createDriverAudioTrigger } from '@/lib/sound'
 
 /**
@@ -72,12 +75,12 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   const [finished, setFinished] = useState<(DriverCourierDetail & { order: CourierView }) | null>(
     null,
   )
-  const { attempt, known } = useCourierAttempt(id)
+  const { charge: tapped, step: untold, known } = useCourierAttempt(id)
   const raw = finished ?? fetched
   /** Con lo que ya se sabe del cobro: una lectura vieja, o que falla, no vuelve a ofrecerlo (CAX-DE-001). */
   const detail = raw && {
     mine: raw.mine,
-    order: raw.mine ? courierView(raw.order, attempt, known) : (raw.order as CourierView),
+    order: raw.mine ? courierView(raw.order, tapped, known) : (raw.order as CourierView),
   }
   const [gone, setGone] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -88,8 +91,10 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   const [sheet, setSheet] = useState<Sheet | null>(null)
 
   const load = useCallback(async () => {
+    const epoch = sessionEpoch()
     try {
       const res = await api.get<{ data: DriverCourierDetail }>(`/driver/courier-orders/${id}`)
+      if (res.data.mine) courierRead([res.data.order], epoch)
       setDetail(res.data)
       setGone(false)
       setLoadError(null)
@@ -160,9 +165,11 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   const picked = isPicked(order)
   const delivered = order.status === 'delivered'
   /** El cobro que falló o que no se sabe si quedó, también si se tocó en otra pantalla o antes de recargar. */
-  const charge = attempt?.charge && !sending && !collected ? attempt : null
+  const charge = sending || collected ? null : tapped
   const unsure = charge?.state === 'sent' && charge.acceptedAt === order.acceptedAt
   const problem = charge ? chargeText(charge) : error
+  /** Un paso sin cobro que falló, o no se sabe, con la pantalla que lo envió ya cerrada. Lo de esta ficha va en `error`. */
+  const missed = untold && !sending && !error ? courierNoticeText(untold) : null
 
   /** Un paso. `true` si salió bien. Tras entregar, soltar o fallar, vuelve al tablero. */
   async function run(body: DriverCourierStepRequest): Promise<boolean> {
@@ -257,6 +264,7 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
         />
 
         {problem && !unsure && <p className="mt-3 px-1 text-[13px] text-danger">{problem}</p>}
+        {missed && <p className="mt-3 px-1 text-[13px] text-danger">{missed}</p>}
       </div>
 
       {/* Sin saber si el cobro quedó no se ofrece nada: se le está preguntando al servidor. */}

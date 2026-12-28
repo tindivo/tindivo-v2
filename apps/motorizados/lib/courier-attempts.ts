@@ -8,9 +8,7 @@ import {
   type DriverCourierStepRequest,
 } from '@tindivo/contracts'
 import { apiWithToken } from './api'
-import { endDirect, isDirectInFlight, startDirect } from './direct-actions'
 import { createEntryStore } from './entry-store'
-import { takePlace } from './offline-queue'
 import { sessionEpoch, sessionOwner, subscribeSessionScope } from './session-scope'
 import { captureTouch, isUndecided, signerForTouch, type Touch } from './transitions'
 
@@ -19,17 +17,29 @@ import { captureTouch, isUndecided, signerForTouch, type Touch } from './transit
  *
  * El resultado de un paso vivía en la ficha que lo envió: si el motorizado cobraba y salía antes de la respuesta, el fallo
  * no se veía en ningún sitio y al volver se ofrecía cobrar otra vez. Aquí se apunta ANTES de enviar, a nombre de quien
- * tocó, y se queda hasta saber qué pasó. Usa las piezas de la comida: una clave por apunte (`entry-store.ts`), lo que
- * viaja desde cualquier pestaña (`direct-actions.ts`) y el aviso que no se va solo (`discarded-deliveries-notice.tsx`).
+ * tocó, y se queda hasta saber qué pasó. Usa las piezas de la comida: una clave por apunte (`entry-store.ts`) y el aviso
+ * que no se va solo (`discarded-deliveries-notice.tsx`).
  *
  * NO ES UNA COLA, a diferencia de la comida: NUNCA REENVÍA. Los pasos de Entregas no llevan clave de idempotencia, y un
  * cobro repetido lo decide la persona. Solo se le PREGUNTA al servidor cómo está la entrega (`reconcileCourierAttempts`).
  * Mientras no se sepa, ninguna pantalla vuelve a ofrecer ese cobro.
  *
- * SI SE RECARGA O SE CIERRA LA APP CON EL ENVÍO EN CURSO, el apunte sigue en el teléfono y al abrirla se pregunta. Como el
- * envío pudo salir justo antes, un «no está cobrada» no cuenta hasta que deja de contar como en camino (45 s).
+ * EL COBRO SE APUNTA APARTE de los demás pasos: ninguno de ellos lo borra. Un cobro registrado se queda hasta que una
+ * lectura lo devuelve cobrado; un «no» no lo quita. Solo lo del cobro frena la pantalla: los demás pasos se apuntan para
+ * avisar si fallan sin que nadie lo vea.
  *
- * Solo lo del cobro frena la pantalla. Los demás pasos se apuntan para avisar si fallan sin que nadie lo vea.
+ * SI SE RECARGA O SE CIERRA LA APP CON EL ENVÍO EN CURSO, el apunte sigue en el teléfono y al abrirla se pregunta. Como el
+ * envío pudo salir justo antes, un «no está cobrada» no cuenta hasta 45 s después de abrirla. Los plazos se miden con el
+ * reloj que no se puede cambiar (`performance.now`): la hora del teléfono no los acorta.
+ *
+ * LO QUE NO SE PUEDE EVITAR DESDE EL TELÉFONO:
+ * - Tras un «no está cobrada» el envío aún puede entrar. Se pregunta durante 5 minutos desde el toque, o desde que se abre
+ *   la app; después se nota solo si alguna pantalla lee la entrega. Hasta entonces el aviso dice que no se registró.
+ * - Si el servidor no contesta, el cobro sigue en duda, sin plazo: no se ofrece otra vez a ciegas.
+ * - Con el almacenamiento lleno o bloqueado, el apunte vale solo en su pestaña y se pierde al recargar o cerrar (el aviso
+ *   lo dice): la app abierta de nuevo ofrece el cobro si el servidor no lo tiene.
+ * - Otra pestaña con el tablero viejo puede ofrecer hasta 15 s un cobro que esta ya leyó. Repetirlo no cambia nada en el
+ *   servidor.
  */
 
 export interface CourierAttempt {
@@ -48,9 +58,12 @@ export interface CourierAttempt {
    * - `sent`: no se sabe si quedó.
    * - `done`: el servidor la registró, pero aún no se ha releído (solo con cobro: falta saber el método).
    * - `failed`: no quedó. `detail` dice por qué.
+   * - `lost`: ya no es suya, y no se sabe si quedó.
    */
-  state: 'sent' | 'done' | 'failed'
+  state: 'sent' | 'done' | 'failed' | 'lost'
   detail?: string
+  /** El envío terminó, sin que se sepa si quedó. Si falta, puede seguir en camino. */
+  ended?: true
   /** Lo negó el servidor, o no llegó a salir: ya no puede entrar tarde. */
   final?: true
   /** Cerró el aviso sin que aún se supiera. Sigue frenando el cobro. */
@@ -60,6 +73,8 @@ export interface CourierAttempt {
 const NOT_SAVED = 'No se pudo guardar. Intenta de nuevo.'
 /** Un envío dado por fallido puede entrar tarde: se sigue preguntando este rato. */
 const LATE_MS = 5 * 60_000
+/** Más que leer la sesión y el envío, 15 s cada uno. Pasado esto, la pestaña que enviaba ya no está. */
+const IN_FLIGHT_MS = 45_000
 
 const store = createEntryStore<CourierAttempt>({
   prefix: 'tindivo.drv.courier-attempts.v1:',
@@ -71,6 +86,8 @@ const store = createEntryStore<CourierAttempt>({
 const memory = new Map<string, CourierAttempt>()
 /** Lo que esta pestaña está enviando. */
 const sending = new Set<string>()
+/** Desde cuándo conoce esta pestaña cada apunte: el toque o, si venía de antes, al abrirla (`performance.now`). */
+const knownSince = new Map<string, number>()
 /** Lo último que el servidor dijo de cada entrega al preguntarle. De la sesión, como `door-confirmations.ts`. */
 const seen = new Map<string, DriverCourierOrderView>()
 /** Las entregas cuya pantalla ya dice lo que pasa: ahí el aviso sobra. */
@@ -107,6 +124,7 @@ function put(attempt: CourierAttempt): void {
 
 function drop(key: string): void {
   memory.delete(key)
+  knownSince.delete(key)
   store.drop(key)
 }
 
@@ -118,9 +136,27 @@ function mine(): CourierAttempt[] {
   return [...all.values()].filter((a) => a.ownerId === owner)
 }
 
-/** El de esa entrega, el último. */
-export function courierAttempt(orderId: string): CourierAttempt | null {
-  return mine().findLast((a) => a.orderId === orderId) ?? null
+/** El cobro de esa entrega: el registrado o, si no hay, el último que se tocó. */
+export function courierCharge(orderId: string): CourierAttempt | null {
+  const all = mine().filter((a) => a.charge && a.orderId === orderId)
+  return all.find((a) => a.state === 'done') ?? all.at(-1) ?? null
+}
+
+/** El último paso sin cobro de esa entrega. */
+export function courierStep(orderId: string): CourierAttempt | null {
+  return mine().findLast((a) => !a.charge && a.orderId === orderId) ?? null
+}
+
+/** Hace cuánto conoce esta pestaña ese apunte. */
+function age(key: string): number {
+  const now = performance.now()
+  if (!knownSince.has(key)) knownSince.set(key, now)
+  return now - (knownSince.get(key) ?? now)
+}
+
+/** ¿Puede seguir en camino, desde esta pestaña, desde otra o desde antes de recargar? */
+function isTravelling(a: CourierAttempt): boolean {
+  return a.state === 'sent' && !a.ended && age(a.key) < IN_FLIGHT_MS
 }
 
 /** Lo que el servidor dijo de esa entrega al preguntarle, si se le preguntó. */
@@ -136,7 +172,7 @@ export interface CourierAttemptHandle {
   failed: (err: unknown, sent: boolean) => void
 }
 
-/** Apunta el paso antes de enviarlo. Sustituye al anterior de esa entrega. */
+/** Apunta el paso antes de enviarlo. Sustituye al anterior de esa entrega: el cobro al cobro, y los demás entre sí. */
 export function startCourierAttempt(
   order: { id: string; shortId?: string; acceptedAt: string | null },
   request: DriverCourierStepRequest & { step: CourierAttempt['step'] },
@@ -154,29 +190,38 @@ export function startCourierAttempt(
     at: Date.now(),
     state: 'sent',
   }
+  /** El mismo paso ya se había enviado y aún puede entrar: aunque este no quede, hay que seguir preguntando. */
+  let mayLand = false
+  const replace = (owner: string) => {
+    for (const old of [...store.all(), ...memory.values()]) {
+      if (old.orderId !== order.id || old.ownerId !== owner || old.key === key) continue
+      if (old.charge !== current.charge) continue
+      const sameTrip = old.acceptedAt === order.acceptedAt
+      // Registrado y sin releer: no lo borra nada más que una lectura.
+      if (old.state === 'done' && sameTrip) continue
+      if (sameTrip && old.step === request.step && !old.final) mayLand = true
+      drop(old.key)
+    }
+  }
   const save = (patch: Partial<CourierAttempt>) => {
     current = { ...current, ...patch }
     // Sin dueño no se le puede enseñar a nadie: lo dice solo la pantalla.
     if (current.ownerId) put(current as CourierAttempt)
     notify()
   }
-  for (const old of [...store.all(), ...memory.values()]) {
-    if (old.orderId === order.id && old.ownerId === ownerId) drop(old.key)
-  }
+  if (ownerId) replace(ownerId)
   sending.add(key)
-  startDirect({ key, orderId: order.id, action: `courier:${request.step}`, ts: takePlace() })
+  knownSince.set(key, performance.now())
   save({})
 
-  const end = () => {
-    sending.delete(key)
-    endDirect(key)
-  }
   return {
     owned: (id) => {
-      if (!current.ownerId) save({ ownerId: id })
+      if (current.ownerId) return
+      replace(id)
+      save({ ownerId: id })
     },
     ok: () => {
-      end()
+      sending.delete(key)
       if (!current.charge) {
         drop(key)
         return notify()
@@ -185,12 +230,12 @@ export function startCourierAttempt(
       void reconcileCourierAttempts()
     },
     failed: (err, sent) => {
-      end()
+      sending.delete(key)
       const detail = err instanceof ApiError ? (err.problem.detail ?? err.message) : NOT_SAVED
       if (!sent || (err instanceof ApiError && !isUndecided(err))) {
-        return save({ state: 'failed', final: true, detail })
+        return save({ state: 'failed', final: mayLand ? undefined : true, detail })
       }
-      save({ state: 'sent', detail })
+      save({ state: 'sent', ended: true, detail })
       void reconcileCourierAttempts()
     },
   }
@@ -198,8 +243,8 @@ export function startCourierAttempt(
 
 /** La pantalla que lo envió sigue ahí y ya dijo el fallo. Lo del cobro se queda: hay que recordarlo al volver a cobrar. */
 export function courierFailureTold(orderId: string): void {
-  const attempt = courierAttempt(orderId)
-  if (!attempt || attempt.charge) return
+  const attempt = courierStep(orderId)
+  if (!attempt) return
   drop(attempt.key)
   notify()
 }
@@ -228,11 +273,16 @@ export async function signerInTime(touch: Touch): ReturnType<typeof signerForTou
 const rank = (o: Pick<DriverCourierOrderView, 'status'>) => COURIER_STATUSES.indexOf(o.status)
 const PICKED = COURIER_STATUSES.indexOf('picked_up')
 
-/** ¿Quedó, según la entrega que devuelve el servidor? `null`: ya no es suya. Si no, por qué. */
-function whyNotDone(attempt: CourierAttempt, order: DriverCourierOrderView | null): string | null {
+/** ¿Quedó, según la entrega que devuelve el servidor? `null`: ya no es suya. */
+function verdict(
+  attempt: CourierAttempt,
+  order: DriverCourierOrderView | null,
+): 'done' | 'lost' | { why: string } {
   const sameTrip = order?.acceptedAt === attempt.acceptedAt
-  if (attempt.step === 'release') return order && sameTrip ? (attempt.detail ?? NOT_SAVED) : null
-  if (!order || !sameTrip) return 'No encontramos esa entrega.'
+  if (attempt.step === 'release') {
+    return order && sameTrip ? { why: attempt.detail ?? NOT_SAVED } : 'done'
+  }
+  if (!order || !sameTrip) return 'lost'
   // El cobro y su paso entran juntos (`driver_courier_step`): cobrada es registrada, aunque después se cancelara.
   const done = attempt.charge
     ? order.transportCollected
@@ -240,15 +290,41 @@ function whyNotDone(attempt: CourierAttempt, order: DriverCourierOrderView | nul
       ? order.status === 'cancelled'
       : order.status !== 'cancelled' &&
         (attempt.step === 'deliver' ? order.status === 'delivered' : rank(order) >= PICKED)
-  if (done) return null
-  if (order.status === 'cancelled') return 'Esta entrega ya no está disponible'
-  return attempt.detail ?? NOT_SAVED
+  if (done) return 'done'
+  if (order.status === 'cancelled') return { why: 'Esta entrega ya no está disponible' }
+  return { why: attempt.detail ?? NOT_SAVED }
+}
+
+/** Guarda lo leído. Dentro del mismo viaje solo avanza: una respuesta que llega tarde no deshace lo que ya se supo. */
+function remember(order: DriverCourierOrderView): void {
+  const prev = seen.get(order.id)
+  const older =
+    prev?.acceptedAt === order.acceptedAt &&
+    (rank(prev) > rank(order) || (prev.transportCollected && !order.transportCollected))
+  if (!older) seen.set(order.id, order)
+}
+
+/**
+ * Una pantalla leyó entregas suyas. Lo que diga que quedó, quedó, y su aviso se va; lo que diga que no, no cuenta: pudo
+ * pedirse antes de que entrara. `epoch`, la de cuando se pidió.
+ */
+export function courierRead(orders: DriverCourierOrderView[], epoch: number): void {
+  if (epoch !== sessionEpoch()) return
+  const attempts = mine()
+  for (const order of orders) {
+    const own = attempts.filter((a) => a.orderId === order.id)
+    if (own.length === 0) continue
+    remember(order)
+    for (const a of own) if (verdict(a, order) === 'done') drop(a.key)
+  }
+  notify()
 }
 
 /** ¿Vale la pena preguntar por este? Lo que el servidor negó ya se sabe. */
 function isOpen(a: CourierAttempt): boolean {
   if (sending.has(a.key)) return false
-  return a.state !== 'failed' || (!a.final && Math.abs(Date.now() - a.at) < LATE_MS)
+  if (a.state === 'sent' || a.state === 'done') return true
+  return !a.final && age(a.key) < LATE_MS
 }
 
 export function hasOpenCourierAttempts(): boolean {
@@ -278,6 +354,8 @@ async function ask(): Promise<void> {
   for (const { key } of mine().filter(isOpen)) {
     const attempt = mine().find((a) => a.key === key)
     if (!attempt || !isOpen(attempt)) continue
+    // Una lectura solo puede negar lo que ya había terminado al pedirla.
+    const travelling = isTravelling(attempt)
     let detail: DriverCourierDetail | null = null
     try {
       const signer = await signerInTime(touch)
@@ -292,19 +370,23 @@ async function ask(): Promise<void> {
     }
     if (sessionEpoch() !== touch.epoch) return
     const order = detail?.mine ? detail.order : null
-    if (order) seen.set(attempt.orderId, order)
+    if (order) remember(order)
     // Mientras se preguntaba, otra pestaña lo resolvió, o se tocó otra vez.
     const now = mine().find((a) => a.key === key)
     if (!now) {
       notify()
       continue
     }
-    const why = whyNotDone(now, order)
-    // `done`: el servidor ya dijo que sí; solo faltaba leerla.
-    if (why == null || now.state === 'done') drop(key)
-    // Otra pestaña lo está enviando, o se recargó a medio envío: aún puede entrar.
-    else if (now.state === 'sent' && !isDirectInFlight(now.orderId)) {
-      put({ ...now, state: 'failed', detail: why, hidden: undefined })
+    const result = verdict(now, order)
+    // Un `done` ya no es suyo: no queda nada que releer.
+    const nothingLeft = result === 'lost' && attempt.state === 'done'
+    if (result === 'done' || nothingLeft) drop(key)
+    else if (now.state === 'sent' && now.ended === attempt.ended && !travelling) {
+      const next =
+        result === 'lost'
+          ? { state: 'lost' as const }
+          : { state: 'failed' as const, detail: result.why }
+      put({ ...now, ...next, hidden: undefined })
     }
     notify()
   }
@@ -341,23 +423,25 @@ export function afterCourierStep(
  */
 export function courierView(
   order: CourierView,
-  attempt: CourierAttempt | null,
+  charge: CourierAttempt | null,
   known: DriverCourierOrderView | null,
 ): CourierView {
+  let view = order
   if (known && known.acceptedAt === order.acceptedAt) {
-    const more =
-      rank(known) > rank(order) ||
-      (known.transportCollected && (!order.transportCollected || order.methodUnread))
-    if (more && rank(known) >= rank(order)) return known
+    if (rank(known) > rank(order)) view = known
+    if (known.transportCollected && (!view.transportCollected || view.methodUnread)) {
+      const { methodUnread: _unread, ...rest } = view
+      view = { ...rest, transportCollected: true, paymentMethod: known.paymentMethod }
+    }
   }
   if (
-    attempt?.state === 'done' &&
-    attempt.acceptedAt === order.acceptedAt &&
-    (attempt.step === 'pick_up' || attempt.step === 'deliver')
+    charge?.state === 'done' &&
+    charge.acceptedAt === order.acceptedAt &&
+    (charge.step === 'pick_up' || charge.step === 'deliver')
   ) {
-    return afterCourierStep(order, attempt.step, attempt.charge)
+    return afterCourierStep(view, charge.step, true)
   }
-  return order
+  return view
 }
 
 /** Marca que la pantalla de esa entrega ya dice lo que pasa. Devuelve la baja. */
@@ -380,7 +464,9 @@ export function courierNotices(): (CourierAttempt & { persisted: boolean })[] {
         a.state !== 'done' &&
         !a.hidden &&
         !attended.has(a.orderId) &&
-        !(a.state === 'sent' && isDirectInFlight(a.orderId)),
+        !isTravelling(a) &&
+        // Otro intento de un cobro que ya se sabe que quedó.
+        !(a.charge && courierCharge(a.orderId)?.state === 'done'),
     )
     .map((a) => ({ ...a, persisted: !memory.has(a.key) }))
 }
@@ -396,6 +482,7 @@ export function dismissCourierNotice(key: string): void {
 export function resetCourierAttemptsForTests(): void {
   memory.clear()
   sending.clear()
+  knownSince.clear()
   seen.clear()
   attended.clear()
   running = null

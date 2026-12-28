@@ -125,15 +125,15 @@ export function CourierMineItem({
    * tablero recargado ya lo trae, o se deshace si el servidor lo rechaza.
    */
   const [patched, setPatched] = useState<CourierStatus | null>(null)
-  const { attempt, known } = useCourierAttempt(fromBoard.id)
-  const order = courierView(patched ? { ...fromBoard, status: patched } : fromBoard, attempt, known)
+  const { charge: tapped, known } = useCourierAttempt(fromBoard.id)
+  const order = courierView(patched ? { ...fromBoard, status: patched } : fromBoard, tapped, known)
   const picked = isPicked(order)
   const mounted = useMounted()
   useAttendCourier(order.id, sheet !== null)
 
   /** El cobro que falló o que no se sabe si quedó, también si se tocó en otra pantalla o antes de recargar. */
   const collected = order.transportCollected
-  const charge = attempt?.charge && !busy && !collected ? attempt : null
+  const charge = busy || collected ? null : tapped
   const unsure = charge?.state === 'sent' && charge.acceptedAt === order.acceptedAt
   // Quedó, y se supo al preguntar: la hoja ya no tiene nada que cobrar.
   useEffect(() => {

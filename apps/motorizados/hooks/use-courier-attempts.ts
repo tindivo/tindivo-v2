@@ -4,29 +4,33 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
   attendCourier,
   type CourierAttempt,
-  courierAttempt,
+  courierCharge,
   courierNotices,
   courierSeen,
+  courierStep,
   hasOpenCourierAttempts,
   reconcileCourierAttempts,
   subscribeCourierAttempts,
 } from '@/lib/courier-attempts'
 import { subscribeSessionScope } from '@/lib/session-scope'
 
-/** Lo apuntado de esa entrega y lo que el servidor dijo de ella al preguntarle, al día. */
+/** Lo apuntado de esa entrega, el cobro aparte de los demás pasos, y lo que el servidor dijo de ella al preguntarle, al día. */
 export function useCourierAttempt(orderId: string) {
   const raw = useSyncExternalStore(
     subscribeCourierAttempts,
-    () => JSON.stringify(courierAttempt(orderId)),
-    () => 'null',
+    () => JSON.stringify([courierCharge(orderId), courierStep(orderId)]),
+    () => '[null,null]',
   )
   const known = useSyncExternalStore(
     subscribeCourierAttempts,
     () => courierSeen(orderId),
     () => null,
   )
-  const attempt = useMemo(() => JSON.parse(raw) as CourierAttempt | null, [raw])
-  return { attempt, known }
+  const [charge, step] = useMemo(
+    () => JSON.parse(raw) as [CourierAttempt | null, CourierAttempt | null],
+    [raw],
+  )
+  return { charge, step, known }
 }
 
 /** Mientras `active`, esta pantalla ya dice lo que pasa con esa entrega: el aviso general no lo repite. */

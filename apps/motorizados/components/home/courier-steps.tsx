@@ -91,10 +91,35 @@ export function stepErrorText(err: unknown, step: DriverCourierStepRequest): str
   return step.paymentMethod ? withAlreadyCharged(text) : text
 }
 
+const isUnsure = (a: CourierAttempt) => a.state === 'sent' || a.state === 'lost'
+
+/** Un paso que falló, o que no se sabe si quedó, con la pantalla que lo envió ya cerrada: el aviso general y la ficha. */
+export function courierNoticeText(a: CourierAttempt): string {
+  const number = a.shortId ? ` #${a.shortId}` : ''
+  const unsure = isUnsure(a)
+  if (a.step === 'release') {
+    return unsure
+      ? `No sabemos si se soltó la entrega${number}.`
+      : `No se soltó la entrega${number}: ${a.detail}`
+  }
+  const of = number && ` de${number}`
+  const what = a.charge
+    ? `cobro de la entrega${number}`
+    : a.step === 'pick_up'
+      ? `recojo de la entrega${number}`
+      : a.step === 'deliver'
+        ? `entrega${of}`
+        : `reporte de «No se pudo»${of}`
+  if (unsure)
+    return `No sabemos si tu ${what} se registró.${a.charge ? ' No vuelvas a cobrar.' : ''}`
+  const rejected = `Tu ${what} no se registró: ${a.detail}`
+  return a.charge ? withAlreadyCharged(rejected) : rejected
+}
+
 /** Lo que dice la pantalla de un cobro que falló, o del que aún no se sabe. */
 export function chargeText(attempt: CourierAttempt): string {
   return withAlreadyCharged(
-    attempt.state === 'sent' ? 'No sabemos si se registró' : (attempt.detail ?? ''),
+    isUnsure(attempt) ? 'No sabemos si se registró' : (attempt.detail ?? ''),
   )
 }
 

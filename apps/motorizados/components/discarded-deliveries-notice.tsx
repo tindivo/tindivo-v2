@@ -2,8 +2,9 @@
 
 import { Icon, IconButton } from '@tindivo/ui'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { courierNoticeText } from '@/components/home/courier-steps'
 import { useCourierNotices } from '@/hooks/use-courier-attempts'
-import { type CourierAttempt, dismissCourierNotice } from '@/lib/courier-attempts'
+import { dismissCourierNotice } from '@/lib/courier-attempts'
 import {
   type DiscardedDeliveryNotice,
   dismissDiscardedDelivery,
@@ -60,29 +61,6 @@ function noticeText(d: DiscardedDeliveryNotice): string {
   }
   const rejected = `Tu ${what} no se registró: ${d.detail}`
   return d.atDoor ? withAlreadyCharged(rejected) : rejected
-}
-
-/** Lo mismo para Tindivo Entregas (CAX-DE-001): un paso que falló, o que no se sabe si quedó, con la pantalla ya cerrada. */
-function courierNoticeText(a: CourierAttempt): string {
-  const number = a.shortId ? ` #${a.shortId}` : ''
-  const unsure = a.state === 'sent'
-  if (a.step === 'release') {
-    return unsure
-      ? `No sabemos si se soltó la entrega${number}.`
-      : `No se soltó la entrega${number}: ${a.detail}`
-  }
-  const of = number && ` de${number}`
-  const what = a.charge
-    ? `cobro de la entrega${number}`
-    : a.step === 'pick_up'
-      ? `recojo de la entrega${number}`
-      : a.step === 'deliver'
-        ? `entrega${of}`
-        : `reporte de «No se pudo»${of}`
-  if (unsure)
-    return `No sabemos si tu ${what} se registró.${a.charge ? ' No vuelvas a cobrar.' : ''}`
-  const rejected = `Tu ${what} no se registró: ${a.detail}`
-  return a.charge ? withAlreadyCharged(rejected) : rejected
 }
 
 function Notice({

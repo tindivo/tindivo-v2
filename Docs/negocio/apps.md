@@ -62,8 +62,11 @@ cae la señal o el servidor, la hoja, que vuelve a ofrecer «Yape» y «Efectivo
 Mientras ese paso se envía, la hoja no se puede cerrar (sin respuesta, unos 15 segundos).
 Lo que sí se guarda es que se tocó (2026-12-28, `apps/motorizados/lib/courier-attempts.ts`): si el paso falla o no se sabe si quedó y la
 pantalla ya no está, lo dice el mismo aviso de la comida, a quien lo tocó, también tras recargar. La app le pregunta al servidor cómo
-está la entrega y nunca reenvía el cobro; mientras no lo sepa, ni la ficha ni la tarjeta lo vuelven a ofrecer («Falta confirmar»). Si se
-recargó con el envío en curso, un «no está cobrada» solo vale pasados 45 segundos. El método que se pinta es el que dice el servidor;
+está la entrega y nunca reenvía el cobro; mientras no lo sepa, ni la ficha ni la tarjeta lo vuelven a ofrecer («Falta confirmar»). Un
+cobro registrado se recuerda hasta que una lectura lo devuelve cobrado, aunque falle otro paso. Si se recargó con el envío en curso, un
+«no está cobrada» solo vale 45 segundos después de abrir la app. Límites: tras un «no», el envío aún puede entrar; se pregunta 5 minutos
+desde el toque (o desde que se abre la app) y después solo se nota si alguna pantalla lee la entrega. Cambiar la hora del teléfono no
+acorta esos plazos. Con el almacenamiento lleno o bloqueado, lo tocado se olvida al recargar o cerrar; el aviso lo dice. El método que se pinta es el que dice el servidor;
 si se registró y no se pudo releer, «Cobrado · falta confirmar cómo». Cada uno
 lleva la aceptación que se veía y el servidor lo rechaza si la entrega se soltó y se volvió a aceptar (`0313`). Lo que el teléfono no puede evitar (`apps/motorizados/lib/direct-actions.ts`):
 
