@@ -61,8 +61,9 @@ Lo decide la tabla de §12.2, no la cuota. En la práctica:
 - **`medium`**: Ronda 1 acotada, sin concurrencia ni criptografía; Ronda 2 o 3 con varios hallazgos menores. Ahorra
   como mucho un 5 %.
 - **`low`**: solo el caso de cinco líneas y un único hallazgo.
-- El modelo **no se cambia a mitad de una entrega**. `gpt-6.3-astra` cuesta cuatro veces más por token: un lote se
-  llevaría casi una ventana de 5 horas entera.
+- El modelo **no se cambia a mitad de una entrega**. `gpt-6.3-astra` cuesta cuatro veces más créditos por
+  token, aunque el plan Plus estima casi los mismos mensajes que con 6.1 Sol: sin medirlo, no se da por más barato. Pide
+  además una CLI cuyo control de alcance aún no está firmado (§13.1 bis).
 
 ## Lanzar
 
