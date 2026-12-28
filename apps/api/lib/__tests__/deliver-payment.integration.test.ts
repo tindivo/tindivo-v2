@@ -10,12 +10,26 @@
  * lleva el motorizado por ese pedido. Es la columna que a partir de 0141 suma
  * la liquidación, y por tanto la que decide quién paga el descuadre.
  */
-import { beforeAll, describe, expect, it } from 'vitest'
-import { localClient as db, E2E, seedContraentregaOrder } from './helpers/local-db'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import {
+  cleanup,
+  localClient as db,
+  E2E,
+  type SeededOrder,
+  seedContraentregaOrder,
+} from './helpers/local-db'
+
+/** Un pedido que se queda en `picked_up` ocupa la mochila del motorizado e2e y rompe pruebas de otros archivos. */
+const sembrados: SeededOrder[] = []
+afterEach(async () => {
+  for (const s of sembrados.splice(0)) await cleanup(s)
+})
 
 /** Deja un pedido de contraentrega en `picked_up`, listo para entregar. */
 async function pickedUpOrder(overrides: Record<string, unknown> = {}) {
-  const { orderId } = await seedContraentregaOrder(E2E.BUSINESS_ID)
+  const sembrado = await seedContraentregaOrder(E2E.BUSINESS_ID)
+  sembrados.push(sembrado)
+  const { orderId } = sembrado
   await db
     .from('orders')
     .update({

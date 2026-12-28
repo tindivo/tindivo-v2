@@ -1,6 +1,7 @@
 /**
  * Cerrar la sesión corta los avisos de ese aparato en el SERVIDOR (0312, CAX-B-009), en la web y en las apps, aunque
- * fallen o no se pidan las bajas. Aquí solo se llama al `/logout`, menos en el caso de los registros sin sesión.
+ * fallen o no se pidan las bajas. Los registros de antes de la 0312, sin sesión apuntada, se van cuando a la cuenta no le
+ * queda ninguna (0315). Aquí solo se llama al `/logout`, menos en la prueba de `DELETE { all: true }`.
  *
  * Todo real contra la base local: sesiones de GoTrue, rutas de la API y las filas que lee `send-push`. Sin fila no hay
  * envío. Los endpoints llevan el prefijo que barre `push-subscriptions.integration.test.ts`.
@@ -9,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { createClient } from '@supabase/supabase-js'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { localClient } from './helpers/local-db'
-import { psql } from './helpers/psql-session'
+import { psql, sesionRetenida } from './helpers/psql-session'
 
 // Llaves del stack local de la CLI: públicas y documentadas, como en `push-subscriptions.integration.test.ts`.
 const LOCAL_URL = 'http://127.0.0.1:54321'
@@ -39,8 +40,12 @@ async function entrar(correo = correos[0] as string) {
   })
   const { data, error } = await cliente.auth.signInWithPassword({ email: correo, password: CLAVE })
   if (error || !data.session) throw new Error(`entrar: ${error?.message}`)
+  const token = data.session.access_token
+  const carga = JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString())
   return {
-    token: data.session.access_token,
+    token,
+    /** La fila de `auth.sessions`. */
+    sesion: carga.session_id as string,
     salir: async (scope: 'local' | 'global' = 'local') => {
       const { data: actual } = await cliente.auth.getSession()
       const r = await fetch(`${LOCAL_URL}/auth/v1/logout?scope=${scope}`, {
@@ -88,9 +93,9 @@ async function reciben(): Promise<string[]> {
 }
 
 /** Una suscripción de antes de la 0312: sin sesión apuntada. */
-async function antigua(endpoint: string) {
+async function antigua(endpoint: string, cuenta = 0) {
   const { error } = await localClient.from('push_subscriptions').insert({
-    user_id: ids[0] as string,
+    user_id: ids[cuenta] as string,
     endpoint,
     p256dh: 'p256dh-de-prueba',
     auth: 'auth-de-prueba',
@@ -115,6 +120,11 @@ beforeAll(async () => {
 })
 beforeEach(async () => {
   await limpiar()
+  // Cada prueba decide qué sesiones hay: de cuántas quedan depende qué se corta.
+  const r = await psql(
+    `delete from auth.sessions where user_id in (${ids.map((id) => `'${id}'`).join(',')});`,
+  )
+  expect(r.code, r.stderr).toBe(0)
 })
 afterAll(async () => {
   await limpiar()
@@ -170,18 +180,44 @@ describe('la suscripción vive lo que vive su sesión', () => {
     expect(await reciben()).toEqual([TELEFONO])
   })
 
-  it('una suscripción de antes sigue recibiendo; al abrir la web queda atada y salir la corta', async () => {
+  it('una suscripción de antes sigue recibiendo mientras su aparato tenga la sesión abierta; al abrir la web queda atada y salir la corta', async () => {
+    const telefono = await entrar()
     await antigua(TELEFONO)
+    // Salir en otro aparato no se la quita.
     const otro = await entrar()
     await otro.salir()
     expect(await reciben()).toEqual([TELEFONO])
 
-    const telefono = await entrar()
     expect((await (await mirar(telefono.token, TELEFONO)).json()).data).toEqual({
       owned: true,
       exists: true,
     })
     await telefono.salir()
+    expect(await reciben()).toEqual([])
+  })
+
+  it('«cerrar en todos» con la baja fallida corta también la suscripción de antes del aparato perdido, y solo la de esa cuenta', async () => {
+    await entrar() // El aparato perdido, con su sesión abierta.
+    await entrar(correos[1])
+    await antigua(TELEFONO)
+    await antigua(OTRO, 1)
+    const mio = await entrar()
+
+    // La baja global nunca llegó al servidor: solo el cierre.
+    await mio.salir('global')
+    expect(await reciben()).toEqual([OTRO])
+
+    // Volver a entrar no la revive.
+    await entrar()
+    expect(await reciben()).toEqual([OTRO])
+  })
+
+  it('una suscripción de antes se va con la última sesión, no con una cualquiera', async () => {
+    const [una, dos] = [await entrar(), await entrar()]
+    await antigua(TELEFONO)
+    await una.salir()
+    expect(await reciben()).toEqual([TELEFONO])
+    await dos.salir()
     expect(await reciben()).toEqual([])
   })
 
@@ -306,7 +342,94 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     expect(await suenan()).toEqual([])
   })
 
-  it('«cerrar en todos» quita también las apps registradas antes de la 0312, y solo las de esa cuenta', async () => {
+  it('«cerrar en todos» con la baja fallida corta también la app registrada antes de la 0312, y solo la de esa cuenta', async () => {
+    const [perdido, ajeno] = [nuevo(), nuevo()]
+    await entrar()
+    await entrar(correos[1])
+    await antiguo(perdido)
+    await antiguo(ajeno, 1)
+    const mio = await entrar()
+
+    await mio.salir('global')
+    expect(await suenan()).toEqual([])
+    expect(await suenan(1)).toEqual([ajeno.fcm])
+
+    // Entra otra vez, en un aparato nuevo: suena ese y el perdido sigue callado.
+    const actual = nuevo()
+    await registrar((await entrar()).token, actual)
+    expect(await suenan()).toEqual([actual.fcm])
+  })
+
+  it('«cerrar en todos» a la vez que el aparato de antes se registra otra vez: en ningún orden queda sonando', async () => {
+    const cerrar = `delete from auth.sessions where user_id = '${ids[0]}';`
+    // Primero el registro: el cierre lo espera y se lleva lo que acaba de atar.
+    const a = nuevo()
+    await antiguo(a)
+    const telefono = await entrar()
+    const atando = await sesionRetenida(
+      `push-${a.install}`,
+      `update public.push_devices set session_id =
+         (select id from auth.sessions where user_id = '${ids[0]}') where install_id = '${a.install}';`,
+    )
+    await telefono.salir('global')
+    await atando.terminado
+    expect(await suenan()).toEqual([])
+
+    // Primero el cierre: el registro lo espera y se rechaza.
+    const b = nuevo()
+    await antiguo(b)
+    const otro = await entrar()
+    const cerrando = await sesionRetenida(`push-${b.install}`, cerrar)
+    expect((await registrar(otro.token, b)).status).toBe(401)
+    await cerrando.terminado
+    expect(await suenan()).toEqual([])
+  })
+
+  it('dos cierres de un solo aparato a la vez, las dos últimas sesiones: el segundo espera al primero y no queda nada', async () => {
+    const quedan = async () => [...(await reciben()), ...(await suenan())]
+    // En orden conocido: otra sesión ya borró la suya y todavía no confirma.
+    const [una, dos] = [await entrar(), await entrar()]
+    await antiguo(nuevo())
+    await antigua(TELEFONO)
+    const cerrando = await sesionRetenida(
+      `salir-${ids[0]}`,
+      `delete from auth.sessions where id = '${una.sesion}';`,
+    )
+    await dos.salir()
+    await cerrando.terminado
+    expect(await quedan()).toEqual([])
+
+    // Y con dos `/logout` reales en paralelo, varias veces: el cruce no sale siempre.
+    for (let i = 0; i < 12; i++) {
+      const [a, b] = [await entrar(), await entrar()]
+      await antiguo(nuevo())
+      await antigua(TELEFONO)
+      await Promise.all([a.salir(), b.salir()])
+      expect(await quedan(), `vuelta ${i}`).toEqual([])
+    }
+  }, 60_000)
+
+  it('LÍMITE: «cerrar en todos» y el aparato que ata su registro de antes se cruzan: la base corta a uno y nada queda sonando', async () => {
+    const a = nuevo()
+    await antiguo(a)
+    const telefono = await entrar()
+    // El que ata bloquea su registro y luego la sesión; el cierre, al revés.
+    const atando = await sesionRetenida(
+      `cruce-${a.install}`,
+      `select 1 from public.push_devices where install_id = '${a.install}' for update;
+       select pg_sleep(2);
+       update public.push_devices set session_id = '${telefono.sesion}' where install_id = '${a.install}';`,
+    )
+    const final = atando.terminado.then(
+      () => 'ató',
+      (e) => String(e),
+    )
+    await telefono.salir('global')
+    expect(await final).toContain('deadlock detected')
+    expect(await suenan()).toEqual([])
+  })
+
+  it('la baja `{ all: true }` quita también las apps registradas antes de la 0312, y solo las de esa cuenta', async () => {
     const quitar = (token: string, body: object) =>
       DELETE(
         new Request(URL_API, {
@@ -326,7 +449,6 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     expect(await suenan()).toEqual([perdido.fcm])
 
     expect((await quitar(mio.token, { all: true })).status).toBe(200)
-    await mio.salir('global')
     expect(await suenan()).toEqual([])
     expect(await suenan(1)).toEqual([ajeno.fcm])
   })
@@ -345,13 +467,13 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     expect(await suenan()).toEqual([])
   })
 
-  it('un registro de antes sigue recibiendo; al registrarse otra vez queda atado y salir lo corta', async () => {
+  it('un registro de antes sigue recibiendo mientras su aparato tenga la sesión abierta; al registrarse otra vez queda atado y salir lo corta', async () => {
     const a = nuevo()
+    const telefono = await entrar()
     await antiguo(a)
     await (await entrar()).salir()
     expect(await suenan()).toEqual([a.fcm])
 
-    const telefono = await entrar()
     await registrar(telefono.token, a)
     await telefono.salir()
     expect(await suenan()).toEqual([])
@@ -393,10 +515,11 @@ describe('el registro de la app vive lo que vive su sesión', () => {
   })
 })
 
+const archivo = (ruta: string) =>
+  readFileSync(new URL(`../../../../supabase/${ruta}`, import.meta.url), 'utf8')
+
 /** Todo en una transacción que se deshace: la base compartida no cambia. */
 describe('aplicar y revertir la 0312', () => {
-  const archivo = (ruta: string) =>
-    readFileSync(new URL(`../../../../supabase/${ruta}`, import.meta.url), 'utf8')
   const NOMBRE = '0312_a_push_registration_ends_with_its_session'
   const migracion = archivo(`migrations/${NOMBRE}.sql`)
   const rollback = archivo(`rollbacks/${NOMBRE}.rollback.sql`)
@@ -436,5 +559,63 @@ describe('aplicar y revertir la 0312', () => {
       'espera 0',
     ]
     expect(estado).toEqual([...con(2, 13), ...con(0, 12), ...con(2, 13)])
+  })
+})
+
+/** En una transacción que se deshace. Con un candado por cuenta fallaba con «out of shared memory». */
+it('cerrar de una vez las sesiones de 20 000 cuentas: solo hacen fila las que tienen registros de antes', async () => {
+  const n = 20_000
+  const cuenta = (i: string) => `('00000315-0000-4000-8000-' || lpad(${i}::text, 12, '0'))::uuid`
+  const r = await psql(
+    `BEGIN;
+     insert into auth.users (id, email, raw_user_meta_data)
+       select ${cuenta('i')}, 'test-push-masivo-' || i || '@integration.local', '{"full_name":"Masivo"}'
+         from generate_series(1, ${n}) i;
+     insert into auth.sessions (id, user_id) select gen_random_uuid(), ${cuenta('i')} from generate_series(1, ${n}) i;
+     insert into public.push_subscriptions (user_id, endpoint, p256dh, auth)
+       select ${cuenta('i')}, '${PREFIJO}-masivo-' || i, 'x', 'x' from generate_series(1, 3) i;
+     insert into auth.sessions (id, user_id) values (gen_random_uuid(), ${cuenta('3')});
+     delete from auth.sessions s using (
+       select distinct on (user_id) id from auth.sessions where user_id::text like '00000315-%'
+     ) una where s.id = una.id;
+     select 'candados ' || count(*) from pg_locks where pid = pg_backend_pid() and locktype = 'advisory';
+     select 'quedan ' || coalesce(string_agg(right(endpoint, 1), ','), 'ninguna')
+       from public.push_subscriptions where endpoint like '${PREFIJO}-masivo-%';
+     ROLLBACK;`,
+  )
+  expect(r.code, r.stderr).toBe(0)
+  // La tercera cuenta conserva otra sesión: su registro se queda.
+  expect(r.lineas).toEqual(['candados 3', 'quedan 3'])
+}, 120_000)
+
+describe('aplicar y revertir la 0315', () => {
+  const NOMBRE = '0315_a_signed_out_account_keeps_no_push'
+  const migracion = archivo(`migrations/${NOMBRE}.sql`)
+  const rollback = archivo(`rollbacks/${NOMBRE}.rollback.sql`)
+  const FILAS = `select 'filas ' || coalesce(string_agg(right(endpoint, 5), ',' order by endpoint), 'ninguna')
+      from public.push_subscriptions where endpoint like '${PREFIJO}%';`
+  const TRIGGER = `select 'trigger ' || count(*) from pg_trigger
+     where tgrelid = 'auth.sessions'::regclass and not tgisinternal;
+    select 'espera ' || current_setting('lock_timeout');`
+  const nula = (endpoint: string, cuenta: number) =>
+    `insert into public.push_subscriptions (user_id, endpoint, p256dh, auth)
+     values ('${ids[cuenta]}', '${endpoint}', 'x', 'x') on conflict do nothing;`
+
+  it('al aplicarla se van los registros de cuentas sin sesión y no los de quien sigue dentro; repetir cualquiera no falla', async () => {
+    await entrar()
+    const r = await psql(
+      [
+        ...['BEGIN;', rollback, rollback, TRIGGER, nula(TELEFONO, 0), nula(OTRO, 1), FILAS],
+        ...[migracion, migracion, TRIGGER, FILAS],
+        // Con ella puesta, el borrado de la última sesión se lleva el que quedaba.
+        `delete from auth.sessions where user_id = '${ids[0]}';`,
+        ...[FILAS, 'ROLLBACK;'],
+      ].join('\n'),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.lineas.filter((l) => /^(filas|trigger|espera) /.test(l))).toEqual([
+      ...['trigger 0', 'espera 0', 'filas -otro,efono'],
+      ...['trigger 1', 'espera 0', 'filas efono', 'filas ninguna'],
+    ])
   })
 })

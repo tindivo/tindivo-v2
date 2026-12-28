@@ -39,7 +39,7 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
-### 0.2 La versión final (`0272`–`0313`): qué mirar antes y después
+### 0.2 La versión final (`0272`–`0316`): qué mirar antes y después
 
 La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
 guía**. Aquí queda el detalle de la `0307`.
@@ -63,6 +63,24 @@ select 'permiso por columna', format('%s.%I', c.oid::regclass, a.attname), x.gra
  where c.relnamespace = 'public'::regnamespace and not a.attisdropped
    and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
 ```
+
+La `0307` también se niega si los privilegios por defecto de `postgres` seguirían abriendo las tablas nuevas a los clientes: ella solo
+quita los de `anon` y `authenticated` en `public`. Solo lectura; tiene que salir **vacía**:
+
+```sql
+-- Privilegios por defecto de escritura que la 0307 no quita: globales, o de `public` para PUBLIC.
+select case when d.defaclnamespace = 0 then 'global' else 'en public' end as donde,
+       case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end as para, x.privilege_type as permiso
+  from pg_default_acl d
+  cross join lateral aclexplode(d.defaclacl) x
+ where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
+   and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+   and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
+     or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0));
+```
+
+Si sale algo, no lo quites sin mirar: uno global vale para todos los esquemas. Decide cada uno con Claude y, si sobra, se quita antes
+del push.
 
 Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella. También la frena un permiso de
 escritura dado a `PUBLIC`, que esta consulta no busca: si pasa, la `0307` falla sin cambiar nada y dice en qué tabla.
@@ -347,7 +365,8 @@ configuración manual en dashboards:
      motorizado desde Admin sigue funcionando (`auth.admin.createUser` no pasa por el hook).
    - Marcha atrás: apagar el hook en el panel. La función puede quedarse.
    - `supabase/config.toml` lo activa solo en local; el panel de prod no lo lee.
-4. **Sesiones y avisos (migración 0312)**. Los avisos de cada aparato viven lo que vive su sesión.
+4. **Sesiones y avisos (migraciones 0312 y 0315)**. Los avisos de cada aparato viven lo que vive su sesión. Un registro de antes de
+   la 0312, que no dice de cuál es, se va cuando a la cuenta no le queda ninguna (0315).
    - **Antes** de aplicar la 0312, y siempre después: Authentication → Sessions con «Time-box user sessions» e «Inactivity
      timeout» apagadas (en `0`) y «Single session per user» apagada. Si alguna está puesta, no se aplica la 0312: cada sesión que
      el servidor cierre solo deja un aparato sin avisos. El resto de comprobaciones, en
