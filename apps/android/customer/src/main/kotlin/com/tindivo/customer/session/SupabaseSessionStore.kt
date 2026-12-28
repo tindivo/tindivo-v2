@@ -518,12 +518,19 @@ internal class SupabaseSessionStore(
         val apply = {
             publishLock.withLock {
                 change()
+                if (leaves(mutableState.value, next)) publishLock.accountLeft()
                 mutableState.value = next
                 afterState()
             }
         }
         if (mutableState.value == next) apply() else withContext(NonCancellable + publisher) { apply() }
     }
+
+    // ¿Lo que hubiera a la vista era de otra sesión? Restaurar la guardada al abrir la app no: sus avisos son suyos.
+    private fun leaves(
+        previous: SessionState,
+        next: SessionState,
+    ): Boolean = previous != next && !(previous == SessionState.Unknown && next is SessionState.SignedIn)
 
     // [entering] = entrar a una cuenta: sube `signInGeneration` DESPUÉS del estado (ver SessionStore.signInGeneration),
     // en el mismo bloque.
@@ -596,8 +603,8 @@ internal class SupabaseSessionStore(
             }
         }
         mutableClosePending.value = !cleared
-        // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y la
-        // limpieza del cierre lo retira) o ya ve esta sesión cerrada y no se pinta.
+        // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y esta
+        // publicación lo retira) o ya ve esta sesión cerrada y no se pinta.
         publish(SessionState.SignedOut)
         return cleared
     }

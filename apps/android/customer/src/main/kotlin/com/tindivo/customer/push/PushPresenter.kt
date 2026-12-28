@@ -26,7 +26,7 @@ interface PushNotifications {
  * Dos candados, siempre en este orden: el `lock` de corrutinas (serializa avisos y cierres entre sí) y, dentro, el
  * [SessionPublishLock] de JVM que comparte con `SupabaseSessionStore`. El tramo «¿sigue siendo la cuenta?» → pintar corre
  * ENTERO bajo el segundo, sin suspensiones, y la sesión solo cambia de cuenta bajo ese mismo candado: o el aviso se pinta
- * antes del cambio (y la limpieza del cierre lo retira) o ve la sesión nueva y no se pinta. Orden global:
+ * antes del cambio (y el propio cambio lo retira, sin esperar a nadie) o ve la sesión nueva y no se pinta. Orden global:
  * `PushRegistrar.mutex` → `lock` → [SessionPublishLock]; el de la sesión: `SupabaseSessionStore.mutex` → [SessionPublishLock].
  */
 class PushPresenter(
@@ -37,6 +37,15 @@ class PushPresenter(
     private val prefs: NotificationPrefsStore = NotificationPrefsStore.AlwaysOn,
 ) {
     private val lock = Mutex()
+
+    init {
+        // El cambio de sesión vacía la bandeja él mismo (C3-E-R1-01): no espera a [PushRegistrar], que puede estar con la red
+        // o el disco. Si ya se cerró antes de llegar aquí, se vacía ahora.
+        publishLock.withLock {
+            publishLock.whenAccountLeaves(notifications::clearAll)
+            if (sessionStore.state.value == SessionState.SignedOut) notifications.clearAll()
+        }
+    }
 
     /**
      * La generación de entrada cuya identidad ya quedó limpia (PS202-001). Al construirse, la de la sesión restaurada;
