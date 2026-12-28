@@ -1,5 +1,6 @@
 'use client'
 
+import { signInErrorMessage } from '@tindivo/supabase'
 import { Button, Card } from '@tindivo/ui'
 import { type FormEvent, useState } from 'react'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
@@ -17,7 +18,7 @@ export function Login({ onAuthed }: { onAuthed: () => void }) {
     setLoading(true)
     const { error: err } = await getSupabaseBrowser().auth.signInWithPassword({ email, password })
     if (err) {
-      setError(err.message)
+      setError(signInErrorMessage(err))
       setLoading(false)
     } else onAuthed()
   }

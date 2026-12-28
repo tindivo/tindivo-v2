@@ -6,6 +6,7 @@ export {
   sessionVerdict,
   shouldClearStaleSession,
 } from './session-verdict'
+export { signInErrorMessage } from './sign-in-error'
 export {
   type CloseSessionCapableClient,
   closeLocalSession,

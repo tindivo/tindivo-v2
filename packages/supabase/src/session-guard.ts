@@ -8,6 +8,7 @@ import {
   stringToBase64URL,
 } from '@supabase/ssr'
 import { AuthRetryableFetchError, AuthSessionMissingError } from '@supabase/supabase-js'
+import { WRITE_STUCK } from './sign-in-error'
 import { createWriteTurn, WriteStuckError } from './write-turn'
 
 /**
@@ -216,7 +217,9 @@ export function createSessionGuard(
         stored()
       }).catch((e) => {
         // Otra pestaña está congelada a mitad de escribir. No se tocó nada: se puede repetir.
-        throw e instanceof WriteStuckError ? notWritten(503) : e
+        throw e instanceof WriteStuckError
+          ? Object.assign(notWritten(503), { code: WRITE_STUCK })
+          : e
       })
     }
 

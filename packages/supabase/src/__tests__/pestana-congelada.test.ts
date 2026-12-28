@@ -164,7 +164,11 @@ it.each(OPERACIONES)(
     a.despertar()
     await deA
     if (alPrimerIntento !== null) {
-      expect(alPrimerIntento).toMatchObject({ name: 'AuthRetryableFetchError' })
+      expect(alPrimerIntento).toEqual({
+        name: 'AuthRetryableFetchError',
+        status: 503,
+        texto: 'Cierra las otras pestañas de Tindivo e intenta de nuevo.',
+      })
       expect(await b.pide('entrar', 'cajera-b')).toBeNull()
     }
     await unRato()
@@ -198,7 +202,14 @@ it.each(OPERACIONES)(
     // Más de lo que espera quien está despierto: cuenta como congelada.
     await unRato(1_500)
     a.despertar()
-    await deA.termina
+    const alDespertar = await deA.termina
+    // Aquí sí entró otra: cerrar pestañas no lo arregla.
+    if (orden === 'entrar') {
+      expect(alDespertar).toMatchObject({
+        status: 409,
+        texto: 'Otra sesión entró en este navegador',
+      })
+    }
     await unRato()
     expect(guardada()).toBe('cajera-b')
     for (const p of [a, b]) {
