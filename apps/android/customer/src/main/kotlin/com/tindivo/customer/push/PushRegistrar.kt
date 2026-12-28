@@ -8,6 +8,7 @@ import com.tindivo.customer.session.SessionState
 import com.tindivo.customer.session.SessionStore
 import com.tindivo.customer.session.isSignedInAs
 import com.tindivo.customer.session.signedInAccount
+import com.tindivo.customer.support.lockWithin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -289,8 +290,7 @@ class PushRegistrar(
      * que falte borrar queda pendiente, sin la cuenta. Si el registro en vuelo no termina a tiempo, lanza: se reintenta.
      */
     suspend fun forgetAccount(accountId: String) {
-        withTimeoutOrNull(registrationWaitMs) { mutex.lock() }
-            ?: throw IOException("Hay un registro de avisos en curso")
+        if (!mutex.lockWithin(registrationWaitMs)) throw IOException("Hay un registro de avisos en curso")
         try {
             installations.forgetAccount(accountId)
         } finally {
@@ -347,7 +347,7 @@ class PushRegistrar(
         hasSession: Boolean,
     ) {
         if (pending == null && tokenPending().isEmpty()) return
-        val locked = withTimeoutOrNull(registrationWaitMs) { mutex.lock() } != null
+        val locked = mutex.lockWithin(registrationWaitMs)
         try {
             if (locked) {
                 if (hasSession && pending != null) withTimeoutOrNull(unregisterTimeoutMs) { unregisterServer(pending) }
@@ -366,7 +366,7 @@ class PushRegistrar(
      * y una lectura colgada de la instalación no puede impedir que la sesión llegue a cerrarse.
      */
     private suspend fun deleteTokenAfterFailure(closing: String?) {
-        if (withTimeoutOrNull(registrationWaitMs) { mutex.lock() } == null) return
+        if (!mutex.lockWithin(registrationWaitMs)) return
         try {
             val other = withTimeoutOrNull(unregisterTimeoutMs) { otherAccountHolds(closing) } ?: true
             if (!other) withTimeoutOrNull(unregisterTimeoutMs) { tokens.delete() }
