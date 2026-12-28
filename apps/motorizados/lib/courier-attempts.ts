@@ -210,6 +210,12 @@ export function startCourierAttempt(
     if (current.ownerId) put(current as CourierAttempt)
     notify()
   }
+  /** Los pasos sin cobro que ya estaban al tocar este. Así se sabe cuáles son de antes sin mirar la hora. */
+  const earlier = new Set(
+    [...store.all(), ...memory.values()]
+      .filter((a) => a.orderId === order.id && !a.charge)
+      .map((a) => a.key),
+  )
   if (ownerId) replace(ownerId)
   sending.add(key)
   knownSince.set(key, performance.now())
@@ -225,8 +231,7 @@ export function startCourierAttempt(
       sending.delete(key)
       // Siguió con la entrega: el fallo de un paso sin cobro anterior ya no dice nada.
       for (const old of [...store.all(), ...memory.values()]) {
-        const same = old.orderId === order.id && old.ownerId === current.ownerId
-        if (same && !old.charge && !isTravelling(old)) drop(old.key)
+        if (earlier.has(old.key) && old.ownerId === current.ownerId) drop(old.key)
       }
       if (!current.charge) {
         drop(key)

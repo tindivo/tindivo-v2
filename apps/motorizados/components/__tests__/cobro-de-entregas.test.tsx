@@ -767,6 +767,19 @@ describe('el aviso de un paso sin cobro se retira cuando ya no tiene sentido', (
     expect(intentos.courierCharge('c1')?.state).toBe('failed')
   })
 
+  it.each([
+    ['ya falló', 'failed', 0],
+    ['ya falló, con la hora atrasada', 'failed', -10 * minuto],
+    ['sigue en camino', 'sent', 0],
+  ])('«Ya recogí» lento sale bien después de tocar «No se pudo», que %s: no lo borra', (_n, state, salto) => {
+    const recojo = toca({ step: 'pick_up', paymentMethod: 'cash' })
+    if (salto) mueveElReloj(salto)
+    const reporte = toca({ step: 'fail', failReason: 'other' })
+    if (state === 'failed') reporte.failed(negado('No se puede'), true)
+    recojo.ok()
+    expect(intentos.courierStep('c1')).toMatchObject({ step: 'fail', state })
+  })
+
   it('«No se pudo» falló y ya está entregada', () => {
     toca({ step: 'fail', failReason: 'other' }).failed(negado('No se puede'), true)
     intentos.courierRead([vista({ status: 'picked_up' })], sessionEpoch())
