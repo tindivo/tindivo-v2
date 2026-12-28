@@ -3,10 +3,19 @@
 import { ApiError } from '@tindivo/api-client'
 import { useEffect, useState } from 'react'
 import { useActiveCourierOrdersStore } from '@/lib/active-courier-orders'
+import {
+  isOtherAccountIn,
+  NOT_SENT,
+  SENT_BY_OTHER,
+  SessionChangedError,
+  UNKNOWN_BY_OTHER,
+} from '@/lib/api'
+import { hasDraft, takeDraft } from '@/lib/kept-draft'
 import { useOnboarding } from '@/lib/onboarding-store'
 import { isStillIn, useSavedAccount } from '@/lib/session-account'
 import { createCourierOrder, type Requester } from '../lib/api'
 import { type CustomerIdentity, loadFlowContext, loadIdentity } from '../lib/flow-context'
+import { COURIER_DRAFT, openCourierFlow } from '../lib/open-flow'
 import { useCourierStore } from '../lib/store'
 import type { CourierOrderResult } from '../types'
 
@@ -98,19 +107,37 @@ export function useCourierRequest() {
       return null
     }
     if (who !== identity) setIdentity(who)
+    // De quien era la pantalla: `who` puede ser ya la otra, si su identidad no había cargado.
+    const owner = account ?? who.userId
+    /** Entró otra cuenta: su entrega no se le abre, y a quien la pidió se le dice en qué quedó. */
+    const tellOther = (message: string) => {
+      useCourierStore.getState().forget()
+      useCourierStore.setState({ notice: { message, owner } })
+      return null
+    }
     const requester: Requester = { name: who.name || 'Cliente', phone: who.phone }
     setSubmitting(true)
+    useCourierStore.setState({ sending: true })
     setError(null)
     try {
-      const result = await createCourierOrder(draft, requester, utmSource)
-      // Contestó cuando esa cuenta ya no estaba: su entrega no se le abre a otra.
-      if (!isStillIn(who.userId)) return null
-      submitted(result)
+      const result = await createCourierOrder(draft, requester, owner, utmSource)
+      if (isOtherAccountIn(owner)) return tellOther(SENT_BY_OTHER)
+      // Si la sesión se fue entretanto, la hoja se escondió: se abre el seguimiento, que es público. Y lo que se guardó
+      // no vuelve, o se pediría dos veces.
+      const hidden = takeDraft(COURIER_DRAFT, owner) !== null || !isStillIn(owner)
+      if (hidden) useCourierStore.getState().openTracking(result.shortId, result)
+      else submitted(result)
       // El banner «Entrega en curso» y el badge de «Pedidos» no esperan al
       // evento de Realtime: quien acaba de pedir tiene que verla al volver.
       void useActiveCourierOrdersStore.getState().recargar()
       return result
     } catch (err) {
+      if (isOtherAccountIn(owner)) {
+        const refused =
+          err instanceof SessionChangedError || (err instanceof ApiError && err.status < 500)
+        return tellOther(refused ? NOT_SENT : UNKNOWN_BY_OTHER)
+      }
+      if (hasDraft(COURIER_DRAFT)) void openCourierFlow()
       if (err instanceof ApiError) {
         setError(err.problem.detail ?? err.message)
       } else {
@@ -118,6 +145,7 @@ export function useCourierRequest() {
       }
       return null
     } finally {
+      useCourierStore.setState({ sending: false })
       setSubmitting(false)
     }
   }

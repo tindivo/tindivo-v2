@@ -1,9 +1,14 @@
 'use client'
 
+import { savedAccount } from '@tindivo/supabase'
+import { takeDraft } from '@/lib/kept-draft'
 import { getLandmarks } from '@/lib/landmarks'
 import { useOnboarding } from '@/lib/onboarding-store'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
-import { useCourierStore } from './store'
+import { type CourierSnapshot, useCourierStore } from './store'
+
+/** Con qué nombre se guarda lo escrito cuando la sesión se cae sola (`lib/kept-draft.ts`). */
+export const COURIER_DRAFT = 'entregas'
 
 /**
  * Entrar a Tindivo Entregas pide la cuenta AL PRINCIPIO, no al tocar «Pedir».
@@ -24,8 +29,15 @@ const NO_PLACE = '1'
  * Abre el flujo. Con `placeId` (un lugar de `map_landmarks`), con el recojo ya
  * puesto ahí; si el lugar ya no existe o se apagó (un enlace viejo), se abre
  * normal, en el pin de A.
+ *
+ * Si la sesión se cayó con una entrega a medias, sigue donde estaba.
  */
 async function startFlow(placeId: string | null): Promise<void> {
+  const kept = takeDraft<CourierSnapshot>(COURIER_DRAFT, savedAccount(getSupabaseBrowser()))
+  if (kept && !placeId) {
+    useCourierStore.getState().restore(kept)
+    return
+  }
   if (placeId) {
     const place = (await getLandmarks()).find((p) => p.id === placeId)
     if (place) {

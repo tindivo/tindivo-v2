@@ -13,7 +13,36 @@ const CADA_MS = 1000
 /** Otra pestaña puede estar escribiendo la sesión: que falte se confirma con una segunda lectura. */
 const CONFIRMA_MS = 200
 
-const leer = () => savedAccount(getSupabaseBrowser())
+let vistaEn = 0
+
+function leer(): string | null {
+  const account = savedAccount(getSupabaseBrowser())
+  if (account !== null) vistaEn = Date.now()
+  return account
+}
+
+/** La última vez que esta pestaña vio una sesión en el navegador. */
+export const lastSeenIn = (): number => vistaEn
+
+/** Cuándo se cerró sesión a propósito por última vez, para todas las pestañas. Es solo la hora: no dice quién. */
+const SALIDA = 'tindivo:salida'
+
+export function markSignedOut(): void {
+  try {
+    localStorage.setItem(SALIDA, String(Date.now()))
+  } catch {
+    // Sin almacenamiento, `signedOutSince` tampoco puede leerlo y supone que sí.
+  }
+}
+
+/** ¿Se cerró sesión a propósito desde entonces? Si no se puede saber, sí: es lo que no guarda nada de nadie. */
+export function signedOutSince(since: number): boolean {
+  try {
+    return Number(localStorage.getItem(SALIDA)) >= since
+  } catch {
+    return true
+  }
+}
 
 let vista: string | null = null
 let duda: ReturnType<typeof setTimeout> | undefined

@@ -131,6 +131,39 @@ test('A sale en una pestaña: Cuenta, Historial y el pedido se vacían en las ot
   await foto(seguimiento, 'seguimiento-despues')
 })
 
+test('salir de todos los equipos sin poder apagar los avisos: se dice y se queda hasta que lo lea', async ({
+  page,
+}) => {
+  await entrar(page, A.email)
+  await page.goto('/cuenta')
+  await expect(page.getByText(A.email)).toBeVisible()
+  let bajas = 0
+  await page.route('**/push/subscriptions', async (route) => {
+    if (route.request().method() !== 'DELETE') return route.continue()
+    bajas += 1
+    await route.fulfill({ status: 500, json: { code: 'internal_error', title: 'x', status: 500 } })
+  })
+  page.on('dialog', (d) => d.accept())
+  await page.getByRole('button', { name: /cerrar sesión en todos los dispositivos/ }).click()
+  await expect(
+    page.getByText(
+      'Cerramos tu sesión, pero no pudimos apagar los avisos en todos tus equipos. Entra de nuevo e inténtalo otra vez.',
+      { exact: true },
+    ),
+  ).toBeInViewport()
+  expect(bajas).toBeGreaterThan(0)
+  expect(await conSesion(page.context())).toBe(false)
+  await expect(page.getByText(A.email)).toHaveCount(0)
+  await foto(page, 'avisos-sin-apagar')
+  // Sin plazo: más que lo que tarda la pestaña en enterarse de que ya no hay cuenta.
+  await page.waitForTimeout(4_000)
+  const boton = page.getByRole('link', { name: 'Entrar', exact: true })
+  await expect(boton).toBeInViewport()
+  expect((await boton.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
+  await boton.click()
+  await expect(page).toHaveURL(/\/entrar\?next=(\/|%2F)cuenta/)
+})
+
 test('B entra sin que A salga: Cuenta pasa a la suya, y lo de A que llega tarde no se ve', async ({
   browser,
   context,

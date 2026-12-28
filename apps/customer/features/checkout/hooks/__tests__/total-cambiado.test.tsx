@@ -398,6 +398,36 @@ describe('el total cambia después de cotizar, al crear el pedido', () => {
     expect(cambios().filter((l) => l.endsWith('/customer/orders'))).toHaveLength(1)
   })
 
+  it.each([
+    ['la cotización sigue dando el mismo', () => cotiza],
+    ['no se pudo cotizar', () => () => Promise.reject(new TypeError('sin red'))],
+  ])('total_changed y %s: no se nombra un total que el botón no enseña', async (_n, despues) => {
+    const p = await abrirCheckout()
+    red.responde['/customer/orders'] = () => {
+      red.responde['/customer/checkout/quote'] = despues()
+      const detail =
+        'El total de tu pedido cambió: ahora es S/ 25.00. Revísalo y vuelve a confirmar.'
+      return problema(409, 'conflict', detail, 'total_changed')
+    }
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(p.aviso()).toBe('No pudimos calcular tu pedido. Inténtalo de nuevo.')
+    expect(p.botones()).toContain('Confirmar pedido · S/ 22.00')
+    expect(cambios().filter((l) => l.endsWith('/customer/orders'))).toHaveLength(1)
+  })
+
+  it('entra otra cuenta justo al volver a cotizar: no se cotiza a su nombre y se dice', async () => {
+    const p = await abrirCheckout()
+    red.responde['/customer/orders'] = () => {
+      entra('cliente-b')
+      return problema(409, 'conflict', 'El total de tu pedido cambió.', 'total_changed')
+    }
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(p.caja.textContent).toContain('No se envió: entró otra cuenta. Entra con la tuya.')
+    expect(p.caja.textContent).toContain('Cambiar de cuenta')
+    expect(p.caja.textContent).not.toContain('No pudimos calcular')
+    expect(cambios().filter((l) => /^cliente-b.*(quote|orders)/.test(l))).toEqual([])
+  })
+
   it('con un envío anterior sin respuesta: el rechazo no gasta su clave', async () => {
     servidor.platoGratis = true
     servidor.sinLlegar = true

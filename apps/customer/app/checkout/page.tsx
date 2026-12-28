@@ -5,9 +5,13 @@ import { SwitchAccountScreen } from '@/components/switch-account'
 import { BlockedView } from '@/features/checkout/components/blocked-view'
 import { UnifiedCheckout } from '@/features/checkout/components/unified-checkout'
 import { useCheckout } from '@/features/checkout/hooks/use-checkout'
-import { SENT_BY_OTHER, UNKNOWN_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
 import { useCheckoutValidation } from '@/features/checkout/hooks/use-checkout-validation'
-import { NOT_SENT } from '@/lib/api'
+import {
+  useKeepCheckout,
+  useRestoreCheckout,
+  type WrittenRef,
+} from '@/features/checkout/hooks/use-kept-checkout'
+import { NOT_SENT, SENT_BY_OTHER, UNKNOWN_BY_OTHER } from '@/lib/api'
 import { readAttempt } from '@/lib/order-attempt'
 import { type ScreenAccount, useScreenAccount } from '@/lib/session-account'
 
@@ -28,8 +32,11 @@ import { type ScreenAccount, useScreenAccount } from '@/lib/session-account'
  */
 export default function CheckoutPage() {
   const screen = useScreenAccount()
+  const written = useKeepCheckout(screen.account)
   if (screen.account === undefined) return <Cargando />
-  return <Checkout key={screen.account ?? ''} {...screen} account={screen.account} />
+  return (
+    <Checkout key={screen.account ?? ''} {...screen} account={screen.account} written={written} />
+  )
 }
 
 function Cargando() {
@@ -43,17 +50,21 @@ function Cargando() {
 /**
  * Si la cuenta de esta pantalla se va, lo suyo —nombre, celular, dirección, nota— se retira en el acto. Con otra dentro
  * se dice y no se pasa a la suya: quien estaba por confirmar no debe acabar pidiendo con la cuenta de otra persona. Sin
- * nadie dentro se pide entrar, como al abrirla. Con un pedido en camino se espera a saber en qué quedó.
+ * nadie dentro se pide entrar, como al abrirla; si fue porque la sesión se cayó sola, lo escrito vuelve al entrar la
+ * misma cuenta. Con un pedido en camino se espera a saber en qué quedó.
  */
 function Checkout({
   account,
   now,
   gone,
   hold,
+  written,
 }: ScreenAccount & {
   account: string | null
+  written: WrittenRef
 }) {
   const checkout = useCheckout()
+  useRestoreCheckout(account, checkout, written)
   const validation = useCheckoutValidation(checkout)
   const { blocked, confirmed, authReady, error, userId, loading } = checkout
   /** Mientras «Cambiar de cuenta» cierra la otra, la pantalla sigue siendo la del aviso. */

@@ -1,10 +1,12 @@
 'use client'
 
-import { useSearchParams } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect } from 'react'
+import { SwitchAccountSheet } from '@/components/switch-account'
+import { keepDraft } from '@/lib/kept-draft'
 import { useOnboarding } from '@/lib/onboarding-store'
 import { onAccountChange } from '@/lib/session-account'
-import { openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
+import { COURIER_DRAFT, openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
 import { useCourierStore } from '../lib/store'
 import { ConfirmSheet } from './confirm-sheet'
 import { PinNoteSheet } from './map/pin-note-sheet'
@@ -36,11 +38,27 @@ export function CourierHost() {
 
   useEffect(
     () =>
-      onAccountChange((_ahora, antes) => {
-        if (antes !== null) useCourierStore.getState().forget()
+      onAccountChange((ahora, antes) => {
+        const { notice, snapshot, forget, sending } = useCourierStore.getState()
+        if (ahora !== null && ahora === notice?.owner) useCourierStore.setState({ notice: null })
+        if (antes === null) return
+        const draft = ahora === null ? snapshot() : null
+        const kept = draft !== null && keepDraft(COURIER_DRAFT, antes, draft)
+        forget()
+        // La sesión se cayó sola: se pide entrar, y al volver sigue donde estaba. Con la solicitud en camino se espera
+        // a saber en qué quedó (`use-courier-request.ts`).
+        if (kept && !sending) void openCourierFlow()
       }),
     [],
   )
+
+  const notice = useCourierStore((s) => s.notice)
+  const pathname = usePathname()
+  // «Cambiar de cuenta» lleva a /entrar, y este host no se desmonta.
+  useEffect(() => {
+    void pathname
+    useCourierStore.setState({ notice: null })
+  }, [pathname])
 
   return (
     <>
@@ -54,6 +72,15 @@ export function CourierHost() {
       <PinNoteSheet />
       <ConfirmSheet />
       <TrackingSheet />
+      {notice && (
+        <SwitchAccountSheet
+          title="Tindivo Entregas"
+          message={notice.message}
+          owner={notice.owner}
+          next="/pedidos"
+          onClose={() => useCourierStore.setState({ notice: null })}
+        />
+      )}
     </>
   )
 }

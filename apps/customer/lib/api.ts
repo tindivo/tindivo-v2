@@ -16,6 +16,12 @@ export const api = createApiClient({
 /** Lo que se lee cuando entró otra cuenta en este navegador. Va con «Cambiar de cuenta» (`components/switch-account.tsx`). */
 export const NOT_SENT = 'No se envió: entró otra cuenta. Entra con la tuya.'
 
+/** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
+export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
+
+/** Lo mismo, cuando de un envío anterior no se supo la respuesta: ni salió ni no salió. Texto de Android. */
+export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
+
 /** Entró otra cuenta en este navegador y la petición NO se envió. No es un `ApiError`: el servidor no dijo nada. */
 export class SessionChangedError extends Error {
   constructor() {

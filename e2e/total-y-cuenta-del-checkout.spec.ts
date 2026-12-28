@@ -125,20 +125,27 @@ async function foto(page: Page, nombre: string) {
   await page.screenshot({ path: `${carpeta}/despues-web-${nombre}.png` })
 }
 
-/** El botón se ve entero en 360 de ancho y mide al menos 48 de alto. */
+/**
+ * El botón se ve entero en 360 de ancho y mide al menos 48 de alto. Se vuelve a medir si no está: el aviso de la hoja se
+ * cambia por el de toda la pantalla en cuanto la pestaña se entera de que entró otra.
+ */
 async function seTocaBien(page: Page, nombre: string) {
-  const caja = await page.getByRole('button', { name: nombre }).boundingBox()
-  expect(caja?.height ?? 0).toBeGreaterThanOrEqual(48)
-  expect(caja?.x ?? -1).toBeGreaterThanOrEqual(0)
-  expect((caja?.x ?? 0) + (caja?.width ?? 999)).toBeLessThanOrEqual(360)
+  await expect(async () => {
+    const caja = await page.getByRole('button', { name: nombre }).boundingBox()
+    expect(caja?.height ?? 0).toBeGreaterThanOrEqual(48)
+    expect(caja?.x ?? -1).toBeGreaterThanOrEqual(0)
+    expect((caja?.x ?? 0) + (caja?.width ?? 999)).toBeLessThanOrEqual(360)
+  }).toPass({ timeout: 5_000 })
 }
 
 /** Primero se lee qué pasó y debajo está el botón: los dos a la vista, sin bajar. */
 async function seLeeEncima(page: Page, boton: string) {
-  const aviso = await page.getByText(NO_SE_ENVIO).boundingBox()
-  const tocable = await page.getByRole('button', { name: boton }).boundingBox()
-  expect((aviso?.y ?? 999) + (aviso?.height ?? 0)).toBeLessThanOrEqual(tocable?.y ?? 0)
-  expect((tocable?.y ?? 999) + (tocable?.height ?? 0)).toBeLessThanOrEqual(800)
+  await expect(async () => {
+    const aviso = await page.getByText(NO_SE_ENVIO).boundingBox()
+    const tocable = await page.getByRole('button', { name: boton }).boundingBox()
+    expect((aviso?.y ?? 999) + (aviso?.height ?? 0)).toBeLessThanOrEqual(tocable?.y ?? 0)
+    expect((tocable?.y ?? 999) + (tocable?.height ?? 0)).toBeLessThanOrEqual(800)
+  }).toPass({ timeout: 5_000 })
 }
 
 test('se acaba el envío gratis con el checkout abierto: se avisa, y el segundo toque pide por el total nuevo', async ({
@@ -201,6 +208,54 @@ test('el envío gratis se acaba entre la cotización y el pedido: el servidor no
   expect(new Set(envios.map((e) => e.clave)).size).toBe(1)
   expect(await pedidosDe(A.userId)).toHaveLength(1)
   execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
+})
+
+test('el servidor rechaza renovar la sesión en el checkout: se oculta, y al entrar la misma cuenta la nota sigue', async ({
+  page,
+}) => {
+  await entrar(page, A.email)
+  await irAlCheckout(page)
+  const nota = page.getByPlaceholder(/Toca el timbre dos veces/)
+  await nota.fill('Es el portón azul')
+
+  // La sesión guardada pasa a estar vencida, y la renovación se rechaza una vez.
+  const cookies = (await page.context().cookies())
+    .filter((c) => c.name.startsWith('tindivo-customer-auth'))
+    .sort((a, b) => a.name.localeCompare(b.name))
+  const texto = Buffer.from(
+    cookies
+      .map((c) => c.value)
+      .join('')
+      .replace('base64-', ''),
+    'base64url',
+  ).toString()
+  const vencida = texto.replace(
+    /"expires_at":\d+/,
+    `"expires_at":${Math.floor(Date.now() / 1000) - 60}`,
+  )
+  expect(vencida).not.toBe(texto)
+  let resto = `base64-${Buffer.from(vencida).toString('base64url')}`
+  await page.context().addCookies(
+    cookies.map((c) => {
+      const value = resto.slice(0, c.value.length)
+      resto = resto.slice(c.value.length)
+      return { ...c, value }
+    }),
+  )
+  await page.route(/\/auth\/v1\/token\?grant_type=refresh_token/, (route) =>
+    route.fulfill({ status: 400, json: { code: 'refresh_token_not_found', message: 'x' } }),
+  )
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+
+  await expect(nota).toHaveCount(0)
+  await expect(page.getByText(E2E.CUSTOMER_ADDRESS)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Iniciar sesión' }).click()
+  const form = page.locator('form').filter({ hasText: 'Hola de nuevo' })
+  await form.getByPlaceholder('tu@correo.com').fill(A.email)
+  await form.getByPlaceholder('Tu contraseña').fill(E2E.PASSWORD)
+  await form.locator('button[type="submit"]').click()
+  await expect(nota).toHaveValue('Es el portón azul', { timeout: 20_000 })
+  expect(await pedidosDe(A.userId)).toEqual([])
 })
 
 test('entra otra cuenta con la hoja de direcciones abierta: no cambia ninguna libreta', async ({

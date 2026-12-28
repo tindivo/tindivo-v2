@@ -17,7 +17,15 @@ import {
 } from '@/features/checkout/lib/quote'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
-import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
+import {
+  api,
+  apiFor,
+  isOtherAccountIn,
+  NOT_SENT,
+  SENT_BY_OTHER,
+  SessionChangedError,
+  UNKNOWN_BY_OTHER,
+} from '@/lib/api'
 import { bagFingerprint, clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
@@ -34,12 +42,6 @@ import {
 } from '@/lib/order-attempt'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
-
-/** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
-export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
-
-/** Lo mismo, cuando de un envío anterior no se supo la respuesta: ni salió ni no salió. Texto de Android. */
-export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
 
 /** No hubo respuesta. El siguiente toque va con la misma clave, así que no duplica. Texto de la app de negocios. */
 const UNKNOWN =
@@ -69,6 +71,12 @@ function isKeyConflict(err: unknown): boolean {
 
 /** Rechazos que puede causar un precio que cambió después de cotizar. No se creó nada. */
 const PRICE_REASONS = ['total_changed', 'prepay_required', 'cash_amount_invalid']
+
+/** No hay un total que confirmar. */
+const quoteProblem = (err: unknown): string =>
+  err instanceof ApiError && err.status < 500
+    ? (err.problem.detail ?? err.message)
+    : 'No pudimos calcular tu pedido. Inténtalo de nuevo.'
 
 const sameAmount = (a: number, b: number) => Math.round(a * 100) === Math.round(b * 100)
 
@@ -308,17 +316,24 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
 
   /**
    * El precio cambió entre la cotización y el pedido: se vuelve a cotizar, y sale solo si la persona confirma otra vez.
-   * `true`: ya se le dijo. Si no se pudo cotizar o el total es el mismo, vale el motivo del servidor.
+   * `true`: ya se le dijo. Si no se pudo cotizar o el total es el mismo, vale el motivo del servidor; salvo con
+   * `total_changed`, que nombra un total que el botón no enseña.
    */
   async function requote(
     error: ApiError,
     request: QuoteRequest,
     quote: () => Promise<CheckoutQuote>,
   ) {
-    if (!PRICE_REASONS.includes(error.problem.reason ?? '')) return false
+    const reason = error.problem.reason ?? ''
+    if (!PRICE_REASONS.includes(reason)) return false
+    const tellNoTotal = (err?: unknown) => {
+      if (reason !== 'total_changed') return false
+      setError(quoteProblem(err))
+      return true
+    }
     try {
       const fresh = await quote()
-      if (sameAmount(Number(fresh.total), total)) return false
+      if (sameAmount(Number(fresh.total), total)) return tellNoTotal()
       showNewTotal(request, fresh)
       return true
     } catch (err) {
@@ -326,7 +341,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         stopForOther()
         return true
       }
-      return false
+      return tellNoTotal(err)
     }
   }
 
@@ -526,11 +541,7 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         stopForOther()
         return
       }
-      setError(
-        err instanceof ApiError && err.status < 500
-          ? (err.problem.detail ?? err.message)
-          : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
-      )
+      setError(quoteProblem(err))
       setLoading(false)
       return
     }
