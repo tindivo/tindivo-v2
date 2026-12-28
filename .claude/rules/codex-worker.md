@@ -26,3 +26,4 @@ reemplaza; lo que sigue son bloqueos que no se pueden olvidar aunque no lo abras
 - **Sin cuota (§10):** subagente Opus limpio, con los mismos bytes del encargo, y aprobación explícita de Jesús para esa
   entrega exacta. El estado es `EXCEPCION_HUMANA_SIN_CODEX`, nunca firma ni «listo para merge» ordinario; lleva la
   etiqueta `[PENDIENTE_AUDITORIA_CODEX_POST_CUOTA]` y no se cierra hasta que Codex firme después.
+- **Gasto:** antes de preparar o lanzar una ronda, lee `Docs/operacion/gastar-poco-codex.md` (en serie, tandas, cuota).

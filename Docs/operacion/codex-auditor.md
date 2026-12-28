@@ -569,6 +569,8 @@ En CLI se usa `--model` y `-c 'model_reasoning_effort="high"'`; `reasoning_effor
 
 `resume` evita reenviar material en el prompt, pero la sesión conserva contexto y su reutilización puede seguir consumiendo cuota; no garantiza segundos, ahorro fijo, caché ni revisión gratuita. Registrar uso emitido por CLI, modelo, esfuerzo, duración y resultado. No fijar un supuesto número de auditorías por ventana Plus. Agotar cuota activa §10, nunca la omisión del control.
 
+Cómo preparar y lanzar una ronda gastando menos, sin revisar menos: [`gastar-poco-codex.md`](gastar-poco-codex.md).
+
 ## 13. Puente de ejecución no interactivo
 
 ### 13.1. Perfil e aislamiento efectivo
