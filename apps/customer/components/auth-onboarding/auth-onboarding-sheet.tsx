@@ -3,6 +3,7 @@
 import { BottomSheet, Icon } from '@tindivo/ui'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
+import { SwitchAccountSheet } from '@/components/switch-account'
 import { useCart } from '@/lib/cart'
 import {
   clearOnboardingResume,
@@ -10,6 +11,7 @@ import {
   saveOnboardingResume,
   useOnboarding,
 } from '@/lib/onboarding-store'
+import { useAccountGone, useOtherAccountIn } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { signInWithGoogle } from './persistence'
 import { AddressStep } from './steps/address-step'
@@ -65,6 +67,14 @@ export function AuthOnboardingSheet() {
     return () => sub.subscription.unsubscribe()
   }, [ob.open])
 
+  // Desde el nombre, la hoja enseña datos de `userId`: si esa cuenta se va, no quedan.
+  const owner = ob.open && !['method', 'login'].includes(ob.step) ? userId : null
+  const otherIn = useOtherAccountIn(owner)
+  const signedOut = useAccountGone(owner) && !otherIn
+  useEffect(() => {
+    if (signedOut) useOnboarding.getState().closeSheet()
+  }, [signedOut])
+
   if (!ob.open) return null
 
   const idx = Math.max(0, PANEL_ORDER.indexOf(ob.step))
@@ -113,6 +123,8 @@ export function AuthOnboardingSheet() {
   // Los tres pasos donde es `null` (nombre, celular, dirección) son justo los de
   // completar el perfil, así que ese es su nombre.
   const titulo = headerLabel ?? 'Completa tu perfil'
+
+  if (otherIn) return <SwitchAccountSheet title={titulo} owner={owner} onClose={abandon} />
 
   return (
     <BottomSheet open label={titulo} onClose={canDismiss ? (userId ? finish : abandon) : undefined}>

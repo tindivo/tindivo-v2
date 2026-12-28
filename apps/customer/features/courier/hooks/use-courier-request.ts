@@ -3,9 +3,18 @@
 import { ApiError } from '@tindivo/api-client'
 import { useEffect, useState } from 'react'
 import { useActiveCourierOrdersStore } from '@/lib/active-courier-orders'
+import {
+  isOtherAccountIn,
+  NOT_SENT,
+  SENT_BY_OTHER,
+  SessionChangedError,
+  UNKNOWN_BY_OTHER,
+} from '@/lib/api'
 import { useOnboarding } from '@/lib/onboarding-store'
+import { isStillIn, useSavedAccount } from '@/lib/session-account'
 import { createCourierOrder, type Requester } from '../lib/api'
 import { type CustomerIdentity, loadFlowContext, loadIdentity } from '../lib/flow-context'
+import { openCourierFlow } from '../lib/open-flow'
 import { useCourierStore } from '../lib/store'
 import type { CourierOrderResult } from '../types'
 
@@ -22,15 +31,22 @@ export function useCourierRequest() {
   const submitted = useCourierStore((s) => s.submitted)
 
   const [identity, setIdentity] = useState<CustomerIdentity | null>(null)
-  const [submitting, setSubmitting] = useState(false)
+  const submitting = useCourierStore((s) => s.sending !== null)
   const [error, setError] = useState<string | null>(null)
 
   // Se recarga cada vez que se abre Entregas: quien inició sesión con la app
   // ya cargada (login al entrar, `open-flow.ts`) tiene que ver su «Soy yo».
   // El seguimiento también abre la hoja, pero no necesita nada de esto.
   const sheetOpen = useCourierStore((s) => s.open && s.step !== 'tracking')
+  const account = useSavedAccount()
   useEffect(() => {
-    if (!sheetOpen) return
+    // La hoja no se desmonta: el nombre y el celular de la cuenta anterior no se quedan.
+    void account
+    setIdentity(null)
+    setError(null)
+  }, [account])
+  useEffect(() => {
+    if (!sheetOpen || account === undefined) return
     let on = true
     void loadFlowContext()
       .then(({ identity: id }) => {
@@ -41,7 +57,7 @@ export function useCourierRequest() {
     return () => {
       on = false
     }
-  }, [sheetOpen])
+  }, [sheetOpen, account])
 
   // Precarga el destino con la dirección por defecto del cliente SOLO cuando
   // el flujo entró desde un negocio (Main.dc.html: "Llevamos a" ya viene
@@ -90,17 +106,39 @@ export function useCourierRequest() {
       return null
     }
     if (who !== identity) setIdentity(who)
+    // De quien era la pantalla: `who` puede ser ya la otra, si su identidad no había cargado.
+    const owner = account ?? who.userId
+    const mine = Symbol('solicitud')
+    /** La hoja sigue siendo la de esta solicitud. Si no, lo que haya abierto se empezó después, y no se toca. */
+    const still = () => useCourierStore.getState().sending === mine
+    /** Esa hoja se retira y se dice en qué quedó. A otra cuenta que ya está pidiendo lo suyo no: creería que es suyo. */
+    const tell = (message: string) => {
+      if (still()) useCourierStore.getState().forget()
+      if (!(isOtherAccountIn(owner) && useCourierStore.getState().open))
+        useCourierStore.setState({ notice: { message, owner } })
+      return null
+    }
     const requester: Requester = { name: who.name || 'Cliente', phone: who.phone }
-    setSubmitting(true)
+    useCourierStore.setState({ sending: mine })
     setError(null)
     try {
-      const result = await createCourierOrder(draft, requester, utmSource)
-      submitted(result)
+      const result = await createCourierOrder(draft, requester, owner, utmSource)
+      if (isOtherAccountIn(owner)) return tell(SENT_BY_OTHER)
+      if (still()) submitted(result)
+      // La sesión se fue entretanto y la hoja se retiró: se abre el seguimiento, que es público.
+      else if (!useCourierStore.getState().open)
+        useCourierStore.getState().openTracking(result.shortId, result)
       // El banner «Entrega en curso» y el badge de «Pedidos» no esperan al
       // evento de Realtime: quien acaba de pedir tiene que verla al volver.
       void useActiveCourierOrdersStore.getState().recargar()
       return result
     } catch (err) {
+      const refused =
+        err instanceof SessionChangedError || (err instanceof ApiError && err.status < 500)
+      if (isOtherAccountIn(owner)) return tell(refused ? NOT_SENT : UNKNOWN_BY_OTHER)
+      if (!refused && !(still() && isStillIn(owner))) return tell(UNKNOWN_BY_OTHER)
+      // No se creó nada y la hoja se retiró al irse la sesión. Si aún no se retiró, pide entrar el host.
+      if (!still() && !isStillIn(owner)) void openCourierFlow()
       if (err instanceof ApiError) {
         setError(err.problem.detail ?? err.message)
       } else {
@@ -108,7 +146,7 @@ export function useCourierRequest() {
       }
       return null
     } finally {
-      setSubmitting(false)
+      if (still()) useCourierStore.setState({ sending: null })
     }
   }
 

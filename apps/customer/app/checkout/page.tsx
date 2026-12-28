@@ -1,11 +1,14 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { SwitchAccountScreen } from '@/components/switch-account'
 import { BlockedView } from '@/features/checkout/components/blocked-view'
 import { UnifiedCheckout } from '@/features/checkout/components/unified-checkout'
 import { useCheckout } from '@/features/checkout/hooks/use-checkout'
-import { SENT_BY_OTHER } from '@/features/checkout/hooks/use-checkout-actions'
 import { useCheckoutValidation } from '@/features/checkout/hooks/use-checkout-validation'
+import { NOT_SENT, SENT_BY_OTHER, UNKNOWN_BY_OTHER } from '@/lib/api'
+import { readAttempt } from '@/lib/order-attempt'
+import { type ScreenAccount, useScreenAccount } from '@/lib/session-account'
 
 /**
  * QUÉ SIGUE SIENDO PANTALLA COMPLETA Y QUÉ NO.
@@ -23,11 +26,44 @@ import { useCheckoutValidation } from '@/features/checkout/hooks/use-checkout-va
  * encima del otro. Queda el de dentro, con las demás hojas.
  */
 export default function CheckoutPage() {
+  const screen = useScreenAccount()
+  if (screen.account === undefined) return <Cargando />
+  return <Checkout key={screen.account ?? ''} {...screen} account={screen.account} />
+}
+
+function Cargando() {
+  return (
+    <main className="mx-auto max-w-[768px] px-4 pt-16">
+      <div className="h-40 animate-pulse rounded-2xl bg-card" />
+    </main>
+  )
+}
+
+/**
+ * Si la cuenta de esta pantalla se va, lo suyo —nombre, celular, dirección, nota— se retira en el acto. Con otra dentro
+ * se dice y no se pasa a la suya: quien estaba por confirmar no debe acabar pidiendo con la cuenta de otra persona. Sin
+ * nadie dentro se pide entrar, como al abrirla. Con un pedido en camino se espera a saber en qué quedó.
+ */
+function Checkout({
+  account,
+  now,
+  gone,
+  hold,
+}: ScreenAccount & {
+  account: string | null
+}) {
   const checkout = useCheckout()
   const validation = useCheckoutValidation(checkout)
-  const { blocked, confirmed, authReady, error, userId } = checkout
+  const { blocked, confirmed, authReady, error, userId, loading } = checkout
+  /** Mientras «Cambiar de cuenta» cierra la otra, la pantalla sigue siendo la del aviso. */
+  const [otherSeen, setOtherSeen] = useState(false)
+  if (otherSeen !== gone && (now || !gone)) setOtherSeen(gone)
 
-  if (blocked) return <BlockedView />
+  const waiting = account !== null && (Boolean(now) || otherSeen || loading || confirmed !== null)
+  useEffect(() => {
+    hold(waiting)
+    return () => hold(false)
+  }, [hold, waiting])
 
   // El pedido ya existe, pero en el navegador hay otra cuenta: no se abre hasta que entre quien lo hizo.
   if (confirmed?.shortId && error === SENT_BY_OTHER) {
@@ -49,13 +85,14 @@ export default function CheckoutPage() {
     )
   }
 
-  if (!authReady) {
-    return (
-      <main className="mx-auto max-w-[768px] px-4 pt-16">
-        <div className="h-40 animate-pulse rounded-2xl bg-card" />
-      </main>
-    )
+  if (gone && !loading && otherSeen) {
+    const message = account && readAttempt(account) ? UNKNOWN_BY_OTHER : NOT_SENT
+    return <SwitchAccountScreen message={message} owner={account} next="/checkout" />
   }
+
+  if (blocked) return <BlockedView />
+
+  if (!authReady || gone) return <Cargando />
 
   return <UnifiedCheckout checkout={checkout} validation={validation} />
 }

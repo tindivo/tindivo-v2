@@ -6,6 +6,7 @@ import type { CartLayout } from '@/features/cart/types'
 import { pickDefaultAddress } from '@/lib/address-record'
 import type { BusinessOrderingInfo } from '@/lib/business-ordering'
 import { useCart } from '@/lib/cart'
+import { useSavedAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import {
   buildCartWhatsAppMessage,
@@ -37,8 +38,11 @@ function WhatsAppIcon({ className = 'h-5 w-5' }: { className?: string }) {
 export function CartBusinessGate({ info, layout }: CartBusinessGateProps) {
   const cart = useCart()
   const [customer, setCustomer] = useState<CustomerContext | null>(null)
+  const account = useSavedAccount()
 
   useEffect(() => {
+    setCustomer(null)
+    if (!account) return
     let cancelled = false
     const supabase = getSupabaseBrowser()
 
@@ -87,7 +91,7 @@ export function CartBusinessGate({ info, layout }: CartBusinessGateProps) {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [account])
 
   if (info.mode !== 'whatsapp') return null
 

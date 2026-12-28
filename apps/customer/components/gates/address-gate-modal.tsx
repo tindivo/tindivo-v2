@@ -2,6 +2,8 @@
 
 import { BottomSheet } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
+import { SwitchAccountSheet } from '@/components/switch-account'
+import { useAccountGone, useOtherAccountIn } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { AddressStep } from '../auth-onboarding/steps/address-step'
 
@@ -20,6 +22,17 @@ export function AddressGateModal({ onComplete, onClose }: Props) {
         setUserId(data.user?.id ?? null)
       })
   }, [])
+
+  // Se fue la cuenta con la que se abrió: no queda nada suyo en la hoja.
+  const otherIn = useOtherAccountIn(userId)
+  const signedOut = useAccountGone(userId) && !otherIn
+  useEffect(() => {
+    if (signedOut) onClose()
+  }, [signedOut])
+  if (otherIn)
+    return (
+      <SwitchAccountSheet title="Añade tu dirección de entrega" owner={userId} onClose={onClose} />
+    )
 
   return (
     <BottomSheet open label="Añade tu dirección de entrega" onClose={onClose}>

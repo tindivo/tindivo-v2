@@ -26,7 +26,9 @@ export function TrackingAppealView({ data, ownedId, onAppealCreated }: TrackingA
         <p className="mt-0.5 text-[13px] text-ink-muted">Total: {soles(data.total)}</p>
       </div>
 
+      {/* La `key` suelta el caso y su comprobante de devolución cuando ya no consta que sea suyo. */}
       <AppealSection
+        key={ownedId ?? ''}
         orderId={ownedId}
         shortId={data.shortId}
         hasAppeal={data.hasAppeal ?? false}

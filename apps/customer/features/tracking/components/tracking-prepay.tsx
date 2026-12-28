@@ -14,6 +14,8 @@ interface TrackingPrepayProps {
   ownedId: string | null
   /** La cuenta que abrió la pantalla. */
   account: string | null
+  /** Esa cuenta ya no está dentro: su captura no se enseña. */
+  accountGone: boolean
   /** Ya tocó enviar una captura: quizá ya transfirió. */
   proofInDoubt: boolean
   /** Alguna pestaña la está enviando ahora. */
@@ -26,6 +28,8 @@ interface TrackingPrepayProps {
   countdown: CountdownView | null
   /** El servidor dice que se acabó el tiempo para pagar. */
   expired: boolean
+  /** El servidor confirmó que ya no espera el pago; el seguimiento todavía no lo dice. */
+  over: boolean
   /** Falta que el servidor diga si está a tiempo. */
   checking: boolean
   onProofUploaded: () => void
@@ -37,10 +41,12 @@ export function TrackingPrepay({
   data,
   ownedId,
   account,
+  accountGone,
   proofInDoubt,
   proofSending,
   countdown,
   expired,
+  over,
   checking,
   onProofUploaded,
   prepayInfo,
@@ -51,8 +57,9 @@ export function TrackingPrepay({
   // Obtener URL firmada del comprobante para visualización
   useEffect(() => {
     const raw = data.proofUrl
-    if (!raw) {
+    if (!raw || accountGone) {
       setSignedUrl(null)
+      setZoomOpen(false)
       return
     }
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
@@ -72,7 +79,7 @@ export function TrackingPrepay({
     return () => {
       cancelled = true
     }
-  }, [data.proofUrl])
+  }, [data.proofUrl, accountGone])
 
   // Cerrar modal con Escape
   useEffect(() => {
@@ -125,7 +132,7 @@ export function TrackingPrepay({
           preguntándose cuál de los dos es el bueno. */}
       {data.status === 'awaiting_payment' && (
         <div>
-          {data.proofAttempt === 1 && !proofInDoubt && !expired && (
+          {data.proofAttempt === 1 && !proofInDoubt && !expired && !over && (
             <div className="mt-3.5 rounded-[18px] border border-danger/20 bg-danger-soft p-3.5 text-left text-[13px] text-danger">
               <strong>Tu comprobante no fue válido.</strong> Revisa e intenta de nuevo. Te queda 1
               intento.
@@ -135,10 +142,12 @@ export function TrackingPrepay({
             orderId={ownedId}
             shortId={data.shortId}
             account={account}
+            accountGone={accountGone}
             inDoubt={proofInDoubt}
             sending={proofSending}
             proofAttempt={data.proofAttempt ?? 0}
             expired={expired}
+            over={over}
             checking={checking}
             countdown={
               countdown

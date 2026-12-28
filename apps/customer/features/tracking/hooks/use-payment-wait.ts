@@ -26,6 +26,10 @@ const TOPE_MS = 3000
  * captura y el seguimiento va atrás, o el servidor no pudo leer los plazos): lo levantan un plazo nuevo u otro turno, como
  * en Android. `pending`: todavía no contesta la primera vez.
  *
+ * `over`: el servidor confirmó que ya no espera el pago (en revisión, cancelado, el que sea). No es lo mismo que no
+ * saberlo: no lo dice un fallo de lectura, y ningún fallo ni respuesta posterior lo deshace en este turno, aunque el
+ * seguimiento público siga atrás. Lo levanta otro turno.
+ *
  * `orderId`: `null` si el pedido no espera el pago o no es suyo. `account`: la cuenta que abrió la pantalla; con la sesión
  * de otra no se pide. `attempt` y `since` dicen de qué turno se habla: lo leído en otro no vale.
  */
@@ -34,9 +38,11 @@ export function usePaymentWait(
   account: string | null,
   attempt: number,
   since: string | null | undefined,
-): { wait: Deadline | null; pending: boolean } {
+): { wait: Deadline | null; pending: boolean; over: boolean } {
   const turn = `${orderId} ${attempt} ${since}`
-  const [read, setRead] = useState<{ turn: string; wait: Deadline | null } | null>(null)
+  const [read, setRead] = useState<{ turn: string; wait: Deadline | null; over: boolean } | null>(
+    null,
+  )
 
   useEffect(() => {
     if (!orderId || !account) return
@@ -46,7 +52,8 @@ export function usePaymentWait(
     let applied = 0
     /** Sin respuesta: lo último que dijo el servidor sigue contando y, si no dijo nada, no consta. */
     const unknown = () => {
-      if (active) setRead((before) => (before?.turn === turn ? before : { turn, wait: null }))
+      if (active)
+        setRead((before) => (before?.turn === turn ? before : { turn, wait: null, over: false }))
     }
     const load = async () => {
       asked += 1
@@ -64,12 +71,14 @@ export function usePaymentWait(
       applied = mine
       const wait = paymentDeadline(order, attempt, from)
       const now = performance.now()
+      const ended = Boolean(order.status) && order.status !== 'awaiting_payment'
       setRead((before) => {
         const old = before?.turn === turn ? before.wait : null
+        const over = ended || (before?.turn === turn && before.over)
         const same = wait
           ? old && wait.at >= old.at && wait.at - old.at < REDONDEO_MS
           : old && old.at <= now
-        return { turn, wait: same ? old : wait }
+        return { turn, wait: same ? old : wait, over }
       })
     }
     const reload = () => {
@@ -87,8 +96,9 @@ export function usePaymentWait(
     }
   }, [orderId, account, attempt, turn])
 
-  if (!orderId || !account) return { wait: null, pending: false }
-  return read?.turn === turn ? { wait: read.wait, pending: false } : { wait: null, pending: true }
+  if (!orderId || !account) return { wait: null, pending: false, over: false }
+  if (read?.turn !== turn) return { wait: null, pending: true, over: false }
+  return { wait: read.wait, pending: false, over: read.over }
 }
 
 function paymentDeadline(order: OwnOrder, attempt: number, from: number): Deadline | null {

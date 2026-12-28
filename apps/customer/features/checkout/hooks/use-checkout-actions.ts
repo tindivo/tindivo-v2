@@ -12,11 +12,20 @@ import { gpsFailureOutcome } from '@/features/checkout/lib/gps-failure'
 import {
   type CheckoutQuote,
   deliveryCoordinates,
+  type QuoteRequest,
   quoteRequest,
 } from '@/features/checkout/lib/quote'
 import type { GeoBlockKind, GpsValidationPayload, OrderResult } from '@/features/checkout/types'
 import { deliveryPointQuality } from '@/lib/address-record'
-import { api, apiFor, isOtherAccountIn, NOT_SENT, SessionChangedError } from '@/lib/api'
+import {
+  api,
+  apiFor,
+  isOtherAccountIn,
+  NOT_SENT,
+  SENT_BY_OTHER,
+  SessionChangedError,
+  UNKNOWN_BY_OTHER,
+} from '@/lib/api'
 import { bagFingerprint, clearSentCart, useCart } from '@/lib/cart'
 import { isCartUnchanged, refreshCartValidation } from '@/lib/cart-refresh'
 import { getLocationValidation, haversineKm } from '@/lib/coverage'
@@ -33,12 +42,6 @@ import {
 } from '@/lib/order-attempt'
 import { runExclusive } from '@/lib/run-exclusive'
 import { createAudioTrigger } from '@/lib/sound'
-
-/** Entró otra cuenta en este navegador, y el pedido ya había salido. Va con «Cambiar de cuenta», como `NOT_SENT`. */
-export const SENT_BY_OTHER = 'Tu pedido sí se envió. Entra con tu cuenta para verlo.'
-
-/** Lo mismo, cuando de un envío anterior no se supo la respuesta: ni salió ni no salió. Texto de Android. */
-export const UNKNOWN_BY_OTHER = 'No sabemos si tu pedido anterior llegó'
 
 /** No hubo respuesta. El siguiente toque va con la misma clave, así que no duplica. Texto de la app de negocios. */
 const UNKNOWN =
@@ -65,6 +68,17 @@ function isKeyConflict(err: unknown): boolean {
       (err.status === 409 && err.message.toLowerCase().includes('idempotency')))
   )
 }
+
+/** Rechazos que puede causar un precio que cambió después de cotizar. No se creó nada. */
+const PRICE_REASONS = ['total_changed', 'prepay_required', 'cash_amount_invalid']
+
+/** No hay un total que confirmar. */
+const quoteProblem = (err: unknown): string =>
+  err instanceof ApiError && err.status < 500
+    ? (err.problem.detail ?? err.message)
+    : 'No pudimos calcular tu pedido. Inténtalo de nuevo.'
+
+const sameAmount = (a: number, b: number) => Math.round(a * 100) === Math.round(b * 100)
 
 interface PlaceOrderOptions {
   paymentIntent?: PaymentIntent
@@ -294,6 +308,43 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
     existing.current = null
   }
 
+  /** Enseña los montos nuevos y espera a que los confirme. Aquí no se envía nada. */
+  function showNewTotal(request: QuoteRequest, fresh: CheckoutQuote) {
+    acceptQuote(request, fresh)
+    setError(`El total cambió a ${soles(Number(fresh.total))}. Revísalo y vuelve a confirmar.`)
+  }
+
+  /**
+   * El precio cambió entre la cotización y el pedido: se vuelve a cotizar, y sale solo si la persona confirma otra vez.
+   * `true`: ya se le dijo. Si no se pudo cotizar o el total es el mismo, vale el motivo del servidor; salvo con
+   * `total_changed`, que nombra un total que el botón no enseña.
+   */
+  async function requote(
+    error: ApiError,
+    request: QuoteRequest,
+    quote: () => Promise<CheckoutQuote>,
+  ) {
+    const reason = error.problem.reason ?? ''
+    if (!PRICE_REASONS.includes(reason)) return false
+    const tellNoTotal = (err?: unknown) => {
+      if (reason !== 'total_changed') return false
+      setError(quoteProblem(err))
+      return true
+    }
+    try {
+      const fresh = await quote()
+      if (sameAmount(Number(fresh.total), total)) return tellNoTotal()
+      showNewTotal(request, fresh)
+      return true
+    } catch (err) {
+      if (err instanceof SessionChangedError) {
+        stopForOther()
+        return true
+      }
+      return tellNoTotal(err)
+    }
+  }
+
   /** El servidor no aceptó el pedido, o no salió. */
   async function tell(error: unknown) {
     if (!(error instanceof ApiError)) {
@@ -473,27 +524,24 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
       pickupTiming,
       lines: cart.lines,
     })
+    const quote = async () =>
+      (await ownApi.post<{ data: CheckoutQuote }>('/customer/checkout/quote', request)).data
+    /** El de la cotización, tal cual: es el mismo que enseña el botón. */
+    let confirmedTotal: string
     try {
-      const { data: fresh } = await ownApi.post<{ data: CheckoutQuote }>(
-        '/customer/checkout/quote',
-        request,
-      )
-      if (Math.round(Number(fresh.total) * 100) !== Math.round(total * 100)) {
-        acceptQuote(request, fresh)
-        setError(`El total cambió a ${soles(Number(fresh.total))}. Revísalo y vuelve a confirmar.`)
+      const fresh = await quote()
+      if (!sameAmount(Number(fresh.total), total)) {
+        showNewTotal(request, fresh)
         setLoading(false)
         return
       }
+      confirmedTotal = fresh.total
     } catch (err) {
       if (err instanceof SessionChangedError) {
         stopForOther()
         return
       }
-      setError(
-        err instanceof ApiError && err.status < 500
-          ? (err.problem.detail ?? err.message)
-          : 'No pudimos calcular tu pedido. Inténtalo de nuevo.',
-      )
+      setError(quoteProblem(err))
       setLoading(false)
       return
     }
@@ -569,6 +617,8 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
         note: l.note ?? undefined,
         modifiers: l.modifiers.map((m) => m.optionId),
       })),
+      // Si al crearlo le sale otro, el servidor no crea nada (0316).
+      expectedTotal: confirmedTotal,
     }
 
     if (!isCartUnchanged({ businessId: cart.businessId, lines: cart.lines }, useCart.getState())) {
@@ -581,6 +631,14 @@ export function useCheckoutActions(state: CheckoutState): CheckoutActions {
 
     const next = await sendOrder(account, bagFingerprint(cart), orderServer(ownApi, orderPayload))
     if (next.do === 'open') triggerSubmittedSound()
+    if (
+      next.do === 'tell' &&
+      next.error instanceof ApiError &&
+      (await requote(next.error, request, quote))
+    ) {
+      setLoading(false)
+      return
+    }
     // `send`: el de antes ya había terminado, y este toque es un pedido nuevo.
     if (await follow(next)) await placeOrderOnce(options)
   }

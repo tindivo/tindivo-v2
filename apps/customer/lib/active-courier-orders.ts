@@ -2,10 +2,11 @@
 
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import type { CourierStatus } from '@tindivo/contracts'
-import { canalUnico } from '@tindivo/supabase'
+import { canalUnico, savedAccount } from '@tindivo/supabase'
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { api } from '@/lib/api'
+import { onAccountChange } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /** Estados vivos de `courier_orders` — complemento de `delivered`/`cancelled` (0232). */
@@ -113,10 +114,13 @@ async function cargar(): Promise<void> {
 }
 
 function arrancarCarga(): Promise<void> {
-  inFlight ??= cargar().finally(() => {
-    inFlight = null
+  if (inFlight) return inFlight
+  const promesa = cargar().finally(() => {
+    // Una carga de la cuenta anterior que termina tarde no suelta la de ahora.
+    if (inFlight === promesa) inFlight = null
   })
-  return inFlight
+  inFlight = promesa
+  return promesa
 }
 
 let canal: RealtimeChannel | null = null
@@ -155,6 +159,14 @@ function cerrarCanal(): void {
 function engancharAuth(): void {
   if (bajaAuth) return
   primerEventoAuth = true
+  usuarioConocido = savedAccount(getSupabaseBrowser())
+  /** Cambió la persona: lo de antes se quita ya, y lo que venga en camino no cuenta. */
+  const pasarA = (usuario: string | null) => {
+    if (usuario === usuarioConocido) return
+    useActiveCourierOrdersStore.getState().reset()
+    usuarioConocido = usuario
+    void arrancarCarga().then(abrirCanal)
+  }
   const { data } = getSupabaseBrowser().auth.onAuthStateChange((_evento, sesion) => {
     const usuario = sesion?.user.id ?? null
     if (primerEventoAuth) {
@@ -163,12 +175,13 @@ function engancharAuth(): void {
       return
     }
     // `TOKEN_REFRESHED` llega cada hora con la misma persona: no es motivo.
-    if (usuario === usuarioConocido) return
-    usuarioConocido = usuario
-    cerrarCanal()
-    void arrancarCarga().then(abrirCanal)
+    pasarA(usuario)
   })
-  bajaAuth = () => data.subscription.unsubscribe()
+  const dejarDeMirar = onAccountChange(pasarA)
+  bajaAuth = () => {
+    data.subscription.unsubscribe()
+    dejarDeMirar()
+  }
 }
 
 function alVolver(): void {

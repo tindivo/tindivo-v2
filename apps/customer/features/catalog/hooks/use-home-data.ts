@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import type { CatalogUser, PublicBusiness } from '@/features/catalog/types'
 import { useActiveOrders } from '@/lib/active-orders'
 import { api } from '@/lib/api'
+import { useSavedAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 interface UseHomeDataOptions {
@@ -42,6 +43,7 @@ export function useHomeData(options: UseHomeDataOptions = {}) {
    * leen del store compartido, que conserva el Realtime para todos.
    */
   const activeOrders = useActiveOrders()
+  const account = useSavedAccount()
 
   useEffect(() => {
     let active = true
@@ -53,7 +55,15 @@ export function useHomeData(options: UseHomeDataOptions = {}) {
           active &&
           setError(e instanceof ApiError ? (e.problem.detail ?? e.message) : 'No se pudo cargar'),
       )
+    return () => {
+      active = false
+    }
+  }, [])
 
+  // Se vuelve a leer cuando cambia la cuenta: entrar o salir en otra pestaña no siempre llega como evento.
+  useEffect(() => {
+    if (account === undefined) return
+    let active = true
     const supabase = getSupabaseBrowser()
     const applySession = (
       session: { user: { id: string; user_metadata: unknown; email?: string } } | null,
@@ -69,7 +79,7 @@ export function useHomeData(options: UseHomeDataOptions = {}) {
       active = false
       sub.subscription.unsubscribe()
     }
-  }, [])
+  }, [account])
 
   return { items, error, user, activeOrders }
 }

@@ -8,6 +8,7 @@ import {
   type SubmitReviewInput,
   submitReview,
 } from '@/features/reviews/lib/pending'
+import { useSavedAccount } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export interface PendingReviewState {
@@ -21,7 +22,7 @@ export interface PendingReviewState {
 /**
  * El pendiente de calificar del cliente, y las dos salidas de la tarjeta.
  *
- * SE CONSULTA UNA VEZ Y NO SE REPITE. `get_pending_review` devuelve `null` en la
+ * SE CONSULTA UNA VEZ POR CUENTA Y NO SE REPITE. `get_pending_review` devuelve `null` en la
  * inmensa mayoría de las cargas, y volver a preguntar en cada render o en cada
  * cambio de estado del pedido sería gastar idas para no pintar nada.
  *
@@ -48,12 +49,20 @@ export function usePendingReview(activo: boolean): PendingReviewState {
    * La tarjeta no aparecía nunca y la RPC respondía bien — el fallo no dejaba
    * rastro por ningún lado.
    */
-  const consultado = useRef(false)
+  const consultado = useRef<string | null | undefined>(undefined)
+  const cuenta = useSavedAccount()
+
+  // Lo pendiente de una cuenta no se le pregunta a otra.
+  useEffect(() => {
+    void cuenta
+    setPendiente(null)
+    setError(null)
+  }, [cuenta])
 
   useEffect(() => {
-    if (!activo || consultado.current) return
+    if (!activo || cuenta === undefined || consultado.current === cuenta) return
     let vivo = true
-    consultado.current = true
+    consultado.current = cuenta
     void (async () => {
       const { data } = await getSupabaseBrowser().auth.getSession()
       const uid = data.session?.user.id ?? null
@@ -73,7 +82,7 @@ export function usePendingReview(activo: boolean): PendingReviewState {
     return () => {
       vivo = false
     }
-  }, [activo])
+  }, [activo, cuenta])
 
   const enviar = useCallback(
     async (rating: number, tags: string[], comment: string): Promise<boolean> => {

@@ -13,11 +13,7 @@ import { OrderDetail } from '@/features/checkout/components/order-detail'
 import { PaymentMethodList } from '@/features/checkout/components/payment-method-list'
 import { PrepayExplainer } from '@/features/checkout/components/prepay-explainer'
 import type { CheckoutViewModel } from '@/features/checkout/hooks/use-checkout'
-import {
-  ANOTHER_ORDER,
-  leadsToOrders,
-  UNKNOWN_BY_OTHER,
-} from '@/features/checkout/hooks/use-checkout-actions'
+import { ANOTHER_ORDER, leadsToOrders } from '@/features/checkout/hooks/use-checkout-actions'
 import type { UseCheckoutValidationReturn } from '@/features/checkout/hooks/use-checkout-validation'
 import { soles } from '@/features/checkout/lib/format'
 import {
@@ -26,7 +22,7 @@ import {
   paymentOptionsFor,
   promoAviso,
 } from '@/features/checkout/types'
-import { NOT_SENT } from '@/lib/api'
+import { NOT_SENT, UNKNOWN_BY_OTHER } from '@/lib/api'
 import { AddressSelectorSheet } from './address-selector-sheet'
 import { NameEditSheet } from './name-edit-sheet'
 

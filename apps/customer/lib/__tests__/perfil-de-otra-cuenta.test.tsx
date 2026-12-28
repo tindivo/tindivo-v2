@@ -377,12 +377,12 @@ describe('al completar los datos después de entrar', () => {
       },
       'Guardar y empezar a pedir',
     ],
-  ])('%s: B entra antes, y no vale ni aunque esta pestaña se entere', async (_n, paso, llena, boton) => {
+  ])('%s: B entra antes, y al enterarse esta pestaña ya no deja enviarlo', async (_n, paso, llena, boton) => {
     red.responde['grant_type=refresh_token'] = () => Response.json(sesionDe('cliente-b'))
     const p = await abrirPaso(paso)
     await llena(p)
     await seEntera(p)
-    await p.tocar(boton)
+    await expect(p.tocar(boton)).rejects.toThrow('no hay botón')
     await noSeEscribe(p)
   })
 

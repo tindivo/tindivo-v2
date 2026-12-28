@@ -30,6 +30,7 @@ import { paymentExpired } from '@/features/tracking/lib/deadline'
 import { isCancellable, stepsFor } from '@/features/tracking/lib/format'
 import { prepayStage } from '@/features/tracking/lib/prepay-stage'
 import { isProofInDoubt, useProofNote } from '@/lib/proof-note'
+import { useAccountGone } from '@/lib/session-account'
 import { usePrepayInfo } from '@/lib/use-prepay-info'
 import { usePushOffer } from '@/lib/use-push-offer'
 
@@ -53,7 +54,17 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   const { data, error, ownedId, ownNote, load, cancel } = useTracking(shortId)
   const esperaPago = data?.paymentIntent === 'prepaid' && data.status === 'awaiting_payment'
   const captura = useProofNote(shortId)
-  const { wait: plazoDePago, pending: preguntando } = usePaymentWait(
+  /**
+   * Quien abrió la pantalla ya no está dentro (salió, o entró otra cuenta en otra pestaña): se retira lo suyo —la nota, la
+   * captura, el caso de pago, cancelar— y queda lo que es público. Lo del pago sigue en pie: quizá ya transfirió.
+   */
+  const seFue = useAccountGone(captura.account)
+  const suyo = seFue ? null : ownedId
+  const {
+    wait: plazoDePago,
+    pending: preguntando,
+    over: yaNoEspera,
+  } = usePaymentWait(
     esperaPago ? ownedId : null,
     captura.account,
     data?.proofAttempt ?? 0,
@@ -61,7 +72,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
   )
   const { view: countdown, fromServer } = useCountdown(data, plazoDePago)
   const { alerta, descartar, sonidoActivo, alternarSonido } = useStatusAlerts(data)
-  const ofertaPush = usePushOffer(data, ownedId)
+  const ofertaPush = usePushOffer(data, suyo)
   /**
    * El pedido sigue vivo: hay algo que avisar todavía.
    *
@@ -92,7 +103,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       sub: string
     })
   const progress = ((currentIdx + 1) / steps.length) * 100
-  const cancellable = data ? isCancellable(data, ownedId) : false
+  const cancellable = data ? isCancellable(data, suyo) : false
   const enRuta = current === 'ontheway' || current === 'delivered'
   const etapaPrepago = data ? prepayStage(data) : null
   /**
@@ -100,7 +111,10 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
    * a pedir que pague: ni la tarjeta, ni el hero, ni el aviso de «ya puedes pagar».
    */
   const capturaEnDuda = esperaPago && isProofInDoubt(captura.note, data.proofUrl)
-  const cobro = usePrepayInfo(esperaPago ? ownedId : null)
+  const cobro = usePrepayInfo(
+    esperaPago ? ownedId : null,
+    `${ownedId} ${data?.proofAttempt ?? 0} ${data?.awaitingPaymentAt}`,
+  )
   /**
    * Para la hora del celular ya venció y el servidor todavía no contesta (o contestó y el reloj aún no lo pinta): un
    * momento como si faltaran los datos, sin decir que venció.
@@ -114,6 +128,11 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
    * cómo pagar: puede estar adelantada.
    */
   const vencido = esperaPago && fromServer && paymentExpired(countdown)
+  /**
+   * El servidor confirmó que ya no espera el pago (lo está revisando, se canceló) y el seguimiento va atrás o no contesta:
+   * se retira a quién pagar y no vuelve. No poder leerlo no es esto: entonces se sigue pudiendo pagar.
+   */
+  const terminoDePagar = esperaPago && !vencido && (yaNoEspera || cobro.over)
 
   /**
    * ¿Hay algún plazo corriendo que NADIE esté pintando?
@@ -149,7 +168,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
       pieFijo={esperaPago}
     >
       <TrackingAlertToast
-        alerta={capturaEnDuda || sinCuenta || vencido ? null : alerta}
+        alerta={capturaEnDuda || sinCuenta || vencido || terminoDePagar ? null : alerta}
         onClose={descartar}
       />
       {data && (
@@ -163,7 +182,7 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
         <div className="px-4 pt-1.5 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5">
           <div className="lg:min-w-0">
             {data.status === 'cancelled' && data.cancelReason === 'proof_rejected_final' ? (
-              <TrackingAppealView data={data} ownedId={ownedId} onAppealCreated={load} />
+              <TrackingAppealView data={data} ownedId={suyo} onAppealCreated={load} />
             ) : (
               <>
                 {/* 1 · Estado */}
@@ -175,14 +194,16 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   countdown={plazoHuerfano ? countdown : null}
                   pasoVisible={!etapaPrepago}
                   proofInDoubt={capturaEnDuda}
-                  noAccount={sinCuenta || vencido}
+                  noAccount={sinCuenta || vencido || terminoDePagar}
                 />
 
                 {/* De quién es el turno con el dinero. Va pegado al hero y sin
                     tarjeta porque es su pie, no una sección: dice lo único que
                     el hero no puede decir —«esto lo hace el negocio, no tú»— y
                     es justo lo que faltaba para que el prepago se entienda. */}
-                {etapaPrepago && !capturaEnDuda && !vencido && <PrepayRail stage={etapaPrepago} />}
+                {etapaPrepago && !capturaEnDuda && !vencido && !terminoDePagar && (
+                  <PrepayRail stage={etapaPrepago} />
+                )}
 
                 {/* Por dónde le va a llegar el aviso. Va pegado al estado y
                     encima de las acciones porque responde a la pregunta que
@@ -205,10 +226,12 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
                   data={data}
                   ownedId={ownedId}
                   account={captura.account}
+                  accountGone={seFue}
                   proofInDoubt={capturaEnDuda}
                   proofSending={captura.sending}
                   countdown={countdown}
                   expired={vencido}
+                  over={terminoDePagar}
                   checking={comprobando}
                   onProofUploaded={load}
                   prepayInfo={cobro}
@@ -237,16 +260,16 @@ export default function TrackingPage({ params }: { params: Promise<{ shortId: st
             <TrackingDriver data={data} enRuta={enRuta} />
             {/* Va con el motorizado y no con el detalle del pedido: habla de
                 como llegar a la puerta, no de lo que se pidio. */}
-            <TrackingNote note={ownNote} entregado={data.status === 'delivered'} />
+            <TrackingNote note={seFue ? null : ownNote} entregado={data.status === 'delivered'} />
             <TrackingItems data={data} />
             <TrackingActions
               data={data}
               current={current}
               cancellable={cancellable}
-              helpAbove={capturaEnDuda || vencido}
+              helpAbove={capturaEnDuda || vencido || terminoDePagar}
               noAccount={sinCuenta}
               paymentExpired={paymentExpired(countdown) && !comprobando}
-              holdReviewPopup={ofertaPush.abierta}
+              holdReviewPopup={ofertaPush.abierta || seFue}
             />
           </div>
         </div>

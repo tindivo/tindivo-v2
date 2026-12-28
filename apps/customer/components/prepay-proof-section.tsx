@@ -19,6 +19,8 @@ interface Props {
   shortId: string
   /** La cuenta que abrió la pantalla. */
   account: string | null
+  /** Esa cuenta ya no está dentro: ninguna captura suya se enseña. */
+  accountGone: boolean
   proofAttempt: number
   /** Ya tocó enviar una captura y no consta qué pasó: quizá ya transfirió (`lib/proof-note.ts`). */
   inDoubt: boolean
@@ -42,6 +44,8 @@ interface Props {
   countdown: CountdownBarView | null
   /** El servidor dice que ese tiempo se acabó, y todavía no cancela. */
   expired: boolean
+  /** El servidor confirmó que ya no espera el pago: ni a quién pagar ni otra captura. */
+  over: boolean
   /** Falta que el servidor diga si está a tiempo: como mientras cargan los datos, y sin la subida. */
   checking: boolean
   onProofUploaded: () => void
@@ -53,11 +57,13 @@ export function PrepayProofSection({
   orderId,
   shortId,
   account,
+  accountGone,
   proofAttempt,
   inDoubt,
   sending,
   countdown,
   expired,
+  over,
   checking,
   onProofUploaded,
   prepayInfo,
@@ -91,8 +97,10 @@ export function PrepayProofSection({
   const [volvioDePagar, setVolvioDePagar] = useState(false)
 
   // «Ya no espera el pago» vale para el intento en que se dijo: con uno más, el pedido volvió a esperarlo.
-  const result =
+  const sent =
     last?.result === 'notAwaiting' && last.attempt !== proofAttempt ? 'uncertain' : last?.result
+  // La captura que se está enviando dirá ella en qué quedó.
+  const result = over && sent !== 'sent' && !uploading ? 'notAwaiting' : sent
   const closed = result === 'sent' || result === 'notAwaiting'
   const busy = uploading || sending
   const hold = inDoubt || busy || closed
@@ -150,7 +158,7 @@ export function PrepayProofSection({
   // se puede pedir desde el navegador con su sesión.
   useEffect(() => {
     const path = info?.comprobantePrepagoUrl
-    if (!path) {
+    if (!path || accountGone) {
       setSentProofUrl(null)
       return
     }
@@ -164,7 +172,7 @@ export function PrepayProofSection({
     return () => {
       cancelled = true
     }
-  }, [info?.comprobantePrepagoUrl])
+  }, [info?.comprobantePrepagoUrl, accountGone])
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
@@ -364,7 +372,7 @@ export function PrepayProofSection({
         />
 
         <div className="mt-3.5">
-          {previewUrl && (
+          {previewUrl && !accountGone && (
             <div className="rounded-[18px] border border-ink/[0.06] bg-surface p-2.5">
               <div className="flex items-center justify-between gap-2 px-1 pb-2">
                 <span className="text-[12px] font-bold text-ink">Tu captura</span>
@@ -471,7 +479,7 @@ export function PrepayProofSection({
       )}
 
       {/* Lightbox Zoom Modal. El QR abierto en grande también se retira. */}
-      {zoomUrl && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
+      {zoomUrl && !accountGone && ((!hold && !noOffer) || zoomUrl === previewUrl) && (
         <div
           role="dialog"
           aria-modal="true"

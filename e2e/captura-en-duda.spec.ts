@@ -240,6 +240,66 @@ test('manda el plazo del servidor, con el celular 20 minutos adelantado: al acab
   })
 })
 
+const YA_NO_ESPERA = 'Tu pedido ya no está esperando el pago. Estamos actualizando su estado.'
+
+for (const { caso, cambio, publico } of [
+  {
+    caso: 'otro aparato mandó la captura y el seguimiento público va atrás',
+    cambio: { status: 'validando', proof_attempt: 1 },
+    publico: 'atrasado',
+  },
+  {
+    caso: 'se canceló y el seguimiento público falla',
+    cambio: { status: 'cancelled', cancel_reason: 'customer_cancelled' },
+    publico: 'caido',
+  },
+] as const) {
+  test(`${caso}: el número y el QR se retiran y no vuelven`, async ({ page }) => {
+    const { id, shortId } = await pedidoEsperandoPago()
+    await entrar(page)
+    let viejo: string | null = null
+    let congelado = false
+    await page.route(PEDIDO, async (route) => {
+      if (congelado && publico === 'caido') return cortar(route)
+      if (congelado && viejo) return route.fulfill({ contentType: 'application/json', body: viejo })
+      const response = await route.fetch()
+      viejo = await response.text()
+      await route.fulfill({ response })
+    })
+    await page.goto(`/pedido/${shortId}`)
+    await conCuenta(page)
+
+    // Sin poder preguntar no se sabe nada: a quién pagar sigue ahí.
+    const propio = `**/api/v1/customer/orders/${id}`
+    await page.route(propio, cortar)
+    congelado = true
+    await page.waitForEvent('requestfailed', {
+      predicate: (r) => r.url().endsWith(`/customer/orders/${id}`),
+      timeout: 40_000,
+    })
+    await conCuenta(page)
+
+    const { error } = await db
+      .from('orders')
+      .update({
+        ...cambio,
+        ...(cambio.status === 'cancelled' ? { cancelled_at: new Date().toISOString() } : {}),
+      })
+      .eq('id', id)
+    expect(error).toBeNull()
+    await page.unroute(propio)
+    await expect(page.getByText(YA_NO_ESPERA)).toBeVisible({ timeout: 40_000 })
+    await sinCuenta(page)
+    await foto(page, `8-ya-no-espera-${publico}`)
+
+    // Tampoco si después vuelve a fallar la lectura que lo dijo.
+    await page.route(propio, cortar)
+    await page.waitForTimeout(12_000)
+    await sinCuenta(page)
+    await expect(page.getByText(YA_NO_ESPERA)).toBeVisible()
+  })
+}
+
 test('la petición de confirmar se pierde: ni el número ni el QR vuelven, y el reintento entra', async ({
   page,
   context,

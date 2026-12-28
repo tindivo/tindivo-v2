@@ -28,6 +28,10 @@ interface CourierState {
    * corrección de un punto desde `trip-details`.
    */
   returnStep: CourierFlowStep | null
+  /** La solicitud que ya salió y espera respuesta. `forget` la suelta: lo que se escriba después ya no es de ella. */
+  sending: symbol | null
+  /** En qué quedó una solicitud de `owner` que ya no está en su pantalla. */
+  notice: { message: string; owner: string } | null
 
   openSheet: (opts?: { step?: CourierFlowStep }) => void
   openForBusiness: (business: {
@@ -56,6 +60,8 @@ interface CourierState {
    */
   repeatRoute: (route: CourierRoute) => void
   closeSheet: () => void
+  /** Se fue la cuenta que lo escribió: sus contactos y sus puntos no quedan. El seguimiento es público y sigue abierto. */
+  forget: () => void
   goTo: (step: CourierFlowStep) => void
   updateDraft: (patch: Partial<CourierDraft>) => void
   updatePoint: (which: CourierEditingPoint, patch: Partial<CourierDraft['origin']>) => void
@@ -100,6 +106,8 @@ export const useCourierStore = create<CourierState>((set, get) => ({
   trackingShortId: null,
   editingPoint: null,
   returnStep: null,
+  sending: null,
+  notice: null,
 
   // Sin `step` es el camino por defecto, mapa primero: se abre directo el
   // pin del punto A y, al confirmarlo, el del B (ver `confirmPinDrop`).
@@ -170,6 +178,15 @@ export const useCourierStore = create<CourierState>((set, get) => ({
     }),
 
   closeSheet: () => set({ open: false }),
+
+  forget: () =>
+    set((s) => ({
+      draft: emptyCourierDraft(),
+      tracking: null,
+      fromBusiness: false,
+      sending: null,
+      ...(s.step === 'tracking' ? {} : { open: false, editingPoint: null, returnStep: null }),
+    })),
 
   goTo: (step) => set({ step }),
 

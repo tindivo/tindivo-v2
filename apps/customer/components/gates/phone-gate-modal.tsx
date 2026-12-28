@@ -2,8 +2,9 @@
 
 import { BottomSheet } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
-import { SwitchAccount } from '@/components/switch-account'
+import { SwitchAccount, SwitchAccountSheet } from '@/components/switch-account'
 import { NOT_SENT } from '@/lib/api'
+import { useAccountGone, useOtherAccountIn } from '@/lib/session-account'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { GoogleNameStep } from '../auth-onboarding/steps/google-name-step'
 import { PhoneStep } from '../auth-onboarding/steps/phone-step'
@@ -52,6 +53,15 @@ export function PhoneGateModal({ owner = null, onComplete, onClose }: Props) {
       setProfile({ fullName: p?.full_name ?? metaName, email: emailStr, hasProfile: p !== null })
     })
   }, [])
+
+  // Se fue la cuenta con la que se abrió: no queda nada suyo en la hoja.
+  const otherIn = useOtherAccountIn(userId)
+  const signedOut = useAccountGone(userId) && !otherIn
+  useEffect(() => {
+    if (signedOut) onClose()
+  }, [signedOut])
+  if (otherIn)
+    return <SwitchAccountSheet title="Verifica tu celular" owner={userId} onClose={onClose} />
 
   return (
     <BottomSheet open label="Verifica tu celular" onClose={onClose}>

@@ -1,5 +1,5 @@
 import type { CreateCourierOrderRequest } from '@tindivo/contracts'
-import { api } from '@/lib/api'
+import { api, apiFor } from '@/lib/api'
 import type { CourierDraft, CourierOrderResult } from '../types'
 
 export interface Requester {
@@ -46,15 +46,16 @@ function buildRequestBody(
   }
 }
 
-/** Crea una solicitud de Tindivo Entregas. Cada llamada usa una Idempotency-Key nueva. */
+/** Crea una solicitud de Tindivo Entregas a nombre de `account`. Cada llamada usa una Idempotency-Key nueva. */
 export async function createCourierOrder(
   draft: CourierDraft,
   requester: Requester,
+  account: string,
   utmSource?: string | null,
 ): Promise<CourierOrderResult> {
   const body = buildRequestBody(draft, requester, utmSource)
   const idempotencyKey = crypto.randomUUID()
-  const res = await api.post<{ data: CourierOrderResult }>(
+  const res = await apiFor(account).post<{ data: CourierOrderResult }>(
     '/customer/courier-orders',
     body,
     idempotencyKey,

@@ -1,9 +1,14 @@
 'use client'
 
-import { useSearchParams } from 'next/navigation'
+import { BottomSheet, Button, ScreenHeader } from '@tindivo/ui'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect } from 'react'
+import { SwitchAccountSheet } from '@/components/switch-account'
+import { isOtherAccountIn, UNKNOWN_BY_OTHER } from '@/lib/api'
 import { useOnboarding } from '@/lib/onboarding-store'
+import { onAccountChange, useOtherAccountIn } from '@/lib/session-account'
 import { openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
+import { useCourierStore } from '../lib/store'
 import { ConfirmSheet } from './confirm-sheet'
 import { PinNoteSheet } from './map/pin-note-sheet'
 import { RouteSheet } from './route-sheet'
@@ -32,6 +37,22 @@ export function CourierHost() {
     }
   }, [])
 
+  useEffect(
+    () =>
+      onAccountChange((ahora, antes) => {
+        const { open, step, sending, notice, forget } = useCourierStore.getState()
+        // Volvió: ya no hay que pedirle que entre. La duda sí se queda.
+        if (ahora !== null && ahora === notice?.owner && notice.message !== UNKNOWN_BY_OTHER)
+          useCourierStore.setState({ notice: null })
+        if (antes === null) return
+        forget()
+        // Se quedó sin sesión a medio pedir: se pide entrar, no se cierra callada. Con la solicitud en camino se espera
+        // a saber en qué quedó (`use-courier-request.ts`).
+        if (ahora === null && open && step !== 'tracking' && !sending) void openCourierFlow()
+      }),
+    [],
+  )
+
   return (
     <>
       {/* `useSearchParams` sin `Suspense` haría que todo el layout dejara de
@@ -44,7 +65,53 @@ export function CourierHost() {
       <PinNoteSheet />
       <ConfirmSheet />
       <TrackingSheet />
+      <CourierNotice />
     </>
+  )
+}
+
+const NOTICE_TITLE = 'Tindivo Entregas'
+
+/** En qué quedó una solicitud cuya hoja ya se retiró. Con otra cuenta dentro, «Cambiar de cuenta»; si no, sus pedidos. */
+function CourierNotice() {
+  const router = useRouter()
+  const pathname = usePathname()
+  const notice = useCourierStore((s) => s.notice)
+  const owner = notice?.owner ?? null
+  // También se lee ahora: el aviso puede salir antes de que esta pestaña se entere de que entró otra.
+  const other = useOtherAccountIn(owner) || isOtherAccountIn(owner)
+  const close = () => useCourierStore.setState({ notice: null })
+  // Sus botones llevan a otra pantalla, y este host no se desmonta.
+  useEffect(() => {
+    void pathname
+    useCourierStore.setState({ notice: null })
+  }, [pathname])
+
+  if (!notice) return null
+  if (other) {
+    return <SwitchAccountSheet title={NOTICE_TITLE} {...notice} next="/pedidos" onClose={close} />
+  }
+  return (
+    <BottomSheet open label={NOTICE_TITLE} onClose={close}>
+      <ScreenHeader title={NOTICE_TITLE} onBack={close} as="h2" />
+      <div className="px-4 pt-1 pb-6">
+        <p role="alert" className="mb-4 font-semibold text-[15px] text-ink leading-snug">
+          {notice.message}
+        </p>
+        <Button
+          type="button"
+          variant="brand"
+          size="lg"
+          className="w-full"
+          onClick={() => {
+            close()
+            router.push('/pedidos')
+          }}
+        >
+          Ver mis pedidos
+        </Button>
+      </div>
+    </BottomSheet>
   )
 }
 
