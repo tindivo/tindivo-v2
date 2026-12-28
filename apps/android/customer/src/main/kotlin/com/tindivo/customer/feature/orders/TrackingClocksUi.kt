@@ -84,6 +84,7 @@ internal fun WaitBlock(
             (clock as AcceptanceClock.Running).urgent -> WaitPhase.Urgent
             else -> WaitPhase.Counting
         }
+    val phone = waitPhoneOf(customerPhone)
     val title = stringResource(copy.title)
     val left =
         (clock as? AcceptanceClock.Running)?.let {
@@ -132,14 +133,11 @@ internal fun WaitBlock(
             }
         }
         for (note in copy.notes) {
-            val shown = if (note.usesPhone && customerPhone == null) note.withoutPhone() else note
+            val shown = if (note.usesPhone && phone == null) note.withoutPhone() else note
             Text(
                 text =
                     if (shown.usesPhone) {
-                        stringResource(
-                            shown.res,
-                            customerPhone.orEmpty(),
-                        )
+                        stringResource(shown.res, phone.orEmpty())
                     } else {
                         stringResource(shown.res)
                     },

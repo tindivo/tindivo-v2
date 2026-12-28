@@ -196,7 +196,7 @@ class PrepayViewModelTest : PrepayHarness() {
 
             advanceTimeBy(9 * 60_000L)
             runCurrent()
-            assertEquals(PrepayCountdown.Remaining(1), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(1, urgent = true), env.state.countdown)
             advanceTimeBy(60_000)
             runCurrent()
 
@@ -212,7 +212,8 @@ class PrepayViewModelTest : PrepayHarness() {
             advanceUntilIdle()
             assertEquals(expiredAt, testScheduler.currentTime)
             val countdowns = env.seen.mapNotNull { it.countdown }.distinct()
-            assertEquals((11L downTo 1L).map { PrepayCountdown.Remaining(it) } + PrepayCountdown.Expired, countdowns)
+            val minutes = (11L downTo 1L).map { PrepayCountdown.Remaining(it, urgent = it <= 3) }
+            assertEquals(minutes + PrepayCountdown.Expired, countdowns)
         }
 
     @Test

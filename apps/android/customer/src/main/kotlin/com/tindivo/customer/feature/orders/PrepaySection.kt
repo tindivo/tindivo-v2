@@ -21,6 +21,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +58,9 @@ internal fun PrepaySection(
     onOpenLink: (String) -> Unit,
     optionalOrder: Boolean = false,
 ) {
+    // Se decide aquí y no junto al selector para que no se olvide si la cuenta desaparece y vuelve.
+    var atDoor by rememberSaveable { mutableStateOf(false) }
+    val door = DoorChoice(chosen = atDoor, choose = { atDoor = it })
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Con la captura ya enviada no se vuelve a ordenar pagar, diga lo que diga `prepay-info` (que quizá ya no espera
@@ -94,10 +101,12 @@ internal fun PrepaySection(
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
-            // La captura no llegó y ya no se puede subir otra: sin este aviso la tarjeta desaparecería sin decir nada.
-            if (optionalOrder && state.doubtOutlivesOffer) {
-                HoldNotice(title = R.string.prepay_not_sent_title, body = R.string.prepay_uncertain_help)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+            // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001). Y si se dejó
+            // de ofrecer el pago con una captura que no llegó o sin enviar, la tarjeta no desaparece sin decir nada.
+            if (state.holdsTransfer || (optionalOrder && state.doubtOutlivesOffer)) {
+                val hold = transferHold(state = state, atDoor = atDoor)
+                TransferHeld(state = state, hold = hold, actions = actions, door = door)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = hold.help)
                 return@Column
             }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
@@ -122,7 +131,13 @@ internal fun PrepaySection(
 
                 is PrepayInfoState.Ready -> {
                     if (info.details.optional) {
-                        OptionalContent(state = state, details = info.details, amount = amount, actions = actions)
+                        OptionalContent(
+                            state = state,
+                            details = info.details,
+                            amount = amount,
+                            actions = actions,
+                            door = door,
+                        )
                     } else {
                         ReadyContent(state = state, details = info.details, amount = amount, actions = actions)
                     }
@@ -163,8 +178,9 @@ private fun ReadyContent(
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
     if (details.lastTry) LastTryNotice()
-    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, PrepaySection no llega aquí.
-    PrepayPayeeCard(amount = amount, payee = details.payee)
+    // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, o si no hay a quién pagar,
+    // PrepaySection no llega aquí.
+    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it) }
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions)
 }
 
@@ -231,7 +247,7 @@ internal fun LastTryNotice() {
 }
 
 /**
- * La pastilla fija de arriba: «Te quedan N min», en rojo cuando se ve menos de 3. Vive fuera del desplazamiento del
+ * La pastilla fija de arriba: «Te quedan N min», en rojo en el último tramo del plazo. Vive fuera del desplazamiento del
  * detalle (ver `OrderBody`) para que se vea con el comprobante a medio subir. Vencido no se pinta: sale su aviso.
  */
 @Composable
@@ -239,7 +255,7 @@ internal fun PrepayCountdownPill(countdown: PrepayCountdown) {
     val remaining = countdown as? PrepayCountdown.Remaining ?: return
     val minutes = remaining.minutes.toInt()
     val scheme = MaterialTheme.colorScheme
-    val urgent = countdown.isUrgent
+    val urgent = remaining.urgent
     Surface(
         color = if (urgent) scheme.errorContainer else scheme.surfaceContainerHigh,
         contentColor = if (urgent) scheme.onErrorContainer else scheme.onSurface,
@@ -351,7 +367,7 @@ private fun RetryInfoButton(actions: PrepayActions) {
 
 /** Por qué ahora no se manda pagar: el título y qué hacer mientras tanto. Se anuncia solo. */
 @Composable
-private fun HoldNotice(
+internal fun HoldNotice(
     @StringRes title: Int,
     @StringRes body: Int,
 ) {

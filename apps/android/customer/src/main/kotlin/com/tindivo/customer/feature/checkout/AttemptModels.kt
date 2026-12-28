@@ -122,6 +122,20 @@ interface AttemptLookup {
     ): LookupResult
 }
 
+/** En qué quedó un envío anterior que no tuvo respuesta, mirado sin enviar nada ([OrderAttemptLedger.openEarlier]). */
+sealed interface EarlierOrder {
+    /** Creó el pedido de esta bolsa, que sigue en curso: la bolsa ya se consumió. */
+    data class Arrived(
+        val order: AttemptOrder,
+    ) : EarlierOrder
+
+    /** No hay ningún envío en duda, o ya no importa: no creó nada, o su pedido terminó. */
+    data object None : EarlierOrder
+
+    /** Hay uno en duda y no se sabe en qué quedó, o su pedido no es el de esta bolsa: no se puede callar. */
+    data object Unknown : EarlierOrder
+}
+
 /** Lo que pasó al intentar crear el pedido. */
 sealed interface PlaceResult<out T> {
     /** 201 de la clave de este intento. */

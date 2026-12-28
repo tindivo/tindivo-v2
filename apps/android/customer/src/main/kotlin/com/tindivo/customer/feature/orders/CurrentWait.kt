@@ -85,6 +85,10 @@ internal fun CurrentWait.leftMillisAt(nowNanos: Long): Long {
     return remainingSeconds * MILLIS_PER_SECOND - elapsedMillis
 }
 
+/** Con cuánto tiempo por delante es urgente: el último tercio del plazo, con tope de tres minutos (CUS-TRK-005). */
+internal fun CurrentWait.urgentFromMillis(): Long =
+    minOf(totalMinutes * SECONDS_PER_MINUTE * MILLIS_PER_SECOND / URGENT_FRACTION, URGENT_CAP_MILLIS)
+
 /**
  * El reloj de [wait] a [nowNanos]. Los segundos se redondean hacia arriba (no se enseña «0:00» con tiempo todavía) y el
  * último tercio, con tope de tres minutos, es urgente. Un reloj que retrocede no estira el plazo.
@@ -95,10 +99,8 @@ internal fun waitClockOf(
 ): AcceptanceClock {
     val leftMillis = wait.leftMillisAt(nowNanos)
     if (leftMillis <= 0) return AcceptanceClock.Overdue
-    val totalMillis = wait.totalMinutes * SECONDS_PER_MINUTE * MILLIS_PER_SECOND
-    val urgentFrom = minOf(totalMillis / URGENT_FRACTION, URGENT_CAP_MILLIS)
     val seconds = (leftMillis + MILLIS_PER_SECOND - 1) / MILLIS_PER_SECOND
-    return AcceptanceClock.Running(secondsLeft = seconds, urgent = leftMillis <= urgentFrom)
+    return AcceptanceClock.Running(secondsLeft = seconds, urgent = leftMillis <= wait.urgentFromMillis())
 }
 
 /** Una frase de la segunda línea: [usesPhone] dice que su texto lleva el celular (`%1$s`). */

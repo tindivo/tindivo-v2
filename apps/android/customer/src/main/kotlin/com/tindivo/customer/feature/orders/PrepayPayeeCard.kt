@@ -51,26 +51,8 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun PrepayPayeeCard(
     amount: String,
-    payee: PrepayPayee?,
+    payee: PrepayPayee,
 ) {
-    if (payee == null) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.prepay_amount_label),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(text = amount, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(text = stringResource(R.string.prepay_no_account), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        return
-    }
     val walletName = stringResource(payee.wallet.nameRes())
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         NumberedStep(number = 1) {

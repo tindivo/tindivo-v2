@@ -22,7 +22,8 @@ internal data class PrepayPayee(
  *
  * Pago único con captura opcional (`proofOptional`): [optional] es ese modo (no tiene plazo);
  * [canUpload] es `canUploadProof`, lo que el servidor deja hacer; [proofInReview], que ya hay una captura pendiente
- * de revisión; [paymentConfirmed], que el negocio ya confirmó el pago. La app no lo deduce del estado del pedido.
+ * de revisión; [paymentConfirmed], que el negocio ya confirmó el pago; [outOfTries], que rechazó las dos capturas y ya solo
+ * queda pagar en la puerta (CA-PAY-P9). La app no lo deduce del estado del pedido.
  */
 internal data class PrepayDetails(
     val businessName: String,
@@ -32,6 +33,7 @@ internal data class PrepayDetails(
     val canUpload: Boolean = true,
     val proofInReview: Boolean = false,
     val paymentConfirmed: Boolean = false,
+    val outOfTries: Boolean = false,
 )
 
 internal sealed interface PrepayInfoState {
@@ -54,8 +56,10 @@ internal sealed interface PrepayInfoState {
 
 /** El tiempo que queda para pagar, en minutos enteros redondeados hacia arriba, según el plazo de pago del servidor. */
 internal sealed interface PrepayCountdown {
+    /** [urgent]: el último tramo del plazo ([urgentFromMillis]), que sale del tiempo real y no de los [minutes] que se ven. */
     data class Remaining(
         val minutes: Long,
+        val urgent: Boolean = false,
     ) : PrepayCountdown
 
     data object Expired : PrepayCountdown
@@ -73,12 +77,6 @@ internal data class PaymentTurn(
     /** El detalle ya trae el pago confirmado por el negocio. */
     val paid: Boolean = false,
 )
-
-private const val URGENT_BELOW_MINUTES = 3
-
-/** Se ve «Te quedan 2 min» o menos: la pastilla se pone roja. El tiempo vencido tiene su propio aviso. */
-internal val PrepayCountdown.isUrgent: Boolean
-    get() = this is PrepayCountdown.Remaining && minutes < URGENT_BELOW_MINUTES
 
 /**
  * El monto tal como se pega en Yape o Plin: solo el número con punto decimal. [amount] llega del servidor ya con
@@ -224,21 +222,37 @@ internal data class PrepayUiState(
                 info is PrepayInfoState.Ready &&
                 !info.details.optional
 
+    /**
+     * No se manda transferir ni se enseña a quién, sin pago confirmado ni captura en revisión, porque no hay cuenta a la que
+     * pagar (no hay una publicada, o el servidor la retira al no saber si el negocio puede confirmar el ingreso, C1P-R1-001),
+     * o porque en el pago opcional ya no se puede subir la captura: queda pagarle al motorizado (CA-PAY-P9).
+     */
+    val holdsTransfer: Boolean
+        get() =
+            info is PrepayInfoState.Ready &&
+                info.details.run {
+                    !proofInReview && !paymentConfirmed && (payee == null || (optional && !canUpload))
+                } &&
+                send !is SendState.Sent
+
     /** El modo opcional ya leído. */
     val isOptional: Boolean
         get() = info is PrepayInfoState.Ready && info.details.optional
 
     /**
      * La tarjeta de pago opcional: con la carga fallida (para poder reintentar), con el modo opcional ya leído, o si la
-     * oferta se retiró con una captura en duda o que no llegó: sin datos para pagar, pero avisando de que no transfiera de
-     * nuevo (C1D-003).
+     * oferta se retiró con una captura en duda, que no llegó o sin enviar: sin datos para pagar, pero avisando de que no
+     * transfiera de nuevo (C1D-003).
      */
     val showsOptionalCard: Boolean
         get() = info is PrepayInfoState.Failed || isOptional || doubtOutlivesOffer
 
-    /** El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó. */
+    /**
+     * El servidor ya no ofrece pagar, y eso no dice qué pasó con la captura en duda, ni con lo que se pagó si no llegó o si
+     * solo se había elegido ([photo]).
+     */
     val doubtOutlivesOffer: Boolean
-        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried)
+        get() = info is PrepayInfoState.NotAwaiting && (proofUncertain || tried || photo != null)
 
     /** Sin el `Uri` de la foto: dice si hay una elegida, no cuál (CAX-003). */
     override fun toString(): String =
@@ -261,7 +275,7 @@ internal data class PrepayUiState(
 /**
  * La cabecera del pedido según lo que ya pasó en la sección de pago: el detalle tarda en volver a consultarse, y
  * «Paga ahora» no puede quedarse con el plazo vencido, ni con la captura ya enviada, ni cuando el servidor dijo que ya no
- * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001), ni con una captura que quizá llegó
+ * espera el pago (C1-007), ni mientras no conste que queda tiempo (C1D-001) o a quién pagar, ni con una captura que quizá llegó
  * (C1D-003) o sin saber si la hubo, también mientras se lee el registro (C1D-005), ni mientras sube. Con [paid], el detalle
  * ya trae el pago confirmado: manda sobre lo que diga la sección (C1D-002).
  */
@@ -290,7 +304,7 @@ internal fun OrderHeadline.withPrepay(
             OrderHeadline.Progress(OrderHero.PaymentExpired)
         }
 
-        !prepay.hasTimeLeft || prepay.recordUnknown || prepay.recordPending -> {
+        !prepay.hasTimeLeft || prepay.recordUnknown || prepay.recordPending || prepay.holdsTransfer -> {
             OrderHeadline.Progress(OrderHero.PaymentOnHold)
         }
 
@@ -449,8 +463,12 @@ private fun GetPrepayInfo200ResponseData.optionalState(): PrepayInfoState.Ready 
             // Un ingreso ya confirmado nunca está «en revisión», diga lo que diga el estado de la captura.
             proofInReview = paymentProofStatus == PENDING && paymentVerifiedAt == null,
             paymentConfirmed = paymentVerifiedAt != null,
+            outOfTries = !canUploadProof && proofAttempt >= MAX_PROOF_ATTEMPTS && paymentProofStatus == REJECTED,
         ),
     )
+
+/** Dos capturas por pedido (CUS-PAY-005): las cuenta y las corta el servidor. */
+private const val MAX_PROOF_ATTEMPTS = 2
 
 private fun GetPrepayInfo200ResponseData.payee(): PrepayPayee? {
     val qr = paymentQr
@@ -479,14 +497,20 @@ internal fun countdownAt(
 ): PrepayCountdown {
     val millis = wait.leftMillisAt(nowNanos)
     if (millis <= 0) return PrepayCountdown.Expired
-    return PrepayCountdown.Remaining((millis + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE)
+    return PrepayCountdown.Remaining(
+        minutes = (millis + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE,
+        urgent = millis <= wait.urgentFromMillis(),
+    )
 }
 
-/** Cuánto falta para que cambie lo que dice [countdownAt]: el próximo minuto entero, o el vencimiento. */
+/** Cuánto falta para que cambie lo que dice [countdownAt]: el próximo minuto entero, volverse urgente o el vencimiento. */
 internal fun millisUntilNextChange(
     wait: CurrentWait,
     nowNanos: Long,
 ): Long {
-    val rest = wait.leftMillisAt(nowNanos) % MILLIS_PER_MINUTE
-    return if (rest <= 0L) MILLIS_PER_MINUTE else rest
+    val left = wait.leftMillisAt(nowNanos)
+    val rest = left % MILLIS_PER_MINUTE
+    val toMinute = if (rest <= 0L) MILLIS_PER_MINUTE else rest
+    val toUrgent = left - wait.urgentFromMillis()
+    return if (toUrgent > 0L) minOf(toMinute, toUrgent) else toMinute
 }

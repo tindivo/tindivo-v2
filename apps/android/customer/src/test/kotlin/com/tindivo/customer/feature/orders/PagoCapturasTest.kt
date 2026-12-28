@@ -190,6 +190,44 @@ internal abstract class PagoCapturasBase(
         )
 
     @Test
+    fun `C1P-R1-001 pago opcional sin saber si el negocio puede confirmarlo`() =
+        retirada(
+            "pago_opcional_sin_cuenta",
+            PrepayUiState(info = PrepayInfoState.Ready(detalles.copy(payee = null, canUpload = false))),
+            hasta = "Si ya pagaste, escríbenos",
+        )
+
+    @Test
+    fun `pago opcional con la captura elegida cuando desaparece la cuenta`() =
+        retirada(
+            "pago_opcional_sin_cuenta_con_captura",
+            PrepayUiState(
+                info = PrepayInfoState.Ready(detalles.copy(payee = null, canUpload = false)),
+                photo = "content://captura/1",
+            ),
+            hasta = "Escríbenos por WhatsApp",
+        )
+
+    @Test
+    fun `pago opcional con los intentos agotados`() =
+        retirada(
+            "pago_opcional_agotado",
+            PrepayUiState(info = PrepayInfoState.Ready(detalles.copy(canUpload = false, outOfTries = true))),
+            hasta = "Si ya pagaste, escríbenos",
+        )
+
+    @Test
+    fun `prepago sin cuenta publicada`() =
+        prepago(
+            "prepago_sin_cuenta",
+            PrepayUiState(
+                info = PrepayInfoState.Ready(detalles.copy(optional = false, payee = null)),
+                countdown = PrepayCountdown.Remaining(12),
+            ),
+            hasta = "Si ya pagaste, escríbenos",
+        )
+
+    @Test
     fun `PAY-P3 pago opcional con Yape o Plin`() = pago("pago_opcional", foto = null)
 
     @Test

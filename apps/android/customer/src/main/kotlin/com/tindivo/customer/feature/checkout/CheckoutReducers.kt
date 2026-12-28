@@ -4,6 +4,7 @@ import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
 import com.tindivo.customer.feature.cart.Cart
+import java.math.BigDecimal
 import java.time.Instant
 
 /** Espera entre un cambio y la cotización siguiente. Se inyecta para probar sin esperar de verdad (KT-4). */
@@ -69,11 +70,31 @@ internal fun CheckoutUiState.withQuote(
     }
 
 /**
- * Si ya había cómo pagar ([before]) y con la cotización nueva queda otro, lo dice con el mismo aviso que al confirmar: no
+ * Si ya había cómo pagar ([before]) y con la cotización nueva queda otro, lo dice con [notice], el mismo que al confirmar: no
  * se cambia en silencio. El que se propone por primera vez no avisa, y si no queda ninguno lo dice el botón.
  */
-internal fun CheckoutUiState.warningIfPayChanged(before: PayMethod?): CheckoutUiState =
-    if (before == null || pay == null || pay == before) this else copy(message = CheckoutMessage.OptionsChanged)
+internal fun CheckoutUiState.warningIfPayChanged(
+    before: PayMethod?,
+    notice: CheckoutMessage,
+): CheckoutUiState = if (before == null || pay == null || pay == before) this else copy(message = notice)
+
+/**
+ * Con la cotización de ahora ya aplicada: qué cambió desde lo que se enseñó ([before], con su total [shown]) y obliga a
+ * revisar antes de enviar, o `null` si es lo mismo. Sin [sameBag], lo que se enseñó era de otra bolsa: el total puede
+ * coincidir y los platos no (C1C-001).
+ */
+internal fun CheckoutUiState.mustReview(
+    before: CheckoutUiState,
+    shown: BigDecimal?,
+    total: BigDecimal,
+    sameBag: Boolean,
+): CheckoutMessage? =
+    when {
+        shown != null && !sameBag -> CheckoutMessage.OptionsChanged
+        shown == null || total.compareTo(shown) != 0 -> CheckoutMessage.TotalChanged(total)
+        pay != before.pay || !copy(sending = false).cta.canConfirm -> CheckoutMessage.OptionsChanged
+        else -> null
+    }
 
 private val BLOCKED = Regex("bloquead", RegexOption.IGNORE_CASE)
 private const val FIRST_CLIENT_ERROR = 400
@@ -91,6 +112,7 @@ private enum class Reason(
     OutOfCoverage("out_of_coverage"),
     CashAmountInvalid("cash_amount_invalid"),
     PaymentBlocked("payment_blocked"),
+    TotalChanged("total_changed"),
 }
 
 /** ¿[wire] es una de las razones que conocemos? Con cualquiera de ellas el servidor ya decidió no crear el pedido. */
@@ -147,6 +169,15 @@ internal fun AppError.isPrepayRequired(): Boolean =
         else -> false
     }
 
+/** El total ya no es el que se confirmó y no se creó nada (CUS-CHK-030). El aviso va con el total de la cotización nueva. */
+internal fun AppError.isTotalChanged(): Boolean = reason() == Reason.TotalChanged
+
+/** Rechazos que un cambio de precio puede causar: aunque no traigan texto, lo que se enseña ya no vale. */
+private val PRICE_REASONS = setOf(Reason.TotalChanged, Reason.PrepayRequired, Reason.CashAmountInvalid)
+
+/** El servidor contestó que no a este pedido: antes de volver a confirmar hay que cotizar otra vez. */
+internal fun AppError.needsNewQuote(): Boolean = clientDetail() != null || reason() in PRICE_REASONS
+
 /** El aviso de un rechazo: por la razón si la conocemos; si no, el texto del servidor, o el genérico. */
 private fun AppError.rejectionMessage(): CheckoutMessage =
     when (reason()) {
@@ -190,6 +221,10 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
             base.copy(message = CheckoutMessage.Offline)
         }
 
+        error.isTotalChanged() -> {
+            base.copy(message = null)
+        }
+
         error.isPrepayRequired() -> {
             val prepaid = quote?.options?.firstOrNull { it.method == PayMethod.Prepaid && it.available }
             base.copy(
@@ -207,7 +242,10 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
     }
 }
 
-/** El estado tras leer perfil, direcciones y negocio: bloqueado si el servidor lo dice; si no, listo para cotizar. */
+/**
+ * El estado tras leer perfil, direcciones y negocio: bloqueado si el servidor lo dice; si no, listo para cotizar. Lo que la
+ * persona ya había elegido (el nombre, y la dirección si todavía existe) se queda: recargar por otro negocio no lo cambia.
+ */
 internal fun CheckoutUiState.withLoaded(
     data: CheckoutData,
     cart: Cart,
@@ -232,8 +270,10 @@ internal fun CheckoutUiState.withLoaded(
         acceptsPickup = acceptsPickup,
         method = if (!acceptsDelivery && acceptsPickup) DeliveryChoice.Pickup else DeliveryChoice.Delivery,
         addresses = data.addresses,
-        selectedAddressId = data.addresses.preferred()?.id,
-        name = data.profile.fullName.take(MAX_NAME_LENGTH),
+        selectedAddressId =
+            (data.addresses.firstOrNull { it.id == selectedAddressId } ?: data.addresses.preferred())
+                ?.id,
+        name = name.ifBlank { data.profile.fullName.take(MAX_NAME_LENGTH) },
         phone = data.profile.phone,
         phoneVerified = data.profile.phoneVerified && data.profile.phone != null,
         previousPurchase = data.previousPurchase,
