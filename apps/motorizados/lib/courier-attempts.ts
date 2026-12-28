@@ -40,6 +40,7 @@ import { captureTouch, isUndecided, signerForTouch, type Touch } from './transit
  *   lo dice): la app abierta de nuevo ofrece el cobro si el servidor no lo tiene.
  * - Otra pestaña con el tablero viejo puede ofrecer hasta 15 s un cobro que esta ya leyó. Repetirlo no cambia nada en el
  *   servidor.
+ * - Con el teléfono suspendido ese reloj puede pararse: los 45 s y los 5 minutos pueden durar más en hora real.
  */
 
 export interface CourierAttempt {
@@ -222,6 +223,11 @@ export function startCourierAttempt(
     },
     ok: () => {
       sending.delete(key)
+      // Siguió con la entrega: el fallo de un paso sin cobro anterior ya no dice nada.
+      for (const old of [...store.all(), ...memory.values()]) {
+        const same = old.orderId === order.id && old.ownerId === current.ownerId
+        if (same && !old.charge && !isTravelling(old)) drop(old.key)
+      }
       if (!current.charge) {
         drop(key)
         return notify()
@@ -273,21 +279,23 @@ export async function signerInTime(touch: Touch): ReturnType<typeof signerForTou
 const rank = (o: Pick<DriverCourierOrderView, 'status'>) => COURIER_STATUSES.indexOf(o.status)
 const PICKED = COURIER_STATUSES.indexOf('picked_up')
 
-/** ¿Quedó, según la entrega que devuelve el servidor? `null`: ya no es suya. */
+/** ¿Quedó, según la entrega que devuelve el servidor, o ya da igual? `null`: ya no es suya. */
 function verdict(
   attempt: CourierAttempt,
   order: DriverCourierOrderView | null,
 ): 'done' | 'lost' | { why: string } {
   const sameTrip = order?.acceptedAt === attempt.acceptedAt
   if (attempt.step === 'release') {
-    return order && sameTrip ? { why: attempt.detail ?? NOT_SAVED } : 'done'
+    // Recogida o cobrada ya no se puede soltar: decirlo no sirve.
+    const releasable = order && sameTrip && rank(order) < PICKED && !order.transportCollected
+    return releasable ? { why: attempt.detail ?? NOT_SAVED } : 'done'
   }
   if (!order || !sameTrip) return 'lost'
   // El cobro y su paso entran juntos (`driver_courier_step`): cobrada es registrada, aunque después se cancelara.
   const done = attempt.charge
     ? order.transportCollected
     : attempt.step === 'fail'
-      ? order.status === 'cancelled'
+      ? order.status === 'cancelled' || order.status === 'delivered'
       : order.status !== 'cancelled' &&
         (attempt.step === 'deliver' ? order.status === 'delivered' : rank(order) >= PICKED)
   if (done) return 'done'
@@ -370,7 +378,8 @@ async function ask(): Promise<void> {
     }
     if (sessionEpoch() !== touch.epoch) return
     const order = detail?.mine ? detail.order : null
-    if (order) remember(order)
+    // Vale también para los demás apuntes de esa entrega.
+    if (order) courierRead([order], touch.epoch)
     // Mientras se preguntaba, otra pestaña lo resolvió, o se tocó otra vez.
     const now = mine().find((a) => a.key === key)
     if (!now) {

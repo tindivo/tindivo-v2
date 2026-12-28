@@ -76,9 +76,12 @@ vi.mock('@/lib/supabase/client', async () => {
   }
 })
 
-const { resetCourierAttemptsForTests } = await import('@/lib/courier-attempts')
+const intentos = await import('@/lib/courier-attempts')
+const { resetCourierAttemptsForTests } = intentos
 const { useCourierBoard } = await import('@/hooks/use-courier-board')
-const { bindSessionOwner, resetSessionScopeForTests } = await import('@/lib/session-scope')
+const { bindSessionOwner, resetSessionScopeForTests, sessionEpoch } = await import(
+  '@/lib/session-scope'
+)
 const { DiscardedDeliveriesNotice } = await import('../discarded-deliveries-notice')
 const { CourierMineItem } = await import('../home/courier-section')
 const { default: EntregaPage } = await import('@/app/entrega/[id]/page')
@@ -720,6 +723,99 @@ it('lo registrado se pinta sobre lo leído antes, y lo leído sobre lo que se da
   const vista = courierView(entregada, null, cobrada)
   expect(vista).toMatchObject({ status: 'delivered', paymentMethod: 'cash' })
   expect(vista.methodUnread).toBeUndefined()
+})
+
+type Vista = Parameters<typeof intentos.courierRead>[0][number]
+const vista = (extra: Record<string, unknown> = {}) => ({ ...fila, ...extra }) as unknown as Vista
+const toca = (paso: Parameters<typeof intentos.startCourierAttempt>[1]) =>
+  intentos.startCourierAttempt(vista(), paso, 'driver-a')
+const negado = (detail: string) =>
+  new ApiError({ type: 'x', title: 'x', status: 409, code: 'conflict', detail })
+
+describe('el aviso de un paso sin cobro se retira cuando ya no tiene sentido', () => {
+  beforeEach(() => {
+    lee = sinRed
+    fila = { ...fila, status: 'accepted' }
+    toca({ step: 'release' }).failed(negado('No se puede'), true)
+    expect(intentos.courierNotices()).toHaveLength(1)
+  })
+
+  it.each([
+    ['cobrar y recoger', { step: 'pick_up', paymentMethod: 'cash' }],
+    ['recoger', { step: 'pick_up' }],
+  ] as const)('«Soltar» falló y después sale bien %s', (_n, paso) => {
+    toca(paso).ok()
+    expect(intentos.courierStep('c1')).toBeNull()
+    expect(intentos.courierCharge('c1')?.state).toBe('paymentMethod' in paso ? 'done' : undefined)
+  })
+
+  it.each([
+    ['ya la recogió', { status: 'picked_up' }, true],
+    ['ya está cobrada', { transportCollected: true }, true],
+    ['sigue por recoger', {}, false],
+  ])('«Soltar» falló y una pantalla lee que %s', (_n, leida, seVa) => {
+    intentos.courierRead([vista(leida)], sessionEpoch())
+    expect(intentos.courierStep('c1') == null).toBe(seVa)
+  })
+
+  it('también si lo lee la propia pregunta por el cobro, que no se olvida por eso', async () => {
+    toca({ step: 'pick_up', paymentMethod: 'cash' }).failed(corte(), true)
+    expect(intentos.courierStep('c1')).not.toBeNull()
+    lee = async () => ({ data: { mine: true, order: vista({ status: 'picked_up' }) } })
+    await intentos.reconcileCourierAttempts()
+    await vi.waitFor(() => expect(intentos.courierStep('c1')).toBeNull())
+    expect(intentos.courierCharge('c1')?.state).toBe('failed')
+  })
+
+  it('«No se pudo» falló y ya está entregada', () => {
+    toca({ step: 'fail', failReason: 'other' }).failed(negado('No se puede'), true)
+    intentos.courierRead([vista({ status: 'picked_up' })], sessionEpoch())
+    expect(intentos.courierStep('c1')).not.toBeNull()
+    intentos.courierRead([vista({ status: 'delivered' })], sessionEpoch())
+    expect(intentos.courierStep('c1')).toBeNull()
+  })
+})
+
+describe('el cobro registrado y sin releer', () => {
+  beforeEach(() => {
+    lee = sinRed
+    toca({ step: 'deliver', paymentMethod: 'cash' }).ok()
+    expect(intentos.courierCharge('c1')?.state).toBe('done')
+  })
+
+  it('otro cobro que falla ni lo borra ni avisa', () => {
+    toca({ step: 'deliver', paymentMethod: 'yape' }).failed(negado('No se puede'), true)
+    expect(intentos.courierCharge('c1')?.state).toBe('done')
+    expect(intentos.courierNotices()).toEqual([])
+  })
+
+  it('si la entrega ya no es suya se olvida: no queda nada que releer', async () => {
+    lee = async () => {
+      throw new ApiError({ type: 'x', title: 'x', status: 404, code: 'not_found', detail: 'x' })
+    }
+    await intentos.reconcileCourierAttempts()
+    await vi.waitFor(() => expect(intentos.courierCharge('c1')).toBeNull())
+  })
+
+  it('una lectura vieja no pisa la que lo trajo cobrado', () => {
+    const vieja = vista()
+    intentos.courierRead(
+      [vista({ transportCollected: true, paymentMethod: 'cash' })],
+      sessionEpoch(),
+    )
+    toca({ step: 'fail', failReason: 'other' }).failed(negado('No se puede'), true)
+    intentos.courierRead([vieja], sessionEpoch())
+    expect(intentos.courierSeen('c1')?.paymentMethod).toBe('cash')
+  })
+
+  it('una lectura pedida en otra sesión no cuenta', () => {
+    const deAntes = sessionEpoch()
+    bindSessionOwner('driver-b')
+    bindSessionOwner('driver-a')
+    intentos.courierRead([vista({ transportCollected: true, paymentMethod: 'cash' })], deAntes)
+    expect(intentos.courierSeen('c1')).toBeNull()
+    expect(intentos.courierCharge('c1')?.state).toBe('done')
+  })
 })
 
 describe('dos pestañas', () => {
