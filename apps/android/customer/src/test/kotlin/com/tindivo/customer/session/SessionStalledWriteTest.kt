@@ -181,7 +181,10 @@ class SessionStalledWriteTest {
                 if (signedIn) store.signOutIf("user-a") else store.signOut()
             }
         out.cancel()
-        withTimeoutOrNull(WAIT_MILLIS) { while (!store.closePending.value) delay(POLL_MILLIS) }
+        // Las dos cosas: el cierre sube `closePending` un instante antes de publicar «sin sesión».
+        withTimeoutOrNull(WAIT_MILLIS) {
+            while (!store.closePending.value || store.state.value != SessionState.SignedOut) delay(POLL_MILLIS)
+        }
 
         assertTrue("el cierre queda pendiente, no en silencio", store.closePending.value)
         assertEquals(SessionState.SignedOut, store.state.value)

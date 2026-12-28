@@ -26,7 +26,7 @@ import java.math.BigDecimal
 /**
  * Cómo se paga, a la vista (auditoría UX 2026-12-26, puntos 3 y 6; D-50): se propone el método del último pedido si este
  * pedido lo permite, nunca el monto del efectivo, y el método se lee junto al botón antes de enviar. La barra de abajo
- * lleva una sola línea sobre la ubicación; el resto va en la sección de pago.
+ * lleva una sola línea sobre la ubicación y el resto va en la sección de pago; en duda, la explicación va en la barra.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -185,17 +185,55 @@ class CheckoutPayVisibleUiTest {
     }
 
     @Test
-    fun `quien ya puede pagar al recibir segun la cotizacion no ve nada de ubicacion`() {
-        show(justQuoted("pending_yape"))
+    fun `al cliente de confianza, a quien no se le pide, no se le dice nada de ubicacion`() {
+        show(justQuoted("pending_yape").copy(previousPurchase = true))
 
         assertNothingAboutLocation()
     }
 
     @Test
-    fun `con compra previa tampoco, aunque la cotizacion ofrezca ademas pagar por adelantado`() {
-        show(justQuoted("pending_yape", newcomer).copy(previousPurchase = true))
+    fun `al cliente de confianza tampoco se le dice nada mientras se vuelve a cotizar`() {
+        show(justQuoted("pending_yape").copy(previousPurchase = true, quoteStatus = QuoteStatus.Loading))
 
         assertNothingAboutLocation()
+    }
+
+    /** Se le va a pedir el permiso y no consta que lo necesite: la explicación se ve junto al botón, sin bajar. */
+    private fun assertExplainedBeforeAsking(state: CheckoutUiState) {
+        show(state)
+
+        composeRule.onNodeWithText(DETALLE).assertIsDisplayed()
+        composeRule.onAllNodesWithText(COMPARTE).assertCountEquals(0)
+        val button = composeRule.onNodeWithContentDescription("Confirmar pedido", substring = true)
+        assertTrue("Se lee antes del botón", bounds(DETALLE).bottom <= button.getBoundsInRoot().top)
+
+        button.performClick()
+        composeRule.waitForIdle()
+        assertEquals("El diálogo del sistema está abierto", 0, confirmed)
+        composeRule.onAllNodesWithText(DETALLE).assertCountEquals(0)
+    }
+
+    @Test
+    fun `CA-CHK-16 en duda, sin saber si es de confianza y sin adelantado, se explica antes de pedir`() =
+        assertExplainedBeforeAsking(justQuoted("pending_yape"))
+
+    @Test
+    fun `CA-CHK-16 en duda, con compra previa y adelantado en la cotizacion, se explica antes de pedir`() =
+        assertExplainedBeforeAsking(justQuoted("pending_yape", newcomer).copy(previousPurchase = true))
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun `CA-CHK-16 en duda, en un celular angosto tambien se ve sin bajar`() =
+        assertExplainedBeforeAsking(justQuoted("pending_yape"))
+
+    @Test
+    fun `CA-CHK-16 en duda, la explicacion sale una vez y no parpadea al volver a cotizar`() {
+        show(justQuoted("pending_yape").copy(quoteStatus = QuoteStatus.Loading))
+
+        composeRule.onNodeWithText(DETALLE).assertIsDisplayed()
+        composeRule.onNode(hasScrollToKeyAction()).performScrollToKey(PAYMENT_ITEM_KEY)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(DETALLE).assertCountEquals(1)
     }
 
     @Test

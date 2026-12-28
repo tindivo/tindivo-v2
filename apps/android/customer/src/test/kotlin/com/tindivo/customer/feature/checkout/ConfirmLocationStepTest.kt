@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.checkout
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.math.BigDecimal
 
 /** CUS-CHK-009: qué hace un toque en «Confirmar pedido» según el permiso de ubicación y el diálogo del sistema. */
 class ConfirmLocationStepTest {
@@ -36,14 +37,49 @@ class ConfirmLocationStepTest {
     }
 }
 
-/** La línea sobre la ubicación sale solo antes del primer diálogo del sistema. */
+/** CA-CHK-16: siempre que se vaya a pedir la ubicación se explica antes, y solo antes del primer diálogo del sistema. */
 class ConfirmLocationReasonTest {
     @Test
-    fun `se explica solo si de ella depende pagar al recibir, no hay permiso y aun no se ha preguntado`() {
-        assertEquals(true, confirmReasonVisible(payDependsOnLocation = true, asked = false, granted = false))
-        assertEquals(false, confirmReasonVisible(payDependsOnLocation = true, asked = true, granted = false))
-        assertEquals(false, confirmReasonVisible(payDependsOnLocation = true, asked = false, granted = true))
-        assertEquals(false, confirmReasonVisible(payDependsOnLocation = false, asked = false, granted = false))
+    fun `se explica solo sin permiso y si aun no se ha preguntado`() {
+        LocationReason.entries.forEach { reason ->
+            assertEquals(reason, confirmReason(reason, asked = false, granted = false))
+            assertEquals(null, confirmReason(reason, asked = true, granted = false))
+            assertEquals(null, confirmReason(reason, asked = false, granted = true))
+        }
+        assertEquals(null, confirmReason(null, asked = false, granted = false))
+    }
+
+    private fun quoted(vararg methods: PayMethod) =
+        QuoteView(
+            subtotal = BigDecimal("53.50"),
+            deliveryFee = BigDecimal("4.00"),
+            nominalDeliveryFee = BigDecimal("4.00"),
+            freeDelivery = false,
+            freeReason = null,
+            far = false,
+            total = BigDecimal("57.50"),
+            prepayThreshold = BigDecimal("80.00"),
+            options = methods.map { PayOption(it, true, null) },
+            cash = null,
+            lineTotals = listOf(BigDecimal("53.50")),
+        )
+
+    @Test
+    fun `con una cotizacion lista, se pide si y solo si se explica`() {
+        val quotes =
+            listOf(
+                quoted(PayMethod.Cash, PayMethod.Yape),
+                quoted(PayMethod.Cash, PayMethod.Yape, PayMethod.Prepaid),
+                quoted(PayMethod.Prepaid),
+                quoted(),
+            )
+        val base = CheckoutUiState(quoteStatus = QuoteStatus.Ready)
+        val states =
+            quotes
+                .flatMap { quote -> listOf(true, false).map { base.copy(quote = quote, previousPurchase = it) } }
+                .flatMap { state -> DeliveryChoice.entries.map { state.copy(method = it) } }
+                .flatMap { state -> (PayMethod.entries + null).map { state.copy(pay = it) } }
+        states.forEach { assertEquals("$it", it.asksForLocation(), it.locationReason() != null) }
     }
 }
 
