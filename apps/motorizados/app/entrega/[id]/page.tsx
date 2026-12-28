@@ -19,6 +19,7 @@ import {
 } from '@/components/home/courier-accept-clock'
 import { COURIER_ACCENT, isPicked, moneyLine } from '@/components/home/courier-card'
 import {
+  chargeText,
   errorText,
   needsPayment,
   PaymentSheet,
@@ -28,8 +29,16 @@ import {
 } from '@/components/home/courier-steps'
 import { MapSheet } from '@/components/order/map-sheet'
 import { WhatsAppGlyph } from '@/components/whatsapp-glyph'
+import { useAttendCourier, useCourierAttempt } from '@/hooks/use-courier-attempts'
 import { useAutoHome, useLeaveHome } from '@/hooks/use-leave-home'
+import { useMounted } from '@/hooks/use-mounted'
 import { api } from '@/lib/api'
+import {
+  afterCourierStep,
+  type CourierView,
+  courierFailureTold,
+  courierView,
+} from '@/lib/courier-attempts'
 import { courierCategory } from '@/lib/courier-category'
 import { isValidPePhone, telLink } from '@/lib/deeplinks'
 import { prettyPhone } from '@/lib/format'
@@ -60,8 +69,16 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
    * Cómo quedó tras entregarla, soltarla o reportarla desde aquí. Manda sobre lo leído: sin señal para salir, el detalle
    * viejo volvería a ofrecer cobrar y entregar.
    */
-  const [finished, setFinished] = useState<DriverCourierDetail | null>(null)
-  const detail = finished ?? fetched
+  const [finished, setFinished] = useState<(DriverCourierDetail & { order: CourierView }) | null>(
+    null,
+  )
+  const { attempt, known } = useCourierAttempt(id)
+  const raw = finished ?? fetched
+  /** Con lo que ya se sabe del cobro: una lectura vieja, o que falla, no vuelve a ofrecerlo (CAX-DE-001). */
+  const detail = raw && {
+    mine: raw.mine,
+    order: raw.mine ? courierView(raw.order, attempt, known) : (raw.order as CourierView),
+  }
   const [gone, setGone] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -104,6 +121,17 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
     }
   }, [load])
 
+  const mounted = useMounted()
+  // La ficha dice ella misma lo que pasa con el cobro. Al salir, o si ya no hay ficha, lo dice el aviso general.
+  useAttendCourier(id, detail != null && !gone && detail.order.status !== 'cancelled')
+  const collected = detail?.order.transportCollected ?? false
+  // Quedó, y se supo al preguntar: la hoja ya no tiene nada que cobrar.
+  useEffect(() => {
+    if (!collected) return
+    setError(null)
+    setSheet((open) => (open && typeof open === 'object' && 'payment' in open ? null : open))
+  }, [collected])
+
   const leave = useLeaveHome(id)
   const back = useLeaveHome(id, { previous: true })
   useAutoHome(id, finished != null && !busy)
@@ -131,6 +159,10 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
   const { order, mine } = detail
   const picked = isPicked(order)
   const delivered = order.status === 'delivered'
+  /** El cobro que falló o que no se sabe si quedó, también si se tocó en otra pantalla o antes de recargar. */
+  const charge = attempt?.charge && !sending && !collected ? attempt : null
+  const unsure = charge?.state === 'sent' && charge.acceptedAt === order.acceptedAt
+  const problem = charge ? chargeText(charge) : error
 
   /** Un paso. `true` si salió bien. Tras entregar, soltar o fallar, vuelve al tablero. */
   async function run(body: DriverCourierStepRequest): Promise<boolean> {
@@ -153,13 +185,7 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
         setSheet(null)
         setFinished({
           mine,
-          order: {
-            ...order,
-            status: 'delivered',
-            deliveredAt: new Date().toISOString(),
-            transportCollected: true,
-            paymentMethod: body.paymentMethod ?? order.paymentMethod,
-          },
+          order: afterCourierStep(order, 'deliver', body.paymentMethod != null),
         })
       } else if (body.step === 'fail') {
         setSheet(null)
@@ -185,6 +211,7 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       return true
     } catch (err) {
       setError(stepErrorText(err, body))
+      if (mounted.current) courierFailureTold(id)
       await load()
       return false
     } finally {
@@ -219,8 +246,8 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       />
 
       <div className="flex-1 px-4 pt-1.5">
-        <Hero order={order} mine={mine} />
-        <ItemCard order={order} mine={mine} />
+        <Hero order={order} mine={mine} unsure={unsure} />
+        <ItemCard order={order} mine={mine} unsure={unsure} />
 
         <RouteCard
           order={order}
@@ -229,10 +256,22 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
           onWhatsApp={(which) => setSheet({ whatsapp: which })}
         />
 
-        {error && <p className="mt-3 px-1 text-[13px] text-danger">{error}</p>}
+        {problem && !unsure && <p className="mt-3 px-1 text-[13px] text-danger">{problem}</p>}
       </div>
 
-      {!delivered && (
+      {/* Sin saber si el cobro quedó no se ofrece nada: se le está preguntando al servidor. */}
+      {unsure && (
+        <BottomActionBar>
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-body font-bold text-amber-900"
+          >
+            <Icon name="schedule" size={18} filled className="shrink-0" />
+            {problem}
+          </p>
+        </BottomActionBar>
+      )}
+      {!delivered && !unsure && (
         <BottomActionBar>
           {/* Lo que hay que cobrar, pegado al botón que lo dispara: es lo que
               se olvida en la puerta. */}
@@ -295,8 +334,8 @@ export default function EntregaPage({ params }: { params: Promise<{ id: string }
       {sheet && typeof sheet === 'object' && 'payment' in sheet && (
         <PaymentSheet
           fee={order.feeAmount}
-          error={error}
-          busy={busy}
+          error={problem}
+          busy={busy || unsure}
           // Cerrada a medio envío, al reabrirla se ofrecería cobrar otra vez sin decir que falló.
           onClose={() => {
             if (!sending) setSheet(null)
@@ -346,25 +385,37 @@ function stepsDone(order: DriverCourierOrderView, mine: boolean): number {
  * Con el encargo encima y por cobrar a quien recibe, el título pasa a ser la
  * cifra: igual que en la comida, es el momento en que se decide la plata.
  */
-function Hero({ order, mine }: { order: DriverCourierOrderView; mine: boolean }) {
+function Hero({
+  order,
+  mine,
+  unsure,
+}: {
+  order: DriverCourierOrderView
+  mine: boolean
+  unsure: boolean
+}) {
   const done = stepsDone(order, mine)
-  const collecting = done === 2 && order.payer === 'destination' && !order.transportCollected
-  const heading = collecting
-    ? `S/ ${order.feeAmount.toFixed(2)}`
-    : !mine
-      ? 'Por aceptar'
-      : done === 3
-        ? 'Entregada'
+  const collecting =
+    !unsure && done === 2 && order.payer === 'destination' && !order.transportCollected
+  const heading = unsure
+    ? 'Falta confirmar'
+    : collecting
+      ? `S/ ${order.feeAmount.toFixed(2)}`
+      : !mine
+        ? 'Por aceptar'
+        : done === 3
+          ? 'Entregada'
+          : done === 2
+            ? 'Llévala al destino'
+            : 'Ve a recoger'
+  const sub =
+    collecting || unsure
+      ? null
+      : done === 1
+        ? order.origin.referenceText
         : done === 2
-          ? 'Llévala al destino'
-          : 'Ve a recoger'
-  const sub = collecting
-    ? null
-    : done === 1
-      ? order.origin.referenceText
-      : done === 2
-        ? order.destination.referenceText
-        : null
+          ? order.destination.referenceText
+          : null
 
   return (
     <div className="relative mt-2 overflow-hidden rounded-[22px] bg-gradient-to-br from-ink via-ink to-blue-800 px-5 py-[22px] text-white shadow-elev-3">
@@ -465,11 +516,14 @@ function Stepper({ done }: { done: number }) {
 }
 
 /** Qué llevas y cuánto cobras, en una tarjeta blanca justo bajo el hero. */
-function ItemCard({ order, mine }: { order: DriverCourierOrderView; mine: boolean }) {
-  const money = moneyLine(order)
+function ItemCard({ order, mine, unsure }: { order: CourierView; mine: boolean; unsure: boolean }) {
+  const money = moneyLine(order, unsure)
   // Si el hero ya enseña la cifra a cobrar, repetirla aquí sería ruido.
   const heroShowsMoney =
-    stepsDone(order, mine) === 2 && order.payer === 'destination' && !order.transportCollected
+    !unsure &&
+    stepsDone(order, mine) === 2 &&
+    order.payer === 'destination' &&
+    !order.transportCollected
   const cat = courierCategory(order.itemDescription)
   return (
     <Card className="mt-3 p-4">

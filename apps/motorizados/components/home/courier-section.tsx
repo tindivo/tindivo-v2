@@ -3,11 +3,15 @@
 import { ApiError } from '@tindivo/api-client'
 import type { CourierStatus, DriverCourierOrderView } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useAttendCourier, useCourierAttempt } from '@/hooks/use-courier-attempts'
+import { useMounted } from '@/hooks/use-mounted'
+import { courierFailureTold, courierView } from '@/lib/courier-attempts'
 import { rememberOpened } from '@/lib/go-home'
 import { createDriverAudioTrigger } from '@/lib/sound'
 import { CourierCard, isPicked } from './courier-card'
 import {
+  chargeText,
   errorText,
   needsPayment,
   PaymentSheet,
@@ -121,8 +125,32 @@ export function CourierMineItem({
    * tablero recargado ya lo trae, o se deshace si el servidor lo rechaza.
    */
   const [patched, setPatched] = useState<CourierStatus | null>(null)
-  const order = patched ? { ...fromBoard, status: patched } : fromBoard
+  const { attempt, known } = useCourierAttempt(fromBoard.id)
+  const order = courierView(patched ? { ...fromBoard, status: patched } : fromBoard, attempt, known)
   const picked = isPicked(order)
+  const mounted = useMounted()
+  useAttendCourier(order.id, sheet !== null)
+
+  /** El cobro que falló o que no se sabe si quedó, también si se tocó en otra pantalla o antes de recargar. */
+  const collected = order.transportCollected
+  const charge = attempt?.charge && !busy && !collected ? attempt : null
+  const unsure = charge?.state === 'sent' && charge.acceptedAt === order.acceptedAt
+  // Quedó, y se supo al preguntar: la hoja ya no tiene nada que cobrar.
+  useEffect(() => {
+    if (!collected) return
+    setError(null)
+    setSheet((open) => (open !== null && typeof open === 'object' ? null : open))
+  }, [collected])
+
+  /** Un gesto sin hoja: la tarjeta ya dice el fallo, y no hace falta repetirlo en un aviso. */
+  async function told<T>(step: Promise<T>): Promise<T> {
+    try {
+      return await step
+    } catch (err) {
+      if (mounted.current) courierFailureTold(order.id)
+      throw err
+    }
+  }
 
   /**
    * Recogido sin cobro: se pinta ya y el POST corre detrás. Lanza si falla; con la
@@ -131,7 +159,7 @@ export function CourierMineItem({
   async function pickUpNow(): Promise<false | undefined> {
     setPatched('picked_up')
     try {
-      if ((await sendStep(order, { step: 'pick_up' })) === 'stale') return false
+      if ((await told(sendStep(order, { step: 'pick_up' }))) === 'stale') return false
       await onChanged()
       return undefined
     } finally {
@@ -148,6 +176,7 @@ export function CourierMineItem({
       return (await sendStep(order, body)) === 'ok'
     } catch (err) {
       setError(stepErrorText(err, body))
+      if (mounted.current) courierFailureTold(order.id)
       // El servidor la negó: lo que se ve ya no es lo que hay.
       if (err instanceof ApiError) void onChanged()
       return false
@@ -202,28 +231,35 @@ export function CourierMineItem({
           icon: 'check_circle',
           tone: 'green',
           commit: async () =>
-            (await sendStep(order, { step: 'deliver' })) === 'stale' ? false : undefined,
+            (await told(sendStep(order, { step: 'deliver' }))) === 'stale' ? false : undefined,
           onDone: () => void onChanged(),
         }
+
+  const card = (
+    <CourierCard
+      order={order}
+      variant={order.status === 'delivered' ? 'delivered' : 'mine'}
+      unsure={unsure}
+      onOpen={() => {
+        rememberOpened(order.id)
+        router.push(`/entrega/${order.id}`)
+      }}
+    />
+  )
+  // Sin saber si el cobro quedó no se ofrece otra vez; entregada, tampoco queda nada que hacer.
+  if (sheet === null && !busy && (unsure || order.status === 'delivered')) return card
 
   return (
     <>
       <SwipeCard right={right} left={left} hint={hint} hintKey="tindivo.drv.swipehint.mine.v1">
-        <CourierCard
-          order={order}
-          variant="mine"
-          onOpen={() => {
-            rememberOpened(order.id)
-            router.push(`/entrega/${order.id}`)
-          }}
-        />
+        {card}
       </SwipeCard>
 
       {sheet !== null && typeof sheet === 'object' && (
         <PaymentSheet
           fee={order.feeAmount}
-          error={error}
-          busy={busy}
+          error={charge ? chargeText(charge) : error}
+          busy={busy || unsure}
           // Cerrada a medio envío, el fallo no se vería y al reabrirla se ofrecería cobrar otra vez.
           onClose={() => {
             if (!busy) setSheet(null)

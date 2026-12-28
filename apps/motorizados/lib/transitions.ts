@@ -488,7 +488,7 @@ function keepAfterFailure(item: QueuedTransition): void {
  * Contestaron, pero nadie juzgó la acción: sesión por renovar, demasiadas peticiones, caída, o un error que no viene de
  * la API (`ApiHttpError`, con cualquier estado: el 404 del enrutador mientras se despliega no dice nada del pedido).
  */
-function isUndecided(err: unknown): boolean {
+export function isUndecided(err: unknown): boolean {
   if (err instanceof ApiHttpError) return true
   if (!(err instanceof ApiError)) return false
   const { status } = err
