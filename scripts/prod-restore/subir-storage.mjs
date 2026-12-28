@@ -14,6 +14,11 @@ const decir = (m) => console.error(`[restauracion] ${m}`)
 
 const manifiesto = JSON.parse(readFileSync(`${RAIZ}/MANIFEST.json`, 'utf8'))
 const esperado = new Map(manifiesto.entradas.map((e) => [e.ruta, e.sha256]))
+const [listaDeLaBase, manifiestoDeLaBase] = process.argv.slice(2)
+if (!listaDeLaBase || manifiesto.lista_sha256 !== listaDeLaBase || manifiesto.base_manifiesto_sha256 !== manifiestoDeLaBase) {
+  decir('estos archivos no son de la misma copia que la base')
+  process.exit(1)
+}
 const cuenta = { en_la_copia: manifiesto.objetos.length, sin_archivo: 0, subidos: 0, iguales: 0, fallos: 0, bytes: 0 }
 
 for (const [i, o] of manifiesto.objetos.entries()) {
@@ -47,4 +52,5 @@ for (const [i, o] of manifiesto.objetos.entries()) {
 }
 
 decir(`ARCHIVOS ${Object.entries(cuenta).map(([k, v]) => `${k}=${v}`).join(' ')}`)
+console.log(cuenta.iguales) // lo lee ensayar.sh
 process.exit(cuenta.fallos === 0 && cuenta.iguales === cuenta.en_la_copia ? 0 : 1)

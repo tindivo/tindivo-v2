@@ -172,7 +172,7 @@ toma bloqueos de lectura que frenarían un `db reset` de otra sesión.
 **Nunca se restaura sobre `tindivo-prod` desde este runbook.** Restaurar en producción es otra operación de nivel B, con su propio plan
 firmado. Esto levanta la copia en un sitio aislado de este PC, comprueba que es igual y lo borra todo.
 
-**Quién:** Jesús, en su propia ventana de Git Bash: pide la clave de cifrado y dentro van datos de clientes. **Cuánto:** 39 s con la copia local
+**Quién:** Jesús, en su propia ventana de Git Bash: pide la clave de cifrado y dentro van datos de clientes. **Cuánto:** 50 s con la copia local
 (400 pedidos, 60 archivos). Con la de producción, sin medir; depende sobre todo de los archivos.
 
 1. Docker Desktop abierto. La imagen de Storage tiene que estar en el PC; una sola vez:
@@ -189,12 +189,13 @@ firmado. Esto levanta la copia en un sitio aislado de este PC, comprueba que es 
 
    Pide la clave una vez y no pregunta nada más.
 
-**Debes ver**, al final: `RESTAURACIÓN PROBADA: base y archivos`. Antes salen los totales de cargos, saldos y pedidos: **míralos** y
+**Debes ver**, al final: `RESTAURACIÓN PROBADA: base y archivos`, con cuántos archivos, `copia de PRODUCCIÓN` y su fecha. Antes salen los totales de cargos, saldos y pedidos: **míralos** y
 compáralos con lo que ves en el admin para esa hora. `negocios con el saldo distinto de sus cargos pendientes` puede no ser 0: es el número 8
 que apuntas en A8 de la ventana, no un fallo de la copia.
 
 **Si sale `El ensayo NO terminó bien`:** esa copia no está probada y no cierra la casilla de A1. Pásale la salida a Claude (lleva nombres de tablas
-y cifras, ningún dato de clientes). **Si sale `SOLO la base`,** a la copia le falta la parte 2: tampoco la cierra.
+y cifras, ningún dato de clientes). **Si sale `SOLO la base`,** no había ningún archivo que probar: tampoco la cierra. **Si dice `copia LOCAL`,** es una de prueba: tampoco.
+Lo que la propia copia declara que le falta (`faltas.txt`) sale al empezar y otra vez al final.
 
 ### Qué hace, paso a paso
 
@@ -208,8 +209,8 @@ Es el procedimiento que funcionó. Está en `ensayar.sh` y `restaurar-dentro.sh`
 | 4 | Borra de la imagen los esquemas que trae la copia (`public`, `auth`, `storage`, `auth_hooks`, `supabase_migrations`) | Vienen vacíos o de otra versión, y chocarían |
 | 5 | Crea las extensiones del inventario, con su versión y en su esquema | El dump no las lleva y las tablas las usan |
 | 6 | `pg_restore --exit-on-error datos.dump`, como `supabase_admin` | Con `postgres` no se pueden devolver los objetos de `auth` y `storage` a su dueño |
-| 7 | Repite sobre lo restaurado las consultas de la copia y compara: filas y suma de verificación de **cada tabla**, políticas, disparadores, permisos, buckets e historial de migraciones | Una diferencia de un céntimo en un cargo ya lo hace fallar |
-| 8 | Levanta un Storage sin red sobre esa base, sube cada archivo con su nombre, lo vuelve a bajar y compara su sha256 | Prueba que los archivos vuelven y se pueden abrir |
+| 7 | Repite sobre lo restaurado las consultas de la copia y compara: filas y suma de verificación de **cada tabla**, políticas, disparadores, permisos, buckets e historial de migraciones. Compara además cada columna, restricción, índice y secuencia con su definición en el dump | Una diferencia de un céntimo en un cargo ya lo hace fallar. Si a la copia le falta algo de esto, falla: no lo da por bueno |
+| 8 | Comprueba que los archivos son de la misma copia que la base. Levanta un Storage sin red sobre ella, sube cada archivo con su nombre, lo vuelve a bajar y compara su sha256 | Prueba que los archivos vuelven y se pueden abrir |
 | 9 | Borra los dos contenedores, también si algo falló | |
 
 Los trabajos programados y los valores de Vault no se restauran: los primeros salen contados, no activados.
@@ -220,9 +221,11 @@ El 2026-12-28, con `copia.sh` de verdad:
 
 | Copia | Resultado |
 |---|---|
-| La base local con su seed (`0317`) | 95 tablas y 2 031 filas iguales. Sin pedidos, cargos ni archivos |
-| Esa misma base, en un contenedor aparte, con 400 pedidos, 550 cargos y 60 archivos inventados | 95 tablas y 3 440 filas iguales. Cargos: 1 517,46 (1 180,76 pendientes y 336,70 liquidados). Saldo de los negocios: 1 180,76, lo mismo que sus cargos pendientes. 60 de 60 archivos iguales (15 990 000 bytes) |
-| La segunda, cambiando a propósito un cargo en un céntimo; y otra vez, quitando un pedido y una política | Falla las dos veces y dice qué tabla |
+| La base local tal como estaba (`0317`) | 95 tablas y 4 497 filas iguales, y 1 archivo de 1. Sin pedidos ni cargos |
+| Esa misma base, en un contenedor aparte, con 400 pedidos, 550 cargos y 60 archivos inventados | 95 tablas y 5 905 filas iguales; 257 restricciones, 189 índices y 5 secuencias iguales. Cargos: 1 517,46 (1 180,76 pendientes y 336,70 liquidados). Saldo de los negocios: 1 180,76, lo mismo que sus cargos pendientes. 60 de 60 archivos iguales (15 990 000 bytes) |
+| La misma, sin ningún archivo | `SOLO la base` |
+| La segunda, estropeada a propósito, una cosa cada vez: un cargo cambiado en un céntimo; un índice y una restricción menos, una columna y una secuencia cambiadas; una copia sin la lista de políticas | Falla siempre y dice qué |
+| Un ensayo matado a la fuerza | El siguiente avisa, no empieza y da la orden de borrado |
 
 **Prueba** que la copia que sacan estos guiones se puede abrir, restaurar y conciliar, y que el ensayo nota una diferencia.
 
@@ -232,6 +235,7 @@ El 2026-12-28, con `copia.sh` de verdad:
 - El tamaño y el tiempo reales. Si no cabe, repite con `TINDIVO_COPIA_TMPFS_MB=6000` delante, como en §8.
 - Los datos reales, que son más y más variados que los inventados.
 - Que Tindivo funcione sobre lo restaurado: ninguna app se conectó, y nadie inició sesión.
+- Un paréntesis distinto en una regla de la base: la comparación no los mira, porque Postgres los reescribe solo.
 - Volver a poner en marcha un proyecto de Supabase con ella. Ahí no se es superusuario, así que el paso 6 no sirve tal cual.
 
 En la segunda copia, los guiones de `prod-backup` fueron los mismos salvo el puerto del Storage, que estaba en un contenedor aparte.
@@ -256,6 +260,9 @@ OAuth), y desplegar `send-push` desde el repo.
 | `no se pudo acreditar que los discos estén cifrados` | BitLocker apagado, suspendido o no consultable | Actívalo y repite. `--acepto-disco-sin-cifrar` es una decisión de Jesús: queda escrita en `RESUMEN.txt` |
 | `N linea(s) de diagnostico omitidas` | Un error de Postgres que el filtro no sabe clasificar (podría citar datos) | Ningún mensaje del servidor se muestra tal cual: los conocidos salen como `diagnostico: …` con un texto fijo y el resto se cuenta. El motivo exacto no se muestra a propósito. Reproduce el fallo contra la base local (§6) para verlo |
 | Termina en `COPIA PARCIAL` (código 3) con **más** motivos que el de la configuración externa | Se omitió la parte 2, faltó un archivo de Storage, o a la base le falta algo (`base: sin historial de migraciones`, `base: el esquema completo salió sin los esquemas de la plataforma`) | Lee `PARCIAL.txt`. Se puede repetir entera, o guardar la parcial sabiendo qué le falta; P0.5 no se cierra |
+| El ensayo (§7) dice `quedó la copia ABIERTA` y no empieza | Uno anterior se cerró a la fuerza (ventana matada, PC colgado) y su contenedor sigue con los datos de los clientes en claro | Si no hay otro ensayo corriendo, copia y pega la orden `docker rm -f -v …` que imprime y repite. Si mataste un ensayo y no vas a repetirlo, míralo tú: `docker ps -a --filter label=tindivo-restauracion` tiene que salir vacío |
+| El ensayo (§7) dice `la copia no trae …: no se puede comparar` | La copia es de unos guiones anteriores, o salió sin esa parte | No está probada. Saca otra copia; no se edita la que hay |
+| El ensayo (§7) dice `DISTINTA: estructura` y una lista | Algo no se restauró igual, o Postgres escribió de otra forma la misma regla | La copia no está probada todavía. Pásale la lista a Claude (son nombres de tablas y reglas, no datos): mira cada una y corrige el guion o la copia |
 | `Storage respondió HTTP 401/403` | `service_role` equivocada | Repite; la parte 1 se vuelve a sacar (es rápida) |
 | `no se pudo limpiar el entorno: siguen exportadas …` | Una variable o función exportada en la terminal no se pudo quitar | Abre una ventana nueva de Git Bash, sin exportar nada, y repite |
 | `son las N h en Lima` | Ventana de servicio | Espera a que pase |

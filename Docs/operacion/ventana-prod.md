@@ -52,8 +52,8 @@ Nada de esto cambia lo que ven los clientes.
 - [ ] Pruebas en verde sobre `<FIRMADO>`: `pnpm test:e2e`, `pnpm db:cycle` y el ensayo de
   [`revertir-la-version-final.md`](revertir-la-version-final.md) («Ensayo local»).
 - [ ] **La restauración está probada con una copia real de producción:** Jesús corrió el ensayo de
-  [`copia-de-produccion.md`](copia-de-produccion.md) §7 y terminó en `RESTAURACIÓN PROBADA: base y archivos`. Puede ser con una copia de
-  otro día. Fecha y copia: `____________`. **Si no se hizo, la única alternativa** es que Jesús escriba aquí que acepta aplicar la base sin
+  [`copia-de-produccion.md`](copia-de-produccion.md) §7 y la última línea dice `RESTAURACIÓN PROBADA: base y archivos` **y** `copia de PRODUCCIÓN`. Puede
+  ser con una copia de otro día. Si dice `SOLO la base`, no vale. Fecha y copia: `____________`. **Si no se hizo, la única alternativa** es que Jesús escriba aquí que acepta aplicar la base sin
   saber si la copia se puede restaurar: `____________`. Con las dos líneas en blanco no hay ventana. El ensayo que ya se hizo, con datos
   inventados, no vale para esta casilla.
 - [ ] `supabase --version` dice `2.109.1`. **No la actualices:** el ensayo se hizo con esa y otra puede comportarse distinto.
@@ -103,8 +103,8 @@ supabase migration list --linked
 
 ### A3 · Copia de respaldo
 **Quién:** Jesús, en su propia ventana de Git Bash. **Cómo:** [`copia-de-produccion.md`](copia-de-produccion.md).
-**Cuándo:** la misma mañana, antes de empezar, o la víspera **después de las 23:00**. Una de antes no lleva los pedidos ni los cobros de esa
-noche, y no vale. El paso 5 comprueba la hora.
+**Cuándo:** **la misma mañana**, antes de empezar. La de la víspera solo vale si la sacas después de las 23:00 **y** cuando ya terminó el último
+pedido: hay negocios que cierran a las 23:30. Una de antes no lleva los pedidos ni los cobros de esa noche. El paso 5 lo comprueba.
 **Debes ver:** `Parte 1: OK` y la parte 2 completa. Termina en `COPIA PARCIAL` por «sin configuración externa»: si es el único
 motivo, vale. **Si no:** no hay ventana. Es lo único que devuelve un dato borrado. Que se puede restaurar lo dice la casilla de A1, no este paso.
 
@@ -429,19 +429,21 @@ select value from public.app_settings where key = 'push_retry';
 **Debes ver:** `{"leaseSeconds": 900}`. **Si sale otra cosa:** para.
 
 ### 5 · Comprobar la copia y ensayar sin aplicar
-**Quién:** Jesús, en `tindivo-v2-ventana`. **Primero, la hora de la copia** (A3). Pega el bloque entero:
+**Quién:** Jesús, en `tindivo-v2-ventana`. **Primero, la copia** (A3): que esté entera y de cuándo es. No pide la clave.
 
 ```bash
-# ventana:hora-de-la-copia
-copia=$(ls -d ~/tindivo-copias/prod-*Z | tail -1)
-hora=$(sed -n 's/^tomada (UTC): *\([0-9]*T[0-9]*Z\).*/\1/p' "$copia/RESUMEN.txt")
-echo "$copia"
-TZ='<-05>5' date -d "${hora:0:4}-${hora:4:2}-${hora:6:2} ${hora:9:2}:${hora:11:2}Z" '+tomada el %d/%m a las %H:%M, hora de Lima'
-if [ ! -e "$copia/INCOMPLETA.txt" ] && [[ "$hora" > "$(date -u +%Y%m%dT040000Z)" ]]; then echo "BIEN"; else echo "PARA: no vale"; fi
+bash scripts/prod-restore/comprobar-copia.sh
 ```
 
-**Debes ver:** una hora de hoy, o de anoche después de las 23:00, y `BIEN`. **Si sale `PARA` o un error:** la copia es vieja o quedó a medias. La
-web ya está cerrada: saca otra ahora (A3), repite este bloque y sigue. Si no te da tiempo antes de las 12:00, abandona como dice abajo.
+**Debes ver:** la carpeta, la hora de Lima y, al final, una de tres:
+
+| Dice | Qué haces |
+|---|---|
+| `BIEN` | Es de esta mañana y está entera: sigue |
+| `DE ANOCHE` | Pega en el SQL Editor la consulta que imprime. Si `sin_terminar` y `despues_de_la_copia` salen en 0, sigue. Si no, saca otra |
+| `PARA` | No vale; al lado dice por qué. Saca otra |
+
+La web ya está cerrada: si hay que sacar otra, es ahora (A3), y repites la orden. Si no te da tiempo antes de las 12:00, abandona como dice abajo.
 
 **Después, el ensayo:**
 
@@ -471,7 +473,7 @@ supabase db push --linked --dry-run
 ---
 
 ### 6 · ⛔ PUNTO DE NO RETORNO · Aplicar la base
-**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia de hoy o de anoche después de las 23:00, web cerrada, 38 archivos».
+**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia comprobada, web cerrada, 38 archivos».
 
 ```bash
 supabase db push --linked
@@ -941,10 +943,12 @@ al entregar, como siempre.
 **Mientras siga apagado, repite la Lista 2 cada 5 minutos en las horas de reparto, también para los pedidos nuevos.** La app ya no enseña
 el número para pagar por adelantado, pero quien lo guardó puede transferir igual, y ese pago no se puede confirmar: se cobraría dos veces.
 A un pedido nuevo se le hace lo mismo que a los demás. No se deja de repetir hasta ver `true` en la consulta de abajo.
+**Revertir no lo arregla:** con la base revertida tampoco se puede confirmar ningún pago. La Lista 2 se sigue repitiendo igual, también para los
+pedidos nuevos, hasta recuperar y volver a encender.
 
 **Si a las 17:00 del día siguiente todavía no se puede encender,** Jesús elige una de dos y queda escrita en el registro: otra noche apagado, con
-una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado y sin nadie que
-la repita, no se abre la web esa noche.
+una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado o
+revertido, y sin nadie que la repita, no se abre la web esa noche.
 
 Se arma ese día, no antes: `supabase db push` aplicaría los dos archivos juntos. Con la `0318` ya aplicada:
 
@@ -965,6 +969,13 @@ supabase db push --linked
 **No lleva `--recuperada`:** eso es solo para después de `recuperar`. Si el script lo pide, alguien armó una reversión: para, no es este caso.
 Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el script pueden verla.
 
+**Si el arreglo trae una migración, el `0319` es para ella** y `encender` va después, con el siguiente:
+
+1. La `0318` se une a `main` antes que el arreglo. Si no, su `supabase db push` se niega: la base tiene un número que ese código no conoce.
+2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste, borra ese archivo.
+3. En `tindivo-v2-apagar`, `git fetch origin && git merge origin/main`. Claude mira que el arreglo no cambie quién puede confirmar, y se arma así:
+   `node scripts/version-final-recuperacion.mjs armar encender 0320 --motorizados-renovados --revisada 0319`.
+
 Comprueba en el SQL Editor:
 
 ```sql
@@ -977,8 +988,9 @@ a los negocios de que ya pueden confirmar; los pedidos por los que ya llamaste s
 
 <!-- fin: salida-del-freno -->
 
-Encendido o no, al día siguiente la rama `ventana/apagar` se une a `main` con lo que ya esté aplicado: si faltara ahí, el próximo
-`supabase db push` se negaría.
+Al día siguiente, la rama `ventana/apagar` se une a `main` **tal como quedó la base**: si sigue apagado, solo con la `0318`; si ya se encendió,
+con las dos. Nunca con un archivo armado y sin aplicar: el próximo `supabase db push` lo aplicaría sin que nadie lo decidiera. Tampoco se
+deja sin unir: ese push se negaría.
 
 Con el primer pedido entregado y cobrado bien, **la ventana está terminada**.
 

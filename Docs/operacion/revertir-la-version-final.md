@@ -132,7 +132,8 @@ pedido se cobra al entregar.
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.
-4. Comprueba, solo lectura: `to_regprocedure('public.confirm_delivery_payment(uuid,uuid)')` da NULL.
+4. Comprueba, solo lectura: `to_regprocedure('public.confirm_delivery_payment(uuid,uuid)')` da NULL. **La Lista 2 no se deja aquí:** sigue cada
+   5 minutos en las horas de reparto, también para los pedidos nuevos, hasta recuperar y volver a encender.
 5. Las apps:
 
    | App | Qué se hace |
@@ -184,8 +185,8 @@ select o.short_id, o.status, o.created_at, coalesce(o.payment_proof_status::text
 ```
 
 **Quién:** quien corre el push llama; no espera a que llamen ellos. **Cuándo:** las dos listas, antes de `apagar`, justo después (alguien
-pudo confirmar mientras tanto) y cada 5 minutos. **Hasta cuándo:** la Lista 1, hasta que salga vacía. La Lista 2, **mientras siga apagado, también
-para los pedidos creados después de apagar**; si se revierte, hasta que termine el último pedido creado antes de revertir. Un teléfono sin
+pudo confirmar mientras tanto) y cada 5 minutos. **Hasta cuándo:** la Lista 1, hasta que salga vacía. La Lista 2, **hasta que se vuelva a
+encender, también para los pedidos creados después de apagar o de revertir**: con la base revertida tampoco se puede confirmar. Un teléfono sin
 conexión puede seguir enseñando el número que ya tenía, y alguien pudo guardarlo: se siguen todos, también los que no tienen captura.
 
 Con la lista 2:
@@ -224,10 +225,12 @@ al entregar, como siempre.
 **Mientras siga apagado, repite la Lista 2 cada 5 minutos en las horas de reparto, también para los pedidos nuevos.** La app ya no enseña
 el número para pagar por adelantado, pero quien lo guardó puede transferir igual, y ese pago no se puede confirmar: se cobraría dos veces.
 A un pedido nuevo se le hace lo mismo que a los demás. No se deja de repetir hasta ver `true` en la consulta de abajo.
+**Revertir no lo arregla:** con la base revertida tampoco se puede confirmar ningún pago. La Lista 2 se sigue repitiendo igual, también para los
+pedidos nuevos, hasta recuperar y volver a encender.
 
 **Si a las 17:00 del día siguiente todavía no se puede encender,** Jesús elige una de dos y queda escrita en el registro: otra noche apagado, con
-una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado y sin nadie que
-la repita, no se abre la web esa noche.
+una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado o
+revertido, y sin nadie que la repita, no se abre la web esa noche.
 
 Se arma ese día, no antes: `supabase db push` aplicaría los dos archivos juntos. Con la `0318` ya aplicada:
 
@@ -247,6 +250,13 @@ supabase db push --linked
 
 **No lleva `--recuperada`:** eso es solo para después de `recuperar`. Si el script lo pide, alguien armó una reversión: para, no es este caso.
 Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el script pueden verla.
+
+**Si el arreglo trae una migración, el `0319` es para ella** y `encender` va después, con el siguiente:
+
+1. La `0318` se une a `main` antes que el arreglo. Si no, su `supabase db push` se niega: la base tiene un número que ese código no conoce.
+2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste, borra ese archivo.
+3. En `tindivo-v2-apagar`, `git fetch origin && git merge origin/main`. Claude mira que el arreglo no cambie quién puede confirmar, y se arma así:
+   `node scripts/version-final-recuperacion.mjs armar encender 0320 --motorizados-renovados --revisada 0319`.
 
 Comprueba en el SQL Editor:
 

@@ -7,7 +7,7 @@
 # No toca ninguna base existente: crea dos contenedores suyos, SIN RED (ni internet, ni este PC, ni la pila local), con los
 # datos en memoria (tmpfs) y sin registro en disco. Al terminar, bien o mal, los borra. No hay opción para restaurar en otro sitio.
 #
-# Código 0 = restaurada y conciliada. Cualquier otro = la copia NO quedó probada.
+# Código 0 = base y archivos probados. 3 = SOLO la base: la copia no trae archivos. Cualquier otro = la copia NO quedó probada.
 # La misma puerta que copia.sh y verificar.sh: solo palabras reservadas antes de comprobar que bash arrancó con -p.
 _c0=''
 case "$-:${SHELLOPTS@a}" in
@@ -52,7 +52,7 @@ limpiar() {
     log "OJO: quedó un contenedor con datos: docker rm -f -v $ARCHIVOS $BASE"
     rc=1
   fi
-  [ "$rc" = 0 ] || log 'El ensayo NO terminó bien: esta copia no queda probada.'
+  [ "$rc" = 0 ] || [ "$rc" = 3 ] || log 'El ensayo NO terminó bien: esta copia no queda probada.'
   exit "$rc"
 }
 trap limpiar EXIT
@@ -61,13 +61,28 @@ trap 'exit 130' INT TERM
 INICIO=$(date +%s)
 paso '1. La copia'
 comprobar_herramientas
+# Un cierre a la fuerza (ventana matada, PC apagado a medias) no pasa por limpiar(): el contenedor sigue vivo con la copia abierta.
+VIEJOS="$(dk ps -a --filter label=tindivo-restauracion --format '{{.Names}}' | paste -sd' ' -)"
+if [ -n "$VIEJOS" ]; then
+  log 'OJO: de un ensayo anterior quedó la copia ABIERTA, con los datos de los clientes en claro. Si no hay otro ensayo corriendo ahora, bórrala con:'
+  log "  docker rm -f -v $VIEJOS"
+  fallo 'no se empieza otro ensayo hasta que esté borrado'
+fi
 [ ! -e "$CARPETA/INCOMPLETA.txt" ] || fallo 'esta copia quedó marcada como INCOMPLETA'
 [ -s "$CARPETA/SHA256SUMS" ] && [ -s "$CARPETA/1-base.tar.gpg" ] || fallo 'faltan SHA256SUMS o 1-base.tar.gpg'
 (cd "$CARPETA" && sha256sum -c SHA256SUMS >&2) || fallo 'algún archivo cifrado está dañado'
 [ ! -s "$CARPETA/2-storage.tar.gpg" ] || dk image inspect "$IMAGEN_STORAGE" >/dev/null 2>&1 ||
   fallo "falta la imagen de Storage. Bájala con: docker pull $IMAGEN_STORAGE"
+DESTINO="$(sed -nE 's/^destino: *(local|prod) .*/\1/p' "$CARPETA/RESUMEN.txt" 2>/dev/null || true)"
+SELLO="$(sed -nE 's/^tomada \(UTC\): *([0-9]{8}T[0-9]{6}Z).*/\1/p' "$CARPETA/RESUMEN.txt" 2>/dev/null || true)"
+[ -n "$DESTINO" ] && [ -n "$SELLO" ] || fallo 'RESUMEN.txt no dice de qué base es la copia o cuándo se tomó'
 PERMITIR=0
-grep -q '^destino: *local ' "$CARPETA/RESUMEN.txt" 2>/dev/null && PERMITIR=1
+case "$DESTINO" in
+  local) PERMITIR=1 DE_DONDE='copia LOCAL, de prueba: no cierra la casilla de A1' ;;
+  prod) DE_DONDE='copia de PRODUCCIÓN' ;;
+esac
+DE_DONDE="$DE_DONDE · tomada el $(TZ='<-05>5' date -d "${SELLO:0:4}-${SELLO:4:2}-${SELLO:6:2} ${SELLO:9:2}:${SELLO:11:2}Z" '+%d/%m/%Y a las %H:%M'), hora de Lima"
+log "$DE_DONDE"
 preparar_gpg
 pedir_clave una "$PERMITIR"
 
@@ -107,6 +122,7 @@ dentro conciliar
 dentro dinero
 
 paso '5. Archivos de Storage'
+N_ARCHIVOS=0
 if [ -s "$CARPETA/2-storage.tar.gpg" ]; then
   SERVICE_KEY='' AUTH_JWT_SECRET=''
   # Un secreto y una clave de servicio de usar y tirar: nada de la pila local ni de producción.
@@ -131,11 +147,20 @@ if [ -s "$CARPETA/2-storage.tar.gpg" ]; then
     sleep 1
   done
   descifrar <"$CARPETA/2-storage.tar.gpg" | dk exec -i "$ARCHIVOS" tar -xf - -C /archivos
-  dk exec -i "$ARCHIVOS" node --input-type=module - <"$AQUI/subir-storage.mjs" || fallo 'los archivos de Storage no quedaron iguales'
-  CON_ARCHIVOS='base y archivos'
+  # Los archivos tienen que ser los de ESTA base: la parte 2 lleva dentro la huella de la parte 1.
+  LISTA_1="$(dk exec "$BASE" sha256sum /copia/storage-objetos.jsonl | cut -c1-64)"
+  BASE_1="$(dk exec "$BASE" sha256sum /copia/MANIFEST.sha256 | cut -c1-64)"
+  N_ARCHIVOS="$(dk exec -i "$ARCHIVOS" node --input-type=module - "$LISTA_1" "$BASE_1" <"$AQUI/subir-storage.mjs")" || fallo 'los archivos de Storage no quedaron iguales'
 else
   log 'la copia no trae la parte 2: los archivos NO se prueban'
-  CON_ARCHIVOS='SOLO la base (la copia no trae los archivos)'
 fi
 
-paso "RESTAURACIÓN PROBADA: $CON_ARCHIVOS. Tardó $(($(date +%s) - INICIO)) s. Los contenedores se borran ahora."
+FALTAS="$(dk exec "$BASE" cat /copia/faltas.txt)"
+while IFS= read -r f; do [ -z "$f" ] || log "OJO, a la copia le falta: $(texto_falta_base "$f" || echo "$f")"; done <<<"$FALTAS"
+TARDO="Tardó $(($(date +%s) - INICIO)) s. Los contenedores se borran ahora."
+if [ "$N_ARCHIVOS" -gt 0 ]; then
+  paso "RESTAURACIÓN PROBADA: base y archivos ($N_ARCHIVOS) · $DE_DONDE. $TARDO"
+else
+  paso "SOLO la base: se restauró igual, pero no había ningún archivo que probar · $DE_DONDE. $TARDO"
+  exit 3
+fi

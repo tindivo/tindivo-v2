@@ -3,12 +3,13 @@
 # Entrada: /copia con el contenido de 1-base.tar.gpg ya descifrado (en memoria). Guía: Docs/operacion/copia-de-produccion.md §7.
 #
 #   restaurar   roles → extensiones → esquemas y datos
-#   conciliar   repite sobre lo restaurado las mismas consultas de la copia y compara archivo por archivo
+#   conciliar   saca de lo restaurado lo mismo que trae la copia y lo compara
+#   comparar    solo la comparación, con los archivos ya sacados (la usan las pruebas)
 #   dinero      totales de cargos y saldos (solo cifras)
 set -euo pipefail
 export LC_ALL=C
-cd /copia
-R=/copia/restaurado
+cd "${TINDIVO_DIR_COPIA:-/copia}"
+R="$PWD/restaurado"
 
 log() { printf '[restauracion] %s\n' "$*" >&2; }
 fallo() {
@@ -21,6 +22,13 @@ bd() { psql -X -q -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@"; }
 restaurar() {
   sha256sum -c MANIFEST.sha256 >/dev/null 2>&1 || fallo 'algún archivo no coincide con el manifiesto de la copia'
   mkdir -p "$R"
+  [ -e faltas.txt ] || fallo 'la copia no trae faltas.txt: es de unos guiones anteriores y no se puede saber qué le falta'
+  if [ -s faltas.txt ]; then
+    log 'OJO, la copia misma dice que le falta (faltas.txt):'
+    sed 's/^/   /' faltas.txt >&2
+  else
+    log 'faltas.txt: vacío, a la base no le falta nada'
+  fi
 
   # 1. Roles. Los de la plataforma ya existen en la imagen: ese es el único error admitido.
   psql -X -q -U supabase_admin -d postgres -f roles.sql >/dev/null 2>"$R/roles.err" || true
@@ -68,12 +76,31 @@ restaurar() {
 # Se compara con las MISMAS consultas que usó la copia: ensayar.sh las lee de su guion y las pasa en TINDIVO_CONSULTAS.
 # Y con el mismo usuario, `postgres`: con otro cambia cómo Postgres escribe las políticas (`auth.uid()` o `uid()`).
 conciliar() {
-  local W="$R" lista mal=0 f
+  local W="$R" lista s esquemas=()
   mkdir -p "$W/inventario"
   eval "$TINDIVO_CONSULTAS"
   lista="$(sed "s/.*/'&'/" esquemas-con-datos.txt | paste -sd, -)"
   { echo 'begin transaction isolation level repeatable read read only;'; sql_inventario "$lista"; echo 'commit;'; } |
     psql -X -q -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>"$R/inventario.err" || fallo 'no se pudieron repetir las consultas de la copia'
+
+  # Columnas, restricciones, índices y secuencias no están en el inventario, pero sí en el dump: pg_dump las escribió al
+  # sacar la copia. Se comparan esas definiciones con las que da lo restaurado; así sirve también para copias ya hechas.
+  while IFS= read -r s; do esquemas+=(--schema="$s"); done <esquemas-con-datos.txt
+  pg_restore --schema-only --file="$R/estructura-copia.sql" datos.dump 2>/dev/null || fallo 'no se pudo leer la estructura que trae la copia'
+  pg_dump -U supabase_admin -d postgres --schema-only "${esquemas[@]}" --file="$R/estructura-restaurada.sql" 2>/dev/null ||
+    fallo 'no se pudo leer la estructura restaurada'
+  { pg_restore --data-only --file=- datos.dump 2>/dev/null || echo ERROR; } | grep -E '^(SELECT pg_catalog\.setval\(|ERROR$)' | sort >"$R/secuencias-copia.txt" || true
+  { pg_dump -U supabase_admin -d postgres --data-only "${esquemas[@]}" 2>/dev/null || echo ERROR; } | grep -E '^(SELECT pg_catalog\.setval\(|ERROR$)' | sort >"$R/secuencias-restauradas.txt" || true
+  ! grep -qx ERROR "$R/secuencias-copia.txt" "$R/secuencias-restauradas.txt" || fallo 'no se pudieron leer las secuencias'
+  comparar
+}
+
+# Lo que no está no se da por bueno: si falta un archivo, o sale vacío, es un fallo.
+comparar() {
+  local W="$R" mal=0 f n tipo
+  for f in conteos.tsv esquemas-con-datos.txt; do
+    [ -s "$f" ] || fallo "la copia no trae $f: no hay con qué comparar"
+  done
 
   # Tablas: mismo conteo y misma suma de verificación de todas las filas.
   if cmp -s conteos.tsv "$W/conteos.tsv"; then
@@ -81,6 +108,7 @@ conciliar() {
   else
     mal=1
     log 'TABLAS DISTINTAS (filas en la copia → filas restauradas; con las mismas filas, cambió algún valor):'
+    [ -s "$W/conteos.tsv" ] || fallo 'no se contó nada en lo restaurado'
     awk -F'\t' '{ k = $1 "." $2 } NR == FNR { filas[k] = $3; suma[k] = $4; next }
       !(k in filas) { print "   " k ": no está en la copia"; next }
       filas[k] != $3 || suma[k] != $4 { print "   " k ": " filas[k] " → " $3 }
@@ -88,16 +116,45 @@ conciliar() {
       END { for (k in filas) print "   " k ": no se restauró" }' conteos.tsv "$W/conteos.tsv" >&2
   fi
 
-  # Estructura y permisos, solo de los esquemas de la copia. El orden dentro de una lista de permisos no importa.
+  # Inventario, solo de los esquemas de la copia. El orden dentro de una lista de permisos no importa.
   for f in politicas-rls disparadores permisos-relaciones permisos-columnas permisos-funciones storage-buckets storage-resumen migraciones; do
-    [ -e "inventario/$f.csv" ] || continue
-    if diff <(normalizar "inventario/$f.csv") <(normalizar "$W/inventario/$f.csv") >"$R/$f.diff" 2>&1; then
-      log "igual: $f"
+    [ -s "inventario/$f.csv" ] || fallo "la copia no trae inventario/$f.csv: eso no se puede comparar"
+    [ -s "$W/inventario/$f.csv" ] || fallo "lo restaurado no dio inventario/$f.csv: eso no se puede comparar"
+    normalizar "inventario/$f.csv" >"$R/$f.a"
+    normalizar "$W/inventario/$f.csv" >"$R/$f.b"
+    n="$(wc -l <"$R/$f.a")"
+    # Estas dos pueden estar vacías de verdad: ninguna columna con permiso propio, ningún archivo subido.
+    case "$f" in permisos-columnas | storage-resumen) ;; *) [ "$n" -gt 0 ] || fallo "inventario/$f.csv no trae ninguna fila: eso no se puede comparar" ;; esac
+    if diff "$R/$f.a" "$R/$f.b" >"$R/$f.diff"; then
+      log "igual: $f ($n)"
     else
       mal=1
       log "DISTINTO: $f ($(grep -cE '^[-+<>][^-+]' "$R/$f.diff" || true) líneas)"
     fi
   done
+
+  # Estructura: cada objeto con su definición.
+  bloques "$R/estructura-copia.sql" >"$R/estructura.a"
+  bloques "$R/estructura-restaurada.sql" >"$R/estructura.b"
+  for tipo in TABLE INDEX CONSTRAINT; do
+    [ "$(cuantos "$tipo" "$R/estructura.a")" -gt 0 ] || fallo "la copia no trae ningún $tipo: la estructura no se puede comparar"
+  done
+  if cmp -s "$R/estructura.a" "$R/estructura.b"; then
+    log "igual: estructura ($(cuantos TABLE "$R/estructura.a") tablas con sus columnas, $(cuantos '(FK |CHECK )?CONSTRAINT' "$R/estructura.a") restricciones, $(cuantos INDEX "$R/estructura.a") índices, $(cuantos SEQUENCE "$R/estructura.a") secuencias, $(wc -l <"$R/estructura.a") objetos en total)"
+  else
+    mal=1
+    log 'DISTINTA: estructura. Objetos que faltan, sobran o cambiaron:'
+    { diff "$R/estructura.a" "$R/estructura.b" || true; } | sed -nE 's/^[-+<>] ?-- Name: (.*); Type: ([^;]*); Schema: ([^;]*); .*/   \2 \3.\1/p' | sort -u | head -n 20 >&2
+  fi
+  for f in copia restauradas; do [ -e "$R/secuencias-$f.txt" ] || fallo 'no se leyó por dónde va cada secuencia'; done
+  if cmp -s "$R/secuencias-copia.txt" "$R/secuencias-restauradas.txt"; then
+    log "igual: por dónde va cada secuencia ($(wc -l <"$R/secuencias-copia.txt"))"
+  else
+    mal=1
+    log 'DISTINTO: por dónde va alguna secuencia'
+  fi
+
+  [ -e storage-objetos.jsonl ] || fallo 'la copia no trae storage-objetos.jsonl: no se sabe qué archivos hay'
   cmp -s storage-objetos.jsonl "$W/storage-objetos.jsonl" || {
     mal=1
     log 'DISTINTA: la lista de archivos de Storage'
@@ -105,6 +162,19 @@ conciliar() {
   [ "$mal" = 0 ] || fallo 'lo restaurado no es igual a la copia'
   log 'CONCILIADA: lo restaurado es igual a la copia'
 }
+
+# Un objeto por línea: su cabecera de pg_dump y su definición. Fuera, lo que no es un objeto y depende del orden, y lo que ya se
+# comparó con el inventario (permisos y políticas). Sin paréntesis: al volver a leer un CHECK, Postgres quita los que sobran
+# (`((a AND b) AND c)` pasa a `(a AND b AND c)`) y no es una diferencia.
+bloques() {
+  [ -s "$1" ] || return 0
+  awk 'function sale() { if (cab != "" && cab !~ /; Type: (ACL|POLICY);/) { gsub(/[()]/, "", cuerpo); print cab cuerpo } }
+    /^-- Name: .*; Type: .*; Schema: .*; Owner: / { sale(); cab = $0; cuerpo = ""; next }
+    /^$/ || /^--$/ || /^SET default_/ || /^\\(un)?restrict / || /^-- PostgreSQL database dump complete/ { next }
+    { cuerpo = cuerpo "\001" $0 }
+    END { sale() }' "$1" | sort
+}
+cuantos() { grep -cE "^-- Name: .*; Type: $1; Schema: " "$2" || true; }
 
 # Deja solo los esquemas de la copia, ordena cada lista de permisos {a,b,c} y trata igual «solo el dueño, con todo» escrito
 # y sin escribir: es el valor por defecto de Postgres, y pg_dump no lo escribe.
@@ -143,6 +213,6 @@ SQL
 }
 
 case "${1:-}" in
-  restaurar | conciliar | dinero) "$1" ;;
+  restaurar | conciliar | comparar | dinero) "$1" ;;
   *) fallo 'modo desconocido' ;;
 esac
