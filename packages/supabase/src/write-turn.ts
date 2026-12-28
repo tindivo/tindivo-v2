@@ -31,7 +31,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  * Solo se marca con el candado de ese turno en la mano. Por eso, si el candado está libre, la marca es de una pestaña que
  * murió, y quien lo toma la puede quitar.
  *
- * `SETTLE_MS` no está medido en un navegador de verdad: si una cookie tardara más en verse, volvería la ventana.
+ * Si una cookie tardara más que `SETTLE_MS` en verse, volvería la ventana. Medido en Chromium 151 de Playwright, sin
+ * ventana y entre procesos distintos (600 muestras por caso): 2,7 ms como mucho sin carga, y 4,8 ms con CPU, red y
+ * cookies a tope. Sin medir: Android, Safari, Firefox y Chrome con ventana.
  *
  * El turno y las marcas van en cookies de sesión porque se leen al momento desde cualquier pestaña; `localStorage`, no.
  *

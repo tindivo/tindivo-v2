@@ -32,7 +32,8 @@ let sesiones = 0
 let logout: () => Response | Promise<Response> = () => new Response(null, { status: 204 })
 let llegaron: string[] = []
 
-function entra(id: string) {
+/** Deja su sesión en las cookies, como hace otra pestaña: esta aún no se enteró. */
+function guarda(id: string) {
   const exp = Math.floor(Date.now() / 1000) + 3600
   const datos = b64({ sub: id, session_id: `s${++sesiones}`, exp })
   const sesion = {
@@ -45,6 +46,9 @@ function entra(id: string) {
   }
   // biome-ignore lint/suspicious/noDocumentCookie: es donde la guarda la librería.
   document.cookie = `${CLAVE}=base64-${b64(sesion)}; path=/`
+}
+function entra(id: string) {
+  guarda(id)
   bindSessionOwner(id)
 }
 
@@ -100,4 +104,15 @@ it.each([
   } finally {
     contesta(new Response(null, { status: 500 }))
   }
+})
+
+it.each([
+  ['«Cerrar sesión»', () => signOutThisDevice(async () => {})],
+  ['«en todos»', signOutEverywhereDevice],
+])('%s: entró otra cuenta y esta pestaña aún no se enteró: no se avisa de lo ajeno', async (_c, salir) => {
+  logout = () => {
+    guarda('moto-b')
+    return new Response(null, { status: 500 })
+  }
+  expect(await salir()).toBe('stale')
 })
