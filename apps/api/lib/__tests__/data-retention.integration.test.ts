@@ -58,6 +58,7 @@ const FUNCIONES = [
   'purge_old_phone_restrictions',
   'anonymize_old_customer_incidents',
   'retention_report_due',
+  'retention_refund_open',
   'list_report_retention_due',
   'report_retention_apply',
   'retention_cash_cutoff',
