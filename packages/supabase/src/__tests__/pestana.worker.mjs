@@ -116,10 +116,13 @@ Object.defineProperty(globalThis, 'navigator', { value: { locks: { request } } }
 
 // Las esperas de más de 30 s van diez veces más rápido, para no alargar las pruebas.
 const reloj = globalThis.setTimeout
-globalThis.setTimeout = (f, ms, ...resto) => reloj(f, ms > 30_000 ? ms / 10 : ms, ...resto)
+let prisa = 10
+globalThis.setTimeout = (f, ms, ...resto) => reloj(f, ms > 30_000 ? ms / prisa : ms, ...resto)
 
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
 let veces = 0
+let logoutTarda = 0
+let rechaza = false
 function sesionDe(cuenta, id = `${cuenta}-${process.hrtime.bigint()}`) {
   const exp = Math.floor(Date.now() / 1000) + 3600 + veces++
   const datos = b64({ sub: cuenta, session_id: id, exp })
@@ -134,11 +137,15 @@ function sesionDe(cuenta, id = `${cuenta}-${process.hrtime.bigint()}`) {
 }
 globalThis.fetch = async (entrada, init) => {
   const url = new URL(entrada)
-  if (url.pathname.endsWith('/logout')) return new Response(null, { status: 204 })
+  if (url.pathname.endsWith('/logout')) {
+    await new Promise((r) => reloj(r, logoutTarda))
+    return new Response(null, { status: 204 })
+  }
   const cuerpo = JSON.parse(String(init.body))
   if (url.searchParams.get('grant_type') === 'password') {
     return Response.json(sesionDe(cuerpo.email))
   }
+  if (rechaza) return Response.json({ code: 'refresh_token_not_found' }, { status: 400 })
   const id = cuerpo.refresh_token.split('|')[0]
   return Response.json(sesionDe(id.slice(0, id.lastIndexOf('-')), id))
 }
@@ -172,6 +179,21 @@ const ordenes = {
   renovar: async () => {
     const { data, error } = await auth.refreshSession()
     return { quien: data.session?.user.id ?? null, error: error?.name ?? null }
+  },
+  /** Dos a la vez con el mismo token, como cuando coinciden un clic y volver a la pestaña. */
+  renovarDos: async () => {
+    const token = (await auth.getSession()).data.session.refresh_token
+    const dos = await Promise.all([auth._callRefreshToken(token), auth._callRefreshToken(token)])
+    return dos.map((r) => r.error?.status ?? null)
+  },
+  logoutTarda: async (ms) => {
+    logoutTarda = Number(ms)
+  },
+  sinPrisa: async () => {
+    prisa = 1
+  },
+  rechazar: async () => {
+    rechaza = true
   },
   quien: async () => (await auth.getSession()).data.session?.user.id ?? null,
   ultimoAviso: async () => eventos.at(-1),

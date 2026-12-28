@@ -184,6 +184,8 @@ describe.each([
   })
 
   it('si el cierre falla y sigue dentro, recupera sus avisos sin esperar al siguiente sondeo', async () => {
+    const aviso = vi.fn()
+    vi.stubGlobal('alert', aviso)
     await abrir()
     fireEvent.click(screen.getByRole('button', { name: boton }))
     await vi.waitFor(() => expect(salir).toHaveBeenCalled())
@@ -192,6 +194,11 @@ describe.each([
     await vi.waitFor(() => expect(cuantas('POST')).toBe(1))
     expect(suscrita).toBe(true)
     expect(replace).not.toHaveBeenCalled()
+    expect(aviso.mock.calls).toEqual(
+      boton.test('Cerrar sesión')
+        ? [['No se pudo cerrar la sesión. Revisa tu conexión e intenta de nuevo.']]
+        : [['No se pudo completar. Revisa tu conexión e intenta de nuevo.']],
+    )
   })
 })
 

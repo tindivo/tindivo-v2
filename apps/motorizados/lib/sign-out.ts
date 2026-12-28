@@ -1,7 +1,7 @@
-import { signOutEverywhere, signOutLocal } from '@tindivo/supabase'
+import { savedAccount, signOutEverywhere, signOutLocal } from '@tindivo/supabase'
 import { dropLocalPushSubscription } from '@tindivo/ui'
 import { api, StaleSessionError } from '@/lib/api'
-import { sessionOwner } from '@/lib/session-scope'
+import { sessionEpoch, sessionOwner } from '@/lib/session-scope'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 import { captureTouch, signerForTouch, type Touch } from '@/lib/transitions'
 
@@ -22,6 +22,18 @@ async function stillSameAccount(touch: Touch): Promise<boolean> {
 }
 
 /**
+ * Tras un cierre fallido: ¿entró otra cuenta? Se mira sin esperar. `getSession()` haría cola detrás de un `/logout` que
+ * sigue sin contestar (otra pestaña le quitó el candado a auth-js), y quien pulsó no vería ningún aviso.
+ */
+function otherAccountIn(touch: Touch): boolean {
+  const saved = savedAccount(getSupabaseBrowser())
+  return (
+    sessionEpoch() !== touch.epoch ||
+    (saved !== null && touch.owner !== null && saved !== touch.owner)
+  )
+}
+
+/**
  * «Cerrar sesión» en ESTE dispositivo: primero la baja del push (`dropPush`), después la sesión.
  *
  * La identidad se fija al pulsar. Si durante la baja entró otra cuenta, no se cierra nada: `signOutLocal` actúa sobre
@@ -39,7 +51,7 @@ export async function signOutThisDevice(dropPush: () => Promise<unknown>): Promi
   // Se dice quién pulsó: si otra cuenta entra mientras responde el servidor, su sesión no se borra (CAX-D-008).
   const { error } = await signOutLocal(getSupabaseBrowser(), touch.owner)
   // Si entró otra cuenta mientras respondía, el aviso saldría en su pantalla: es `stale`.
-  if (error) return (await stillSameAccount(touch)) ? 'error' : 'stale'
+  if (error) return otherAccountIn(touch) ? 'stale' : 'error'
   return 'ok'
 }
 
@@ -108,7 +120,7 @@ export async function signOutEverywhereDevice(): Promise<SignOutResult> {
   // servidor rechazó el cierre y aquí ya se salió (`global_sign_out_unconfirmed`, CAX-D-014).
   const { error } = await signOutEverywhere(getSupabaseBrowser(), touch.owner)
   if (error) {
-    if (!(await stillSameAccount(touch)) && sessionOwner() !== null) return 'stale'
+    if (otherAccountIn(touch) && sessionOwner() !== null) return 'stale'
     throw error
   }
   return 'ok'

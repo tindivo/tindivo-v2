@@ -252,3 +252,59 @@ it('la congelan a mitad de renovar: salir desde otra pestaña avisa del fallo, y
   expect(guardada()).toBeNull()
   expect(await a.pide('ultimoAviso')).toBeNull()
 })
+
+it('el servidor rechaza la renovación con otra congelada a medio escribir: nadie se queda esperando ni cree que salió', {
+  timeout: 40_000,
+}, async () => {
+  const a = await abrirPestana()
+  const b = await abrirPestana()
+  expect(await a.pide('entrar', 'cajera-a')).toBeNull()
+  const congelada = a.pararAlEscribir()
+  const deA = a.pide('renovar')
+  await congelada()
+
+  await b.pide('rechazar')
+  expect(await b.pide('renovarDos')).toEqual([400, 400])
+  expect(guardada()).toBe('cajera-a')
+  expect(await b.pide('ultimoAviso')).toBe('cajera-a')
+
+  a.despertar()
+  await deA
+  expect(await a.pide('quien')).toBe('cajera-a')
+})
+
+it('la pestaña que tarda en salir está despierta: la otra la espera y no le quita el candado de auth-js', {
+  timeout: 40_000,
+}, async () => {
+  const a = await abrirPestana()
+  const b = await abrirPestana()
+  await b.pide('sinPrisa')
+  expect(await a.pide('entrar', 'cajera-a')).toBeNull()
+  await a.pide('logoutTarda', '7000')
+  const deA = a.pide('salirDeAqui', 'cajera-a')
+  await unRato()
+  expect(await b.pide('quien')).toBeNull()
+  expect(await deA).toBeNull()
+})
+
+it('la que tarda en salir pierde el candado de auth-js: se le dice que no se pudo, no se lanza', {
+  timeout: 40_000,
+}, async () => {
+  const a = await abrirPestana()
+  const b = await abrirPestana()
+  await a.pide('logoutTarda', '5000')
+  expect(await a.pide('entrar', 'cajera-a')).toBeNull()
+  const deA = a.pide('salirDeAqui', 'cajera-a')
+  await unRato()
+  expect(await b.pide('quien')).toBe('cajera-a')
+  expect(await deA).toBe(409)
+
+  // Lo suyo sigue en marcha: quien sabe releer la sesión dice lo que acabó pasando.
+  while (guardada()) await unRato()
+  expect(await a.pide('entrar', 'cajera-a')).toBeNull()
+  const otraVez = a.pide('salir', 'cajera-a')
+  await unRato()
+  expect(await b.pide('quien')).toBe('cajera-a')
+  expect(await otraVez).toBe('ok')
+  expect(guardada()).toBeNull()
+})

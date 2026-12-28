@@ -183,11 +183,6 @@ export function createSessionGuard(
   const stored = () => remember(storedSession(storageKey))
 
   const turn = createWriteTurn(storageKey)
-  /** Si no se pudo escribir porque otra pestaña está congelada a mitad, no se tocó nada: se puede repetir. */
-  const alone = (task: (late: boolean) => void) =>
-    turn(task).catch((e) => {
-      throw e instanceof WriteStuckError ? notWritten(503) : e
-    })
 
   const protectStorage = (storage: AuthInternals['storage']) => {
     const getItem = storage.getItem.bind(storage)
@@ -206,7 +201,7 @@ export function createSessionGuard(
       const login = loginId(next)
       const isNew = !login || !known.has(login)
       const before = sessionId(stored())
-      return alone((late) => {
+      return turn((late) => {
         const now = stored()
         // Un ingreso trae una sesión nunca vista y se guarda, salvo que se quedara congelado y entrara otra cuenta. Lo
         // demás (un refresco, unos datos cambiados) continúa la suya: si ya no está, ni pisa a quien entró ni la revive.
@@ -219,16 +214,23 @@ export function createSessionGuard(
         writeCookies(storageKey, value)
         // Se relee antes de soltar el turno, para que la escritura ya esté donde la leen las otras pestañas.
         stored()
+      }).catch((e) => {
+        // Otra pestaña está congelada a mitad de escribir. No se tocó nada: se puede repetir.
+        throw e instanceof WriteStuckError ? notWritten(503) : e
       })
     }
 
     storage.removeItem = (key) => {
       if (key !== storageKey) return removeItem(key)
-      return alone(() => {
+      return turn(() => {
         const now = stored()
         if (now && !closed.has(sessionId(now) ?? '') && !closed.has(now.refresh_token)) return
         writeCookies(storageKey, null)
         stored()
+      }).catch((e) => {
+        // Aquí no se lanza: auth-js dejaría colgado a quien espera la misma renovación. La sesión sigue guardada, y eso
+        // es lo que miran el aviso de abajo (no dice que se salió) y `sign-out-local.ts`.
+        if (!(e instanceof WriteStuckError)) throw e
       })
     }
   }

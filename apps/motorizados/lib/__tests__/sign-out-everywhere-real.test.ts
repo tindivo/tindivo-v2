@@ -2,22 +2,34 @@
 import { stringToBase64URL } from '@supabase/ssr'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bindSessionOwner, resetSessionScopeForTests } from '@/lib/session-scope'
-import { signOutEverywhereDevice } from '@/lib/sign-out'
+import { signOutEverywhereDevice, signOutThisDevice } from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 /**
  * «Perdí mi teléfono» con `@supabase/auth-js` de verdad (CAX-D-014): la librería se calla el 401, 403 o 404 de
  * `/logout`. `/perfil` solo navega con `ok`; si esto lanza, avisa. Aquí se simulan la red y las cookies.
  */
-vi.hoisted(() => {
+const candado = vi.hoisted(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://auth.test'
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon'
+  /** Los Web Locks, siempre libres. `quitar`: otra pestaña se cansa de esperar y le quita el suyo a auth-js. */
+  const candado = { quitar: () => {} }
+  const request = (name: string, _o: unknown, tarea: (l: { name: string }) => unknown) => {
+    const robado = new Promise((_, falla) => {
+      if (name.startsWith('lock:')) {
+        candado.quitar = () => falla(new DOMException('robado', 'AbortError'))
+      }
+    })
+    return Promise.race([tarea({ name }), robado])
+  }
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+  return candado
 })
 
 const CLAVE = 'tindivo-driver-auth'
 const b64 = (o: unknown) => stringToBase64URL(JSON.stringify(o))
 let sesiones = 0
-let logout: () => Response = () => new Response(null, { status: 204 })
+let logout: () => Response | Promise<Response> = () => new Response(null, { status: 204 })
 let llegaron: string[] = []
 
 function entra(id: string) {
@@ -67,4 +79,25 @@ it.each([
     code: 'global_sign_out_unconfirmed',
   })
   expect(llegaron.at(-1)).toBe('POST /auth/v1/logout?scope=global')
+})
+
+it.each([
+  ['«Cerrar sesión»', () => signOutThisDevice(async () => {})],
+  ['«en todos»', signOutEverywhereDevice],
+])('%s: `/logout` no contesta y otra pestaña le quita el candado: avisa, no se queda esperando', async (_c, salir) => {
+  let contesta = (_r: Response) => {}
+  logout = () =>
+    new Promise((r) => {
+      contesta = r
+    })
+  const salida = salir().catch(() => 'lanza, y la página avisa')
+  await vi.waitFor(() => expect(llegaron.at(-1)).toContain('/logout'))
+  candado.quitar()
+  try {
+    expect(
+      await Promise.race([salida, new Promise((r) => setTimeout(r, 1_000, 'espera'))]),
+    ).toMatch(/^(error|lanza, y la página avisa)$/)
+  } finally {
+    contesta(new Response(null, { status: 500 }))
+  }
 })
