@@ -68,6 +68,8 @@ export function useCreateOrder() {
   const attemptRef = useRef<Attempt | null>(null)
   /** El recordatorio de otro envío que este formulario acaba de dejar: su propio aviso ya pidió mirar Pedidos. */
   const toldRef = useRef<Reminder | null>(null)
+  /** El envío de otro formulario, quizá de otro celular, por el que este ya preguntó (`beginAttempt`). */
+  const askedRef = useRef<Reminder | null>(null)
   /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
   const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
   const askedAtRef = useRef(0)
@@ -139,8 +141,15 @@ export function useCreateOrder() {
       if (sessionOwner() === account) void refetchOrders({ force: true })
     }
 
-    const attempt = beginAttempt(account, orderPayload, attemptRef.current, toldRef.current)
-    if (!attempt) {
+    const attempt = beginAttempt(
+      account,
+      orderPayload,
+      attemptRef.current,
+      toldRef.current,
+      askedRef.current,
+    )
+    if ('ask' in attempt) {
+      askedRef.current = attempt.ask
       avisar(
         'Hay un envío anterior que no sabemos si entró. Revísalo en Pedidos antes de seguir. Solo si este es otro pedido, vuelve a tocar el botón.',
       )

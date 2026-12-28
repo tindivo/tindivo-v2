@@ -63,8 +63,9 @@ const nameOf = (account: string | null, key: string) => `${PREFIX}:${account}:${
 
 /**
  * FNV-1a de 32 bits, con la clave delante: la misma dirección en dos pedidos no da la misma huella. Sin el celular, dos
- * pedidos que solo difieren en él comparten clave: si el primero entró, el servidor responde conflicto y el panel avisa;
- * si no entró, el segundo se crea con ella y el recordatorio del primero se conserva (`mayBeOther`).
+ * pedidos que solo difieren en él coinciden: por eso, desde otro formulario, se avisa antes de reutilizar la clave
+ * (`beginAttempt`). Si la cajera sigue, y el primero entró, el servidor responde conflicto y no crea nada; si no entró, el
+ * segundo se crea con ella y el recordatorio del primero se conserva (`mayBeOther`).
  */
 function fingerprint(key: string, body: unknown): string {
   let hash = 0x811c9dc5
@@ -158,8 +159,13 @@ function parse(raw: string | null): Stored | null {
  * formulario: es la misma intención aunque la cajera corrija los datos. En un formulario nuevo, los mismos datos que un
  * envío sin confirmar son su reintento.
  *
- * Devuelve `null` si hay OTRO envío sin confirmar con otros datos: puede ser este mismo pedido escrito distinto, así que
- * no se envía y lo decide la cajera. Solo se pregunta una vez; ese envío conserva su clave.
+ * Devuelve `{ ask }` si no se envía y lo decide la cajera. Hay dos casos:
+ *
+ * - `null`: hay OTRO envío sin confirmar con otros datos, que puede ser este mismo pedido escrito distinto. Solo se
+ *   pregunta una vez; ese envío conserva su clave.
+ * - un recordatorio: la huella coincide con un envío de otro formulario y no consta que sea idéntico, porque el celular no
+ *   está en ella (CAX-D-006). Se pregunta en cada formulario. `asked` es esa respuesta: si el mismo formulario insiste con
+ *   los mismos datos, sale con la clave de aquel, que nunca crea dos.
  *
  * `told` es el recordatorio que acaba de dejar este formulario junto con un aviso que ya pide mirar Pedidos: con los
  * mismos datos no se pregunta otra vez. Queda para el siguiente pedido.
@@ -169,11 +175,21 @@ export function beginAttempt(
   body: Body,
   previous: Attempt | null,
   told: Reminder | null = null,
-): Attempt | null {
+  asked: Reminder | null = null,
+): Attempt | { ask: Reminder | null } {
   const pending = pendingOf(account)
-  let key =
-    previous?.key ?? [...pending].find(([k, s]) => s.sums.includes(fingerprint(k, body)))?.[0]
+  let key = previous?.key
   let oldAt: number | undefined
+
+  if (!key) {
+    const matches = [...pending].filter(([k, s]) => s.sums.includes(fingerprint(k, body)))
+    const isKnown = (k: string) => sentHere.get(k)?.some((s) => isSame(s, body)) === true
+    // Entre varios que coinciden, primero el que consta que es este mismo.
+    key = (matches.find(([k]) => isKnown(k)) ?? matches[0])?.[0]
+    if (key && !isKnown(key) && !(asked?.key === key && isSame(asked.body, body))) {
+      return { ask: { key, body } }
+    }
+  }
 
   if (!key) {
     const doubtful = [...pending].filter(
@@ -183,7 +199,7 @@ export function beginAttempt(
         (s.state === 'unsure' || (s.state === 'sending' && Date.now() - s.at >= IN_FLIGHT_MS)),
     )
     for (const [k, s] of doubtful) save(account, k, { ...s, state: 'asked' })
-    if (doubtful.length > 0) return null
+    if (doubtful.length > 0) return { ask: null }
     const old = oldKey(account)
     if (old && !pending.has(old.key)) {
       key = old.key

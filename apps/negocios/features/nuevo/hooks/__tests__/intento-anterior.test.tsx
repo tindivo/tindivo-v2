@@ -121,6 +121,14 @@ async function enviar(form: ReturnType<typeof abrir>, extra: Partial<typeof pedi
 }
 /** El rato que se tarda en leer un aviso: antes, otro toque no cuenta. */
 const leer = () => vi.setSystemTime(Date.now() + 2_000)
+/** Otro formulario que coincide con un envío pendiente, quizá de otro celular: pregunta sin enviar, y el otro toque sale. */
+async function pasarAviso(form: ReturnType<typeof abrir>, extra: Partial<typeof pedido> = {}) {
+  const antes = post.mock.calls.length
+  expect(await enviar(form, extra)).toContain('no sabemos si entró')
+  expect(post).toHaveBeenCalledTimes(antes)
+  leer()
+  return enviar(form, extra)
+}
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -247,7 +255,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(abrir())
     await seguir()
-    expect(await enviar(abrir(), OTRO)).toBeNull()
+    expect(await pasarAviso(abrir(), OTRO)).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654002'])
 
     // El primero se vuelve a escribir, o va otro distinto: el panel lo dice antes de enviar, una sola vez.
@@ -265,6 +273,8 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(abrir())
     const form = abrir()
+    expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
+    leer()
     corte = 'ida'
     await enviar(form, OTRO)
     expect(await enviar(form, OTRO)).toBeNull()
@@ -280,12 +290,14 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(abrir())
     const form = abrir()
+    expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
+    leer()
     corte = 'vuelta'
     await enviar(form, OTRO)
     vi.setSystemTime(Date.now() + espera)
     if (donde === 'pestana') await otraPestana()
     const reintento = donde === 'mismo' ? form : abrir()
-    const error = await enviar(reintento, OTRO)
+    const error = await (donde === 'mismo' ? enviar : pasarAviso)(reintento, OTRO)
     expect(error ?? '').toContain(espera ? 'Un pedido igual ya quedó registrado' : '')
     if (espera) {
       // Era otro igual, y ya se le pidió mirar Pedidos: se crea sin preguntar de nuevo.
@@ -300,6 +312,8 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(abrir())
     const form = abrir()
+    expect(await enviar(form, OTRO)).toContain('no sabemos si entró')
+    leer()
     corte = 'vuelta'
     await enviar(form, OTRO)
     const corregido = { ...OTRO, amount: '35' }
@@ -314,18 +328,24 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
   it('el segundo se cortó y se vuelve al primero, que se crea: el recordatorio del segundo sigue', async () => {
     corte = 'ida'
     await enviar(abrir())
+    const segundo = abrir()
+    expect(await enviar(segundo, OTRO)).toContain('no sabemos si entró')
+    leer()
     corte = 'ida'
-    await enviar(abrir(), OTRO)
+    await enviar(segundo, OTRO)
     expect(await enviar(abrir())).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654001'])
     expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
   })
 
-  it('un solo pedido, reintentado desde otra pestaña cuando ya había entrado: sin avisos después (control)', async () => {
+  it('un solo pedido, reintentado desde otra pestaña cuando ya había entrado: pregunta una vez, no crea otro y no quedan avisos', async () => {
     corte = 'vuelta'
     await enviar(abrir())
     await otraPestana()
-    expect(await enviar(abrir())).toBeNull()
+    // La pestaña nueva no sabe qué celular llevaba aquel: pregunta, y sale con su clave.
+    expect(await pasarAviso(abrir())).toBeNull()
+    expect(post.mock.calls[1]?.[2]).toBe(post.mock.calls[0]?.[2])
+    expect(creados).toHaveLength(1)
     expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
   })
 
@@ -335,7 +355,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     sinClave = ['Vecina']
     const form = abrir()
     // El texto lo pone el panel o, desde CAX-B-006, el servidor.
-    expect(await enviar(form, OTRO)).toMatch(/ya quedó registrado|Ya hay un pedido reciente/)
+    expect(await pasarAviso(form, OTRO)).toMatch(/ya quedó registrado|Ya hay un pedido reciente/)
     leer()
     expect(await enviar(form, OTRO)).toBeNull()
     expect(creados.map((c) => c.celular)).toEqual(['987654002'])
@@ -347,7 +367,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     await enviar(abrir())
     sinClave = ['Vecina']
     const form = abrir()
-    await enviar(form, OTRO)
+    await pasarAviso(form, OTRO)
     leer()
     expect(await enviar(form, { name: 'Un tercero', phone: '911111111' })).toContain(
       'no sabemos si entró',
@@ -359,7 +379,7 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(abrir())
     sinClave = ['Vecina']
-    await enviar(abrir(), OTRO)
+    await pasarAviso(abrir(), OTRO)
     await otraPestana()
     expect(await enviar(abrir(), { name: 'Un tercero' })).toContain('no sabemos si entró')
   })
@@ -406,12 +426,28 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'vuelta'
     await enviar(abrir())
     const form = abrir()
-    expect(await enviar(form, OTRO)).toContain('ya quedó registrado')
+    expect(await pasarAviso(form, OTRO)).toContain('ya quedó registrado')
     expect(creados.map((c) => c.celular)).toEqual(['987654001'])
     // Ese 409, sin `previousShortId`, sí dice qué pasó con el primero: no queda nada pendiente.
     leer()
     expect(await enviar(form, OTRO)).toBeNull()
     expect(await enviar(abrir(), { name: 'Un tercero' })).toBeNull()
+  })
+
+  it('el aviso vale para esos datos y ese formulario: con otro celular, o en otro formulario, se vuelve a preguntar (CAX-D-006)', async () => {
+    corte = 'ida'
+    await enviar(abrir())
+    await otraPestana()
+    const form = abrir()
+    for (const phone of ['987654002', '987654003']) {
+      expect(await enviar(form, { phone })).toContain('no sabemos si entró')
+      leer()
+    }
+    expect(await enviar(abrir(), { phone: '987654003' })).toContain('no sabemos si entró')
+    expect(post).toHaveBeenCalledTimes(1)
+    leer()
+    expect(await enviar(form, { phone: '987654003' })).toBeNull()
+    expect(creados.map((c) => c.celular)).toEqual(['987654003'])
   })
 
   it('el mismo pedido, celular incluido, desde otro formulario de la pestaña: se crea sin dejar avisos (control)', async () => {
