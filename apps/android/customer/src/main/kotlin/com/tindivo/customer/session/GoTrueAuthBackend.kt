@@ -109,6 +109,8 @@ internal class GoTrueAuthBackend(
     // colgada, ve que el contador cambió y ya no publica ni borra nada de la cuenta anterior.
     private val epoch = AtomicInteger()
 
+    private val writer = SessionWriter(file, io)
+
     override suspend fun restore(): TokenSnapshot? {
         val startEpoch = epoch.get()
         return restoreFrom(startEpoch)
@@ -193,9 +195,13 @@ internal class GoTrueAuthBackend(
                 refreshSpent = current.refreshSpent,
                 termsAccepted = true,
             )
-        withContext(io) { file.write(json.encodeToString(accepted)) }
+        persist(accepted)
         replaceSession(accepted)
     }
+
+    private suspend fun persist(session: StoredSession) = writer.write(json.encodeToString(session))
+
+    override val writeInFlight: SessionWrite? get() = writer.inFlight
 
     private suspend fun save(
         session: StoredSession,
@@ -210,7 +216,7 @@ internal class GoTrueAuthBackend(
                 refreshSpent = spent,
                 termsAccepted = session.termsAccepted,
             )
-        withContext(io) { file.write(json.encodeToString(toWrite)) }
+        persist(toWrite)
     }
 
     /** `scope=local`: revoca solo la sesión de este aparato. Sin sesión no hay nada que revocar. */
@@ -347,7 +353,7 @@ internal class GoTrueAuthBackend(
                 termsAccepted = accepted,
             )
         if (!session.isComplete()) throw IOException("Auth devolvió una sesión incompleta")
-        withContext(io) { file.write(json.encodeToString(session)) }
+        persist(session)
         replaceSession(session)
         return session.toSnapshot()
     }

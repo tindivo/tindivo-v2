@@ -20,6 +20,15 @@ interface SessionFile {
 
     fun write(plain: String)
 
+    /**
+     * Como [write], pero deja de hacer efecto en cuanto [wanted] ya no vale: la persona cerró la sesión mientras el disco no
+     * respondía (C3-E-R1-02). No reemplaza lo guardado ni quita la nota de cierre pendiente.
+     */
+    fun write(
+        plain: String,
+        wanted: () -> Boolean,
+    ) = write(plain)
+
     /** Borra lo guardado; si no lo puede borrar, lo vacía (vale como sin sesión); si tampoco, lanza [IOException]. */
     fun delete()
 
@@ -98,12 +107,23 @@ class EncryptedSessionFile(
 
     override fun closePending(): Boolean = closeMarker.exists()
 
-    override fun write(plain: String) {
+    override fun write(plain: String) = write(plain) { true }
+
+    override fun write(
+        plain: String,
+        wanted: () -> Boolean,
+    ) {
         val encrypted = aead.encrypt(plain.toByteArray(Charsets.UTF_8), associatedData)
         // Se escribe en un temporal y se renombra: un corte a medias no deja un archivo cortado en lugar del bueno.
         val temp = File(file.parentFile, "${file.name}.tmp")
         temp.writeBytes(encrypted)
+        if (!wanted()) {
+            temp.delete()
+            return
+        }
         Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        // Se cerró mientras se escribía: la nota se queda, y quien llamó deshace lo escrito.
+        if (!wanted()) return
         // La sesión nueva reemplazó a la que quedó pendiente de cerrar: ya no hay nada que esa nota proteja. Si la
         // nota no se puede quitar el fallo sube: no se da por buena una entrada que el próximo arranque descartaría.
         Files.deleteIfExists(closeMarker.toPath())

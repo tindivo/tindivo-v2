@@ -53,6 +53,9 @@ internal interface AuthBackend {
     /** Le pregunta a Auth, con el token de [snapshot], si su cuenta sigue existiendo. Con plazo corto; no lanza por la red. */
     suspend fun askAccount(snapshot: TokenSnapshot): AccountAnswer
 
+    /** La escritura del archivo de la sesión que está en curso, o `null`: ver [SessionWrite]. */
+    val writeInFlight: SessionWrite? get() = null
+
     /** Borra la sesión del aparato. */
     suspend fun clear()
 

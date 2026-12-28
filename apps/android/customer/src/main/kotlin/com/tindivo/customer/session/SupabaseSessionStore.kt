@@ -39,6 +39,9 @@ private const val REFRESH_MARGIN_SECONDS = 60L
 /** Lo máximo que una llamada espera a que termine la restauración del archivo cifrado (Keystore y disco). */
 internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
 
+/** Cada cuánto mira quien quiere cerrar la sesión si una escritura del archivo sigue parada. */
+private const val STALL_CHECK_MILLIS = 5_000L
+
 /**
  * La sesión del cliente sobre Auth (CLI-7). Todo lo que cambia la sesión (restaurar, entrar, refrescar, salir) pasa
  * por UN [Mutex]: nunca hay dos llamadas a Auth a la vez, y como Auth rota el refresh token, dos refrescos
@@ -70,11 +73,12 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * nota) o unos 50 s si la restauración está bien y la revocación normal agota su callTimeout (20 s) antes de los dos
  * límites del borrado y la nota; más hasta 20 s si además se aplica en esa llamada la revocación de una sesión tardía.
  *
- * RIESGO RESIDUAL declarado: la escritura del archivo NO está acotada. El `callTimeout` de OkHttp solo cubre la llamada
- * HTTP, no `file.write` (ni la marca de «gastado» que [refresh] escribe antes de la red). Un disco que no responde al
- * escribir retiene el candado sin límite en [confirmTerms], [signInWithGoogle] y el refresco, y [signOut] queda detrás.
- * Se prefirió eso a abandonar la escritura: una escritura abandonada terminaría tarde y reescribiría una sesión que ya
- * se cerró o pisaría la de otra cuenta. La restauración colgada sí está resuelta; la escritura colgada, no.
+ * La escritura del archivo (entrar, confirmar los Términos, refrescar) NO tiene plazo mientras nadie quiera salir: el
+ * `callTimeout` de OkHttp solo cubre la llamada HTTP, y una escritura lenta sigue valiendo. Quien quiere cerrar ESA
+ * sesión no se queda detrás (C3-E-R1-02): si al mirar dos veces, con [stallCheckMillis] en medio, sigue parada la misma
+ * escritura, la corta ([SessionWrite]) y cierra. El cierre queda pendiente ([closePending]) con su nota en disco; la
+ * escritura cortada, al despertar, se deshace sola, y hasta entonces no se puede entrar: ni resucita la sesión ni pisa
+ * la siguiente. Suma como mucho dos esperas (unos 10 s) al peor caso de arriba.
  *
  * [scope] DEBE despachar de verdad (como `Dispatchers.Default`): nunca `Dispatchers.Unconfined` ni `Main.immediate`. La
  * E/S acotada de [boundedIo] arranca en ese alcance y quien llama sigue hasta instalar el plazo; con un despachador que
@@ -94,6 +98,7 @@ internal class SupabaseSessionStore(
     private val scope: CoroutineScope,
     private val publisher: CoroutineDispatcher,
     private val publishLock: SessionPublishLock = SessionPublishLock(),
+    private val stallCheckMillis: Long = STALL_CHECK_MILLIS,
 ) : SessionStore {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Unknown)
@@ -123,6 +128,10 @@ internal class SupabaseSessionStore(
     // TODAS las operaciones de E/S que se abandonaron por tiempo y pueden seguir vivas (borrado, destrucción de claves,
     // nota de cierre): entrar las espera todas, porque cualquiera terminaría tarde sobre el archivo de la sesión nueva.
     private val abandonedIo = ConcurrentLinkedQueue<Deferred<*>>()
+
+    // Se cortó una escritura y falta anotar el cierre: es la única E/S que [drop] lanza con otra abandonada viva, una vez.
+    @Volatile
+    private var noteOwed = false
 
     private val mutableClosePending = MutableStateFlow(false)
     override val closePending: StateFlow<Boolean> = mutableClosePending.asStateFlow()
@@ -249,7 +258,7 @@ internal class SupabaseSessionStore(
             mutex.withLock {
                 restoreOnce()
                 if (current?.userId?.equals(accountId, ignoreCase = true) != true) return@withLock false
-                // Sin acotar a propósito (ver el KDoc de la clase): una marca abandonada reescribiría después el archivo.
+                // Sin plazo mientras nadie quiera salir; si quien cierra la corta, lanza y la aceptación no cuenta.
                 backend.markTermsAccepted()
                 mutableTermsRequired.value = false
                 termsRestricted = false
@@ -265,7 +274,7 @@ internal class SupabaseSessionStore(
             // Salir no se puede negar: si la restauración no responde, se cierra lo que haya (nada en memoria) y, cuando
             // termine, su sesión se revoca en el servidor y se descarta (ver applyRestoration).
             if (!awaitRestoration()) discardLateRestoration = true
-            mutex.withLock {
+            withLockToClose {
                 restoreOnce()
                 try {
                     backend.signOut()
@@ -282,10 +291,10 @@ internal class SupabaseSessionStore(
     override suspend fun signOutIf(accountId: String): Boolean =
         withContext(NonCancellable) {
             if (!awaitRestoration()) return@withContext false
-            mutex.withLock {
+            withLockToClose(accountId) {
                 restoreOnce()
                 val owner = current?.userId
-                if (owner == null || !owner.equals(accountId, ignoreCase = true)) return@withLock false
+                if (owner == null || !owner.equals(accountId, ignoreCase = true)) return@withLockToClose false
                 try {
                     backend.signOut()
                 } catch (_: Exception) {
@@ -299,7 +308,7 @@ internal class SupabaseSessionStore(
     override suspend fun signOutLocally(accountId: String): Boolean =
         withContext(NonCancellable) {
             if (!awaitRestoration()) return@withContext false
-            mutex.withLock {
+            withLockToClose(accountId) {
                 restoreOnce()
                 if (current?.userId == accountId) {
                     drop()
@@ -320,6 +329,40 @@ internal class SupabaseSessionStore(
             }
         return question.takeUnless { it.expired }
     }
+
+    // El candado para cerrar: si lo retiene una escritura que no responde, la corta. Con [account], solo si la sesión abierta
+    // es la suya: cerrar la de otra cuenta no puede estropear la que está abierta, y espera.
+    private suspend fun <T> withLockToClose(
+        account: String? = null,
+        block: suspend () -> T,
+    ): T {
+        var seen: SessionWrite? = null
+        // Lo dice quien lo tomó, no el resultado del plazo: si vence justo al conseguirlo, el candado ya es de aquí y nadie
+        // más lo soltaría.
+        var locked = false
+        while (true) {
+            withTimeoutOrNull(stallCheckMillis) {
+                mutex.lock()
+                locked = true
+            }
+            if (locked) break
+            val write = backend.writeInFlight
+            if (write != null && write === seen && isOpen(account)) {
+                abandonedIo.add(write.job)
+                noteOwed = true
+                write.cut()
+            }
+            seen = write
+        }
+        return try {
+            block()
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private fun isOpen(account: String?): Boolean =
+        account == null || publishLock.withLock { current }?.userId.equals(account, ignoreCase = true)
 
     // Lo que leyó la restauración: la sesión guardada y si quedó un cierre pendiente. No toca el estado del almacén.
     private class RestoreOutcome(
@@ -475,6 +518,9 @@ internal class SupabaseSessionStore(
             withContext(NonCancellable) { adopt(backend.refresh()).accessToken }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SessionWriteStalledException) {
+            // La cortó quien está cerrando esta sesión, que espera el candado: él la revoca y la cierra.
+            null
         } catch (e: IOException) {
             if (e.neverReachedAuth()) {
                 // La petición nunca llegó a Auth: el refresh token no se gastó. Con el token vigente se sigue con él; ya
@@ -497,6 +543,8 @@ internal class SupabaseSessionStore(
             withContext(NonCancellable) { adopt(backend.refresh()).accessToken }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SessionWriteStalledException) {
+            null
         } catch (_: Exception) {
             drop()
             null
@@ -576,11 +624,13 @@ internal class SupabaseSessionStore(
             generation.incrementAndGet()
         }
         var cleared = false
-        // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente.
+        // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente. Tras
+        // cortar una escritura sí se deja la nota: sin ella, morir ahora restauraría la sesión en el próximo arranque.
         val busy = abandonedAlive()
         withContext(NonCancellable) {
-            if (busy) return@withContext
-            var attempts = 0
+            if (busy && !noteOwed) return@withContext
+            noteOwed = false
+            var attempts = if (busy) CLEAR_ATTEMPTS else 0
             while (!cleared && attempts < CLEAR_ATTEMPTS) {
                 attempts++
                 try {

@@ -15,15 +15,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * La E/S del archivo que se cuelga NUNCA puede terminar tarde sobre una sesión que ya cambió: la marca de la aceptación
- * no se abandona (corre bajo el candado), y todo borrado abandonado se espera antes de entrar.
+ * La E/S del archivo que se cuelga NUNCA puede terminar tarde sobre una sesión que ya cambió: una llamada al backend que
+ * no está escribiendo no se corta (las escrituras paradas, en `SessionStalledWriteTest`), y todo borrado abandonado se
+ * espera antes de entrar.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreAbandonedIoTest {
     private val past = RESTORE_TIMEOUT_MILLIS + 1
 
     @Test
-    fun `una marca de aceptacion colgada no se abandona y salir espera detras, sin que se reescriba lo cerrado`() =
+    fun `sin una escritura en curso que cortar, salir espera detras y no se reescribe lo cerrado`() =
         runTest {
             val gate = CompletableDeferred<Unit>()
             val backend =
