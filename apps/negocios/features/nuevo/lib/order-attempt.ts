@@ -20,7 +20,8 @@ import type { ManualOrderAttemptState } from '@tindivo/contracts'
  * |                                           |                        | contesta: con su clave, y queda un recordatorio |
  * | Otro pedido, desde otro formulario        | Se dice y se suelta    | Se avisa una vez; conserva su clave y se sigue  |
  * |                                           |                        | consultando. Si es del mismo cliente se pregunta|
- * |                                           |                        | y, si no contesta, se avisa una vez por datos   |
+ * |                                           |                        | y, si no contesta, se avisa una vez por datos.  |
+ * |                                           |                        | Si no se sabe de quién es, también, 6 minutos   |
  *
  * «No consta» no es «no entró»: la petición puede seguir en camino. Por eso lo que contesta la cajera decide la clave:
  *
@@ -40,8 +41,11 @@ const RETRY_WINDOW_MS = 10 * 60_000
 const IN_FLIGHT_MS = 20_000
 /** Antes de este rato, por uno ya avisado se consulta siempre. */
 const RECENT_MS = 24 * 60 * 60_000
-/** Más de lo que una petición puede seguir en camino. */
-const SETTLED_MS = 60_000
+/**
+ * Lo que una petición suele poder seguir en camino: los 15 s del navegador y los 5 minutos que una función sigue en marcha
+ * si nadie fija otra cosa. No es una garantía: el servidor no mira cuándo salió, solo que la sesión siga vigente.
+ */
+const SETTLED_MS = 6 * 60_000
 
 /**
  * `sending`: salió y no volvió respuesta. `unsure`: volvió un fallo que no dice si entró. `asked`: ya se avisó a la
@@ -62,6 +66,8 @@ interface Stored {
   turn?: number
   /** Ya se avisó y no va a entrar (`isClosed`): no se consulta más. Conserva su clave. */
   over?: true
+  /** El servidor rechazó su único envío sin mirarlo (401): no pudo entrar. */
+  refused?: true
 }
 
 export interface Attempt {
@@ -172,8 +178,6 @@ interface Local {
   asked?: Body
   /** Los datos ante los que ya se avisó de este pendiente: con los mismos no se repite. */
   warned?: Body[]
-  /** El servidor rechazó su único envío sin mirarlo (401): no pudo entrar. */
-  refused?: boolean
 }
 const local = new Map<string, Local>()
 
@@ -251,6 +255,9 @@ function match(key: string, { bodies, born, stored }: Pending, body: Body): 'yes
   return born && !stored.mixed ? 'no' : 'maybe'
 }
 
+/** Con esa clave viajó algo que esta pestaña no recuerda: se recargó, o salió desde otra. No se sabe de qué cliente era. */
+const isUnknown = ({ bodies, stored }: Pending) => bodies.length < stored.sums.length
+
 /** ¿Consta en esta pestaña que con esa clave viajó algo de este mismo cliente? Tras recargar no se sabe. */
 const isOfCustomer = ({ bodies }: Pending, body: Body) =>
   bodies.some((b) => isSameCustomer(b, body))
@@ -309,13 +316,8 @@ export interface FormMemory {
 /** Cuándo contestó el servidor por primera vez que un envío no consta, con el reloj de la pestaña: ese no salta. */
 const notFoundAt = new Map<string, number>()
 
-/**
- * ¿Consta ya que un pendiente avisado no va a entrar? La edad sola no basta: con la hora adelantada, uno que sigue en
- * camino parecería viejo. Hace falta que el servidor conteste dos veces que no consta, con un minuto real entre ambas.
- */
-function isClosed(name: string, { at, turn }: Stored, said: ServerSays): boolean {
-  if (said === 'notice') return true
-  if (said !== 'not_found' || Date.now() - at < RECENT_MS) return false
+/** ¿Pasó ya lo que puede seguir en camino desde la primera vez que no constó? Si vuelve a salir, se empieza otra vez. */
+function isSettled(name: string, { turn }: Stored): boolean {
   const sent = `${name}|${turn}`
   const now = performance.now()
   const first = notFoundAt.get(sent) ?? now
@@ -323,27 +325,35 @@ function isClosed(name: string, { at, turn }: Stored, said: ServerSays): boolean
   return now - first >= SETTLED_MS
 }
 
+/**
+ * ¿Consta ya que un pendiente avisado no va a entrar? La edad sola no basta: con la hora adelantada, uno que sigue en
+ * camino parecería viejo.
+ */
+function isClosed(name: string, stored: Stored, said: ServerSays): boolean {
+  if (said === 'notice') return true
+  return said === 'not_found' && isSettled(name, stored) && Date.now() - stored.at >= RECENT_MS
+}
+
 const isWarned = ({ warned }: Pending, body: Body) => warned?.some((b) => isSame(b, body)) === true
 
 /**
- * ¿Hay que avisar de un pendiente que no consta? La primera vez, siempre. Después, solo si no contesta y es del mismo
- * cliente: puede ser este pedido corregido. Una vez por datos.
+ * ¿Hay que avisar de un pendiente que no consta? La primera vez, siempre. Después, si puede ser este pedido corregido: es
+ * del mismo cliente y el servidor no contesta, o no se sabe de quién es y aún puede llegar. Una vez por datos.
+ *
+ * Sin saber de quién es no se pregunta «¿es el mismo?»: la cajera contestaría por el pedido que tiene en la cabeza, y con
+ * la clave de otro cliente ese otro se perdería sin que nadie lo dijera. El aviso no reutiliza ninguna clave.
  */
-function isToWarn(p: Pending, body: Body, said: ServerSays): boolean {
+function isToWarn(name: string, p: Pending, body: Body, said: ServerSays): boolean {
   if (isWarned(p, body)) return false
   if (p.stored.state !== 'asked') return true
-  const isSilent = said === 'unreachable' || said === 'unsupported'
-  return isSilent && !p.refused && isOfCustomer(p, body)
+  if (p.stored.refused) return false
+  if (said === 'not_found') return isUnknown(p) && !isSettled(name, p.stored)
+  return said !== 'notice' && isOfCustomer(p, body)
 }
 
-/** Se avisó de este pendiente ante `body`. Sin nada en memoria de él, basta lo guardado. */
-function warn(account: string | null, key: string, { bodies, warned = [] }: Pending, body: Body) {
-  patch(
-    account,
-    key,
-    { state: 'asked' },
-    bodies.length > 0 ? { warned: [...warned, body] } : undefined,
-  )
+/** Se avisó de este pendiente ante `body`. */
+function warn(account: string | null, key: string, { warned = [] }: Pending, body: Body) {
+  patch(account, key, { state: 'asked' }, { warned: [...warned, body] })
 }
 
 /** El del último envío. Las entradas del panel anterior no llevan orden: entre ellas, la más nueva. */
@@ -418,6 +428,11 @@ export async function beginAttempt(
     toAsk.length > 0 ? await Promise.all(toAsk.map(async (k) => [k, await ask(k)] as const)) : [],
   )
 
+  // El plazo cuenta desde la primera vez que no consta, se avise entonces o no.
+  for (const [k, p] of pending) {
+    if (says.get(k) === 'not_found') isSettled(nameOf(account, k), p.stored)
+  }
+
   const isMixed = (p: Pending) => p.stored.mixed === true
   // Un pedido que entró y se canceló está resuelto: lo que venga es nuevo. Si con esa clave viajaron varios, falta decirlo.
   for (const [k, p] of pending) {
@@ -444,7 +459,7 @@ export async function beginAttempt(
   const isOwnToAsk =
     previous !== null &&
     own !== undefined &&
-    !own.refused &&
+    !own.stored.refused &&
     !isSameOrder &&
     says.get(previous.key) === 'not_found'
   if (previous && own) {
@@ -511,7 +526,7 @@ export async function beginAttempt(
         says.get(k) === 'not_found' &&
         !isInFlight(p.stored) &&
         isOfCustomer(p, body) &&
-        !p.refused &&
+        !p.stored.refused &&
         !isWarned(p, body),
     ),
   )
@@ -533,7 +548,7 @@ export async function beginAttempt(
       if (isMixed(p)) isDoubt = true
       else if (said === 'created') isRegistered = true
       effects.push(() => releaseAttempt(account, k))
-    } else if (isToWarn(p, body, said)) {
+    } else if (isToWarn(nameOf(account, k), p, body, said)) {
       isDoubt = true
       effects.push(() => warn(account, k, p, body))
     } else if (isClosed(nameOf(account, k), p.stored, said)) {
@@ -612,7 +627,6 @@ function reuse(
       bodies: isNewBody ? [...bodies, body] : bodies,
       asked: undefined,
       warned: undefined,
-      refused: undefined,
     },
   )
   // Este formulario acaba de enviar estos mismos datos: es su reintento, por antigua que sea la clave.
@@ -638,7 +652,7 @@ export function keepAttempt(
   key: string,
   state: Exclude<State, 'sending'>,
 ): void {
-  patch(account, key, { state }, { refused: state === 'asked' })
+  patch(account, key, { state, refused: state === 'asked' || undefined })
 }
 
 /** Respuesta definitiva: este envío, y solo este, deja de estar pendiente. */

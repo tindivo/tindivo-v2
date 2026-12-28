@@ -493,10 +493,10 @@ describe('un pendiente ya avisado se sigue consultando', () => {
     pasaDeVerdad(25 * 60 * MIN)
     red.consulta = 'sin señal'
     expect(await enviar(abrir(), OTRO)).toBeNull()
-    pasaDeVerdad(2 * MIN)
+    pasaDeVerdad(6 * MIN)
     red.consulta = 'normal'
     expect(await enviar(abrir(), OTRO)).toBeNull()
-    pasaDeVerdad(2 * MIN)
+    pasaDeVerdad(6 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
     expect(red.consultas).toHaveLength(3)
     expect(await enviar(abrir(), OTRO)).toBeNull()
@@ -527,7 +527,7 @@ describe('un pendiente ya avisado se sigue consultando', () => {
     await avisado('ida')
     pasaDeVerdad(25 * 60 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
-    pasaDeVerdad(2 * MIN)
+    pasaDeVerdad(6 * MIN)
     red.corte = 'en camino'
     expect(await enviar(abrir(), X)).toContain(CORTE)
     const form = abrir()
@@ -541,7 +541,7 @@ describe('un pendiente ya avisado se sigue consultando', () => {
     await avisado('ida')
     pasaDeVerdad(25 * 60 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
-    pasaDeVerdad(2 * MIN)
+    pasaDeVerdad(6 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
     red.consultas = []
     expect(await enviar(abrir(), OTRO)).toBeNull()
@@ -945,8 +945,10 @@ describe('D · otro pedido en el mismo formulario que conserva dos de tres datos
     expect(creados()).toEqual([de(y)])
 
     await recargar()
-    // Ya se contestó por él: no se repite.
-    expect(await enviar(abrir(), OTRO)).toBeNull()
+    // Tras recargar ya no se sabe de quién era: se avisa, y sigue con su clave.
+    const siguiente = abrir()
+    expect(await enviar(siguiente, OTRO)).toContain(DUDA)
+    expect(await enviar(siguiente, OTRO)).toBeNull()
     expect(creados()).toEqual([de(y), de(OTRO)])
     expect(pendientes()).toEqual([clave])
     const otraVez = abrir()
@@ -1051,7 +1053,7 @@ describe('CAX-DE-003 · el reloj del equipo no hace olvidar una clave', () => {
 
   it.each([
     8, -8,
-  ])('el reloj salta %i días y va otro pedido: se dice una vez, y el primero conserva su clave', async (dias) => {
+  ])('el reloj salta %i días y va otro pedido: se dice, y el primero conserva su clave', async (dias) => {
     await cortado('ida')
     const clave = pendientes()[0]
     pasa(dias * 24 * 60 * MIN)
@@ -1059,7 +1061,6 @@ describe('CAX-DE-003 · el reloj del equipo no hace olvidar una clave', () => {
     const form = abrir()
     expect(await enviar(form, OTRO)).toContain(DUDA)
     expect(await enviar(form, OTRO)).toBeNull()
-    expect(await enviar(abrir(), { ...OTRO, amount: '12' })).toBeNull()
     expect(pendientes()).toEqual([clave])
   })
 })
@@ -1564,14 +1565,134 @@ it('«Es otro», y el viejo llega entre la consulta y el envío: están los dos,
   expect(creados()).toHaveLength(2)
 })
 
+describe('tras recargar o en otra pestaña no se sabe de quién era: el aviso se repite mientras aún pueda llegar', () => {
+  const X31 = { ...X, amount: '31' }
+  const TERCERO = { ...X, name: 'Tercero', phone: '922222222', reference: 'Otra' }
+  /** Lee el aviso, mira Pedidos, no está, e insiste. */
+  async function avisaYSale(form: Formulario, pedido: Pedido) {
+    expect(await enviar(form, pedido)).toContain(DUDA)
+    expect(await enviar(form, pedido)).toBeNull()
+  }
+  /** Vecina se corta, se recarga, y se avisa por ella al escribir a Don Pepe. */
+  async function recargado(corte: 'ida' | 'vuelta' | 'en camino' = 'en camino') {
+    await cortado(corte)
+    await recargar()
+    await avisaYSale(abrir(), OTRO)
+  }
+
+  it('Vecina con otro monto, con aquel aún en camino: avisa antes de crear otro', async () => {
+    await recargado()
+    expect(await enviar(abrir(), X31)).toContain(DUDA)
+    expect(creados()).toEqual([de(OTRO)])
+  })
+
+  it('se avisó antes de recargar: también', async () => {
+    await cortado('en camino')
+    const form = abrir()
+    await avisaYSale(form, OTRO)
+    await recargar()
+    expect(await enviar(abrir(), X31)).toContain(DUDA)
+  })
+
+  it('en otra pestaña: también', async () => {
+    await cortado('en camino')
+    vi.resetModules()
+    panel = await import('../use-create-order')
+    await avisaYSale(abrir(), OTRO)
+    expect(await enviar(abrir(), X31)).toContain(DUDA)
+  })
+
+  it('con los mismos datos se dice una vez, aunque se corte y se reintente en otro formulario', async () => {
+    await cortado('en camino')
+    await recargar()
+    const form = abrir()
+    expect(await enviar(form, OTRO)).toContain(DUDA)
+    red.corte = 'ida'
+    expect(await enviar(form, OTRO)).toContain(CORTE)
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+  })
+
+  it('a los 6 minutos del primer «no consta» se calla; que salte la hora del equipo no los cuenta', async () => {
+    await recargado('ida')
+    pasa(60 * MIN)
+    await avisaYSale(abrir(), X31)
+    pasaDeVerdad(6 * MIN)
+    expect(await enviar(abrir(), { ...X, amount: '32' })).toBeNull()
+  })
+
+  it('los 6 minutos cuentan desde el primer «no consta», aunque entonces se avisara por primera vez', async () => {
+    await cortado('ida')
+    await recargar()
+    // Lee el aviso y sale sin insistir.
+    expect(await enviar(abrir(), OTRO)).toContain(DUDA)
+    pasaDeVerdad(6 * MIN)
+    expect(await enviar(abrir(), X31)).toBeNull()
+  })
+
+  it('entra: se dice que ya quedó registrado, y no se repite más', async () => {
+    await recargado()
+    for (const llega of red.enCamino) llega()
+    const form = abrir()
+    expect(await enviar(form, X31)).toContain(REGISTRADO)
+    expect(await enviar(form, X31)).toBeNull()
+    expect(await enviar(abrir(), TERCERO)).toBeNull()
+  })
+
+  it('volvió a salir desde otra pestaña: los 6 minutos empiezan otra vez', async () => {
+    await recargado('ida')
+    pasaDeVerdad(6 * MIN)
+    const esta = panel
+    vi.resetModules()
+    panel = await import('../use-create-order')
+    const form = abrir()
+    expect(await enviar(form, X)).toContain(DUDA)
+    red.corte = 'en camino'
+    expect(await enviar(form, X)).toContain(CORTE)
+    panel = esta
+    await avisaYSale(abrir(), TERCERO)
+    expect(await enviar(abrir(), X31)).toContain(DUDA)
+  })
+
+  it('fue un 401, que no pudo entrar: tras recargar tampoco se avisa', async () => {
+    red.corte = '401'
+    expect(await enviar(abrir(), X)).not.toBeNull()
+    await recargar()
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    expect(await enviar(abrir(), X31)).toBeNull()
+  })
+
+  it('no se pierde ningún pedido: avisa, pero nunca sale con la clave de aquel', async () => {
+    await cortado('en camino')
+    const [clave] = pendientes()
+    await recargar()
+    // Don Pepe se rechaza, se recarga y se vuelve a escribir: «el anterior no entró» es verdad del suyo, no del de Vecina.
+    let form = abrir()
+    expect(await enviar(form, OTRO)).toContain(DUDA)
+    red.corte = '422'
+    expect(await enviar(form, OTRO)).toContain(RECHAZO)
+    await recargar()
+    form = abrir()
+    await avisaYSale(form, { ...OTRO, amount: '32' })
+    expect(red.salidas.slice(1).map((s) => s.clave)).not.toContain(clave)
+    for (const llega of red.enCamino) llega()
+    expect(creados()).toEqual([de({ ...OTRO, amount: '32' }), de(X)])
+    expect(await enviar(abrir(), TERCERO)).toContain(REGISTRADO)
+  })
+})
+
 /**
  * Una noche al azar, siempre la misma por semilla: dos clientes, cortes, rechazos, correcciones, formularios nuevos y
- * envíos que llegan tarde. La cajera contesta la verdad y, ante un aviso, mira Pedidos. Un pedido puede quedar doble si
+ * envíos que llegan tarde. Con recargas, los envíos llegan antes de 5 minutos y el servidor siempre contesta: fuera de
+ * ahí el aviso no llega a todo (DA-33). La cajera contesta la verdad y, ante un aviso, mira Pedidos. Un pedido puede quedar doble si
  * insiste, pero nunca sin que el panel se lo haya dicho en ese mismo toque.
  */
 it.each([
-  1, 2, 3,
-])('al azar (semilla %i): ningún pedido queda doble sin que se le dijera', async (semilla) => {
+  [1, ''],
+  [2, ''],
+  [3, ''],
+  [4, ', con recargas'],
+  [5, ', con recargas'],
+] as const)('al azar (semilla %i%s): ningún pedido queda doble sin que se le dijera', async (semilla, recargas) => {
   let azar = semilla
   /** Mulberry32. */
   const dado = () => {
@@ -1594,8 +1715,21 @@ it.each([
   let form = abrir()
   let ultima: Intencion | null = null
   let preguntas = 0
+  const salioA = new Map<() => void, number>()
 
   for (let turno = 0; turno < 200; turno++) {
+    for (const llega of red.enCamino) if (!salioA.has(llega)) salioA.set(llega, transcurrido)
+    if (recargas) {
+      for (const llega of [...red.enCamino]) {
+        if (transcurrido - (salioA.get(llega) ?? 0) < 4 * MIN) continue
+        red.enCamino.splice(red.enCamino.indexOf(llega), 1)
+        llega()
+      }
+      if (dado() < 0.1) {
+        await recargar()
+        form = abrir()
+      }
+    }
     if (red.enCamino.length > 0 && dado() < 0.2) {
       red.enCamino.splice(Math.floor(dado() * red.enCamino.length), 1)[0]?.()
     }
@@ -1611,7 +1745,7 @@ it.each([
     }
     ultima = esta
     red.corte = uno([null, null, null, 'ida', 'vuelta', 'en camino', 'en camino', '422'] as const)
-    red.consulta = dado() < 0.1 ? 'sin señal' : 'normal'
+    red.consulta = !recargas && dado() < 0.1 ? 'sin señal' : 'normal'
 
     const { salio } = esta
     let dicho = false
