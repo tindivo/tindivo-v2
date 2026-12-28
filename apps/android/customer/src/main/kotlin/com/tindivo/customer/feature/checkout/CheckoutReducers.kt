@@ -112,6 +112,7 @@ private enum class Reason(
     OutOfCoverage("out_of_coverage"),
     CashAmountInvalid("cash_amount_invalid"),
     PaymentBlocked("payment_blocked"),
+    TotalChanged("total_changed"),
 }
 
 /** ¿[wire] es una de las razones que conocemos? Con cualquiera de ellas el servidor ya decidió no crear el pedido. */
@@ -168,6 +169,15 @@ internal fun AppError.isPrepayRequired(): Boolean =
         else -> false
     }
 
+/** El total ya no es el que se confirmó y no se creó nada (CUS-CHK-030). El aviso va con el total de la cotización nueva. */
+internal fun AppError.isTotalChanged(): Boolean = reason() == Reason.TotalChanged
+
+/** Rechazos que un cambio de precio puede causar: aunque no traigan texto, lo que se enseña ya no vale. */
+private val PRICE_REASONS = setOf(Reason.TotalChanged, Reason.PrepayRequired, Reason.CashAmountInvalid)
+
+/** El servidor contestó que no a este pedido: antes de volver a confirmar hay que cotizar otra vez. */
+internal fun AppError.needsNewQuote(): Boolean = clientDetail() != null || reason() in PRICE_REASONS
+
 /** El aviso de un rechazo: por la razón si la conocemos; si no, el texto del servidor, o el genérico. */
 private fun AppError.rejectionMessage(): CheckoutMessage =
     when (reason()) {
@@ -209,6 +219,10 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
 
         error is AppError.Network -> {
             base.copy(message = CheckoutMessage.Offline)
+        }
+
+        error.isTotalChanged() -> {
+            base.copy(message = null)
         }
 
         error.isPrepayRequired() -> {

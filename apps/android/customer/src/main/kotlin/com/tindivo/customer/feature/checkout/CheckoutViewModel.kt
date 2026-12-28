@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.math.BigDecimal
 import javax.inject.Inject
 
 /**
@@ -174,6 +175,7 @@ class CheckoutViewModel
             payBeforeSwitch = null
             loadedFor = null
             unanswered = false
+            totalMoved = false
             noticeAfterLoad = null
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
@@ -243,6 +245,9 @@ class CheckoutViewModel
             mutableState.update { it.copy(quote = null, quoteStatus = QuoteStatus.Loading) }
             reload(prefer = null)
         }
+
+        /** El servidor dijo que el total cambió: la siguiente cotización que llegue se enseña con ese aviso (CUS-CHK-030). */
+        private var totalMoved = false
 
         /** Se fue al pedido que bloquea y todavía no se volvió ([onReturn]). */
         private var wentToBlockingOrder = false
@@ -395,6 +400,7 @@ class CheckoutViewModel
             prefer: String? = null,
         ) {
             loadedBusiness = current.businessId
+            totalMoved = false
             mutableState.update { it.copy(phase = CheckoutPhase.Loading, sheet = null) }
             val started = generation
             loadJob?.cancel()
@@ -549,6 +555,8 @@ class CheckoutViewModel
                         it.withQuote(outcome, lastIntent).warningIfPayChanged(it.pay ?: switchedFrom, notice)
                     }
                     if (outcome is QuoteOutcome.Ok) {
+                        if (totalMoved) stop(CheckoutMessage.TotalChanged(outcome.view.total))
+                        totalMoved = false
                         payBeforeSwitch = null
                         prefetchIfNotTrusted(outcome.view)
                     }
@@ -627,11 +635,41 @@ class CheckoutViewModel
             val next = before.withQuote(outcome, lastIntent)
             mutableState.value = next
             val review = next.mustReview(before, shown, fresh.total, sameBag = shownFor == fingerprint)
-            if (review != null) {
-                stop(review)
-            } else {
+            if (review == null) {
+                // [fresh] trae el mismo total que se enseñó ([shown]): es el que viaja como `expectedTotal`.
                 place(started, account, bag, next, fresh, skipGpsSheet, afterRetry)
+            } else if (!openedEarlier(started, account, bag)) {
+                stop(review)
             }
+        }
+
+        /**
+         * Hay que revisar algo antes de enviar, pero un envío sin respuesta de esta bolsa pudo crear ya el pedido: entonces se
+         * abre ese, cueste lo que cueste ahora, en vez de pedir que se confirme otro total. `false`: no consta; se revisa.
+         */
+        private suspend fun openedEarlier(
+            started: Int,
+            account: String,
+            bag: Cart?,
+        ): Boolean {
+            val current = bag ?: return false
+            val earlier =
+                try {
+                    // Como al enviar: si el pedido existe, vaciar la bolsa y olvidar el intento no se corta a medias.
+                    ledger.openEarlier(account, current) { fp -> cartStore.consume(account, fp) }
+                } catch (ignored: IOException) {
+                    if (isCurrent(started, account)) {
+                        unanswered = true
+                        stop(CheckoutMessage.StillProcessing)
+                    }
+                    return true
+                }
+            if (!isCurrent(started, account)) return true
+            if (earlier != null) {
+                unanswered = false
+                opened(earlier.id)
+            }
+            return earlier != null
         }
 
         /**
@@ -713,7 +751,8 @@ class CheckoutViewModel
             if (result != PlaceResult.Busy) unanswered = result.leavesDoubt()
             when (result) {
                 is PlaceResult.Created -> {
-                    opened(result.data.id.toString())
+                    val real = result.data.total
+                    opened(result.data.id.toString(), bornWith = real.takeIf { it.compareTo(quote.total) != 0 })
                 }
 
                 is PlaceResult.AlreadyCreated -> {
@@ -889,14 +928,26 @@ class CheckoutViewModel
             // El servidor pide pagar por adelantado: es lo que se propone cuando la cotización nueva lo traiga (la de un
             // cliente que era de confianza no lo traía, y se quedaría sin la opción que el aviso le dice que elija).
             if (result.error.isPrepayRequired()) lastIntent = PayMethod.Prepaid.wire
-            val rejected = result.error.clientDetail() != null
-            if (rejected && mutableState.value.phase == CheckoutPhase.Form) requote(debounced = false)
+            // Nunca se reenvía solo: se enseña lo que cuesta ahora y la persona vuelve a confirmar.
+            totalMoved = result.error.isTotalChanged()
+            val asksForQuote = result.error.needsNewQuote() && mutableState.value.phase == CheckoutPhase.Form
+            if (asksForQuote) requote(debounced = false)
         }
 
         // El pedido existe y el libro ya vació la bolsa (con `sending` aún activo, así que no parpadeó «bolsa vacía»).
-        private fun opened(orderId: String) {
+        private fun opened(
+            orderId: String,
+            bornWith: BigDecimal? = null,
+        ) {
             gpsCapture = null
-            mutableState.update { it.copy(phase = CheckoutPhase.Opening, createdOrderId = orderId, sending = false) }
+            mutableState.update {
+                it.copy(
+                    phase = CheckoutPhase.Opening,
+                    createdOrderId = orderId,
+                    bornWithTotal = bornWith,
+                    sending = false,
+                )
+            }
         }
 
         /** «Ver el pedido #…» del bloqueo por pago (CUS-CHK-019). Sin su `id` en el 409, lo busca una vez por toque. */

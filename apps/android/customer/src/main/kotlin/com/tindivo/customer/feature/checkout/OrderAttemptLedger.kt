@@ -184,6 +184,42 @@ class OrderAttemptLedger(
     }
 
     /**
+     * El pedido en curso que ya creó un envío sin respuesta de ESTA bolsa, con la bolsa consumida y el intento olvidado, como
+     * en [place]; o `null` sin cambiar nada: con cualquier otra cosa decide el siguiente [place]. Nunca envía. Es para cuando
+     * no se puede enviar todavía (cambió el total) y aun así ese pedido manda (C1C-002).
+     */
+    suspend fun openEarlier(
+        accountId: String,
+        cart: Cart,
+        onCreated: suspend (String) -> Unit,
+    ): AttemptOrder? {
+        val lock = accountLocks.getOrPut(accountId) { Mutex() }
+        if (!lock.tryLock()) return null
+        try {
+            val fingerprint = cart.fingerprint()
+            val key = store.read().keyInDoubt(accountId, fingerprint)
+            val found = key?.let { lookup.lookup(it, accountId) } as? LookupResult.Created
+            val open = found?.order?.takeIf { it.life == OrderLife.Open }
+            if (key != null && open != null) consumeAndForget(accountId, key, fingerprint, onCreated)
+            return open
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** La clave de [accountId], si todos los envíos que pudieron crear su pedido eran de la bolsa [fingerprint]. */
+    private fun Ledger.keyInDoubt(
+        accountId: String,
+        fingerprint: String,
+    ): UUID? {
+        val readable = !hasInvalidKey() && (!lost || accountId in acknowledged)
+        val attempt = attempts[accountId]?.takeIf { readable && it.possibleCreators() == setOf(fingerprint) }
+        val sentAt = attempt?.sentAtEpochMs
+        val tooOld = sentAt != null && clock() - sentAt > retentionLimitMs
+        return attempt?.key?.toUuidOrNull()?.takeUnless { tooOld }
+    }
+
+    /**
      * La persona revisó «Mis pedidos» y confirmó que puede seguir: olvida el intento de [accountId] y, si el archivo se
      * había perdido, deja a esa cuenta enviar con una clave nueva. Solo la UI lo llama, nunca automáticamente.
      */

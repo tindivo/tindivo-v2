@@ -125,6 +125,12 @@ data class CheckoutUiState(
     /** En `Reconcile`: consta que el pedido anterior llegó y sigue en curso. Si es `false`, no se sabe. */
     val earlierOrderArrived: Boolean = false,
     val createdOrderId: String? = null,
+    /**
+     * El total REAL del pedido, el de la respuesta, si nació con uno distinto del que la persona confirmó: un servidor sin la
+     * migración `0316` ignora `expectedTotal` (C1C-002). El pedido se abre igual y enseña ese total; el aviso de la diferencia
+     * espera su texto. `null` si nació con el confirmado.
+     */
+    val bornWithTotal: BigDecimal? = null,
     /** La hoja abierta encima del checkout, o ninguna. */
     val sheet: CheckoutSheet? = null,
 ) {
@@ -165,7 +171,7 @@ data class CheckoutUiState(
             "blockedOrderId=$blockedOrderId, " +
             "blockingOrder=$blockingOrder, " +
             "reconcileSeen=$reconcileSeen, earlierOrderArrived=$earlierOrderArrived, " +
-            "createdOrderId=$createdOrderId, sheet=$sheet)"
+            "createdOrderId=$createdOrderId, bornWithTotal=$bornWithTotal, sheet=$sheet)"
 }
 
 /**

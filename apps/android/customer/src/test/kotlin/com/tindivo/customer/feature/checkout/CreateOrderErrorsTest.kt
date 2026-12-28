@@ -34,6 +34,7 @@ class CreateOrderErrorsTest : LedgerTestBase() {
             AppError.Known(ApiErrorCode.ValidationError, 422, "x", reason = "item_unavailable"),
             conflict("x", reason = "payment_blocked"),
             conflict("x", reason = "business_unavailable"),
+            conflict("x", reason = "total_changed"),
             conflict("Este restaurante no está disponible para recibir pedidos."),
             conflict("El restaurante está cerrado ahora. Abre hoy a las 18:00."),
             conflict("El restaurante está cerrado ahora. Revisa su horario de atención."),

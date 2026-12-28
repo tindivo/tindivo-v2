@@ -85,7 +85,8 @@ private fun BigDecimal.toAccuracy(): Int = setScale(0, RoundingMode.CEILING).toI
  * La petición de `POST /customer/orders`. `customerPhone` va por compatibilidad (el servidor usa el verificado). En un
  * recojo NO viaja nada de la entrega ni el billete (§8). `cashPayingWith` sale del texto del monto, nunca de un
  * `Double`, y solo en delivery con efectivo. [gps] es la evidencia de la ubicación (CUS-CHK-009): `null` si no la hay
- * (permiso negado o sin lectura), y el pedido sale igual. `null` si falta algo que la pantalla ya habría pedido.
+ * (permiso negado o sin lectura), y el pedido sale igual. `expectedTotal` es el total de [quote], que tiene que ser el que
+ * la persona vio al confirmar (CUS-CHK-030). `null` si falta algo que la pantalla ya habría pedido.
  */
 fun buildOrderRequest(
     state: CheckoutUiState,
@@ -111,6 +112,8 @@ fun buildOrderRequest(
             customerPhone = phone,
             items = orderItems,
             gpsValidation = gps,
+            // El mismo texto que mandó la cotización: `parseApiAmount` solo admite dos decimales y los conserva.
+            expectedTotal = quote.total.toPlainString(),
         )
     return if (state.isPickup) {
         // CreateOrderRequestSchema exige `pickupTiming` en todo recojo (requests.ts): sin él, el servidor lo rechaza con
