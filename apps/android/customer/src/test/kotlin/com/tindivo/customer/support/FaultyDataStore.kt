@@ -1,6 +1,7 @@
 package com.tindivo.customer.support
 
 import androidx.datastore.core.DataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -31,6 +32,9 @@ internal class FaultyDataStore<T>(
     /** Las próximas escrituras que fallan (una a una); después vuelve a escribir. */
     var failNextWrites = 0
 
+    /** Si está, las escrituras esperan aquí antes de llegar al disco. */
+    var holdWrites: CompletableDeferred<Unit>? = null
+
     /** Las escrituras que llegaron al disco. */
     var writes = 0
         private set
@@ -49,6 +53,7 @@ internal class FaultyDataStore<T>(
                 failNextWrites--
                 throw IOException("disco lleno")
             }
+            holdWrites?.await()
             writes++
             disk.value = next
             next
