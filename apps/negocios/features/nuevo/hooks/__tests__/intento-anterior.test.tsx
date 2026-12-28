@@ -565,6 +565,14 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     expect(creados.map((c) => c.celular)).toEqual(['987654002', '987654001'])
   })
 
+  it('en el mismo formulario, el mismo celular con otro nombre y otra casa: también avisa antes', async () => {
+    corte = 'ida'
+    const form = abrir()
+    await enviar(form)
+    expect(await pasarAviso(form, { name: 'Don Pepe', reference: 'Casa azul' })).toBeNull()
+    expect(post.mock.calls[1]?.[2]).not.toBe(post.mock.calls[0]?.[2])
+  })
+
   it('dos envíos pendientes que coinciden: pregunta antes, aunque uno saliera idéntico de esta pestaña', async () => {
     corte = 'ida'
     await enviar(abrir())
@@ -577,8 +585,13 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     await enviar(form)
     expect(creados).toHaveLength(1)
     const enviados = post.mock.calls.length
-    expect(await enviar(abrir())).toContain('no sabemos si entró')
+    const nuevo = abrir()
+    expect(await enviar(nuevo)).toContain('no sabemos si entró')
     expect(post).toHaveBeenCalledTimes(enviados)
+    // Si insiste, sale: el aviso no se repite sin fin.
+    leer()
+    await enviar(nuevo)
+    expect(post).toHaveBeenCalledTimes(enviados + 1)
   })
 
   it('el plazo de la pregunta: con la clave pendiente vale a los 40 minutos; si ya se soltó, a los 11 es un pedido nuevo', async () => {

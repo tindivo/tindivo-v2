@@ -102,10 +102,13 @@ function ask(account: string | null, key: string, body: Body): { ask: Question }
 }
 
 const isSame = (a: Body, b: Body) => JSON.stringify(a) === JSON.stringify(b)
-/** El nombre solo no basta: en un pueblo hay varias Marías. */
+/** Dos de tres: hay varias Marías en el pueblo, y un mismo celular pide para casas distintas. */
 const isSameCustomer = (a: Body, b: Body) =>
-  a.customerPhone === b.customerPhone ||
-  (a.customerName === b.customerName && a.deliveryReference === b.deliveryReference)
+  [
+    a.customerPhone === b.customerPhone,
+    a.customerName === b.customerName,
+    a.deliveryReference === b.deliveryReference,
+  ].filter(Boolean).length >= 2
 
 /**
  * Donde guardaba su clave la versión anterior del panel: una sola por pestaña, sin cuenta ni datos. La primera es la de
