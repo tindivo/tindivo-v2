@@ -226,7 +226,10 @@ internal fun CheckoutUiState.withRejection(error: AppError): CheckoutUiState {
     }
 }
 
-/** El estado tras leer perfil, direcciones y negocio: bloqueado si el servidor lo dice; si no, listo para cotizar. */
+/**
+ * El estado tras leer perfil, direcciones y negocio: bloqueado si el servidor lo dice; si no, listo para cotizar. Lo que la
+ * persona ya había elegido (el nombre, y la dirección si todavía existe) se queda: recargar por otro negocio no lo cambia.
+ */
 internal fun CheckoutUiState.withLoaded(
     data: CheckoutData,
     cart: Cart,
@@ -251,8 +254,10 @@ internal fun CheckoutUiState.withLoaded(
         acceptsPickup = acceptsPickup,
         method = if (!acceptsDelivery && acceptsPickup) DeliveryChoice.Pickup else DeliveryChoice.Delivery,
         addresses = data.addresses,
-        selectedAddressId = data.addresses.preferred()?.id,
-        name = data.profile.fullName.take(MAX_NAME_LENGTH),
+        selectedAddressId =
+            (data.addresses.firstOrNull { it.id == selectedAddressId } ?: data.addresses.preferred())
+                ?.id,
+        name = name.ifBlank { data.profile.fullName.take(MAX_NAME_LENGTH) },
         phone = data.profile.phone,
         phoneVerified = data.profile.phoneVerified && data.profile.phone != null,
         previousPurchase = data.previousPurchase,

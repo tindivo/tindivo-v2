@@ -1,98 +1,21 @@
 package com.tindivo.customer.feature.checkout
 
-import com.tindivo.customer.feature.cart.CartLine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.RecordedRequest
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
-import java.math.BigDecimal
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Lo que se enseña, los datos del negocio, la cotización y el envío salen de la misma bolsa (C1C-001), aunque la bolsa
- * cambie por otra de igual total mientras el checkout carga, con el formulario abierto o al enviar. La respuesta se
- * retiene en el servidor (la red va por hilos reales de [ControlledIo]); no hay esperas por tiempo.
+ * cambie, una o varias veces, mientras el checkout carga, con el formulario abierto o al enviar.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class CheckoutBagChangeTest : CheckoutHarness() {
-    private val io = ControlledIo(dispatcher)
-    private val reached = CountDownLatch(1)
-    private val release = CountDownLatch(1)
-
-    @Before
-    fun controlledIo() {
-        wire(io)
-        handlers["GET /public/businesses/$OTHER_BUSINESS"] = {
-            reply(
-                200,
-                businessJson(pickup = false)
-                    .replace(BUSINESS_ID, OTHER_BUSINESS)
-                    .replace("Pollería Don Lucho", OTHER_NAME)
-                    .replace("\"estimated_eta_min\":25", "\"estimated_eta_min\":10"),
-            )
-        }
-    }
-
-    /** Nada de este test sigue en un hilo real cuando termina. */
-    @After
-    fun drainIo() {
-        release.countDown()
-        io.awaitIdle()
-        io.controlled = false
-    }
-
-    private fun TestScope.settle() {
-        do {
-            advanceUntilIdle()
-        } while (io.awaitIdle())
-    }
-
-    /** Hace [start], retiene la respuesta de [route] en el servidor, corre [whileHeld] y la suelta. */
-    private suspend fun TestScope.holding(
-        route: String,
-        start: () -> Unit,
-        whileHeld: suspend () -> Unit,
-    ) {
-        io.controlled = true
-        val answer = handlers.getValue(route)
-        var held = false
-        handlers[route] = { request ->
-            if (!held) {
-                held = true
-                reached.countDown()
-                check(release.await(WAIT_SECONDS, TimeUnit.SECONDS))
-            }
-            answer(request)
-        }
-        start()
-        runCurrent()
-        check(reached.await(WAIT_SECONDS, TimeUnit.SECONDS))
-        whileHeld()
-        release.countDown()
-        settle()
-    }
-
-    /** La bolsa pasa a ser de otro plato con el mismo precio y la misma cantidad: el total no delata el cambio. */
-    private suspend fun TestScope.changeBag(businessId: String = BUSINESS_ID) {
-        val name = if (businessId == BUSINESS_ID) "Pollería Don Lucho" else OTHER_NAME
-        cartStore.replace(
-            businessId,
-            name,
-            CartLine(OTHER_ITEM, "Lomo saltado", BigDecimal("12.50"), emptyList(), null, 2, null),
-        )
-        advanceUntilIdle()
-    }
-
+class CheckoutBagChangeTest : CheckoutBagChangeBase() {
     private fun shownLines(vm: CheckoutViewModel) =
         vm.state.value.lines
             .map { it.name }
@@ -119,14 +42,6 @@ class CheckoutBagChangeTest : CheckoutHarness() {
 
         assertIsOtherBag(sent("POST", "/customer/orders").single(), businessId)
         assertEquals(ORDER_ID, vm.state.value.createdOrderId)
-    }
-
-    private fun assertIsOtherBusiness(vm: CheckoutViewModel) {
-        val state = vm.state.value
-        assertEquals(CheckoutPhase.Form, state.phase)
-        assertEquals(OTHER_NAME, state.businessName)
-        assertEquals(10, state.etaMin)
-        assertFalse(state.acceptsPickup)
     }
 
     @Test
@@ -220,10 +135,110 @@ class CheckoutBagChangeTest : CheckoutHarness() {
     fun `C1C-001 una bolsa de otro negocio en Revisa Mis pedidos se revisa antes de enviarse`() =
         changedWhileReconciling(OTHER_BUSINESS)
 
-    private companion object {
-        const val OTHER_BUSINESS = "7a7a7a7a-6d3c-4a7b-9e10-1a2b3c4d5e6f"
-        const val OTHER_ITEM = "77777777-7777-4777-8777-777777777777"
-        const val OTHER_NAME = "Chifa Lin"
-        const val WAIT_SECONDS = 20L
+    private fun repeatedWhileLoading(
+        vararg steps: String?,
+        check: suspend TestScope.(CheckoutViewModel) -> Unit,
+    ) = runTest(dispatcher) {
+        fillCart()
+        lateinit var vm: CheckoutViewModel
+        holding("GET /customer/profile", start = { vm = viewModel() }) { goThrough(*steps) }
+        check(vm)
     }
+
+    private fun repeatedWithTheFormOpen(
+        vararg steps: String?,
+        check: suspend TestScope.(CheckoutViewModel) -> Unit,
+    ) = runTest(dispatcher) {
+        fillCart()
+        val vm = viewModel()
+        settle()
+        check(vm.state.value.phase == CheckoutPhase.Form)
+        goThrough(*steps)
+        settle()
+        check(vm)
+    }
+
+    private fun assertIsEmpty(vm: CheckoutViewModel) {
+        assertEquals(CheckoutPhase.EmptyBag, vm.state.value.phase)
+        assertTrue(
+            vm.state.value.lines
+                .isEmpty(),
+        )
+        assertTrue(sent("POST", "/customer/orders").isEmpty())
+    }
+
+    @Test
+    fun `mientras carga, A B A B termina en B`() =
+        repeatedWhileLoading(OTHER_BUSINESS, BUSINESS_ID, OTHER_BUSINESS) { vm ->
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `mientras carga, A vacia B termina en B`() =
+        repeatedWhileLoading(null, OTHER_BUSINESS) { vm ->
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `mientras carga, A B vacia termina sin bolsa`() =
+        repeatedWhileLoading(OTHER_BUSINESS, null) { vm -> assertIsEmpty(vm) }
+
+    @Test
+    fun `con el formulario abierto, A B A B termina en B`() =
+        repeatedWithTheFormOpen(OTHER_BUSINESS, BUSINESS_ID, OTHER_BUSINESS) { vm ->
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `con el formulario abierto, A vacia B termina en B`() =
+        repeatedWithTheFormOpen(null, OTHER_BUSINESS) { vm ->
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `con el formulario abierto, A B vacia termina sin bolsa`() =
+        repeatedWithTheFormOpen(OTHER_BUSINESS, null) { vm -> assertIsEmpty(vm) }
+
+    private fun repeatedWhileConfirming(
+        vararg steps: String?,
+        check: suspend TestScope.(CheckoutViewModel) -> Unit,
+    ) = runTest(dispatcher) {
+        fillCart()
+        val vm = viewModel()
+        settle()
+        holding("POST /customer/checkout/quote", start = vm::confirm) { goThrough(*steps) }
+        assertTrue(sent("POST", "/customer/orders").isEmpty())
+        assertFalse(vm.state.value.sending)
+        check(vm)
+    }
+
+    @Test
+    fun `al confirmar, A B A B avisa y termina en B`() =
+        repeatedWhileConfirming(OTHER_BUSINESS, BUSINESS_ID, OTHER_BUSINESS) { vm ->
+            assertEquals(CheckoutMessage.OptionsChanged, vm.state.value.message)
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `al confirmar, A vacia B avisa y termina en B`() =
+        repeatedWhileConfirming(null, OTHER_BUSINESS) { vm ->
+            assertEquals(CheckoutMessage.OptionsChanged, vm.state.value.message)
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
+
+    @Test
+    fun `al confirmar, A B vacia termina sin bolsa, y otra bolsa se vuelve a cargar`() =
+        repeatedWhileConfirming(OTHER_BUSINESS, null) { vm ->
+            assertIsEmpty(vm)
+            changeBag(OTHER_BUSINESS)
+            settle()
+            assertIsOtherBusiness(vm)
+            assertShowsQuotesAndSendsTheNewBag(vm, OTHER_BUSINESS)
+        }
 }

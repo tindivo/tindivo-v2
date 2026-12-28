@@ -40,7 +40,7 @@ fun ApiResult<*>.toAttemptOutcome(): AttemptOutcome =
         is ApiResult.Failure -> error.toAttemptOutcome()
     }
 
-private fun AppError.toAttemptOutcome(): AttemptOutcome =
+internal fun AppError.toAttemptOutcome(): AttemptOutcome =
     when (this) {
         is AppError.UpgradeRequired -> AttemptOutcome.Rejected
         is AppError.Network -> AttemptOutcome.Unknown

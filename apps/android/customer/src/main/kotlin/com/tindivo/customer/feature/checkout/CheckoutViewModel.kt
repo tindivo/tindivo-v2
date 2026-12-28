@@ -72,6 +72,12 @@ class CheckoutViewModel
         /** La huella de la bolsa de la que sale la cotización que se enseña. */
         private var quotedFor: String? = null
 
+        /** Un pedido salió y no consta si llegó: hasta que se sepa, ningún aviso del cambio de bolsa lo tapa. */
+        private var unanswered = false
+
+        /** Lo que el formulario dirá al terminar de cargar, aunque la carga falle y se reintente. */
+        private var noticeAfterLoad: CheckoutMessage? = null
+
         /**
          * Cómo se iba a pagar antes de pasar de delivery a recojo (o al revés): el cambio lo suelta a la espera de la
          * cotización nueva, y si con ella queda otro, se avisa.
@@ -167,6 +173,8 @@ class CheckoutViewModel
             lastIntent = null
             payBeforeSwitch = null
             loadedFor = null
+            unanswered = false
+            noticeAfterLoad = null
             gpsCapture = null
             // La lectura adelantada es de la cuenta que se va: la de la nueva se adelanta al cargar su formulario.
             gps.reset()
@@ -199,19 +207,10 @@ class CheckoutViewModel
                     loadJob = null
                     quoteJob?.cancel()
                     quoteJob = null
-                    loadedFor = null
                     cancelRefreshes()
                     // Al enviar, la bolsa se vacía dentro del libro ANTES de abrir el pedido: no debe parpadear.
                     // Sin bolsa tampoco queda hoja abierta: lo que traiga ya no tiene a qué aplicarse.
-                    if (!mutableState.value.sending) {
-                        mutableState.update {
-                            it.copy(
-                                phase = CheckoutPhase.EmptyBag,
-                                sheet = null,
-                                lines = emptyList(),
-                            )
-                        }
-                    }
+                    if (!mutableState.value.sending) showEmptyBag()
                 }
                 return
             }
@@ -225,15 +224,24 @@ class CheckoutViewModel
             startIfReady()
         }
 
+        /** Sin bolsa, la siguiente se carga desde el principio; de un pedido sin respuesta se sigue avisando. */
+        private fun showEmptyBag() {
+            loadedFor = null
+            noticeAfterLoad = CheckoutMessage.StillProcessing.takeIf { unanswered }
+            mutableState.update { it.copy(phase = CheckoutPhase.EmptyBag, sheet = null, lines = emptyList()) }
+        }
+
         /**
          * La bolsa pasó a ser de otro negocio: su nombre, su recojo y su tiempo de llegada también se leen de nuevo, y la
-         * cotización de antes no se enseña. Mientras se envía, espera a que el envío termine ([settleBag]).
+         * cotización de antes no se enseña. Mientras se envía, espera a que el envío termine ([settleBag]). El formulario
+         * se abre con [notice], salvo que haya un pedido sin respuesta: de ese se sigue avisando.
          */
         private fun reloadForOtherBusiness(notice: CheckoutMessage? = null) {
             if (locked()) return
             quoteJob?.cancel()
+            noticeAfterLoad = if (unanswered) CheckoutMessage.StillProcessing else notice
             mutableState.update { it.copy(quote = null, quoteStatus = QuoteStatus.Loading) }
-            reload(prefer = null, notice = notice)
+            reload(prefer = null)
         }
 
         /** Se fue al pedido que bloquea y todavía no se volvió ([onReturn]). */
@@ -251,14 +259,11 @@ class CheckoutViewModel
         fun retryLoad() = reload(prefer = null)
 
         /** Como [retryLoad]; si la dirección [prefer] llega en la lista, queda elegida. */
-        private fun reload(
-            prefer: String?,
-            notice: CheckoutMessage? = null,
-        ) {
+        private fun reload(prefer: String?) {
             val current = cart ?: return
             val account = accountId ?: return
             if (current.isEmpty()) return
-            load(current, account, prefer, notice)
+            load(current, account, prefer)
         }
 
         /** Abre una hoja encima del checkout. Mientras se envía no se abre ninguna: el formulario no se edita. */
@@ -384,12 +389,10 @@ class CheckoutViewModel
             phoneRefresh = null
         }
 
-        /** Con [notice], el formulario se abre diciéndolo (el cambio de bolsa que frenó un envío). */
         private fun load(
             current: Cart,
             account: String,
             prefer: String? = null,
-            notice: CheckoutMessage? = null,
         ) {
             loadedBusiness = current.businessId
             mutableState.update { it.copy(phase = CheckoutPhase.Loading, sheet = null) }
@@ -430,14 +433,15 @@ class CheckoutViewModel
                             // se cotiza y se envía, y con los datos de SU negocio (C1C-001).
                             val bag = cart ?: return@launch
                             if (bag.businessId != current.businessId) {
-                                load(bag, account, prefer, notice)
+                                load(bag, account, prefer)
                                 return@launch
                             }
                             lastIntent = outcome.data.lastIntent
                             val now = clock.instant()
                             mutableState.update {
-                                it.withLoaded(outcome.data, bag, now).preferring(prefer).copy(message = notice)
+                                it.withLoaded(outcome.data, bag, now).preferring(prefer).copy(message = noticeAfterLoad)
                             }
+                            noticeAfterLoad = null
                             if (mutableState.value.phase == CheckoutPhase.Form) {
                                 prefetchLocation(trusted = outcome.data.previousPurchase)
                                 requote(debounced = false)
@@ -640,11 +644,9 @@ class CheckoutViewModel
             if (current.phase != CheckoutPhase.Form || current.sending) return
             val bag = cart
             if (bag == null || bag.isEmpty()) {
-                mutableState.update { it.copy(phase = CheckoutPhase.EmptyBag) }
+                showEmptyBag()
             } else if (bag.businessId != loadedBusiness) {
-                // De un pedido que quizá siga en camino se sigue avisando; cualquier otro aviso era del negocio anterior.
-                val pending = current.message.takeIf { it == CheckoutMessage.StillProcessing }
-                reloadForOtherBusiness(notice = pending ?: CheckoutMessage.OptionsChanged)
+                reloadForOtherBusiness(notice = CheckoutMessage.OptionsChanged)
             }
         }
 
@@ -704,6 +706,7 @@ class CheckoutViewModel
             // El pedido de la cuenta que salió existe y el libro ya consumió su bolsa; esta pantalla (ya de otra
             // cuenta, o de nadie) no navega a él ni muestra nada suyo.
             if (!isCurrent(started, account)) return
+            if (result != PlaceResult.Busy) unanswered = result.leavesDoubt()
             when (result) {
                 is PlaceResult.Created -> {
                     opened(result.data.id.toString())
@@ -816,7 +819,10 @@ class CheckoutViewModel
                     }
                 }
             } catch (ignored: IOException) {
-                if (isCurrent(started, account)) stop(CheckoutMessage.StillProcessing)
+                if (isCurrent(started, account)) {
+                    unanswered = true
+                    stop(CheckoutMessage.StillProcessing)
+                }
                 null
             }
 
@@ -952,11 +958,19 @@ class CheckoutViewModel
                     }
                     return@launch
                 }
+                // Ya revisó «Mis pedidos»: del pedido anterior no queda nada que avisar.
+                if (started == generation) unanswered = false
                 submit(started, account, bag)
                 settleBag()
             }
         }
     }
+
+/** Tras este resultado sigue sin saberse si el pedido llegó (corte de red, 5xx, o uno anterior en camino). */
+private fun PlaceResult<*>.leavesDoubt(): Boolean =
+    this == PlaceResult.StillProcessing ||
+        this == PlaceResult.NeedsReconciliation ||
+        (this is PlaceResult.Failed && error.toAttemptOutcome() == AttemptOutcome.Unknown)
 
 private data class GpsKey(
     val account: String,
