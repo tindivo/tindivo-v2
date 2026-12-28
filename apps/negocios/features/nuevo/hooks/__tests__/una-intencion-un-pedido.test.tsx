@@ -1900,14 +1900,17 @@ describe('otra pestaña usa la clave de este formulario', () => {
   }
   const X31 = { ...X, amount: '31' }
 
-  it('ya la resolvió, y el servidor no contesta: el siguiente cliente sale sin avisos', async () => {
+  it('ya la resolvió, y el servidor no contesta: se avisa una vez y el siguiente cliente sale', async () => {
     const form = await cortado('ida')
     await enOtraPestana(async () => {
       expect(await insistir(abrir(), X, 'es otro')).toBeNull()
     })
     red.consulta = 'sin señal'
-    expect(await enviar(form, OTRO)).toBeNull()
-    expect(creados()).toEqual([de(X), de(OTRO)])
+    // El recordatorio que dejó la otra pestaña: una vez, aunque cambie los datos.
+    expect(await enviar(form, OTRO)).toContain(DUDA)
+    const corregido = { ...OTRO, amount: '41' }
+    expect(await enviar(form, corregido)).toBeNull()
+    expect(creados()).toEqual([de(X), de(corregido)])
   })
 
   it('ya resolvió otra con estos mismos datos, y la API es la anterior: avisa una vez y sale', async () => {
