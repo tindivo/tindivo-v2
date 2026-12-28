@@ -116,12 +116,17 @@ siguientes. Va por migración, **nunca por el SQL editor**:
    `supabase/rollbacks/0288_default_privileges_stop_opening_tables.rollback.sql` con la columna `reponer`. El número tiene que ser menor
    que `0307`; con uno mayor, la `0307` va antes y vuelve a fallar. `0288` y `0289` están libres: compruébalo con
    `git log --all --oneline -- 'supabase/migrations/0288_*'`, que no debe dar nada. Es un cambio de permisos: lo firma Codex.
-4. **Aplícala**, según dónde esté producción:
-   - **En la `0271`** (lo viste antes de la ventana): entra con las demás, en orden. Son 39 archivos y no 38: corrige esa cuenta en
-     [`ventana-prod.md`](ventana-prod.md) en el mismo commit.
-   - **En la `0306`** (la `0307` ya se negó): la CLI pide `--include-all`, porque `0288` es menor que lo aplicado. **Es el único caso en que
-     se usa, y lo autoriza Jesús.** Antes, `supabase db push --linked --dry-run --include-all` tiene que listar exactamente 12: la
-     `0288` y de la `0307` a la `0317`. Si lista otra cosa, para.
+4. **Aplícala**, según dónde esté la base. Con la `0288`, la versión final son **39** archivos y no 38: corrige esa cuenta en
+   [`ventana-prod.md`](ventana-prod.md) en el mismo commit, también en la comprobación de después del push.
+   - **En la `0271`** (lo viste antes de la ventana): entra con las demás, en orden, sin `--include-all`. El `--dry-run` lista las 39.
+   - **En la `0306`** (la `0307` ya se negó): la CLI pide `--include-all`, porque `0288` es menor que lo aplicado.
+     `supabase db push --linked --dry-run --include-all` tiene que listar 12: la `0288` y de la `0307` a la `0317`.
+   - **En la `0307` o después** (otra base que no tenía el problema, como puede ser stage): también pide `--include-all`, y hasta
+     que entre la `0288` la CLI se niega a cualquier otro push. Tiene que listar la `0288` y las posteriores a la última
+     aplicada; si ya está en la `0317`, solo la `0288`.
+
+   **`--include-all` se usa solo en esos dos casos, y lo autoriza Jesús cada vez.** Mete todo lo que falte, también lo que no
+   esperabas: lee los **nombres** de la lista uno por uno, no solo cuántos son. Si sobra o falta alguno, para.
 5. **Comprueba** que la consulta de privilegios por defecto sale vacía.
 
 **Para reponerlo**, copia el rollback de la `0288` a una migración nueva, con el número siguiente al último. Las tablas nuevas de
