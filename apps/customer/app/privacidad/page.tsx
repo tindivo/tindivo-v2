@@ -32,7 +32,7 @@ const SECTIONS: { h: string; p: string }[] = [
   },
   {
     h: '6. Conservación y seguridad',
-    p: 'Conservamos tus datos mientras tu cuenta esté activa y el tiempo necesario para cumplir obligaciones legales. Si borras tu cuenta, los reportes antifraude y las restricciones ligadas a tu número de teléfono (un bloqueo o el pago por adelantado obligatorio) se conservan con el número, hasta su fecha, aunque otra cuenta lo verifique después. De tus reseñas se conservan la nota y las etiquetas, sin tu nombre; el comentario se borra. Aplicamos medidas de seguridad (control de acceso por roles, cifrado en tránsito) para protegerlos.',
+    p: 'Conservamos tus datos mientras tu cuenta esté activa y el tiempo necesario para cumplir obligaciones legales. Si borras tu cuenta, los reportes antifraude y las restricciones ligadas a tu número de teléfono (un bloqueo o el pago por adelantado obligatorio) se conservan con el número, hasta su fecha, aunque otra cuenta lo verifique después. De tus reseñas se conservan la nota y las etiquetas, sin tu nombre; el comentario se borra. Las capturas de tus pagos se borran 90 días después de que borres tu cuenta. Si un pedido tiene una devolución o un reclamo sin cerrar, guardamos solo las capturas de ese pedido hasta que se cierre, y las borramos 90 días después. Aplicamos medidas de seguridad (control de acceso por roles, cifrado en tránsito) para protegerlos.',
   },
   {
     h: '7. Contacto',
