@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.orders.PollingDelay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class CourierDetailViewModelTest : CourierHarness() {
             release.receive()
         }
     private val clock = VirtualClock(START) { dispatcher.scheduler.currentTime }
+    private val serverClock = ServerClock(clock) { dispatcher.scheduler.currentTime * NANOS_PER_MILLI }
 
     private fun viewModel(routeAccount: String = ACCOUNT_A) =
         CourierDetailViewModel(
@@ -43,7 +45,7 @@ class CourierDetailViewModelTest : CourierHarness() {
             session,
             config,
             polling,
-            clock,
+            serverClock,
         )
 
     private fun TestScope.watched(routeAccount: String = ACCOUNT_A): CourierDetailViewModel {
@@ -397,6 +399,35 @@ class CourierDetailViewModelTest : CourierHarness() {
         }
 
     @Test
+    fun `C2 O-3 con la hora del celular mal puesta, la cuenta va con la del servidor`() =
+        runTest {
+            // El celular adelanta 20 minutos: con su hora, la entrega recién pedida ya estaría vencida.
+            val real = START.minusSeconds(1_200)
+            serverClock.sync(real.toString())
+            gateway.trackings += ApiResult.Success(tracking("requested", acceptDeadline = real.plusSeconds(900)))
+            val viewModel = watched()
+
+            assertEquals(900L, viewModel.countdown.value?.secondsLeft)
+            testScheduler.advanceTimeBy(60_000)
+            testScheduler.runCurrent()
+            assertEquals(840L, viewModel.countdown.value?.secondsLeft)
+        }
+
+    @Test
+    fun `C2 O-3 si la hora del servidor llega con la cuenta ya en cero, se corrige sola`() =
+        runTest {
+            val real = START.minusSeconds(1_200)
+            gateway.trackings += ApiResult.Success(tracking("requested", acceptDeadline = real.plusSeconds(900)))
+            val viewModel = watched()
+            assertEquals(true, viewModel.countdown.value?.expired)
+
+            serverClock.sync(real.toString())
+            testScheduler.runCurrent()
+
+            assertEquals(900L, viewModel.countdown.value?.secondsLeft)
+        }
+
+    @Test
     fun `sin plazo del servidor, o con la entrega ya tomada, no hay cuenta regresiva`() =
         runTest {
             gateway.trackings += ApiResult.Success(tracking("requested"))
@@ -474,6 +505,7 @@ class CourierDetailViewModelTest : CourierHarness() {
     }
 
     private companion object {
+        const val NANOS_PER_MILLI = 1_000_000L
         val START: Instant = Instant.parse("2026-11-10T23:00:00Z")
     }
 }

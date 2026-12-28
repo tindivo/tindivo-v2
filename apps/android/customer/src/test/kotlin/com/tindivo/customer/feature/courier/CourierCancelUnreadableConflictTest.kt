@@ -11,6 +11,7 @@ import com.tindivo.core.network.CourierRepository
 import com.tindivo.core.network.CustomerRepository
 import com.tindivo.core.network.RetryInterceptor
 import com.tindivo.core.network.createOkHttpClient
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.feature.checkout.SessionTokens
 import com.tindivo.customer.feature.checkout.sessionJwt
 import com.tindivo.customer.feature.orders.PollingDelay
@@ -92,7 +93,7 @@ class CourierCancelUnreadableConflictTest : CourierHarness() {
                 session,
                 config,
                 PollingDelay { awaitCancellation() },
-                Clock.systemUTC(),
+                ServerClock(Clock.systemUTC()),
             )
         backgroundScope.launch(dispatcher) { viewModel.state.collect {} }
         return viewModel
