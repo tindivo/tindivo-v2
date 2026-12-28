@@ -406,7 +406,7 @@ private fun NavGraphBuilder.checkoutDestination(navController: NavHostController
                 CheckoutActions(
                     onBack = { navController.popBackStack() },
                     // El pedido existe: el checkout y la bolsa vacía salen de la pila; «atrás» va al Inicio.
-                    onOrderOpened = { id -> navController.navigate(OrderDetailRoute(id)) { orderCreatedStack() } },
+                    onOrderOpened = navController::openCreatedOrder,
                     onOpenOrders = { navController.navigate(OrdersRoute) { launchSingleTop = true } },
                     onSignIn = { navController.navigate(SignInRoute) { launchSingleTop = true } },
                     onSeeBusinesses = { navController.popBackStack<CatalogHomeRoute>(inclusive = false) },

@@ -43,7 +43,7 @@ class CheckoutReconcileUiTest {
                     actions =
                         CheckoutActions(
                             onBack = {},
-                            onOrderOpened = {},
+                            onOrderOpened = { _, _ -> },
                             onOpenOrders = { calls += "pedidos" },
                             onSignIn = {},
                             onSeeBusinesses = {},

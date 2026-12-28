@@ -191,7 +191,7 @@ internal class PrepayLiveScreenTest : PrepayLiveScreenBase() {
         count("Ahora te toca pagar").assertCountEquals(0)
         count("Paga ahora").assertCountEquals(0)
         count("al motorizado").assertCountEquals(0)
-        count("Todavía no vemos a qué número pagar.").assertCountEquals(1)
+        count(NO_ACCOUNT_YET).assertCountEquals(1)
         count("¿Ya pagaste? Sube tu captura").assertCountEquals(1)
         count("Te quedan 15 min").assertCountEquals(1)
     }
@@ -269,7 +269,7 @@ internal class PrepayLiveScreenTest : PrepayLiveScreenBase() {
         answer(AVAILABLE.withoutAccount())
         mount(order)
         assertDoesNotInviteToPay()
-        count("Todavía no vemos a qué número pagar.").assertCountEquals(1)
+        count(NO_ACCOUNT_YET).assertCountEquals(1)
         count("¿Ya pagaste? Sube tu captura").assertCountEquals(1)
 
         composeRule.onNodeWithText("Pagaré al motorizado al llegar").performScrollTo().performClick()
@@ -289,6 +289,8 @@ internal class PrepayLiveScreenTest : PrepayLiveScreenBase() {
     }
 
     private companion object {
+        const val NO_ACCOUNT_YET = "Todavía no vemos a qué número pagar. Cuando lo sepamos, aquí verás cómo pagar."
+
         /** Todo lo que manda o enseña cómo transferir. */
         val INVITATIONS =
             listOf(

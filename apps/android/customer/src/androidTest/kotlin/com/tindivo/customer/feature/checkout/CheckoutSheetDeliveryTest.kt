@@ -105,7 +105,11 @@ class CheckoutSheetDeliveryTest {
     private val deliveries = CopyOnWriteArrayList<String>()
     private val closes = AtomicInteger()
     private val navigation =
-        CheckoutActions(onBack = {}, onOrderOpened = {}, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
+        CheckoutActions(onBack = {}, onOrderOpened = {
+            _,
+            _,
+            ->
+        }, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
 
     private lateinit var lifecycle: SheetTestLifecycle
     private lateinit var checkout: CheckoutViewModel

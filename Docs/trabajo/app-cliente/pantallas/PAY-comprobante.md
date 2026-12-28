@@ -50,7 +50,7 @@
 | Sin conexión al enviar | «No pudimos enviarlo: revisa tu conexión. Tu captura sigue aquí.» | CUS-PAY-004 |
 | Imagen ilegible / muy pesada | «No pudimos leer esa imagen. Elige otra captura.» / «La imagen es demasiado pesada. Elige otra captura.» | CUS-PAY-003 |
 | El pedido ya no espera pago (409) | Se retira la pantalla y se refresca el seguimiento | CUS-PAY-001 |
-| Sin cuenta publicada | «Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.» | CUS-PAY-002 |
+| Sin cuenta publicada | «Todavía no vemos a qué número pagar. Cuando lo sepamos, aquí verás cómo pagar.» (aprobado por Jesús el 2026-12-28) | CUS-PAY-002 |
 
 ## Criterios de aceptación propios de la pantalla
 

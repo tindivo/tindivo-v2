@@ -135,6 +135,7 @@ internal fun OrderDetailDestination(
         // La cuenta del plazo usa el mismo reloj con el que el ViewModel ancla cada lectura.
         nanoClock = viewModel.nanoClock::nanos,
         onOpenOrders = onOpenOrders,
+        totalChanged = viewModel.totalChanged,
         onSwitchAccount = {
             switching = true
             viewModel.switchAccount()
@@ -184,6 +185,7 @@ internal fun OrderDetailScreen(
     nanoClock: () -> Long = ::monotonicNanos,
     onOpenOrders: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
+    totalChanged: Boolean = false,
     notificationsBanner: @Composable () -> Unit = {},
 ) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
@@ -228,7 +230,7 @@ internal fun OrderDetailScreen(
                             prepay = PrepayParts(prepay, prepayActions),
                             cancel = cancel,
                             supportLink = supportLink,
-                            waitEnv = WaitEnv(customerPhone, nanoClock),
+                            env = OrderEnv(customerPhone, nanoClock, totalChanged && !order.phase.isTerminal()),
                         )
                     }
                 }
@@ -245,7 +247,7 @@ private fun OrderBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    waitEnv: WaitEnv,
+    env: OrderEnv,
 ) {
     KeepScreenOn(keepOn = !order.phase.isTerminal())
     // También con otro intento en `awaiting_payment`: si la relectura tras enviar falló y el negocio rechazó antes de la
@@ -286,7 +288,7 @@ private fun OrderBody(
             prepay = prepay,
             cancel = cancel,
             supportLink = supportLink,
-            waitEnv = waitEnv,
+            env = env,
             modifier = Modifier.weight(1f),
         )
     }
@@ -300,7 +302,7 @@ private fun OrderScrollBody(
     prepay: PrepayParts,
     cancel: CancelSection,
     supportLink: String?,
-    waitEnv: WaitEnv,
+    env: OrderEnv,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -308,6 +310,7 @@ private fun OrderScrollBody(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         OrderTitle(order = order)
+        if (env.totalChanged) TotalChangedNotice(total = order.total)
         // La tarjeta héroe del tablero «Seguimiento»: el estado, los pasos y la hora estimada juntos.
         TindivoCard(modifier = Modifier.fillMaxWidth()) {
             // Solo el plazo que manda el servidor: sin `currentWait` (nulo, ausente o de un tipo desconocido) no hay
@@ -320,8 +323,8 @@ private fun OrderScrollBody(
                     WaitBlock(
                         wait = block,
                         copy = waitCopyOf(block.kind, order.prepaid, order.proofSent),
-                        customerPhone = waitEnv.customerPhone,
-                        nanoClock = waitEnv.nanoClock,
+                        customerPhone = env.customerPhone,
+                        nanoClock = env.nanoClock,
                     )
                 } else {
                     OrderHeadlineBlock(
@@ -395,10 +398,11 @@ private fun NotYourOrder(
     }
 }
 
-/** Lo que el bloque de espera necesita de fuera: el celular de la llamada y el reloj monótono. */
-private data class WaitEnv(
+/** Lo que el cuerpo necesita de fuera del pedido: el celular de la llamada, el reloj monótono y si nació con otro total. */
+private data class OrderEnv(
     val customerPhone: String?,
     val nanoClock: () -> Long,
+    val totalChanged: Boolean,
 )
 
 /** El detalle tiene sección de pago: espera el prepago, o es un pago único con captura opcional. */

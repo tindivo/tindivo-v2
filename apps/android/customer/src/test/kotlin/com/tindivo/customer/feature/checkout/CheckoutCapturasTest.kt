@@ -114,7 +114,11 @@ abstract class CheckoutCapturasDatos(
         )
 
     private val sinAcciones =
-        CheckoutActions(onBack = {}, onOrderOpened = {}, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
+        CheckoutActions(onBack = {}, onOrderOpened = {
+            _,
+            _,
+            ->
+        }, onOpenOrders = {}, onSignIn = {}, onSeeBusinesses = {})
 
     private val sinFormulario =
         CheckoutFormActions(

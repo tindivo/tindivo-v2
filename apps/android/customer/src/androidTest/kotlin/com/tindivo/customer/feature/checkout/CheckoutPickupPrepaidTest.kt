@@ -63,7 +63,7 @@ class CheckoutPickupPrepaidTest {
             TindivoTheme {
                 CheckoutScreen(
                     state = state,
-                    actions = CheckoutActions({}, {}, {}, {}, {}),
+                    actions = CheckoutActions({}, { _, _ -> }, {}, {}, {}),
                     form = noopForm(),
                     sessionSignedIn = { true },
                 )

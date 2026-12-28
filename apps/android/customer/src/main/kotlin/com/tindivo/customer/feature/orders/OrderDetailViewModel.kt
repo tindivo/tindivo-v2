@@ -89,6 +89,9 @@ internal class OrderDetailViewModel
         // La ruta tipada `OrderDetailRoute(id)` guarda el argumento bajo la clave "id".
         private val orderId: UUID? = parseOrderId(savedStateHandle.get<String>("id"))
 
+        /** Este pedido se acaba de crear y nació con un total distinto del confirmado: la pantalla lo avisa. */
+        val totalChanged: Boolean = savedStateHandle.get<Boolean>("totalChanged") ?: false
+
         /** La cuenta con la que se abrió la pantalla, leída al construirla: el sondeo solo consulta con ella. */
         private val openedBy: String? = (sessionStore.state.value as? SessionState.SignedIn)?.userId
 

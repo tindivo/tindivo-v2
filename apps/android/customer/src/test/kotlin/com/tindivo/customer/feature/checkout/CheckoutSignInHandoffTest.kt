@@ -59,7 +59,7 @@ class CheckoutSignInHandoffTest {
                             actions =
                                 CheckoutActions(
                                     onBack = { nav.popBackStack() },
-                                    onOrderOpened = {},
+                                    onOrderOpened = { _, _ -> },
                                     onOpenOrders = {},
                                     onSignIn = {
                                         opened++
