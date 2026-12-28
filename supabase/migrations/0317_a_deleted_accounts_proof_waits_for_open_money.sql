@@ -16,6 +16,14 @@
 --   · Si no se cierra nunca, no se borra nunca. No hay tope: se ve en `waiting` del resumen de cada corrida y en la consulta
 --     mensual de `Docs/operacion/retencion-de-datos.md`, y lo cierra una persona.
 --
+-- QUÉ REPORTES CUENTAN: una devolución o un reclamo, que es lo que dice la política de privacidad. No cuentan `no_show` (nace
+-- solo con cada falta y puede quedarse abierto para siempre) ni `strike_reactivation` (pide levantar un bloqueo). Todos los
+-- demás, sí, también uno que se añada mañana: en duda, se conserva. Si además se debe una devolución, retiene ella. Este
+-- filtro es solo de esta purga: la de por plazo (0314) sigue esperando a cualquier reporte abierto.
+--
+-- SOLO EL ÚLTIMO INTENTO. El pedido y sus reportes nombran un archivo, el último que se subió. Los intentos anteriores del
+-- pedido en disputa se van a los 90 días de borrar la cuenta.
+--
 -- SOLO ESE ARCHIVO. A los 90 días de borrar la cuenta se va todo lo demás, como hasta ahora: los otros intentos del mismo
 -- pedido, los comprobantes de los demás pedidos y `receipts`. Se queda el archivo que nombran el pedido con dinero abierto,
 -- sus reportes o sus reclamos, con esas referencias. La cuenta sigue pendiente y se vuelve a mirar cada noche.
@@ -76,13 +84,15 @@ set search_path = ''
 as $$
   select public.retention_refund_open(p_order_id, p_cutoff)
       or exists (select 1 from public.reports r
-                  where r.order_id = p_order_id and public.retention_report_open(r, p_cutoff))
+                  where r.order_id = p_order_id
+                    and r.type not in ('no_show', 'strike_reactivation')
+                    and public.retention_report_open(r, p_cutoff))
       or exists (select 1 from public.fraud_coverage_claims c
                   where c.order_id = p_order_id and public.retention_fraud_claim_open(c, p_cutoff));
 $$;
 
 comment on function public.retention_order_money_open(uuid, timestamptz) is
-  '¿El pedido tiene una devolución, un reporte o un reclamo abierto, o cerrado después del corte? Misma definición que la purga por plazo (0314, 0317).';
+  '¿El pedido tiene una devolución o un reclamo abierto, o cerrado después del corte? «Abierto» es lo de la purga por plazo (0314); una falta o una reactivación no cuentan (0317).';
 
 -- Las dos de la 0314, con la condición ya fuera. Responden lo mismo.
 create or replace function public.retention_fraud_claim_due(
@@ -146,7 +156,8 @@ begin
     select r.evidence_url
       from public.reports r
      where left(r.evidence_url, 37) = p_user_id::text || '/'
-       and (public.retention_report_open(r, v_cutoff) or public.retention_order_money_open(r.order_id, v_cutoff))
+       and ((r.type not in ('no_show', 'strike_reactivation') and public.retention_report_open(r, v_cutoff))
+            or public.retention_order_money_open(r.order_id, v_cutoff))
     union all
     select c.evidence_url
       from public.fraud_coverage_claims c

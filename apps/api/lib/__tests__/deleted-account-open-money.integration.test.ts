@@ -159,6 +159,10 @@ const cargo = (c: Cuenta, tipo = 'refund_charge') =>
 const cobrar = (c: Cuenta, dias: number) =>
   sql(`update public.business_charges set status = 'settled', settled_at = ${hace(dias)}
         where order_id = '${c.pedido}';`)
+const reportar = (c: Cuenta, tipo: string, evidencia?: string, pedido: string | null = c.pedido) =>
+  sql(`insert into public.reports (type, status, order_id, business_id, evidence_url, created_at)
+       values ('${tipo}', 'open', ${pedido ? `'${pedido}'` : 'null'}, '${world.businessId}',
+         ${evidencia ? `'${evidencia}'` : 'null'}, ${hace(300)});`)
 const reclamar = (c: Cuenta) =>
   sql(`insert into public.fraud_coverage_claims (order_id, business_id, amount, reason, created_at)
        values ('${c.pedido}', '${world.businessId}', 42, 'motivo ${run}', ${hace(300)}) returning id;`)
@@ -275,6 +279,67 @@ describe('un reclamo o una revisión', () => {
     expect(abierto).toBe(true)
     expect(await existe(c.ruta)).toBe(false)
     expect(await estado(c)).toBe('∅|sin reporte|cerrada')
+  })
+})
+
+describe('qué reportes son una devolución o un reclamo', () => {
+  const NO_SON = ['no_show', 'strike_reactivation']
+
+  it.each(
+    NO_SON,
+  )('%s abierto: no retiene nada, ni la captura que él mismo nombra', async (tipo) => {
+    const c = await cuentaBorrada(400, (x) => reportar(x, tipo, x.ruta))
+    await seBorraTodo(c, '∅')
+  })
+
+  it('una falta abierta con la devolución por cobrar: la retiene la devolución', async () => {
+    const c = await cuentaBorrada(400, async (x) => {
+      await reportar(x, 'no_show')
+      await cargo(x)
+    })
+    await seQuedaSoloElSuyo(c, '∅')
+  })
+
+  it('cualquier otro tipo, también uno que se añada mañana, retiene', async () => {
+    const tipos = (await sql('select unnest(enum_range(null::public.report_type));')).split('\n')
+    expect(tipos).toEqual(expect.arrayContaining(NO_SON))
+    for (const tipo of tipos.filter((t) => !NO_SON.includes(t))) {
+      const c = await cuentaBorrada(400)
+      await reportar(c, tipo)
+      await seQuedaSoloElSuyo(c, '∅')
+    }
+  })
+})
+
+describe('la consulta mensual de la guía', () => {
+  const guia = readFileSync(
+    new URL('../../../../Docs/operacion/retencion-de-datos.md', import.meta.url),
+    'utf8',
+  )
+  const consulta =
+    /\*\*Comprobantes en espera[\s\S]*?```sql\r?\n([\s\S]*?)```/.exec(guia)?.[1] ?? ''
+
+  it('enseña cada archivo en espera, también el que solo nombra un reporte sin pedido', async () => {
+    const debe = await cuentaBorrada(400, cargo)
+    const suelta = await cuentaBorrada(400)
+    const evidencia = suelta.sobra[0]?.path ?? ''
+    await reportar(suelta, 'prepay_refund_review', evidencia, null)
+    const nada = await cuentaBorrada(400)
+    const reciente = await cuentaBorrada(30, cargo)
+    await purgar()
+    expect(await existe(evidencia)).toBe(true)
+    const filas = (await sql(consulta)).split('\n')
+    const de = (c: Cuenta) => filas.filter((f) => f.includes(c.id))
+    const corto = await sql(`select short_id from public.orders where id = '${debe.pedido}';`)
+    expect(de(debe)).toHaveLength(1)
+    expect(de(debe)[0]).toContain(debe.ruta)
+    expect(de(debe)[0]).toContain(corto)
+    expect(de(debe)[0]).toContain('S/ 42 pending')
+    expect(de(suelta)).toHaveLength(1)
+    expect(de(suelta)[0]).toContain(evidencia)
+    expect(de(suelta)[0]).toContain('prepay_refund_review open')
+    expect(de(nada)).toEqual([])
+    expect(de(reciente)).toEqual([])
   })
 })
 
