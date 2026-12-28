@@ -307,9 +307,14 @@ internal class GoTrueAuthBackend(
         withContext(io) { file.delete() }
     }
 
-    override suspend fun markClosePending() {
-        withContext(io) { file.markClosePending() }
-    }
+    override suspend fun leave(barrier: CloseBarrier) =
+        withContext(io) {
+            when (barrier) {
+                CloseBarrier.Note -> file.markClosePending()
+                CloseBarrier.Key -> file.destroyKeys()
+                CloseBarrier.Erase -> file.erase()
+            }
+        }
 
     override suspend fun closePending(): Boolean = withContext(io) { file.closePending() }
 

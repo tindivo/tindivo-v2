@@ -89,7 +89,7 @@ internal class SessionWriter(
             try {
                 file.markClosePending()
             } catch (_: IOException) {
-                // Ni borrar ni anotar: el límite declarado en `SupabaseSessionStore.drop`.
+                // Ni borrar (que también destruye la clave) ni anotar: el límite declarado en `SupabaseSessionStore.drop`.
             }
         }
     }

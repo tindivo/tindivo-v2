@@ -8,6 +8,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -79,7 +80,7 @@ private const val STALL_CHECK_MILLIS = 5_000L
  * La escritura del archivo (entrar, confirmar los Términos, refrescar) NO tiene plazo mientras nadie quiera salir: el
  * `callTimeout` de OkHttp solo cubre la llamada HTTP, y una escritura lenta sigue valiendo. Quien quiere cerrar ESA
  * sesión no se queda detrás (C3-E-R1-02): si al mirar dos veces, con [stallCheckMillis] en medio, sigue parada la misma
- * escritura, la corta ([SessionWrite]) y cierra. El cierre queda pendiente ([closePending]) con su nota en disco; la
+ * escritura, la corta ([SessionWrite]) y cierra. El cierre queda pendiente ([closePending]) con sus barreras en disco; la
  * escritura cortada, al despertar, se deshace sola, y hasta entonces no se puede entrar: ni resucita la sesión ni pisa
  * la siguiente. Suma como mucho dos esperas (unos 10 s) al peor caso de arriba, más el turno de quien ya esperaba el
  * candado: se pide una sola vez, así que las consultas que lleguen después no se adelantan.
@@ -133,9 +134,10 @@ internal class SupabaseSessionStore(
     // nota de cierre): entrar las espera todas, porque cualquiera terminaría tarde sobre el archivo de la sesión nueva.
     private val abandonedIo = ConcurrentLinkedQueue<Deferred<*>>()
 
-    // Se cortó una escritura y falta anotar el cierre: es la única E/S que [drop] lanza con otra abandonada viva, una vez.
+    // Se cortó una escritura y falta dejar las barreras del cierre: la única E/S que [drop] lanza con otra abandonada viva,
+    // y una sola vez.
     @Volatile
-    private var noteOwed = false
+    private var barriersOwed = false
 
     private val mutableClosePending = MutableStateFlow(false)
     override val closePending: StateFlow<Boolean> = mutableClosePending.asStateFlow()
@@ -358,7 +360,7 @@ internal class SupabaseSessionStore(
             val write = backend.writeInFlight
             if (write != null && write === seen && isOpen(account)) {
                 abandonedIo.add(write.job)
-                noteOwed = true
+                barriersOwed = true
                 write.cut()
             }
             seen = write
@@ -614,11 +616,13 @@ internal class SupabaseSessionStore(
     // reintenta; `EncryptedSessionFile.delete` ya vacía el archivo y destruye las claves, así que solo si ni eso
     // pudo, el error de disco es el riesgo residual.
     // Devuelve `true` solo si lo guardado quedó borrado. Si se agotan los intentos, no hay sesión en memoria (nadie
-    // recibe un token) pero tampoco se declara éxito: [closePending] sube y se intenta dejar una nota APARTE del archivo
-    // cifrado (y destruir la clave por su alias). La nota es la segunda barrera, no una garantía: con ella puesta, el
-    // próximo arranque no restaura nada y vuelve a intentar borrar; «Reintentar» hace lo mismo sin reiniciar. Queda un
-    // riesgo residual cuando fallan TODOS a la vez (borrado, vaciado, destrucción de la clave y escritura de la nota):
-    // entonces el próximo arranque restauraría la cuenta anterior. [localClearFailures] cuenta esos fallos.
+    // recibe un token) pero tampoco se declara éxito: [closePending] sube y se dejan las barreras ([leaveBarriers]).
+    //
+    // LÍMITE EXACTO: el próximo arranque restaura la cuenta anterior si el proceso muere sin que NINGUNA de estas haya
+    // llegado al disco: el borrado, el vaciado, la destrucción de la clave o la nota. O porque todas fallaron o no
+    // respondieron, o porque murió antes (esperando el turno, la revocación o el disco). Con una sola basta. Que Auth haya
+    // revocado la sesión NO cuenta: restaurar no le pregunta, y se vería abierta hasta que el servidor rechace el token o
+    // toque refrescarlo. Cerrada, este proceso no entrega ningún token. [localClearFailures] cuenta los fallos.
     private suspend fun drop(): Boolean {
         publishLock.withLock {
             current = null
@@ -629,32 +633,14 @@ internal class SupabaseSessionStore(
         }
         var cleared = false
         // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente. Tras
-        // cortar una escritura sí se deja la nota: sin ella, morir ahora restauraría la sesión en el próximo arranque.
+        // cortar una escritura sí se dejan las barreras: sin ellas, morir ahora restauraría la sesión en el próximo arranque.
         val busy = abandonedAlive()
         withContext(NonCancellable) {
-            if (busy && !noteOwed) return@withContext
-            noteOwed = false
-            var attempts = if (busy) CLEAR_ATTEMPTS else 0
-            while (!cleared && attempts < CLEAR_ATTEMPTS) {
-                attempts++
-                try {
-                    boundedIo { backend.clear() }
-                    cleared = true
-                } catch (_: IoTimeoutException) {
-                    // Un borrado que no responde no se repite (podría duplicar el que sigue vivo): se anota el cierre.
-                    localClearFailures++
-                    attempts = CLEAR_ATTEMPTS
-                } catch (_: Exception) {
-                    localClearFailures++
-                }
-            }
-            if (!cleared) {
-                try {
-                    boundedIo { backend.markClosePending() }
-                } catch (_: Exception) {
-                    localClearFailures++
-                }
-            }
+            if (busy && !barriersOwed) return@withContext
+            barriersOwed = false
+            cleared = !busy && clearStored()
+            // Con una escritura cortada viva no vale `clear`, que quitaría la nota: lo guardado se quita aparte.
+            if (!cleared) leaveBarriers(if (busy) CloseBarrier.entries else CloseBarrier.entries - CloseBarrier.Erase)
         }
         mutableClosePending.value = !cleared
         // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y esta
@@ -662,6 +648,40 @@ internal class SupabaseSessionStore(
         publish(SessionState.SignedOut)
         return cleared
     }
+
+    private suspend fun clearStored(): Boolean {
+        repeat(CLEAR_ATTEMPTS) {
+            try {
+                boundedIo { backend.clear() }
+                return true
+            } catch (_: IoTimeoutException) {
+                // Un borrado que no responde no se repite (podría duplicar el que sigue vivo): se dejan las barreras.
+                localClearFailures++
+                return false
+            } catch (_: Exception) {
+                localClearFailures++
+            }
+        }
+        return false
+    }
+
+    // La nota (el próximo arranque no restaura nada y vuelve a intentar borrar) y la destrucción de la clave (lo guardado ya
+    // no se descifra), a la vez y cada una con su plazo: ninguna espera a la otra. La que no responda queda en
+    // [abandonedIo], y entrar la espera: una clave destruida tarde no puede ser la de la sesión siguiente.
+    private suspend fun leaveBarriers(barriers: List<CloseBarrier>) {
+        localClearFailures +=
+            coroutineScope {
+                barriers.map { barrier -> async { leaveBarrier(barrier) } }.awaitAll().count { done -> !done }
+            }
+    }
+
+    private suspend fun leaveBarrier(barrier: CloseBarrier): Boolean =
+        try {
+            boundedIo { backend.leave(barrier) }
+            true
+        } catch (_: IOException) {
+            false
+        }
 }
 
 // Prueban que el refresh token no salió del aparato: el nombre no resuelve, la conexión se rechaza, no hay ruta, o

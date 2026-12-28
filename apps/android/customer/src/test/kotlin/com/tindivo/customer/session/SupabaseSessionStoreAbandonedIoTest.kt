@@ -88,6 +88,57 @@ class SupabaseSessionStoreAbandonedIoTest {
         }
 
     @Test
+    fun `con el borrado y la nota colgados, la clave se destruye igual y sin sumar otra espera`() =
+        runTest {
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    clearGate = { CompletableDeferred<Unit>().await() }
+                    markClosePendingGate = { CompletableDeferred<Unit>().await() }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
+            runCurrent()
+
+            val out = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+            assertEquals("la clave esperó a la nota", 1, backend.destroyKeysCalls)
+
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue("tardó más de dos límites", out.isCompleted)
+            assertTrue(store.closePending.value)
+        }
+
+    @Test
+    fun `una destruccion de la clave que termina tarde no alcanza a la sesion siguiente`() =
+        runTest {
+            val keysGate = CompletableDeferred<Unit>()
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    clearFailuresLeft = Int.MAX_VALUE
+                    destroyKeysGate = { keysGate.await() }
+                    signInResult = { testSnapshot("nuevo") }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
+            runCurrent()
+            val out = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue(out.isCompleted)
+
+            val early = async { store.signInWithGoogle("id", "nonce", termsPending = false) }
+            advanceTimeBy(past)
+            runCurrent()
+            assertEquals("entró con la destrucción de la clave aún viva", SignInResult.Failed, early.await())
+
+            keysGate.complete(Unit)
+            runCurrent()
+            assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
+        }
+
+    @Test
     fun `un borrado que no responde no se reintenta y salir retiene el candado un solo limite`() =
         runTest {
             val backend =

@@ -35,9 +35,18 @@ interface SessionFile {
     /**
      * Deja anotado, FUERA del archivo cifrado y de sus claves, que cerrar la sesión no pudo borrarlos: mientras la nota
      * exista no se restaura nada guardado. Lanza [IOException] si ni la nota se puede escribir. [write] y un [delete]
-     * que llega al final la quitan.
+     * que llega al final la quitan. No toca la clave: eso es [destroyKeys], para que una nota colgada no la frene.
      */
     fun markClosePending() = Unit
+
+    /** Destruye la clave: lo guardado ya no se descifra. No toca el archivo ni la nota. Lanza si no se pudo. */
+    fun destroyKeys() = Unit
+
+    /**
+     * Quita (o vacía) lo guardado SIN quitar la nota de cierre ni tocar la clave: para cuando una escritura cortada sigue
+     * viva y la nota tiene que quedarse. Lanza [IOException] si no se pudo.
+     */
+    fun erase() = Unit
 
     /** `true` si hay una nota de cierre pendiente. */
     fun closePending(): Boolean = false
@@ -84,25 +93,13 @@ class EncryptedSessionFile(
     // escribir una nota de cero bytes pero no borrar el archivo, esa nota es lo que evita restaurar la sesión.
     private val closeMarker = File(file.parentFile, "${file.name}.closing")
 
-    // Segunda barrera, no una garantía: se escribe la nota y, escriba o no, se intenta destruir la clave por su alias
-    // (sin tocar el archivo): sin clave, lo guardado no se descifra. Si falla también esto (más el borrado y el
-    // vaciado de antes), queda un riesgo residual: nadie puede garantizar nada con un disco que no responde.
-    override fun markClosePending() {
-        val noteFailure =
-            try {
-                closeMarker.writeBytes(ByteArray(0))
-                null
-            } catch (e: IOException) {
-                e
-            }
-        try {
-            keys.destroy()
-        } catch (_: IOException) {
-            // Se decide con lo de arriba: si la nota tampoco se escribió, se avisa.
-        } catch (_: GeneralSecurityException) {
-            // Igual.
-        }
-        if (noteFailure != null) throw noteFailure
+    override fun markClosePending() = closeMarker.writeBytes(ByteArray(0))
+
+    override fun destroyKeys() = keys.destroy()
+
+    override fun erase() {
+        remove(file)
+        remove(File(file.parentFile, "${file.name}.tmp"))
     }
 
     override fun closePending(): Boolean = closeMarker.exists()
@@ -132,8 +129,7 @@ class EncryptedSessionFile(
     override fun delete() {
         val fileFailure =
             try {
-                remove(file)
-                remove(File(file.parentFile, "${file.name}.tmp"))
+                erase()
                 null
             } catch (e: IOException) {
                 e

@@ -100,12 +100,29 @@ internal class FakeBackend : AuthBackend {
 
     override suspend fun closePending(): Boolean = closePendingFlag
 
-    /** Corre dentro de [markClosePending]: la prueba deja la nota colgada ahí. */
+    /** Corre al dejar la nota de cierre: la prueba deja la nota colgada ahí. */
     var markClosePendingGate: (suspend () -> Unit)? = null
 
-    override suspend fun markClosePending() {
-        markClosePendingGate?.invoke()
+    override suspend fun leave(barrier: CloseBarrier) {
+        when (barrier) {
+            CloseBarrier.Note -> {
+                markClosePendingGate?.invoke()
+            }
+
+            CloseBarrier.Key -> {
+                destroyKeysCalls++
+                destroyKeysGate?.invoke()
+            }
+
+            CloseBarrier.Erase -> {
+                disk = null
+            }
+        }
     }
+
+    /** Corre al destruir la clave aparte: la prueba deja la destrucción de la clave colgada ahí. */
+    var destroyKeysGate: (suspend () -> Unit)? = null
+    var destroyKeysCalls = 0
 
     /** Corre dentro de [clear]: la prueba deja el borrado colgado ahí. */
     var clearGate: (suspend () -> Unit)? = null

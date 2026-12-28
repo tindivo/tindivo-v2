@@ -55,6 +55,7 @@ class SessionStalledWriteTest {
     @Volatile private var entering = "user-a"
     private lateinit var aead: Aead
     private lateinit var disk: StallingFile
+    private val keysDestroyed = CountDownLatch(1)
     private lateinit var store: SupabaseSessionStore
 
     /** Dónde se queda parada la escritura: antes de tocar el archivo, o con la sesión ya escrita y la nota quitada. */
@@ -65,6 +66,8 @@ class SessionStalledWriteTest {
         private val real: SessionFile,
     ) : SessionFile by real {
         @Volatile var stallNext: Stall? = null
+
+        @Volatile var noteHangs = false
         val stalled = CountDownLatch(1)
         val release = CountDownLatch(1)
         val finished = CountDownLatch(1)
@@ -86,6 +89,11 @@ class SessionStalledWriteTest {
                 real.write(plain, wanted)
             }
             if (stall != null) finished.countDown()
+        }
+
+        override fun markClosePending() {
+            if (noteHangs) release.await()
+            real.markClosePending()
         }
 
         private fun hang() {
@@ -129,7 +137,7 @@ class SessionStalledWriteTest {
     }
 
     private fun start() {
-        disk = StallingFile(EncryptedSessionFile(path, aead, NoKeys))
+        disk = StallingFile(EncryptedSessionFile(path, aead) { keysDestroyed.countDown() })
         store = newProcess(disk)
     }
 
@@ -181,6 +189,9 @@ class SessionStalledWriteTest {
         stuck.inTime("la operación parada nunca volvió")
         // Si el proceso muriera aquí, la nota ya está en disco: nada se restaura.
         assertTrue("sin nota durable", File(folder.root, "sesion.bin.closing").exists())
+        // Ni la sesión de antes, ni su clave: cada barrera se intenta aunque la escritura siga viva.
+        assertFalse("lo guardado antes sigue en disco", path.exists())
+        assertEquals("la clave sigue viva", 0L, keysDestroyed.count)
 
         disk.release.countDown()
         assertTrue(disk.finished.await(WAIT_MILLIS, TimeUnit.MILLISECONDS))
@@ -250,6 +261,22 @@ class SessionStalledWriteTest {
         staysClosedAfterRestart(signedIn = true) { store.refresh() }
 
     @Test
+    fun `con la nota tambien colgada, la clave se destruye y lo guardado se borra sin esperarla`() =
+        runBlocking {
+            start()
+            assertEquals(SignInResult.Success, enter("user-a"))
+            disk.noteHangs = true
+            disk.stallNext = Stall.Before
+            callers.async { runCatching { store.refresh() } }
+            assertTrue(disk.stalled.await(WAIT_MILLIS, TimeUnit.MILLISECONDS))
+            callers.async { store.signOut() }
+
+            assertTrue("la clave esperó a la nota", keysDestroyed.await(NOTE_FREE_MILLIS, TimeUnit.MILLISECONDS))
+            withTimeoutOrNull(NOTE_FREE_MILLIS) { while (path.exists()) delay(POLL_MILLIS) }
+            assertFalse("el borrado esperó a la nota", path.exists())
+        }
+
+    @Test
     fun `sin nadie que quiera salir, una escritura lenta se espera y vale`() =
         runBlocking {
             start()
@@ -287,6 +314,9 @@ class SessionStalledWriteTest {
         const val CHECK_MILLIS = 50L
         const val SLOW_FACTOR = 10
         const val WAIT_MILLIS = 10_000L
+
+        // Menos que el límite de la nota colgada (15 s): si algo la espera, no llega.
+        const val NOTE_FREE_MILLIS = 5_000L
         const val POLL_MILLIS = 5L
         const val NO_CONTENT = 204
     }

@@ -47,6 +47,11 @@ class SupabaseSessionStoreCloseFailureTest {
         var failMark = false
         var pending = false
 
+        /** Qué pasa al destruir la clave aparte; por defecto, nada (la clave sobrevive sin dar error). */
+        var onDestroyKeys: () -> Unit = {}
+
+        override fun destroyKeys() = onDestroyKeys()
+
         override fun read(): String? = plain
 
         override fun write(plain: String) {
@@ -167,20 +172,21 @@ class SupabaseSessionStoreCloseFailureTest {
         }
 
     /**
-     * LÍMITE DECLARADO (C3-E-R1-03), no una garantía: solo si fallan a la vez la revocación en Auth, el borrado y el
-     * vaciado del archivo, la destrucción de la clave y la nota, y el proceso muere antes de que un reintento salga bien,
-     * el siguiente arranque vuelve a la sesión. En este proceso nunca: no hay token y se ve que el cierre está pendiente.
+     * LÍMITE DECLARADO (C3-E-R1-03), no una garantía: si el proceso muere sin que el borrado, el vaciado, la destrucción de
+     * la clave ni la nota hayan llegado al disco, el siguiente arranque vuelve a la sesión. Que Auth la haya revocado no lo
+     * evita: restaurar no le pregunta. En este proceso nunca: no hay token y se ve que el cierre está pendiente.
      */
     @Test
-    fun `C3-E-R1-03 limite, sin ninguna barrera en disco y con el proceso muerto la sesion vuelve`() =
+    fun `C3-E-R1-03 limite, sin ninguna barrera en disco la sesion vuelve aunque Auth la haya revocado`() =
         runTest {
             val file = FlakyFile()
             signedInAsA(file)
             val first = store(file)
             first.accessToken()
-            server.enqueue(failedRevocation())
+            server.enqueue(MockResponse.Builder().code(204).build())
             file.failDelete = true
             file.failMark = true
+            file.onDestroyKeys = { throw IOException("Keystore") }
             first.signOutIf("user-a")
             advanceUntilIdle()
             assertNull(first.accessToken())
@@ -192,6 +198,25 @@ class SupabaseSessionStoreCloseFailureTest {
 
             // Con el disco de vuelta y el proceso vivo, reintentar sí lo cierra para siempre.
             assertTrue(first.retryClose())
+            assertNull(store(file).accessToken())
+        }
+
+    @Test
+    fun `C3-E-R1-03 con la clave destruida basta, aunque no se pueda ni borrar ni anotar`() =
+        runTest {
+            val file = FlakyFile()
+            signedInAsA(file)
+            val first = store(file)
+            first.accessToken()
+            server.enqueue(failedRevocation())
+            file.failDelete = true
+            file.failMark = true
+            // Sin su clave, lo guardado sigue en disco pero ya no se lee.
+            file.onDestroyKeys = { file.plain = null }
+            first.signOutIf("user-a")
+            advanceUntilIdle()
+
+            assertTrue(first.closePending.value)
             assertNull(store(file).accessToken())
         }
 
