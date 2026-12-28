@@ -98,6 +98,43 @@ class CheckoutBagChangeKeepsTest : CheckoutBagChangeBase() {
         confirmGetting(serverDown, changeWhileSending = false, expected = CheckoutMessage.StillProcessing)
 
     @Test
+    fun `un envio sin respuesta no se tapa si cambia la bolsa del mismo negocio y el pago elegido deja de valer`() =
+        runTest(dispatcher) {
+            fillCart()
+            val vm = viewModel()
+            settle()
+            handlers["POST /customer/orders"] = { serverDown() }
+            vm.confirm()
+            settle()
+            check(vm.state.value.pay == PayMethod.Yape)
+
+            handlers["POST /customer/checkout/quote"] = { reply(200, quoteJson(cashAvailable = false)) }
+            changeBag()
+            settle()
+
+            assertEquals(PayMethod.Prepaid, vm.state.value.pay)
+            assertEquals(CheckoutMessage.StillProcessing, vm.state.value.message)
+        }
+
+    @Test
+    fun `si la bolsa se vacia durante un envio que acaba en cuenta bloqueada, otra bolsa vuelve a cargar`() =
+        runTest(dispatcher) {
+            fillCart()
+            val vm = viewModel()
+            settle()
+            handlers["POST /customer/orders"] = {
+                reply(422, problem(422, "validation_error", "Por razones operativas.", "account_blocked"))
+            }
+            holding("POST /customer/orders", start = vm::confirm) { emptyBag() }
+            assertEquals(CheckoutPhase.Blocked, vm.state.value.phase)
+
+            changeBag(OTHER_BUSINESS)
+            settle()
+
+            assertIsOtherBusiness(vm)
+        }
+
+    @Test
     fun `un rechazo cierto del negocio anterior no se arrastra al nuevo`() =
         confirmGetting(
             { reply(422, problem(422, "validation_error", "No disponible.", reason = "business_unavailable")) },

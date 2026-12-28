@@ -543,8 +543,10 @@ class CheckoutViewModel
                     if (!isCurrent(started, account)) return@launch
                     quotedFor = bag?.fingerprint()
                     val switchedFrom = payBeforeSwitch
+                    // De un pedido sin respuesta se sigue avisando: saber si llegó importa más que cómo se paga el siguiente.
+                    val notice = if (unanswered) CheckoutMessage.StillProcessing else CheckoutMessage.OptionsChanged
                     mutableState.update {
-                        it.withQuote(outcome, lastIntent).warningIfPayChanged(before = it.pay ?: switchedFrom)
+                        it.withQuote(outcome, lastIntent).warningIfPayChanged(it.pay ?: switchedFrom, notice)
                     }
                     if (outcome is QuoteOutcome.Ok) {
                         payBeforeSwitch = null
@@ -641,8 +643,10 @@ class CheckoutViewModel
          */
         private fun settleBag() {
             val current = mutableState.value
-            if (current.phase != CheckoutPhase.Form || current.sending) return
             val bag = cart
+            // «Cuenta en pausa» se queda a la vista aunque ya no haya bolsa, pero la siguiente se carga desde el principio.
+            if (current.phase == CheckoutPhase.Blocked && bag?.isEmpty() != false) loadedFor = null
+            if (current.phase != CheckoutPhase.Form || current.sending) return
             if (bag == null || bag.isEmpty()) {
                 showEmptyBag()
             } else if (bag.businessId != loadedBusiness) {

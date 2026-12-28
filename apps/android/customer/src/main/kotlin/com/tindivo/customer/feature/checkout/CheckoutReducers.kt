@@ -70,11 +70,13 @@ internal fun CheckoutUiState.withQuote(
     }
 
 /**
- * Si ya había cómo pagar ([before]) y con la cotización nueva queda otro, lo dice con el mismo aviso que al confirmar: no
+ * Si ya había cómo pagar ([before]) y con la cotización nueva queda otro, lo dice con [notice], el mismo que al confirmar: no
  * se cambia en silencio. El que se propone por primera vez no avisa, y si no queda ninguno lo dice el botón.
  */
-internal fun CheckoutUiState.warningIfPayChanged(before: PayMethod?): CheckoutUiState =
-    if (before == null || pay == null || pay == before) this else copy(message = CheckoutMessage.OptionsChanged)
+internal fun CheckoutUiState.warningIfPayChanged(
+    before: PayMethod?,
+    notice: CheckoutMessage,
+): CheckoutUiState = if (before == null || pay == null || pay == before) this else copy(message = notice)
 
 /**
  * Con la cotización de ahora ya aplicada: qué cambió desde lo que se enseñó ([before], con su total [shown]) y obliga a
