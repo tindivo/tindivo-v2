@@ -258,6 +258,12 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
         and not tgisinternal and tgtype & 8 = 8), '0'
   union all select 21, 'Sesiones de Auth: se puede poner el disparador (0315)',
     has_table_privilege('postgres', 'auth.sessions', 'trigger')::text, 'true'
+  union all select 22, 'Permisos por defecto que abrirían las tablas nuevas (0307)',
+    (select count(*)::text from pg_default_acl d cross join lateral aclexplode(d.defaclacl) x
+      where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
+        and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+        and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
+          or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0))), '0'
   union all select 20, 'Los 7 permisos conocidos de customer_profiles (0004; los quita la 0276)',
     (select count(*)::text from pg_attribute a cross join lateral aclexplode(a.attacl) x
       where a.attrelid = 'public.customer_profiles'::regclass and not a.attisdropped
@@ -274,7 +280,7 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
 | 3 | La `0277` se negaría | Se corrige cada celular, uno por uno, con tu decisión |
 | 7 u 8 | Alguien ya puso ese ajuste; las migraciones no lo pisan | Enséñaselo a Claude antes de seguir |
 | 9 | La promo está encendida (la `0187` la sembró así) | Tú decides. Para apagarla: `update public.app_settings set value = jsonb_set(value, '{active}', 'false'::jsonb), updated_at = now() where key = 'promo_free_delivery';` |
-| 11 a 13 | La `0307` se negaría | El detalle, con la consulta de [`deploy.md`](deploy.md) §0.2 |
+| 11 a 13, 22 | La `0307` se negaría | El detalle, con las consultas de [`deploy.md`](deploy.md) §0.2 |
 | 15 | Ese pedido quedaría con dos devoluciones | Se resuelve ese caso antes |
 | 16 a 19 | La `0312` no es segura | Se mira antes; no se aplica |
 | 21 | Supabase ya no deja poner disparadores en `auth.sessions`: la `0315` fallaría, sola y al final, sin dejar nada a medias | Se mira antes; no se aplica |
@@ -486,7 +492,7 @@ sigue desde ahí:
 |---|---|
 | `lock timeout`, `could not obtain lock`, `55P03`, `canceling statement`, `tuple concurrently updated` | Espera un minuto y repite |
 | `0277: hay teléfonos verificados…` | Entró uno malo hace un momento: se corrige y se repite |
-| Algo de la `0307` sobre permisos | Corre la consulta de [`deploy.md`](deploy.md) §0.2, decide y repite |
+| Algo de la `0307` sobre permisos | Corre las consultas de [`deploy.md`](deploy.md) §0.2, decide y repite |
 | Cualquier otro | **No edites ninguna migración.** Deja la web cerrada y pásale la salida a Claude. Negocios y motorizados siguen con lo de hoy, aunque con la base a medias eso no está probado |
 
 ---

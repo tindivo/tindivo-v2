@@ -64,6 +64,24 @@ select 'permiso por columna', format('%s.%I', c.oid::regclass, a.attname), x.gra
    and x.grantee in ('anon'::regrole, 'authenticated'::regrole) and x.privilege_type in ('INSERT', 'UPDATE');
 ```
 
+La `0307` también se niega si los privilegios por defecto de `postgres` seguirían abriendo las tablas nuevas a los clientes: ella solo
+quita los de `anon` y `authenticated` en `public`. Solo lectura; tiene que salir **vacía**:
+
+```sql
+-- Privilegios por defecto de escritura que la 0307 no quita: globales, o de `public` para PUBLIC.
+select case when d.defaclnamespace = 0 then 'global' else 'en public' end as donde,
+       case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end as para, x.privilege_type as permiso
+  from pg_default_acl d
+  cross join lateral aclexplode(d.defaclacl) x
+ where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
+   and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+   and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
+     or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0));
+```
+
+Si sale algo, no lo quites sin mirar: uno global vale para todos los esquemas. Decide cada uno con Claude y, si sobra, se quita antes
+del push.
+
 Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella. También la frena un permiso de
 escritura dado a `PUBLIC`, que esta consulta no busca: si pasa, la `0307` falla sin cambiar nada y dice en qué tabla.
 
