@@ -17,6 +17,7 @@ import {
   type FormMemory,
   keepAttempt,
   type Question,
+  rejectAttempt,
   releaseAttempt,
   type ServerSays,
   type Stop,
@@ -306,6 +307,7 @@ export function useCreateOrder() {
       if (err instanceof ApiError && err.problem.previousShortId) {
         noticeRef.current = { key: attempt.key, shortId: err.problem.previousShortId }
         memory.told = settleAttempt(account, attempt, 'new')
+        rejectAttempt(account, attempt, false)
       } else if (err instanceof ApiError && err.status === 409 && attempt.wasMixed) {
         // Con esta clave viajaron dos pedidos y entró uno solo: del otro sigue sin saberse (D-R2-2).
         memory.told = settleAttempt(account, attempt, 'replayed')
@@ -326,13 +328,10 @@ export function useCreateOrder() {
       // vuelve a entrar y sigue con el mismo pedido (DA-33).
       const seRechazo =
         err instanceof StaleSessionError || (err instanceof ApiError && err.status < 500)
-      if (seRechazo) memory.rejected = attempt
-      if (!seRechazo) keepAttempt(account, attempt.key, 'unsure')
-      else if (!attempt.isRetry) {
-        if (err instanceof ApiError && err.status === 401) {
-          keepAttempt(account, attempt.key, 'asked')
-        } else soltar()
-      }
+      if (seRechazo) {
+        memory.rejected = attempt
+        rejectAttempt(account, attempt, err instanceof ApiError && err.status === 401)
+      } else keepAttempt(account, attempt)
       setError(mapFormError(err))
       setBusy(false)
       submittingRef.current = false

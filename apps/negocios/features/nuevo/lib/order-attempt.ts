@@ -16,12 +16,15 @@ import type { ManualOrderAttemptState } from '@tindivo/contracts'
  * | Lo mismo, quizá con otro celular          | Con su clave           | Se avisa; después, con su clave                 |
  * | Lo mismo que varios                       | Con la del que entró   | Con la del último envío. Si por una no contesta,|
  * |                                           |                        | con esa; si por dos o más, no se envía          |
- * | Otros datos, en el formulario del envío   | Se dice y no se envía  | Se pregunta si es el mismo o es otro. Si no     |
- * |                                           |                        | contesta: con su clave, y queda un recordatorio |
- * | Otro pedido, desde otro formulario        | Se dice y se suelta    | Se avisa una vez; conserva su clave y se sigue  |
- * |                                           |                        | consultando. Si es del mismo cliente se pregunta|
- * |                                           |                        | y, si no contesta, se avisa una vez por datos.  |
- * |                                           |                        | Si no se sabe de quién es, también, 6 minutos   |
+ * | Otros datos, y consta que el único que    | Se dice                | Se pregunta si es el mismo o es otro. Si no     |
+ * | puede ser este es de este cliente         |                        | contesta: en su formulario, con su clave y queda|
+ * |                                           |                        | un recordatorio; en otro, se avisa              |
+ * | Otros datos, en cualquier otro caso       | Se dice                | Se avisa, y sale con una clave nueva. Se repite |
+ * |                                           |                        | una vez por datos: si puede ser de este cliente,|
+ * |                                           |                        | siempre; si no se sabe de quién es, 6 minutos   |
+ *
+ * Con la clave de un envío que no consta que sea de este cliente nunca sale otro pedido: aquel se perdería sin que nadie
+ * lo dijera. Antes un aviso de más.
  *
  * «No consta» no es «no entró»: la petición puede seguir en camino. Por eso lo que contesta la cajera decide la clave:
  *
@@ -68,12 +71,16 @@ interface Stored {
   over?: true
   /** El servidor rechazó su único envío sin mirarlo (401): no pudo entrar. */
   refused?: true
+  /** Después se rechazó otro que puede ser del mismo cliente: «tu envío anterior no entró» ya no dice cuál. */
+  unclear?: true
 }
 
 export interface Attempt {
   key: string
   /** Epoch ms del primer envío con esta clave. */
   at: number
+  /** Cuál de los envíos con esta clave es (`Stored.turn`). */
+  turn: number
   /** Hay un envío anterior con esta clave del que no se sabe si entró. */
   isRetry: boolean
   /** La clave la empezó OTRO formulario: con los mismos datos, puede ser su reintento o un segundo pedido igual. */
@@ -151,15 +158,17 @@ function fingerprint(key: string, body: unknown): string {
 }
 
 const isSame = (a: Body, b: Body) => JSON.stringify(a) === JSON.stringify(b)
-/**
- * Dos de tres: hay varias Marías en el pueblo, y un mismo celular pide para casas distintas. Solo decide si se avisa ANTES
- * de enviar otros datos desde el mismo formulario; si se equivoca, queda un recordatorio o la cajera ya dijo que es otro.
- */
+/** Como se comparan nombres y referencias: sin mayúsculas, tildes ni espacios de más. */
+const plain = (text = '') =>
+  text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+/** Un dato vacío no coincide con otro vacío. */
+const isEqual = (a?: string, b?: string) => plain(a) !== '' && plain(a) === plain(b)
+/** Dos de tres: hay varias Marías en el pueblo, y un mismo celular pide para casas distintas. */
 const isSameCustomer = (a: Body, b: Body) =>
   [
-    a.customerPhone === b.customerPhone,
-    a.customerName === b.customerName,
-    a.deliveryReference === b.deliveryReference,
+    isEqual(a.customerPhone, b.customerPhone),
+    isEqual(a.customerName, b.customerName),
+    isEqual(a.deliveryReference, b.deliveryReference),
   ].filter(Boolean).length >= 2
 
 /**
@@ -258,9 +267,16 @@ function match(key: string, { bodies, born, stored }: Pending, body: Body): 'yes
 /** Con esa clave viajó algo que esta pestaña no recuerda: se recargó, o salió desde otra. No se sabe de qué cliente era. */
 const isUnknown = ({ bodies, stored }: Pending) => bodies.length < stored.sums.length
 
-/** ¿Consta en esta pestaña que con esa clave viajó algo de este mismo cliente? Tras recargar no se sabe. */
-const isOfCustomer = ({ bodies }: Pending, body: Body) =>
-  bodies.some((b) => isSameCustomer(b, body))
+/** ¿Consta que con esa clave solo viajaron datos de este cliente? Para preguntar y para reutilizarla. */
+const isSurelyOf = (p: Pending, body: Body) =>
+  !isUnknown(p) &&
+  !p.stored.mixed &&
+  p.bodies.length > 0 &&
+  p.bodies.every((b) => isSameCustomer(b, body))
+
+/** ¿Viajó algo que puede ser de este cliente? Basta el celular, porque solo sirve para avisar. */
+const mayBeOf = ({ bodies }: Pending, body: Body) =>
+  bodies.some((b) => isSameCustomer(b, body) || isEqual(b.customerPhone, body.customerPhone))
 
 /** Con la hora movida no se puede saber: cuenta como que ya no está en camino. */
 function isInFlight({ state, at }: Stored): boolean {
@@ -338,17 +354,13 @@ const isWarned = ({ warned }: Pending, body: Body) => warned?.some((b) => isSame
 
 /**
  * ¿Hay que avisar de un pendiente que no consta? La primera vez, siempre. Después, si puede ser este pedido corregido: es
- * del mismo cliente y el servidor no contesta, o no se sabe de quién es y aún puede llegar. Una vez por datos.
- *
- * Sin saber de quién es no se pregunta «¿es el mismo?»: la cajera contestaría por el pedido que tiene en la cabeza, y con
- * la clave de otro cliente ese otro se perdería sin que nadie lo dijera. El aviso no reutiliza ninguna clave.
+ * de este cliente, o no se sabe de quién es y aún puede llegar. Una vez por datos.
  */
 function isToWarn(name: string, p: Pending, body: Body, said: ServerSays): boolean {
   if (isWarned(p, body)) return false
   if (p.stored.state !== 'asked') return true
-  if (p.stored.refused) return false
-  if (said === 'not_found') return isUnknown(p) && !isSettled(name, p.stored)
-  return said !== 'notice' && isOfCustomer(p, body)
+  if (p.stored.refused || said === 'notice') return false
+  return mayBeOf(p, body) || (said === 'not_found' && isUnknown(p) && !isSettled(name, p.stored))
 }
 
 /** Se avisó de este pendiente ante `body`. */
@@ -379,13 +391,15 @@ export async function beginAttempt(
   const { previous, told, asked, rejected } = form
   const answer =
     form.answer?.account === account && isSame(form.answer.body, body) ? form.answer : null
-  if (answer?.isSameOrder) {
-    const own = previous?.key === answer.key ? previous : null
-    return reuse(account, answer.key, body, own, undefined, true)
-  }
   if (answer) {
-    const other = pendingOf(account).get(answer.key)
-    if (other) warn(account, answer.key, other, body)
+    const p = pendingOf(account).get(answer.key)
+    if (!answer.isSameOrder) {
+      if (p) warn(account, answer.key, p, body)
+    } else if (!p || p.gone || isSurelyOf(p, body)) {
+      const own = previous?.key === answer.key ? previous : null
+      return reuse(account, answer.key, body, own, undefined, true)
+    }
+    // Si otra pestaña usó esa clave mientras ella contestaba, ya no se sabe qué lleva: se avisa abajo.
   }
   const pending = pendingOf(account)
   /** El envío sin respuesta de este formulario. */
@@ -411,7 +425,7 @@ export async function beginAttempt(
       match(k, p, body) === 'no' &&
       !p.gone &&
       !p.stored.over &&
-      (!isInFlight(p.stored) || isOfCustomer(p, body)) &&
+      (!isInFlight(p.stored) || mayBeOf(p, body)) &&
       !(told?.key === k && isSame(told.body, body)),
   )
   const old = oldKey(account)
@@ -439,56 +453,87 @@ export async function beginAttempt(
     if (says.get(k) === 'cancelled' && !isMixed(p)) releaseAttempt(account, k)
   }
 
-  // 1. Otros datos en el formulario de un envío sin respuesta.
-  /** Las claves con las que puede salir: la de este formulario, si es una corrección, y las de lo mismo. */
-  const usable = [...same]
-  const askIfSame = (key: string): Stop => ({
-    stop: 'changed',
-    question: { account, key, body },
-    shown: () => null,
-  })
+  /** El primero en decirse: el de este formulario entró. */
+  const saidOwn = previous && own ? says.get(previous.key) : undefined
+  if (previous && own && saidOwn === 'created') {
+    return {
+      stop: 'registered',
+      question: null,
+      shown: () => {
+        for (const [k, p] of others) {
+          if (says.get(k) === 'created' && !isMixed(p)) releaseAttempt(account, k)
+        }
+        return settle(account, previous.key, body, own.stored)
+      },
+    }
+  }
+
+  const saysOld = old && oldName ? says.get(old.key) : undefined
   /**
-   * Ya dijo que es el mismo, y solo corrige lo que el servidor rechazó. Tras «Es otro» sí se vuelve a preguntar: lo que
-   * escribe ahora puede ser aquel que no entró, y saldría doble sin avisar.
+   * Qué fue de los demás, en un solo aviso, o `null` si no hay nada que decir. Pasa por aquí todo lo que no sea repetir los
+   * mismos datos. `except`: la clave con la que va a salir este.
    */
+  const notice = (except?: string): Stop | null => {
+    const rest = [...same, ...others]
+    if (previous && own) rest.push([previous.key, own])
+    let isDoubt = false
+    let isRegistered = false
+    const effects: (() => void)[] = []
+    for (const [k, p] of rest) {
+      if (k === except) continue
+      const said = says.get(k)
+      if (said === undefined) {
+        // Un recordatorio: su clave no viajó, y dicho una vez ya cumplió.
+        isDoubt = true
+        effects.push(() => releaseAttempt(account, k))
+      } else if (said === 'created' || said === 'cancelled') {
+        if (isMixed(p)) isDoubt = true
+        else if (said === 'created') isRegistered = true
+        effects.push(() => releaseAttempt(account, k))
+      } else if (isToWarn(nameOf(account, k), p, body, said)) {
+        isDoubt = true
+        effects.push(() => warn(account, k, p, body))
+      } else if (isClosed(nameOf(account, k), p.stored, said)) {
+        patch(account, k, { over: true })
+      }
+    }
+    if (old && oldName) {
+      if (saysOld === 'cancelled') releaseAttempt(account, old.key)
+      else if (!isOldAnswered && saysOld !== 'created' && (isDoubt || !isRegistered)) {
+        isDoubt = true
+        effects.push(() => oldAsked.set(oldName, body))
+      }
+    }
+    if (!isDoubt && !isRegistered) return null
+    return {
+      stop: isDoubt ? 'doubt' : 'registered',
+      question: null,
+      shown: () => {
+        for (const effect of effects) effect()
+        return null
+      },
+    }
+  }
+
+  // 1. Con una clave que ya viajó: la de lo mismo, o la de este formulario si es seguro corregir con ella.
+  const isSilent = (said?: ServerSays) => said === 'unreachable' || said === 'unsupported'
+  /** Ya dijo que es el mismo, y solo corrige lo que el servidor rechazó. */
   const isSameOrder =
     rejected?.isSameOrder === true &&
     rejected.key === previous?.key &&
     isSameCustomer(rejected.body, body)
-  /** El de este formulario no entró y los datos cambiaron. Con un 401 no pudo entrar, y no hay nada que preguntar. */
-  const isOwnToAsk =
-    previous !== null &&
-    own !== undefined &&
-    !own.stored.refused &&
-    !isSameOrder &&
-    says.get(previous.key) === 'not_found'
-  if (previous && own) {
-    const said = says.get(previous.key)
-    if (said === 'created') {
-      return {
-        stop: 'registered',
-        question: null,
-        shown: () => {
-          for (const [k, p] of others) {
-            if (says.get(k) === 'created' && !isMixed(p)) releaseAttempt(account, k)
-          }
-          return settle(account, previous.key, body, own.stored)
-        },
-      }
-    }
-    const isUnknown = said !== 'cancelled' && said !== 'notice'
-    if (isUnknown && isOfCustomer(own, body)) {
+  const usable = [...same]
+  // Sin respuesta, el envío mismo dirá si aquel entró, y queda un recordatorio. Con un 401 no pudo entrar.
+  if (previous && own?.bodies.every((b) => isSameCustomer(b, body))) {
+    const isRefused = own.stored.refused && saidOwn === 'not_found'
+    if (isSilent(saidOwn) || isRefused || (isSameOrder && saidOwn === 'not_found')) {
       usable.push([previous.key, own])
     }
   }
-
-  // 2. Una corrección, o lo mismo que otro.
   const created = latest(same.filter(([k]) => says.get(k) === 'created'))
   // El envío dirá si es el mismo: lo repite, o responde conflicto.
   if (created) return reuse(account, created[0], body)
-  const silent = usable.filter(([k]) =>
-    ['unreachable', 'unsupported'].includes(says.get(k) ?? 'unreachable'),
-  )
+  const silent = usable.filter(([k]) => isSilent(says.get(k)))
   const isOldApi = [...says.values()].includes('unsupported')
   // Con dos sin respuesta, elegir una es arriesgarse a que hubiera entrado la otra. La API anterior no contestará nunca.
   if (silent.length > 1 && !isOldApi) {
@@ -498,15 +543,15 @@ export async function beginAttempt(
   const left = usable.filter(([k]) => says.get(k) !== 'cancelled')
   const chosen = latest(silent.length > 0 ? silent : left)
   if (chosen) {
-    if (previous && chosen[0] === previous.key) {
-      return isOwnToAsk
-        ? askIfSame(chosen[0])
-        : reuse(account, chosen[0], body, previous, undefined, isSameOrder)
-    }
-    // De la API anterior no se sabrá cuál es: se avisa aunque una sea idéntica.
-    if (silent.length > 1 ? answered(chosen) : isSure(chosen))
-      return reuse(account, chosen[0], body)
     const [key] = chosen
+    const isOwn = key === previous?.key
+    // De la API anterior no se sabrá cuál es: se avisa aunque una sea idéntica.
+    if (isOwn || (silent.length > 1 ? answered(chosen) : isSure(chosen))) {
+      const first = own ? notice(key) : null
+      return (
+        first ?? reuse(account, key, body, isOwn ? previous : null, undefined, isOwn && isSameOrder)
+      )
+    }
     return {
       stop: 'doubt',
       question: { account, key, body },
@@ -517,72 +562,45 @@ export async function beginAttempt(
     }
   }
 
-  if (previous && isOwnToAsk) return askIfSame(previous.key)
-  // Lo mismo con uno de otro formulario, si consta que era de este cliente y ya no espera respuesta. Que se avisara de él
-  // ante otros datos no cuenta (H1): solo calla lo que ya se contestó con estos.
-  const corrected = latest(
-    others.filter(
-      ([k, p]) =>
-        says.get(k) === 'not_found' &&
-        !isInFlight(p.stored) &&
-        isOfCustomer(p, body) &&
-        !p.stored.refused &&
-        !isWarned(p, body),
-    ),
+  // 2. ¿Es aquel, corregido? Se pregunta por uno solo, y si consta que es de este cliente: la cajera contesta por el pedido
+  // que tiene en la cabeza, y con la clave de otro ese otro se perdería sin que nadie lo dijera. Si no, se avisa.
+  const candidates = [...pendingOf(account)].filter(
+    ([k, p]) =>
+      !p.gone &&
+      !p.stored.over &&
+      !(told?.key === k && isSame(told.body, body)) &&
+      (mayBeOf(p, body) || isUnknown(p) || p.stored.sums.length === 0),
   )
-  if (corrected) return askIfSame(corrected[0])
+  const [only] = candidates
+  if (
+    only &&
+    candidates.length === 1 &&
+    (!oldName || isOldAnswered) &&
+    says.get(only[0]) === 'not_found' &&
+    isSurelyOf(only[1], body) &&
+    !only[1].stored.refused &&
+    !only[1].stored.unclear &&
+    !isInFlight(only[1].stored) &&
+    !isWarned(only[1], body)
+  ) {
+    return { stop: 'changed', question: { account, key: only[0], body }, shown: () => null }
+  }
 
-  // 3. Es otro pedido: antes, qué fue de los demás. Todo lo que haya que decir va en un solo aviso.
-  const rest = [...same, ...others]
-  if (previous && own) rest.push([previous.key, own])
-  let isDoubt = false
-  let isRegistered = false
-  const effects: (() => void)[] = []
-  for (const [k, p] of rest) {
-    const said = says.get(k)
-    if (said === undefined) {
-      // Un recordatorio: su clave no viajó, y dicho una vez ya cumplió.
-      isDoubt = true
-      effects.push(() => releaseAttempt(account, k))
-    } else if (said === 'created' || said === 'cancelled') {
-      if (isMixed(p)) isDoubt = true
-      else if (said === 'created') isRegistered = true
-      effects.push(() => releaseAttempt(account, k))
-    } else if (isToWarn(nameOf(account, k), p, body, said)) {
-      isDoubt = true
-      effects.push(() => warn(account, k, p, body))
-    } else if (isClosed(nameOf(account, k), p.stored, said)) {
-      patch(account, k, { over: true })
-    }
-  }
-  const saysOld = old && oldName ? says.get(old.key) : undefined
-  if (old && oldName) {
-    if (saysOld === 'cancelled') releaseAttempt(account, old.key)
-    else if (!isOldAnswered && saysOld !== 'created' && (isDoubt || !isRegistered)) {
-      isDoubt = true
-      effects.push(() => oldAsked.set(oldName, body))
-    }
-  }
-  if (isDoubt || isRegistered) {
-    return {
-      stop: isDoubt ? 'doubt' : 'registered',
-      question: null,
-      shown: () => {
-        for (const effect of effects) effect()
-        return null
-      },
-    }
-  }
+  // 3. Es otro pedido.
+  const first = notice()
+  if (first) return first
   if (old && oldName && saysOld !== 'cancelled') return reuse(account, old.key, body, null, old.at)
 
   const key = crypto.randomUUID()
   const at = Date.now()
   const sums = [fingerprint(key, body)]
-  const stored: Stored = { at, sums, state: 'sending', turn: nextTurn(account) }
+  const turn = nextTurn(account)
+  const stored: Stored = { at, sums, state: 'sending', turn }
   save(account, key, stored, { bodies: [body], born: true })
   return {
     key,
     at,
+    turn,
     isRetry: false,
     isFromOtherForm: false,
     isOld: false,
@@ -607,11 +625,15 @@ function reuse(
   isSameOrder = false,
 ): Attempt {
   const before = pendingOf(account).get(key)
-  const bodies = before?.bodies ?? []
+  // Con un 401 lo anterior no pudo entrar: es como si con esta clave no hubiera viajado nada. Si se recordara, volver a
+  // escribirlo se llevaría la clave de este.
+  const isFresh = before?.stored.refused === true
+  const bodies = isFresh ? [] : (before?.bodies ?? [])
   const isNewBody = !bodies.some((b) => isSame(b, body))
-  const mayBeOther = isNewBody && !isSameOrder
+  const mayBeOther = isNewBody && !isSameOrder && !isFresh
   const at = before?.stored.at ?? own?.at ?? oldAt ?? Date.now()
-  const sums = new Set(before?.stored.sums).add(fingerprint(key, body))
+  const sums = new Set(isFresh ? [] : before?.stored.sums).add(fingerprint(key, body))
+  const turn = nextTurn(account)
   const wasMixed = oldAt !== undefined || before?.stored.mixed === true || own?.wasMixed === true
   save(
     account,
@@ -620,7 +642,7 @@ function reuse(
       at,
       sums: [...sums],
       state: before?.stored.state ?? 'unsure',
-      turn: nextTurn(account),
+      turn,
       ...(wasMixed || mayBeOther ? { mixed: true } : {}),
     },
     {
@@ -635,6 +657,7 @@ function reuse(
   return {
     key,
     at,
+    turn,
     isRetry: true,
     isFromOtherForm: own?.isFromOtherForm ?? true,
     isOld: Date.now() - (sentAt ?? at) >= RETRY_WINDOW_MS,
@@ -646,13 +669,29 @@ function reuse(
   }
 }
 
-/** El servidor no dijo si entró (`unsure`), o rechazó su único envío sin mirarlo (`asked`, 401): la clave se conserva. */
-export function keepAttempt(
+/** El servidor no dijo si entró: la clave se conserva. */
+export function keepAttempt(account: string | null, { key }: Attempt): void {
+  patch(account, key, { state: 'unsure' })
+}
+
+/**
+ * El servidor lo rechazó. En un reintento no dice nada del envío que se perdió: la clave se conserva. Si era el único, se
+ * suelta, salvo con un 401 (`isUnauthorized`): la cajera vuelve a entrar y sigue con el mismo pedido (DA-33). Si contesta
+ * tarde y ya salió otro con su clave, de aquel no dice nada.
+ */
+export function rejectAttempt(
   account: string | null,
-  key: string,
-  state: Exclude<State, 'sending'>,
+  attempt: Attempt,
+  isUnauthorized: boolean,
 ): void {
-  patch(account, key, { state, refused: state === 'asked' || undefined })
+  const { key, turn, body, isRetry } = attempt
+  if (!isRetry && pendingOf(account).get(key)?.stored.turn === turn) {
+    if (isUnauthorized) patch(account, key, { state: 'asked', refused: true })
+    else releaseAttempt(account, key)
+  }
+  for (const [k, p] of pendingOf(account)) {
+    if (k !== key && (mayBeOf(p, body) || isUnknown(p))) patch(account, k, { unclear: true })
+  }
 }
 
 /** Respuesta definitiva: este envío, y solo este, deja de estar pendiente. */

@@ -612,7 +612,8 @@ describe('dos pedidos que solo difieren en el celular (D-R2-2)', () => {
     corte = 'ida'
     await enviar(form, { amount: '31' })
     corte = 'vuelta'
-    await enviar(form)
+    leer()
+    await pasarAviso(form)
     expect(creados).toHaveLength(1)
     const enviados = post.mock.calls.length
     const nuevo = abrir()

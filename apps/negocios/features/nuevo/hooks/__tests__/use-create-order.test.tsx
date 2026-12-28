@@ -462,11 +462,11 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     post.mockRejectedValue(corte())
     const guardado: string[] = []
-    for (const phone of ['987654001', '912345678']) {
+    for (const phone of ['911111111', '922222222']) {
       localStorage.clear()
       const h = abrir()
       // La memoria de la pestaña pasa de una prueba a otra, y las de «sin almacenamiento» dejan ahí un pendiente: con
-      // su celular y su referencia sería el mismo cliente, y habría aviso. Aquí solo se mira la huella.
+      // su celular podría ser el mismo cliente, y habría aviso. Aquí solo se mira la huella.
       await enviar(h.result, { phone, name: 'Sin huella', reference: 'Casa sin huella' })
       // `turn` es el orden de los envíos de la pestaña: sube en cada vuelta.
       guardado.push(JSON.stringify(Object.entries(localStorage)).replace(/,\\"turn\\":\d+/, ''))
