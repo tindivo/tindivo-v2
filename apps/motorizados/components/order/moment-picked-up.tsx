@@ -3,7 +3,7 @@
 import { Button, Card, Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import { useDriverTimers } from '@/hooks/use-queue-lead'
-import { computeNoShowCountdown } from '@/lib/orders/no-show'
+import { computeNoShowCountdown, minutesText } from '@/lib/orders/no-show'
 import type { OrderDetailResponse } from '@/lib/types'
 import { CollectCard } from './collect-card'
 import { CustomerCard } from './customer-card'
@@ -65,7 +65,7 @@ export function MomentPickedUp({
           </div>
           <p className="mt-1 text-caption text-amber-900/85">
             {canNoShow
-              ? 'Se ha cumplido la ventana de espera de 5 minutos.'
+              ? `Se ha cumplido la ventana de espera de ${minutesText(noShowWaitMinutes)}.`
               : `Esperando respuesta del cliente (${countdownFormatted} restante).`}
           </p>
 

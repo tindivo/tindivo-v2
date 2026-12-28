@@ -41,7 +41,8 @@ sembrado y ninguna función lo lee.
 toque no envía nada (2026-12-27): dice «Espera 5 minutos y llámalo. Si lo reportas, al cliente le queda una falta.» y se confirma con
 «Sí, el cliente no salió», que tarda un instante en activarse para que un doble toque no reporte. Con el pago ya confirmado no habla de
 falta, porque el servidor no la pone (`0306`).
-Los 5 minutos de ese texto son fijos; los que exige el servidor son `timers.noShowWaitMinutes`, contados desde «Llegué a la puerta».
+Los minutos de ese texto son los que exige el servidor (`timers.noShowWaitMinutes`, contados desde «Llegué a la puerta»); la app los
+lee al arrancar y, si no puede, usa 5 hasta que lo consigue.
 
 **Sin señal** (2026-12-25, rama `fix/vf-d-r1-moto`): lo tocado se guarda en el teléfono y sale al volver la conexión, en el orden en que se
 tocó. «Tomar» no se guarda. Un «soltar» se retira si después se siguió con el pedido, y caduca a los 10 minutos.

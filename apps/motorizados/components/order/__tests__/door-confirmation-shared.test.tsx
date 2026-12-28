@@ -19,6 +19,9 @@ import { DeliverSheet } from '../deliver-sheet'
  * confirmado el pago, y prometía una falta que el servidor no pone.
  */
 
+vi.mock('@/hooks/use-queue-lead', () => ({
+  useDriverTimers: () => ({ queueLeadMinutes: 5, deliveryLateMinutes: 20, noShowWaitMinutes: 5 }),
+}))
 vi.mock('@/lib/orders/detail-cache', () => ({ fetchOrderDetail: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get: vi.fn() } }))
 vi.mock('../payment-proof-viewer', () => ({ PaymentProofViewer: () => null }))
