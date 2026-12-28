@@ -100,6 +100,12 @@ internal fun PrepaySection(
                 SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
                 return@Column
             }
+            // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001).
+            if (state.payeeMissing) {
+                PayeeMissing(state = state, actions = actions)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_expired_paid_help)
+                return@Column
+            }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
             if (state.info !is PrepayInfoState.NotAwaiting) PrepayTitle(state)
             when (val info = state.info) {
@@ -231,7 +237,7 @@ internal fun LastTryNotice() {
 }
 
 /**
- * La pastilla fija de arriba: «Te quedan N min», en rojo cuando se ve menos de 3. Vive fuera del desplazamiento del
+ * La pastilla fija de arriba: «Te quedan N min», en rojo en el último tramo del plazo. Vive fuera del desplazamiento del
  * detalle (ver `OrderBody`) para que se vea con el comprobante a medio subir. Vencido no se pinta: sale su aviso.
  */
 @Composable
@@ -239,7 +245,7 @@ internal fun PrepayCountdownPill(countdown: PrepayCountdown) {
     val remaining = countdown as? PrepayCountdown.Remaining ?: return
     val minutes = remaining.minutes.toInt()
     val scheme = MaterialTheme.colorScheme
-    val urgent = countdown.isUrgent
+    val urgent = remaining.urgent
     Surface(
         color = if (urgent) scheme.errorContainer else scheme.surfaceContainerHigh,
         contentColor = if (urgent) scheme.onErrorContainer else scheme.onSurface,
@@ -351,7 +357,7 @@ private fun RetryInfoButton(actions: PrepayActions) {
 
 /** Por qué ahora no se manda pagar: el título y qué hacer mientras tanto. Se anuncia solo. */
 @Composable
-private fun HoldNotice(
+internal fun HoldNotice(
     @StringRes title: Int,
     @StringRes body: Int,
 ) {

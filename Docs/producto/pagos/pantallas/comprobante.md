@@ -24,7 +24,7 @@ Es la pantalla de la **captura obligatoria**: la del cliente no confiable, o la 
 
 ## Contenido, de arriba abajo
 
-1. **Barra superior:** volver, «Pagar y subir comprobante» y el reloj «Quedan [PLAZO]», que pasa a rojo con menos de 2 min.
+1. **Barra superior:** volver, «Pagar y subir comprobante» y el reloj «Quedan [PLAZO]», que pasa a rojo en el último tercio del plazo, con tope de 3 minutos (CUS-TRK-005).
 2. **Monto:** «Paga exacto a [NEGOCIO]» y «S/ [TOTAL]» grande. El total es el del pedido, el que fijó el servidor.
 3. **Tarjeta de cuenta:** rótulo «Con Yape o Plin» (con logos), el número del negocio, «Titular: [nombre]», «Copiar» (cambia a «Copiado» con check) y «Ver QR» (hoja con el QR grande).
 4. **Captura:** sin captura, «Subir captura» (el selector del sistema: cámara o galería). Con captura: miniatura, «Captura lista» y «Cambiar».
@@ -39,7 +39,7 @@ Es la pantalla de la **captura obligatoria**: la del cliente no confiable, o la 
 | Error al cargar | «No pudimos cargar los datos para pagar.» y «Reintentar». En la web, además, se vuelve a leer sola cada 8 segundos y al volver a la pestaña; hasta tener la cuenta no se dice «Paga ahora» ni corre el reloj, y quien ya pagó puede subir su captura | CUS-PAY-002 |
 | Sin captura | «Subir captura»; botón gris con «Adjunta la captura para enviar» | CUS-PAY-003 |
 | Captura lista | Miniatura, «Captura lista», «Cambiar»; botón habilitado | CUS-PAY-003 |
-| Quedan menos de 2 min | Reloj rojo | CUS-PAY-001 |
+| Último tercio del plazo, con tope de 3 minutos | Reloj rojo | CUS-PAY-001, CUS-TRK-005 |
 | Enviando | Botón con progreso («Subiendo…») y luego check. En Android, solo «Subiendo…» con su indicador, «No salgas todavía.» (salir corta el envío; texto aprobado por Jesús, 2026-12-26) y la foto: ni número, QR y monto, ni avisos de no pagar, porque va todo bien | CUS-PAY-004 |
 | Enviado | «Recibimos tu comprobante. El negocio lo está revisando.» | CUS-PAY-004 |
 | Comprobante inválido, primer intento | «Tu comprobante no fue válido. Revisa e intenta de nuevo. Te queda 1 intento.» | CUS-PAY-005 |

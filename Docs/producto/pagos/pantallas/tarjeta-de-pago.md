@@ -42,6 +42,7 @@ La tarjeta vive dentro del seguimiento; no es una pantalla aparte. Qué ofrece d
 | Cargando datos de pago | Esqueleto de monto y cuenta | CUS-PAY-002 |
 | Error al cargar | «No pudimos cargar los datos para pagar.» y «Reintentar» | CUS-PAY-002 |
 | Sin cuenta publicada | «Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.» | CUS-PAY-002 |
+| No se sabe si el negocio puede confirmar el pago (Android) | Sin número, QR ni «Paga a [NEGOCIO]»: «Espera antes de pagar» · «Le pagas al motorizado cuando llegue.» · «Si ya pagaste, escríbenos». La tarjeta sigue consultando y vuelve sola a enseñar cómo pagar. Sin cuenta publicada, lo mismo con «Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.» y «¿Ya pagaste? Sube tu captura» | CUS-PAY-002, CUS-PAY-014 |
 | Sin captura todavía | «Subir captura» disponible; el confiable puede pagar al llegar (con qué: pendiente de Jesús, PG-1) | CUS-PAY-014 |
 | Captura elegida | Vista previa «Tu captura» con «Cambiar» y «Enviar comprobante» | CUS-PAY-003 |
 | Enviando | Botón con progreso, «Subiendo…» | CUS-PAY-004 |

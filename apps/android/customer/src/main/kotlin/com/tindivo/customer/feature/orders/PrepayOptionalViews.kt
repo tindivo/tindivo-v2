@@ -36,14 +36,41 @@ internal fun OptionalContent(
     if (!details.canUpload) {
         Text(text = stringResource(R.string.prepay_pay_at_door_only), style = MaterialTheme.typography.bodyLarge)
     }
-    if (state.showsProofPicker) {
-        var atDoor by rememberSaveable { mutableStateOf(false) }
-        if (atDoor) {
-            Text(text = stringResource(R.string.prepay_pay_at_door_chosen), style = MaterialTheme.typography.bodyLarge)
-            TindivoTextButton(text = stringResource(R.string.prepay_upload), onClick = { atDoor = false })
-        } else {
-            ProofPicker(state = state, actions = actions)
-            TindivoTextButton(text = stringResource(R.string.prepay_pay_at_door), onClick = { atDoor = true })
-        }
+    if (state.showsProofPicker) OptionalProof(state = state, actions = actions, use = ProofPickerUse.Step)
+}
+
+/**
+ * Sin cuenta a la que pagar ([PrepayUiState.payeeMissing]) no se manda transferir: se dice que espere y que siempre puede
+ * pagarle al motorizado. La tarjeta sigue preguntando y enseña cómo pagar cuando el servidor lo mande. Quien ya transfirió
+ * sube su captura, si el servidor la admite, o escribe.
+ */
+@Composable
+internal fun PayeeMissing(
+    state: PrepayUiState,
+    actions: PrepayActions,
+) {
+    val details = (state.info as? PrepayInfoState.Ready)?.details ?: return
+    HoldNotice(
+        title = R.string.prepay_unknown_title,
+        body = if (details.canUpload) R.string.prepay_no_account else R.string.prepay_pay_at_door_only,
+    )
+    if (details.lastTry) LastTryNotice()
+    if (state.showsProofPicker) OptionalProof(state = state, actions = actions, use = ProofPickerUse.AlreadyPaid)
+}
+
+/** La captura opcional, o «Pagaré al motorizado al llegar», que la esconde hasta que se deshace. */
+@Composable
+private fun OptionalProof(
+    state: PrepayUiState,
+    actions: PrepayActions,
+    use: ProofPickerUse,
+) {
+    var atDoor by rememberSaveable { mutableStateOf(false) }
+    if (atDoor) {
+        Text(text = stringResource(R.string.prepay_pay_at_door_chosen), style = MaterialTheme.typography.bodyLarge)
+        TindivoTextButton(text = stringResource(R.string.prepay_upload), onClick = { atDoor = false })
+    } else {
+        ProofPicker(state = state, actions = actions, use = use)
+        TindivoTextButton(text = stringResource(R.string.prepay_pay_at_door), onClick = { atDoor = true })
     }
 }

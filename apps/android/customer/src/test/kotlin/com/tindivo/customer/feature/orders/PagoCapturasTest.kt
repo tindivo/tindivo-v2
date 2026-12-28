@@ -190,6 +190,14 @@ internal abstract class PagoCapturasBase(
         )
 
     @Test
+    fun `C1P-R1-001 pago opcional sin saber si el negocio puede confirmarlo`() =
+        retirada(
+            "pago_opcional_sin_cuenta",
+            PrepayUiState(info = PrepayInfoState.Ready(detalles.copy(payee = null, canUpload = false))),
+            hasta = "Si ya pagaste, escríbenos",
+        )
+
+    @Test
     fun `PAY-P3 pago opcional con Yape o Plin`() = pago("pago_opcional", foto = null)
 
     @Test

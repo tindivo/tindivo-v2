@@ -61,6 +61,29 @@ class PrepayPaymentWaitTest : PrepayHarness() {
         }
 
     @Test
+    fun `C1P-R1-002 la cuenta se pone urgente sola en el umbral, aunque caiga a mitad de un minuto`() =
+        runTest {
+            for ((totalMinutes, urgentFrom) in listOf(3 to 60L, 8 to 160L, 15 to 180L)) {
+                val env = Env(this)
+                val totalSeconds = totalMinutes * 60L
+                env.viewModel.onPaymentWait(env.paymentWait(totalSeconds, totalMinutes))
+                env.viewModel.load()
+                runCurrent()
+
+                advanceTimeBy((totalSeconds - urgentFrom) * 1_000 - 1)
+                runCurrent()
+                assertFalse("$totalMinutes min, justo antes", (env.state.countdown as PrepayCountdown.Remaining).urgent)
+                advanceTimeBy(1)
+                runCurrent()
+                assertTrue("$totalMinutes min, en el umbral", (env.state.countdown as PrepayCountdown.Remaining).urgent)
+
+                advanceTimeBy(urgentFrom * 1_000)
+                runCurrent()
+                assertEquals(PrepayCountdown.Expired, env.state.countdown)
+            }
+        }
+
+    @Test
     fun `C1-002 con el aparato dormido la cuenta publicada se atrasa pero no deja enviar despues de vencer`() =
         runTest {
             val env = Env(this)
@@ -68,7 +91,7 @@ class PrepayPaymentWaitTest : PrepayHarness() {
             env.viewModel.load()
             runCurrent()
             env.viewModel.onPhotoPicked(PHOTO_A)
-            assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(2, urgent = true), env.state.countdown)
             assertTrue(env.state.canSend)
 
             // Pasan 200 s en el reloj monótono sin que ninguna espera despierte (suspensión, cambio de hora…).

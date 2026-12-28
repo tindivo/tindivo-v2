@@ -26,7 +26,7 @@ class PrepayForegroundCountdownTest : PrepayHarness() {
             env.viewModel.load()
             runCurrent()
             env.viewModel.onPhotoPicked(PHOTO_A)
-            assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(2, urgent = true), env.state.countdown)
             assertTrue(env.state.showsProofPicker)
 
             // La pantalla pasa a segundo plano, el aparato duerme 200 s (ninguna espera despierta) y vuelve. El detalle
@@ -53,21 +53,21 @@ class PrepayForegroundCountdownTest : PrepayHarness() {
             env.viewModel.onPaymentWait(env.paymentWait(remainingSeconds = 180))
             env.viewModel.load()
             runCurrent()
-            assertEquals(PrepayCountdown.Remaining(3), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(3, urgent = true), env.state.countdown)
 
             // Duerme 90 s: quedan 90 s de verdad, es decir, «2 min»; el siguiente cambio es dentro de 30 s.
             env.stopObserving()
             env.nanos.sleep(90_000)
             env.startObserving()
             env.viewModel.onForeground()
-            assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(2, urgent = true), env.state.countdown)
             runCurrent()
-            assertEquals(PrepayCountdown.Remaining(2), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(2, urgent = true), env.state.countdown)
 
             // La espera de antes de dormir (60 s desde el principio) ya no manda: a los 30 s se ve «1 min».
             advanceTimeBy(30_000)
             runCurrent()
-            assertEquals(PrepayCountdown.Remaining(1), env.state.countdown)
+            assertEquals(PrepayCountdown.Remaining(1, urgent = true), env.state.countdown)
             advanceTimeBy(60_000)
             runCurrent()
             assertEquals(PrepayCountdown.Expired, env.state.countdown)

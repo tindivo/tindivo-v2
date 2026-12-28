@@ -54,8 +54,10 @@ internal sealed interface PrepayInfoState {
 
 /** El tiempo que queda para pagar, en minutos enteros redondeados hacia arriba, según el plazo de pago del servidor. */
 internal sealed interface PrepayCountdown {
+    /** [urgent]: el último tramo del plazo ([urgentFromMillis]), que sale del tiempo real y no de los [minutes] que se ven. */
     data class Remaining(
         val minutes: Long,
+        val urgent: Boolean = false,
     ) : PrepayCountdown
 
     data object Expired : PrepayCountdown
@@ -73,12 +75,6 @@ internal data class PaymentTurn(
     /** El detalle ya trae el pago confirmado por el negocio. */
     val paid: Boolean = false,
 )
-
-private const val URGENT_BELOW_MINUTES = 3
-
-/** Se ve «Te quedan 2 min» o menos: la pastilla se pone roja. El tiempo vencido tiene su propio aviso. */
-internal val PrepayCountdown.isUrgent: Boolean
-    get() = this is PrepayCountdown.Remaining && minutes < URGENT_BELOW_MINUTES
 
 /**
  * El monto tal como se pega en Yape o Plin: solo el número con punto decimal. [amount] llega del servidor ya con
@@ -223,6 +219,17 @@ internal data class PrepayUiState(
                 send !is SendState.Sent &&
                 info is PrepayInfoState.Ready &&
                 !info.details.optional
+
+    /**
+     * El pago opcional sin cuenta a la que pagar, ni pago confirmado ni captura en revisión: no se manda transferir. Pasa
+     * cuando el servidor no sabe si el negocio puede confirmar el ingreso (retira número y QR y no deja subir) o si no hay
+     * cuenta publicada. Se mira la cuenta y no `canUpload`, que también es `false` con los intentos agotados (C1P-R1-001).
+     */
+    val payeeMissing: Boolean
+        get() =
+            info is PrepayInfoState.Ready &&
+                info.details.run { optional && payee == null && !proofInReview && !paymentConfirmed } &&
+                send !is SendState.Sent
 
     /** El modo opcional ya leído. */
     val isOptional: Boolean
@@ -479,14 +486,20 @@ internal fun countdownAt(
 ): PrepayCountdown {
     val millis = wait.leftMillisAt(nowNanos)
     if (millis <= 0) return PrepayCountdown.Expired
-    return PrepayCountdown.Remaining((millis + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE)
+    return PrepayCountdown.Remaining(
+        minutes = (millis + MILLIS_PER_MINUTE - 1) / MILLIS_PER_MINUTE,
+        urgent = millis <= wait.urgentFromMillis(),
+    )
 }
 
-/** Cuánto falta para que cambie lo que dice [countdownAt]: el próximo minuto entero, o el vencimiento. */
+/** Cuánto falta para que cambie lo que dice [countdownAt]: el próximo minuto entero, volverse urgente o el vencimiento. */
 internal fun millisUntilNextChange(
     wait: CurrentWait,
     nowNanos: Long,
 ): Long {
-    val rest = wait.leftMillisAt(nowNanos) % MILLIS_PER_MINUTE
-    return if (rest <= 0L) MILLIS_PER_MINUTE else rest
+    val left = wait.leftMillisAt(nowNanos)
+    val rest = left % MILLIS_PER_MINUTE
+    val toMinute = if (rest <= 0L) MILLIS_PER_MINUTE else rest
+    val toUrgent = left - wait.urgentFromMillis()
+    return if (toUrgent > 0L) minOf(toMinute, toUrgent) else toMinute
 }
