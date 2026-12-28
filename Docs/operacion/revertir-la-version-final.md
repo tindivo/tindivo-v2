@@ -83,7 +83,8 @@ revierte la `0314`: se para la purga (`Paused` en Inngest).
 **La `0316` no se revierte.** Con ella, un pedido solo nace con el total que el cliente confirmó, si la app lo manda
 (`expectedTotal`). Rehace `create_order_idempotently`, que nada de la `0302` a la `0311` define, y deja las tarifas
 de envío en céntimos completos, lo que ya se cobraba. El script también la da por revisada. Tiene archivo en
-`supabase/rollbacks/`: sin ella nada falla, pero el total deja de comprobarse.
+`supabase/rollbacks/`. **Con la API nueva y sin la `0316`, porque falte aplicarla o porque se revierta solo ella, el total no se
+comprueba y nadie avisa:** no hay error, ni en la app ni en los registros.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
@@ -121,7 +122,7 @@ pedido se cobra al entregar.
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0317
+   node scripts/version-final-recuperacion.mjs armar revertir 0318
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.

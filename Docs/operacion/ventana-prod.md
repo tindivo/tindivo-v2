@@ -420,7 +420,7 @@ supabase db push --linked --dry-run
 ```
 
 **Debes ver:** exactamente 37 archivos, de la `0272` a la `0316`. **Si lista otros, o pide `--include-all`:** para. Nunca uses
-`--include-all`.
+`--include-all` aquí.
 
 **Para abandonar aquí** (o en cualquier punto antes del 6), deshaz las tres cosas, en este orden:
 
@@ -494,7 +494,7 @@ sigue desde ahí:
 |---|---|
 | `lock timeout`, `could not obtain lock`, `55P03`, `canceling statement`, `tuple concurrently updated` | Espera un minuto y repite |
 | `0277: hay teléfonos verificados…` | Entró uno malo hace un momento: se corrige y se repite |
-| Algo de la `0307` sobre permisos | Corre las consultas de [`deploy.md`](deploy.md) §0.2, decide y repite |
+| Algo de la `0307` sobre permisos | Corre las consultas de [`deploy.md`](deploy.md) §0.2, decide y repite. Si nombra los «privilegios por defecto», ahí está la migración que los quita, y el único caso en que Jesús puede autorizar `--include-all` |
 | Cualquier otro | **No edites ninguna migración.** Deja la web cerrada y pásale la salida a Claude. Negocios y motorizados siguen con lo de hoy, aunque con la base a medias eso no está probado |
 
 ---

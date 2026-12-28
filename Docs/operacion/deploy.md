@@ -69,18 +69,64 @@ quita los de `anon` y `authenticated` en `public`. Solo lectura; tiene que salir
 
 ```sql
 -- Privilegios por defecto de escritura que la 0307 no quita: globales, o de `public` para PUBLIC.
-select case when d.defaclnamespace = 0 then 'global' else 'en public' end as donde,
-       case when x.grantee = 0 then 'PUBLIC' else x.grantee::regrole::text end as para, x.privilege_type as permiso
-  from pg_default_acl d
-  cross join lateral aclexplode(d.defaclacl) x
- where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
-   and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
-   and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
-     or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0));
+select donde, para, permisos,
+       format('alter default privileges for role postgres%s revoke %s on tables from %s;', esquema, permisos, para) as quitar,
+       format('alter default privileges for role postgres%s grant %s on tables to %s%s;', esquema, permisos, para,
+              case when puede_darlos then ' with grant option' else '' end) as reponer
+  from (select case when d.defaclnamespace = 0 then 'global' else 'en public' end as donde,
+               case when d.defaclnamespace = 0 then '' else ' in schema public' end as esquema,
+               case when x.grantee = 0 then 'public' else x.grantee::regrole::text end as para,
+               x.is_grantable as puede_darlos,
+               lower(string_agg(x.privilege_type, ', ' order by x.privilege_type)) as permisos
+          from pg_default_acl d
+          cross join lateral aclexplode(d.defaclacl) x
+         where d.defaclrole = 'postgres'::regrole and d.defaclobjtype = 'r'
+           and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+           and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
+             or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0))
+         group by 1, 2, 3, 4) t;
 ```
 
-Si sale algo, no lo quites sin mirar: uno global vale para todos los esquemas. Decide cada uno con Claude y, si sobra, se quita antes
-del push.
+**Si sale algo**, la `0307` no entra (`0307: los privilegios por defecto de postgres…`) y no cambia nada. Cada fila dice quién tiene el
+permiso y trae el SQL exacto para quitarlo y para reponerlo. Quitarlo no cambia ninguna tabla que ya exista: solo cómo nacen las
+siguientes. Va por migración, **nunca por el SQL editor**:
+
+1. **Guarda la salida completa** fuera del repo. Es lo que había.
+2. **Mira si alguno es legítimo.** Uno global vale en todos los esquemas. Esta consulta, de solo lectura, dice en cuáles, aparte de
+   `public`, hay tablas de `postgres` donde los clientes ya escriben:
+
+   ```sql
+   select c.relnamespace::regnamespace as esquema, r.rol, count(*) as tablas
+     from pg_class c cross join unnest(array['anon', 'authenticated']) as r(rol)
+    where c.relowner = 'postgres'::regrole and c.relkind in ('r', 'p') and c.relnamespace <> 'public'::regnamespace
+      and has_table_privilege(r.rol, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+    group by 1, 2;
+   ```
+
+   - **Vacía:** sobran todos. Sigue con el 3.
+   - **Sale un esquema:** decide Jesús si sus tablas nuevas tienen que seguir naciendo abiertas. Si es que sí, el global se quita igual,
+     porque la `0307` no lo admite, y en la misma migración, antes, se da solo en ese esquema:
+
+     ```sql
+     alter default privileges for role postgres in schema <esquema> grant <permisos> on tables to <para>;
+     ```
+
+   - **En `public` ninguno es legítimo:** la tabla que lo necesite recibe su `grant` en la migración que la crea.
+3. **Escribe `supabase/migrations/0288_default_privileges_stop_opening_tables.sql`** con la columna `quitar` de cada fila, y
+   `supabase/rollbacks/0288_default_privileges_stop_opening_tables.rollback.sql` con la columna `reponer`. El número tiene que ser menor
+   que `0307`; con uno mayor, la `0307` va antes y vuelve a fallar. `0288` y `0289` están libres: compruébalo con
+   `git log --all --oneline -- 'supabase/migrations/0288_*'`, que no debe dar nada. Es un cambio de permisos: lo firma Codex.
+4. **Aplícala**, según dónde esté producción:
+   - **En la `0271`** (lo viste antes de la ventana): entra con las demás, en orden. Son 38 archivos y no 37: corrige esa cuenta en
+     [`ventana-prod.md`](ventana-prod.md) en el mismo commit.
+   - **En la `0306`** (la `0307` ya se negó): la CLI pide `--include-all`, porque `0288` es menor que lo aplicado. **Es el único caso en que
+     se usa, y lo autoriza Jesús.** Antes, `supabase db push --linked --dry-run --include-all` tiene que listar exactamente 11: la
+     `0288` y de la `0307` a la `0316`. Si lista otra cosa, para.
+5. **Comprueba** que la consulta de privilegios por defecto sale vacía.
+
+**Para reponerlo**, copia el rollback de la `0288` a una migración nueva, con el número siguiente al último. Las tablas nuevas de
+`public` vuelven a nacer abiertas a los clientes. Si después hay que revertir la versión final, `armar` pide mirar la `0288`: no toca nada
+de lo que repone, así que se repite con `--revisada 0288`.
 
 Una tabla de otro dueño solo la frena si `anon` o `authenticated` pueden escribir en ella. También la frena un permiso de
 escritura dado a `PUBLIC`, que esta consulta no busca: si pasa, la `0307` falla sin cambiar nada y dice en qué tabla.

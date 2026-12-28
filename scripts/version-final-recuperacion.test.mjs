@@ -1,7 +1,7 @@
 // Pruebas de `armar`: `node --test scripts/version-final-recuperacion.test.mjs` (también en la CI). Sin base de datos.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -56,6 +56,42 @@ test('sin decir que los motorizados ya renovaron su app, la orden de encender no
   assert.equal(r.status, 1, r.stdout)
   assert.match(r.stderr, /motorizado con la app anterior/)
   assert.equal(r.stdout, '')
+})
+
+test('las órdenes `armar` de las guías, tal cual y en su orden, las acepta el script', () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url))
+  const ordenes = (guia) =>
+    [...readFileSync(join(repo, 'Docs/operacion', guia), 'utf8').matchAll(/^ *node (scripts\/\S+) (armar .*?)\r?$/gm)].map(
+      (m) => [m[1], ...m[2].trim().split(/\s+/)],
+    )
+  const guias = { 'revertir-la-version-final.md': MODOS, 'ventana-prod.md': ['apagar'] }
+  for (const [guia, modos] of Object.entries(guias)) {
+    assert.deepEqual(ordenes(guia).map((o) => o[2]), modos, guia)
+    // Una copia: `armar` escribe en `supabase/migrations`.
+    const copia = mkdtempSync(join(tmpdir(), 'tindivo-guia-'))
+    try {
+      mkdirSync(join(copia, 'scripts'))
+      for (const f of ['version-final-recuperacion.mjs', 'db-lock-guard.mjs']) {
+        cpSync(join(repo, 'scripts', f), join(copia, 'scripts', f))
+      }
+      const migraciones = join(copia, 'supabase/migrations')
+      cpSync(join(repo, 'supabase/migrations'), migraciones, { recursive: true })
+      cpSync(join(repo, 'supabase/rollbacks'), join(copia, 'supabase/rollbacks'), { recursive: true })
+      // Si ya se armó alguna de verdad, no cuenta: la guía se sigue desde el principio.
+      for (const a of readdirSync(migraciones)) {
+        if (readFileSync(join(migraciones, a), 'utf8').startsWith('-- Generado por')) rmSync(join(migraciones, a))
+      }
+      let anterior = Number(readdirSync(migraciones).sort().at(-1).slice(0, 4))
+      for (const orden of ordenes(guia)) {
+        const r = spawnSync(process.execPath, orden, { cwd: copia, encoding: 'utf8' })
+        assert.equal(r.status, 0, `${guia}: ${orden.join(' ')}\n${r.stderr}`)
+        assert.equal(Number(orden[3]), anterior + 1, `${guia}: ${orden.join(' ')} no es el número siguiente`)
+        anterior += 1
+      }
+    } finally {
+      rmSync(copia, { recursive: true, force: true })
+    }
+  }
 })
 
 test('revertir no quita la función de los pedidos manuales: la API nueva se queda puesta (CAX-A2-005)', () => {

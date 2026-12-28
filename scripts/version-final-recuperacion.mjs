@@ -3,10 +3,10 @@
  * Apagar, revertir, recuperar y encender la versión final (migraciones 0302–0311) por la CLI (CAX-A2-005).
  * Procedimiento: Docs/operacion/revertir-la-version-final.md.
  *
- *   node scripts/version-final-recuperacion.mjs armar apagar 0314      escribe supabase/migrations/0314_….sql
- *   node scripts/version-final-recuperacion.mjs armar revertir 0315
- *   node scripts/version-final-recuperacion.mjs armar recuperar 0316
- *   node scripts/version-final-recuperacion.mjs armar encender 0317 --motorizados-renovados --recuperada 0316
+ *   node scripts/version-final-recuperacion.mjs armar apagar <n>      escribe supabase/migrations/<n>_….sql
+ *   node scripts/version-final-recuperacion.mjs armar revertir <n+1>
+ *   node scripts/version-final-recuperacion.mjs armar recuperar <n+2>
+ *   node scripts/version-final-recuperacion.mjs armar encender <n+3> --motorizados-renovados --recuperada <n+2>
  *   node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ensayo.log
  *
  * Por qué un archivo y no diez: la CLI aplica cada archivo en su propia transacción. Con las migraciones sueltas,
