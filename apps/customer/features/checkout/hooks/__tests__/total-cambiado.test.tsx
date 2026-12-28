@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { entra, montarNavegador, pausa, red, reposar } from '@/lib/__tests__/navegador'
+import { cambios, entra, montarNavegador, pausa, red, reposar } from '@/lib/__tests__/navegador'
 import type { PaymentChoice } from '@/lib/cart'
 
 /**
@@ -51,17 +51,24 @@ const servidor = {
   pierdeRespuesta: false,
   /** El pedido no llega a crearse. */
   sinLlegar: false,
+  /** Pasa entre la última cotización y la creación. */
+  antesDeCrear: null as (() => void) | null,
   /** Cómo va cada pedido ahora; sin nada, lo acaban de crear. */
   estado: {} as Record<string, string>,
 }
 const gratis = () => servidor.promo || servidor.platoGratis
-const problema = (status: number, code: string, detail: string) =>
-  Response.json({ code, title: 'x', status, detail }, { status })
+const problema = (status: number, code: string, detail: string, reason?: string) =>
+  Response.json({ code, title: 'x', status, detail, reason }, { status })
+
+function totalDe(items: { quantity: number }[]) {
+  const subtotal = 20 * items.reduce((n, i) => n + i.quantity, 0)
+  const envio = gratis() ? 0 : 2
+  return { subtotal, envio, total: (subtotal + envio).toFixed(2) }
+}
 
 function cotiza(_url: URL, init: RequestInit): Response {
   const { items } = JSON.parse(String(init.body)) as { items: { quantity: number }[] }
-  const subtotal = 20 * items.reduce((n, i) => n + i.quantity, 0)
-  const envio = gratis() ? 0 : 2
+  const { subtotal, envio, total } = totalDe(items)
   return Response.json({
     data: {
       subtotal: subtotal.toFixed(2),
@@ -69,19 +76,32 @@ function cotiza(_url: URL, init: RequestInit): Response {
       nominalDeliveryFee: '2.00',
       deliveryFee: envio.toFixed(2),
       freeDelivery: { applies: gratis(), reason: servidor.promo ? 'launch_promo' : null },
-      total: (subtotal + envio).toFixed(2),
+      total,
     },
   })
 }
 
 function crea(_url: URL, init: RequestInit): Promise<Response> | Response {
   const clave = new Headers(init.headers).get('idempotency-key') ?? ''
-  const cuerpo = String(init.body)
-  servidor.envios.push({ clave, cuerpo: JSON.parse(cuerpo) })
+  // `expectedTotal` no cuenta para saber si es el mismo pedido.
+  const { expectedTotal, ...resto } = JSON.parse(String(init.body))
+  const cuerpo = JSON.stringify(resto)
+  servidor.envios.push({ clave, cuerpo: { ...resto, expectedTotal } })
   if (servidor.sinLlegar) return Promise.reject(new TypeError('Failed to fetch'))
+  servidor.antesDeCrear?.()
+  servidor.antesDeCrear = null
   const previo = servidor.pedidos.get(clave)
   if (previo && previo.cuerpo !== cuerpo) {
     return problema(409, 'idempotency_conflict', 'Idempotency-Key reutilizada')
+  }
+  const { total } = totalDe(resto.items)
+  if (!previo && expectedTotal !== undefined && expectedTotal !== total) {
+    return problema(
+      409,
+      'conflict',
+      `El total de tu pedido cambió: ahora es S/ ${total}.`,
+      'total_changed',
+    )
   }
   const pedido = previo ?? { cuerpo, shortId: `PEDIDO0${servidor.pedidos.size + 1}` }
   servidor.pedidos.set(clave, pedido)
@@ -165,6 +185,7 @@ beforeEach(() => {
     envios: [],
     pierdeRespuesta: false,
     sinLlegar: false,
+    antesDeCrear: null,
     estado: {},
   })
   Element.prototype.scrollIntoView = () => {}
@@ -310,6 +331,107 @@ describe('el total ya no es el que mostraba el botón', () => {
     await p.espera()
     expect(servidor.envios).toEqual([])
     expect(p.aviso()).toBe('No se envió: entró otra cuenta. Entra con la tuya.')
+  })
+})
+
+describe('el total cambia después de cotizar, al crear el pedido', () => {
+  it('manda el total que se vio, tal cual lo dio la cotización', async () => {
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.envios.map((e) => e.cuerpo.expectedTotal)).toEqual(['22.00'])
+  })
+
+  it.each([
+    ['sube', true, 'S/ 20.00', '22.00'],
+    ['baja', false, 'S/ 22.00', '20.00'],
+  ])('%s: no se crea ni se reenvía solo; se ve el nuevo y otro toque lo confirma', async (_n, antes, viejo, nuevo) => {
+    servidor.platoGratis = antes
+    const p = await abrirCheckout()
+    servidor.antesDeCrear = () => {
+      servidor.platoGratis = !antes
+    }
+    await p.tocar(`Confirmar pedido · ${viejo}`)
+    expect(servidor.envios).toHaveLength(1)
+    expect(servidor.pedidos.size).toBe(0)
+    expect(p.aviso()).toBe(`El total cambió a S/ ${nuevo}. Revísalo y vuelve a confirmar.`)
+    expect(p.botones()).toContain(`Confirmar pedido · S/ ${nuevo}`)
+    expect(p.bolsa()).toBe(1)
+    await p.espera()
+    expect(servidor.envios).toHaveLength(1)
+
+    await p.tocar(`Confirmar pedido · S/ ${nuevo}`)
+    expect(servidor.envios.map((e) => e.cuerpo.expectedTotal).at(-1)).toBe(nuevo)
+    // El rechazo no gastó la clave.
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(1)
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it.each([
+    ['prepay_required', 'Pago adelantado requerido para primer pedido.'],
+    ['cash_amount_invalid', 'El monto con el que pagas no cubre el total.'],
+  ])('%s porque cambió el precio: también se vuelve a cotizar', async (reason, detail) => {
+    servidor.platoGratis = true
+    const p = await abrirCheckout({ intent: 'pending_cash', cash: 'exact' })
+    red.responde['/customer/orders'] = () => {
+      servidor.platoGratis = false
+      return problema(422, 'validation_error', detail, reason)
+    }
+    await p.tocar('Confirmar pedido · S/ 20.00')
+    expect(p.aviso()).toBe(CAMBIO)
+    expect(p.botones()).toContain('Confirmar pedido · S/ 22.00')
+    expect(cambios().filter((l) => l.endsWith('/customer/orders'))).toHaveLength(1)
+  })
+
+  it.each([
+    ['el total es el mismo', () => cotiza],
+    ['no se pudo cotizar', () => () => Promise.reject(new TypeError('sin red'))],
+  ])('%s: se lee el motivo del servidor y no se envía solo', async (_n, despues) => {
+    const detail = 'Pago adelantado requerido para primer pedido.'
+    const p = await abrirCheckout()
+    red.responde['/customer/orders'] = () => {
+      red.responde['/customer/checkout/quote'] = despues()
+      return problema(422, 'validation_error', detail, 'prepay_required')
+    }
+    await p.tocar('Confirmar pedido')
+    expect(p.aviso()).toBe(detail)
+    expect(cambios().filter((l) => l.endsWith('/customer/orders'))).toHaveLength(1)
+  })
+
+  it('con un envío anterior sin respuesta: el rechazo no gasta su clave', async () => {
+    servidor.platoGratis = true
+    servidor.sinLlegar = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido · S/ 20.00')
+    expect(p.aviso()).toBe(NO_SE_SABE)
+    servidor.sinLlegar = false
+    servidor.antesDeCrear = () => {
+      servidor.platoGratis = false
+    }
+    await p.tocar('Confirmar pedido · S/ 20.00')
+    expect(p.aviso()).toBe(CAMBIO)
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(new Set(servidor.envios.map((e) => e.clave)).size).toBe(1)
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+  })
+
+  it.each([
+    ['la API lo encuentra', false],
+    ['una API sin esa ruta', true],
+  ])('se creó, se perdió la respuesta y cambió el precio (%s): la misma clave abre ese pedido', async (_n, sinRuta) => {
+    if (sinRuta) red.responde['/customer/orders/attempts/'] = () => problema(404, 'not_found', 'x')
+    servidor.pierdeRespuesta = true
+    const p = await abrirCheckout()
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    servidor.pierdeRespuesta = false
+    servidor.antesDeCrear = () => {
+      servidor.platoGratis = true
+    }
+    await p.tocar('Confirmar pedido · S/ 22.00')
+    expect(servidor.pedidos.size).toBe(1)
+    expect(ir.replace.mock.calls).toEqual([['/pedido/PEDIDO01']])
+    expect(p.aviso()).toBeNull()
   })
 })
 

@@ -169,6 +169,40 @@ test('se acaba el envío gratis con el checkout abierto: se avisa, y el segundo 
   execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
 })
 
+test('el envío gratis se acaba entre la cotización y el pedido: el servidor no lo crea, y se confirma el nuevo', async ({
+  page,
+}) => {
+  await envioGratis('2099-12-31')
+  const envios: { clave?: string; total?: string }[] = []
+  await page.route('**/api/v1/customer/orders', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    envios.push({
+      clave: route.request().headers()['idempotency-key'],
+      total: route.request().postDataJSON().expectedTotal,
+    })
+    if (envios.length === 1) await envioGratis(null)
+    await route.continue()
+  })
+  await entrar(page, A.email)
+  await irAlCheckout(page)
+  const confirmar = page.getByRole('button', { name: /Confirmar pedido/ })
+  await expect(confirmar).toContainText('45')
+  await confirmar.click()
+  await expect(
+    page.getByText('El total cambió a S/ 47.00. Revísalo y vuelve a confirmar.'),
+  ).toBeInViewport()
+  await expect(confirmar).toContainText('47')
+  expect(await pedidosDe(A.userId)).toEqual([])
+  expect(envios).toHaveLength(1)
+
+  await confirmar.click()
+  await page.waitForURL(/\/pedido\//)
+  expect(envios.map((e) => e.total)).toEqual(['45.00', '47.00'])
+  expect(new Set(envios.map((e) => e.clave)).size).toBe(1)
+  expect(await pedidosDe(A.userId)).toHaveLength(1)
+  execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
+})
+
 test('entra otra cuenta con la hoja de direcciones abierta: no cambia ninguna libreta', async ({
   browser,
   page,

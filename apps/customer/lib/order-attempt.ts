@@ -8,7 +8,7 @@
  * | El servidor contesta          | Qué se hace                                                                      |
  * |-------------------------------|----------------------------------------------------------------------------------|
  * | 2xx                           | Ese pedido es de lo que se acaba de mandar: se abre y se vacía esa bolsa         |
- * | no (4xx)                      | Esto no creó nada. Los demás envíos con la clave, si hay, siguen pendientes      |
+ * | no (4xx)                      | Esto no creó nada, y la clave sigue sirviendo. Los demás envíos con ella, si hay, siguen pendientes |
  * | la clave ya se usó            | Lo creó otro envío: se pregunta cuál es. Nunca se manda con otra clave           |
  * | nada (red, 5xx)               | Queda pendiente                                                                  |
  *
@@ -85,7 +85,8 @@ export async function resumeOrder(
 /** Manda la bolsa. `send`: lo de antes ya terminó y hay que empezar de nuevo, con otra clave. */
 export async function sendOrder(account: string, bag: string, server: OrderServer): Promise<Next> {
   const before = readAttempt(account)
-  const key = before?.key ?? crypto.randomUUID()
+  const key = before?.key ?? sinGastar.get(account) ?? crypto.randomUUID()
+  sinGastar.delete(account)
   const mine: Send = { bag, at: Date.now() }
   /** Uno que no se sabe de qué bolsa fue, con la hora de lo pendiente. */
   const unknown: Send = { bag: '', at: before?.sends.at(-1)?.at ?? mine.at }
@@ -102,6 +103,7 @@ export async function sendOrder(account: string, bag: string, server: OrderServe
       return closed ? { do: 'send' } : { do: 'open', order: answer.order, bag }
     }
     case 'rejected':
+      if (onlyMine(account, key, mine)) sinGastar.set(account, key)
       update(account, key, (sends) => without(sends, mine))
       return { do: 'tell', error: answer.error }
     case 'conflict':
@@ -143,6 +145,8 @@ const CLAVE = 'tindivo-pedido-pendiente'
 
 /** Lo que mandó esta pestaña y no ha resuelto, por si lo resolvió otra o el navegador no deja guardar. */
 const propio = new Map<string, Attempt>()
+/** La clave de un envío que el servidor rechazó: no creó nada con ella, y la usa el siguiente. */
+const sinGastar = new Map<string, string>()
 let sinGuardar = false
 
 const vigente = (a: Attempt | undefined): a is Attempt =>
@@ -189,6 +193,12 @@ function creator(account: string, key: string): string | null {
   return (bags.size === 1 && bag) || null
 }
 
+/** Con esa clave no hay más envío que este. Si ya no está guardada, otra pestaña la usó y pudo crear un pedido. */
+function onlyMine(account: string, key: string, mine: Send): boolean {
+  const attempt = sinGuardar ? propio.get(account) : guardados()[account]
+  return attempt?.key === key && !without(attempt.sends, mine).length
+}
+
 /** Cambia los envíos de `key`. Lo que haya con otra clave es de otra pestaña y no se toca. */
 function update(account: string, key: string, change: (sends: Send[]) => Send[]): void {
   /** `undefined`: no se toca. */
@@ -211,6 +221,7 @@ export function releaseAttempt(account: string, key: string): void {
 
 /** Se borró la cuenta. */
 export function forgetAccount(account: string): void {
+  sinGastar.delete(account)
   propio.delete(account)
   guardar(account, null)
 }
