@@ -15,11 +15,12 @@ import { BandSelector } from './band-selector'
 import { CustomerForm } from './customer-form'
 import { PaymentSelector } from './payment-selector'
 import { PrepSelector } from './prep-selector'
+import { PreviousAttemptModal } from './previous-attempt-modal'
 import { type AddressOrigin, ReferenceForm } from './reference-form'
 
 export function NuevoForm() {
   const router = useRouter()
-  const { submit, busy, error } = useCreateOrder()
+  const { submit, busy, error, isAsking, answer } = useCreateOrder()
 
   const [prep, setPrep] = useState(20)
   const [name, setName] = useState('')
@@ -240,6 +241,8 @@ export function NuevoForm() {
           onClose={() => setPickerOpen(false)}
         />
       )}
+
+      {isAsking && <PreviousAttemptModal onAnswer={answer} />}
 
       {/* Sticky CTA */}
       <div className="sticky bottom-0 border-t border-border bg-card px-3.5 py-3 shadow-[0_-8px_24px_rgba(0,0,0,0.06)]">

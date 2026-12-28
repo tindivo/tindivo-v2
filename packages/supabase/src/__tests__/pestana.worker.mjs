@@ -157,6 +157,7 @@ parentPort.on('message', (m) => {
 })
 const { createTindivoBrowserClient } = await import('../client-helpers')
 const { closeLocalSession, signOutLocal } = await import('../sign-out-local')
+const { signInErrorMessage } = await import('../sign-in-error')
 const cliente = createTindivoBrowserClient({
   url: 'http://auth.test',
   anonKey: 'anon',
@@ -172,7 +173,8 @@ await auth.getSession()
 const ordenes = {
   entrar: async (cuenta) => {
     const { error } = await auth.signInWithPassword({ email: cuenta, password: 'x' })
-    return error ? { name: error.name, status: error.status } : null
+    if (!error) return null
+    return { name: error.name, status: error.status, texto: signInErrorMessage(error) }
   },
   salir: (cuenta) => closeLocalSession(cliente, cuenta),
   salirDeAqui: async (cuenta) => (await signOutLocal(cliente, cuenta)).error?.status ?? null,

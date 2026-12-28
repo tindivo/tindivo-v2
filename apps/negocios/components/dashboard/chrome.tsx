@@ -6,7 +6,7 @@ import {
   type PaymentQrView,
   serviceDayStart,
 } from '@tindivo/contracts'
-import { canalUnico } from '@tindivo/supabase'
+import { canalUnico, signInErrorMessage } from '@tindivo/supabase'
 import { BottomSheet, Button, Card, CardBody, Icon } from '@tindivo/ui'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
@@ -243,7 +243,7 @@ function Login({ onAuthed }: { onAuthed: () => void }) {
     setLoading(true)
     const { error: err } = await getSupabaseBrowser().auth.signInWithPassword({ email, password })
     if (err) {
-      setError(err.message)
+      setError(signInErrorMessage(err))
       setLoading(false)
     } else onAuthed()
   }
