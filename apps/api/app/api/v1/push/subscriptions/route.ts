@@ -212,8 +212,8 @@ export async function DELETE(req: Request): Promise<Response> {
 
     if (error) throw new Error(error.message)
 
-    // «Cerrar en todos» también son las apps. Las que ya tienen sesión apuntada las corta el cierre (0312); las
-    // registradas antes de esa migración solo se quitan aquí.
+    // «Cerrar en todos» también son las apps. Si esto falla, el cierre las corta igual en la base: las que tienen sesión
+    // apuntada (0312) y las de antes, cuando a la cuenta no le queda ninguna (0315).
     if ('all' in body) {
       const { error: errorApps } = await service
         .from('push_devices')
