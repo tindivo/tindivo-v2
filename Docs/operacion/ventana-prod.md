@@ -352,7 +352,8 @@ select n, que, cuanto from (
         and (exists (select 1 from public.business_charges c
                       where c.order_id = o.id and c.charge_type = 'refund_charge' and c.status = 'pending')
           or exists (select 1 from public.fraud_coverage_claims f where f.order_id = o.id and f.status = 'pending')
-          or exists (select 1 from public.reports r where r.order_id = o.id and r.status = 'open')))
+          or exists (select 1 from public.reports r where r.order_id = o.id and r.status = 'open'
+                       and r.type not in ('no_show', 'strike_reactivation'))))
 ) t(n, que, cuanto) order by n;
 ```
 

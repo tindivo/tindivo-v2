@@ -217,6 +217,24 @@ describe('purgeDeletedAccountProofs', () => {
     expect(summary).toMatchObject({ waiting: 1000, objects: 1000 })
   })
 
+  it('las cuentas que fallan sí gastan presupuesto', async () => {
+    const ids = Array.from(
+      { length: 1050 },
+      (_, i) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`,
+    )
+    const f = build({
+      objects: Object.fromEntries(ids.map((id) => [id, objectsOf(id, 1)])),
+      failRemoveFor: () => true,
+    })
+    const summary = await purgeDeletedAccountProofs({
+      retention: f.retention,
+      storage: f.storage,
+      logger: loggerInto(f.lines),
+    })
+    expect(summary).toMatchObject({ failed: 1000, accounts: 0 })
+    expect(f.pages).toHaveLength(10)
+  })
+
   it('un aborto de la base al cerrar (por ejemplo non_canonical_refs) deja la cuenta pendiente y sigue', async () => {
     const f = build({
       objects: { [USER_A]: objectsOf(USER_A, 1), [USER_B]: objectsOf(USER_B, 1) },
