@@ -5,6 +5,8 @@
  * esa misma noche el motivo, la nota y la imagen. Aquí se resuelve con las RPC vivas y corre la política completa
  * (`applyRetentionPolicy`, con su borrado en Storage) contra la base y el Storage locales.
  */
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import {
   applyRetentionPolicy,
   SupabaseDataRetentionRepository,
@@ -295,5 +297,57 @@ describe('reportes con devolución (0284): el mismo hueco', () => {
     await purgar()
     expect(await fila()).toBe('∅|∅|∅')
     expect(await existe(ruta)).toBe(false)
+  })
+})
+
+/** En una transacción que se deshace: la base compartida no cambia. */
+describe('aplicar y revertir la 0314', () => {
+  const archivo = (ruta: string) =>
+    readFileSync(new URL(`../../../../supabase/${ruta}`, import.meta.url), 'utf8')
+  const NOMBRE = '0314_retention_waits_for_open_money'
+  const migracion = archivo(`migrations/${NOMBRE}.sql`)
+  const rollback = archivo(`rollbacks/${NOMBRE}.rollback.sql`)
+  /** El cuerpo que dejó la migración anterior, tal cual está en su archivo. */
+  const cuerpo = (ruta: string, funcion: string) => {
+    const sql = archivo(`migrations/${ruta}.sql`).replace(/\r\n/g, '\n')
+    const desde = sql.lastIndexOf(`create or replace function public.${funcion}(`)
+    const abre = sql.indexOf('$$', desde) + 2
+    return sql.slice(abre, sql.indexOf('$$', abre))
+  }
+  const ANTES = {
+    anonymize_old_cash_settlement_notes: '0285_la_caja_y_los_reclamos_tienen_plazo_de_conservacion',
+    retention_fraud_claim_due: '0285_la_caja_y_los_reclamos_tienen_plazo_de_conservacion',
+    retention_report_due: '0284_los_datos_tienen_plazo_de_conservacion',
+  }
+  const FOTO = `select 'fn ' || proname || ' ' || md5(replace(prosrc, E'\\r', '')) || ' ' || coalesce(proacl::text, '')
+      from pg_proc where pronamespace = 'public'::regnamespace
+       and proname in ('retention_refund_open', ${Object.keys(ANTES)
+         .map((f) => `'${f}'`)
+         .join(', ')}) order by proname;
+    select 'fin';`
+
+  it('revertir devuelve los cuerpos de la 0284 y la 0285; reaplicar deja lo de ahora; repetir no falla', async () => {
+    const r = await psql(
+      ['BEGIN;', FOTO, rollback, rollback, FOTO, migracion, migracion, FOTO, 'ROLLBACK;'].join(
+        '\n',
+      ),
+    )
+    expect(r.code, r.stderr).toBe(0)
+    const [ahora, revertida, reaplicada] = r.lineas
+      .filter((l) => /^(fn |fin$)/.test(l))
+      .join('\n')
+      .split('fin')
+      .map((b) => b.trim().split('\n'))
+    expect(ahora).toHaveLength(4)
+    expect(reaplicada).toEqual(ahora)
+    expect(revertida?.map((l) => l.split(' ').slice(1, 3))).toEqual(
+      Object.entries(ANTES).map(([f, ruta]) => [
+        f,
+        createHash('md5').update(cuerpo(ruta, f)).digest('hex'),
+      ]),
+    )
+    // Los permisos no cambian al revertir.
+    const acl = (ls: string[] = []) => ls.map((l) => l.split(' ').slice(3).join(' '))
+    expect(new Set(acl(revertida))).toEqual(new Set(acl(ahora)))
   })
 })

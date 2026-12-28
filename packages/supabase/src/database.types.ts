@@ -4549,6 +4549,10 @@ export type Database = {
         Args: { p_id: string; p_ref: string; p_source: string }
         Returns: boolean
       }
+      retention_refund_open: {
+        Args: { p_cutoff: string; p_order_id: string }
+        Returns: boolean
+      }
       retention_report_due: {
         Args: {
           p_cutoff: string
