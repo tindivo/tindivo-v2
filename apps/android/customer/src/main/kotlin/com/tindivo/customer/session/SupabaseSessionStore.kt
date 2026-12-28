@@ -8,7 +8,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,7 +81,8 @@ private const val STALL_CHECK_MILLIS = 5_000L
  * sesión no se queda detrás (C3-E-R1-02): si al mirar dos veces, con [stallCheckMillis] en medio, sigue parada la misma
  * escritura, la corta ([SessionWrite]) y cierra. El cierre queda pendiente ([closePending]) con su nota en disco; la
  * escritura cortada, al despertar, se deshace sola, y hasta entonces no se puede entrar: ni resucita la sesión ni pisa
- * la siguiente. Suma como mucho dos esperas (unos 10 s) al peor caso de arriba.
+ * la siguiente. Suma como mucho dos esperas (unos 10 s) al peor caso de arriba, más el turno de quien ya esperaba el
+ * candado: se pide una sola vez, así que las consultas que lleguen después no se adelantan.
  *
  * [scope] DEBE despachar de verdad (como `Dispatchers.Default`): nunca `Dispatchers.Unconfined` ni `Main.immediate`. La
  * E/S acotada de [boundedIo] arranca en ese alcance y quien llama sigue hasta instalar el plazo; con un despachador que
@@ -330,22 +334,27 @@ internal class SupabaseSessionStore(
         return question.takeUnless { it.expired }
     }
 
-    // El candado para cerrar: si lo retiene una escritura que no responde, la corta. Con [account], solo si la sesión abierta
-    // es la suya: cerrar la de otra cuenta no puede estropear la que está abierta, y espera.
+    // El candado para cerrar. Se pide UNA vez: el candado es justo, y volver a pedirlo perdería el turno frente a las
+    // consultas que siguen llegando. Mientras tanto, otra corrutina mira si lo retiene una escritura que no responde.
     private suspend fun <T> withLockToClose(
         account: String? = null,
         block: suspend () -> T,
-    ): T {
-        var seen: SessionWrite? = null
-        // Lo dice quien lo tomó, no el resultado del plazo: si vence justo al conseguirlo, el candado ya es de aquí y nadie
-        // más lo soltaría.
-        var locked = false
-        while (true) {
-            withTimeoutOrNull(stallCheckMillis) {
-                mutex.lock()
-                locked = true
+    ): T =
+        coroutineScope {
+            val watch = launch { cutStalledWrite(account) }
+            mutex.withLock {
+                // Se la espera: ya con el candado, no puede cortar nada más.
+                watch.cancelAndJoin()
+                block()
             }
-            if (locked) break
+        }
+
+    // Corta la escritura que siga parada tras dos miradas. Con [account], solo si la sesión abierta es la suya: cerrar la de
+    // otra cuenta no puede estropear la que está abierta, y espera.
+    private suspend fun cutStalledWrite(account: String?) {
+        var seen: SessionWrite? = null
+        while (true) {
+            delay(stallCheckMillis)
             val write = backend.writeInFlight
             if (write != null && write === seen && isOpen(account)) {
                 abandonedIo.add(write.job)
@@ -353,11 +362,6 @@ internal class SupabaseSessionStore(
                 write.cut()
             }
             seen = write
-        }
-        return try {
-            block()
-        } finally {
-            mutex.unlock()
         }
     }
 
