@@ -3,9 +3,10 @@
 > Verificado: 2026-11-26 · entorno: Windows de Jesús, Git Bash (`gpg 2.2.29`), Docker `29.6.2`, Node `24.17`, imagen
 > `supabase/postgres` 17.6 · **probado completo contra la base LOCAL** (copia, cifrado, verificación, Storage).
 > Contra `tindivo-prod` todavía no se ha corrido **(sin verificar)**: la primera vez es el 2026-11-27, con Jesús presente.
-> La restauración (§7) está descrita, no ensayada: ensayarla es P0.6.
+> La restauración (§7) se ensayó el 2026-12-28 con copias de la base **local** y datos inventados. Con una copia de producción, nunca
+> **(sin verificar)**: es P0.6, y lo exige la casilla de A1 de [`ventana-prod.md`](ventana-prod.md).
 
-Guiones: `scripts/prod-backup/`. Plan: `Docs/planes/migraciones/plan-diario.md` (P0.5, nivel B + C).
+Guiones: `scripts/prod-backup/` (sacarla) y `scripts/prod-restore/` (ensayar que se restaura). Plan: `Docs/planes/migraciones/plan-diario.md` (P0.5, nivel B + C).
 
 **Decisiones de Jesús (2026-11-26):** la copia va **cifrada** a **su Google Drive**; la clave la guarda **solo él**;
 se saca con él presente. Y, por la noche: esta entrega **no lleva el inventario de la configuración externa** (Auth,
@@ -166,32 +167,80 @@ node --test scripts/prod-backup/__tests__/prod-backup.test.mjs
 `TINDIVO_COPIA_LOCAL_SERVICE_KEY`, también baja los archivos del Storage local. Va bajo el candado porque `pg_dump`
 toma bloqueos de lectura que frenarían un `db reset` de otra sesión.
 
-## 7. Restaurar (descrito; el ensayo es P0.6)
+## 7. Ensayar que la copia se restaura (P0.6)
 
-**Nunca se restaura sobre `tindivo-prod` desde este runbook.** Restaurar en producción es otra operación de nivel B,
-con su propio plan firmado. Lo que sigue es para un contenedor aislado.
+**Nunca se restaura sobre `tindivo-prod` desde este runbook.** Restaurar en producción es otra operación de nivel B, con su propio plan
+firmado. Esto levanta la copia en un sitio aislado de este PC, comprueba que es igual y lo borra todo.
 
-1. Baja la carpeta de Drive y corre `bash -p scripts/prod-backup/verificar.sh <carpeta> --conteos`: confirma que está entera e imprime las filas por tabla.
-2. Levanta un Postgres aislado con la misma imagen, **sin red** (`--network none`): así cron, `pg_net` y los webhooks
-   no pueden llamar a nada real. P0.6 exige además neutralizar cron y Vault antes de arrancar.
-3. Mete la copia **directo al contenedor**, sin pasar por una carpeta de Windows. Ojo: dentro del contenedor sí queda
-   en claro (su disco es un archivo de Docker en el PC), igual que la base restaurada. Por eso el contenedor de
-   restauración se **borra con sus volúmenes** al terminar (`docker rm -f -v`), y P0.6 decide si usa `tmpfs`:
+**Quién:** Jesús, en su propia ventana de Git Bash: pide la clave de cifrado y dentro van datos de clientes. **Cuánto:** 39 s con la copia local
+(400 pedidos, 60 archivos). Con la de producción, sin medir; depende sobre todo de los archivos.
+
+1. Docker Desktop abierto. La imagen de Storage tiene que estar en el PC; una sola vez:
 
    ```bash
-   gpg --decrypt 1-base.tar.gpg | docker exec -i <contenedor> tar -x -C /var/tmp/copia
+   docker pull public.ecr.aws/supabase/storage-api@sha256:1dbe962d9862ef12e20357f9d7ba5431989c1daf4a556d6cb20ee4efd1c57320
    ```
 
-4. Dentro del contenedor: `roles.sql` primero (crea los roles que falten; las contraseñas se ponen aparte), después
-   `pg_restore --dbname=postgres datos.dump`. `auth` y `storage` ya existen en la imagen: el orden y las opciones
-   exactas (`--clean --if-exists`, o restaurar sobre una base vacía) son lo que P0.6 tiene que dejar probado.
-5. **Concilia:** corre sobre lo restaurado la misma consulta de `conteos.tsv` (está en `en-contenedor.sh`) y compara
-   fila a fila: mismas tablas, mismo conteo, misma suma. Después, pedidos, cargos y saldos (P0.6).
-6. Los archivos de Storage: `2-storage.tar.gpg` trae `MANIFEST.json` con bucket, nombre original y sha256 de cada
-   objeto; el archivo va en `objetos/<bucket>/<id>`. Subirlos de vuelta es un guion que todavía no existe.
-7. Lo que hay que volver a cargar a mano porque la copia no lo lleva: la configuración de Auth y de las Edge
-   Functions (del inventario de la otra entrega), contraseñas de roles, valores de Vault y de los secretos de las
-   funciones, secretos de Auth (Twilio, Google OAuth), y desplegar `send-push` desde el repo.
+2. Con la carpeta de la copia. Mejor la que bajaste de Drive (§4): así pruebas la que usarías de verdad.
+
+   ```bash
+   bash -p scripts/prod-restore/ensayar.sh ~/tindivo-copias/prod-<fecha>Z
+   ```
+
+   Pide la clave una vez y no pregunta nada más.
+
+**Debes ver**, al final: `RESTAURACIÓN PROBADA: base y archivos`. Antes salen los totales de cargos, saldos y pedidos: **míralos** y
+compáralos con lo que ves en el admin para esa hora. `negocios con el saldo distinto de sus cargos pendientes` puede no ser 0: es el número 8
+que apuntas en A8 de la ventana, no un fallo de la copia.
+
+**Si sale `El ensayo NO terminó bien`:** esa copia no está probada y no cierra la casilla de A1. Pásale la salida a Claude (lleva nombres de tablas
+y cifras, ningún dato de clientes). **Si sale `SOLO la base`,** a la copia le falta la parte 2: tampoco la cierra.
+
+### Qué hace, paso a paso
+
+Es el procedimiento que funcionó. Está en `ensayar.sh` y `restaurar-dentro.sh`:
+
+| Paso | Qué hace | Por qué así |
+|---|---|---|
+| 1 | Comprueba el sha256 de los archivos cifrados | |
+| 2 | Levanta un Postgres con la misma imagen de la copia, **sin red**, con todo en memoria y sin registros en disco | Los avisos, `pg_net` y los webhooks no pueden llamar a nadie, y no queda ningún dato en claro |
+| 3 | Corre `roles.sql`. Solo admite el error «ese rol ya existe» | La imagen ya trae los roles de la plataforma |
+| 4 | Borra de la imagen los esquemas que trae la copia (`public`, `auth`, `storage`, `auth_hooks`, `supabase_migrations`) | Vienen vacíos o de otra versión, y chocarían |
+| 5 | Crea las extensiones del inventario, con su versión y en su esquema | El dump no las lleva y las tablas las usan |
+| 6 | `pg_restore --exit-on-error datos.dump`, como `supabase_admin` | Con `postgres` no se pueden devolver los objetos de `auth` y `storage` a su dueño |
+| 7 | Repite sobre lo restaurado las consultas de la copia y compara: filas y suma de verificación de **cada tabla**, políticas, disparadores, permisos, buckets e historial de migraciones | Una diferencia de un céntimo en un cargo ya lo hace fallar |
+| 8 | Levanta un Storage sin red sobre esa base, sube cada archivo con su nombre, lo vuelve a bajar y compara su sha256 | Prueba que los archivos vuelven y se pueden abrir |
+| 9 | Borra los dos contenedores, también si algo falló | |
+
+Los trabajos programados y los valores de Vault no se restauran: los primeros salen contados, no activados.
+
+### Qué se probó y qué no
+
+El 2026-12-28, con `copia.sh` de verdad:
+
+| Copia | Resultado |
+|---|---|
+| La base local con su seed (`0317`) | 95 tablas y 2 031 filas iguales. Sin pedidos, cargos ni archivos |
+| Esa misma base, en un contenedor aparte, con 400 pedidos, 550 cargos y 60 archivos inventados | 95 tablas y 3 440 filas iguales. Cargos: 1 517,46 (1 180,76 pendientes y 336,70 liquidados). Saldo de los negocios: 1 180,76, lo mismo que sus cargos pendientes. 60 de 60 archivos iguales (15 990 000 bytes) |
+| La segunda, cambiando a propósito un cargo en un céntimo; y otra vez, quitando un pedido y una política | Falla las dos veces y dice qué tabla |
+
+**Prueba** que la copia que sacan estos guiones se puede abrir, restaurar y conciliar, y que el ensayo nota una diferencia.
+
+**No prueba** nada de producción:
+
+- Que el `auth` y el `storage` de producción, sus roles y sus extensiones entren en esta imagen: pueden ser de otra versión.
+- El tamaño y el tiempo reales. Si no cabe, repite con `TINDIVO_COPIA_TMPFS_MB=6000` delante, como en §8.
+- Los datos reales, que son más y más variados que los inventados.
+- Que Tindivo funcione sobre lo restaurado: ninguna app se conectó, y nadie inició sesión.
+- Volver a poner en marcha un proyecto de Supabase con ella. Ahí no se es superusuario, así que el paso 6 no sirve tal cual.
+
+En la segunda copia, los guiones de `prod-backup` fueron los mismos salvo el puerto del Storage, que estaba en un contenedor aparte.
+
+### Lo que habría que volver a cargar a mano
+
+La copia no lo lleva: la configuración de Auth y de las Edge Functions (del inventario de la otra entrega), contraseñas de roles, trabajos
+programados (están en `inventario/cron-jobs.csv`), valores de Vault y de los secretos de las funciones, secretos de Auth (Twilio, Google
+OAuth), y desplegar `send-push` desde el repo.
 
 ## 8. Si algo falla
 
@@ -235,10 +284,12 @@ con su propio plan firmado. Lo que sigue es para un contenedor aislado.
 - `roles.sql` lleva roles, atributos, ajustes por rol y pertenencias de la foto, sin contraseñas. No lleva comentarios
   ni etiquetas de roles, permisos sobre parámetros (`pg_parameter_acl`) ni pertenencias de roles `pg_*`; el orden de
   los `GRANT` cubre el caso normal (primero lo que concede un superusuario y lo que da ADMIN), no cadenas largas de
-  delegación. Restaurarlo sobre una base vacía es parte de P0.6.
+  delegación.
 - `BASH_ENV` y funciones exportadas: con `bash -p` no se ejecutan ni se importan (y si `SHELLOPTS` viene exportado,
   el guion se niega). Sin `-p` el guion se niega, pero bash ya habría podido ejecutar código del entorno al
   arrancar (`BASH_ENV`, o `PS4` con `SHELLOPTS`): por eso la orden se copia tal cual del runbook, en una ventana nueva de Git Bash.
 - Las copias sacadas con versiones anteriores de estos guiones (sin `faltas.txt` ni el vínculo entre partes) no pasan
   esta verificación. De producción no hay ninguna.
-- Una copia sin restauración ensayada no es todavía un respaldo probado: eso lo cierra P0.6.
+- Una copia sin restauración ensayada no es todavía un respaldo probado. El ensayo de §7 con la base local no cuenta como tal: hace falta
+  con una copia real.
+- Mientras corre el ensayo de §7, la copia está en claro en la memoria de Docker, con el mismo límite de arriba: Windows puede pasarla al disco.

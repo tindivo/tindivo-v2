@@ -58,13 +58,28 @@ test('sin decir que los motorizados ya renovaron su app, la orden de encender no
   assert.equal(r.stdout, '')
 })
 
+const SALIDA_DEL_FRENO = /<!-- salida-del-freno[\s\S]*?<!-- fin: salida-del-freno -->/
+
+test('las dos guías dicen lo mismo de cómo se sale del freno (CAX-A2-010)', () => {
+  const bloques = ['ventana-prod.md', 'revertir-la-version-final.md'].map(
+    (guia) => readFileSync(new URL(`../Docs/operacion/${guia}`, import.meta.url), 'utf8').match(SALIDA_DEL_FRENO)?.[0],
+  )
+  assert.ok(bloques[0])
+  assert.equal(bloques[1], bloques[0])
+})
+
 test('las órdenes `armar` de las guías, tal cual y en su orden, las acepta el script', () => {
   const repo = fileURLToPath(new URL('..', import.meta.url))
+  // En revertir-la-version-final.md, volver a encender sin haber revertido es otro camino: va detrás de `apagar`, no en la cadena.
+  const texto = (guia) => {
+    const t = readFileSync(join(repo, 'Docs/operacion', guia), 'utf8')
+    return guia === 'ventana-prod.md' ? t : t.replace(SALIDA_DEL_FRENO, '')
+  }
   const ordenes = (guia) =>
-    [...readFileSync(join(repo, 'Docs/operacion', guia), 'utf8').matchAll(/^ *node (scripts\/\S+) (armar .*?)\r?$/gm)].map(
+    [...texto(guia).matchAll(/^ *node (scripts\/\S+) (armar .*?)\r?$/gm)].map(
       (m) => [m[1], ...m[2].trim().split(/\s+/)],
     )
-  const guias = { 'revertir-la-version-final.md': MODOS, 'ventana-prod.md': ['apagar'] }
+  const guias = { 'revertir-la-version-final.md': MODOS, 'ventana-prod.md': ['apagar', 'encender'] }
   for (const [guia, modos] of Object.entries(guias)) {
     assert.deepEqual(ordenes(guia).map((o) => o[2]), modos, guia)
     // Una copia: `armar` escribe en `supabase/migrations`.

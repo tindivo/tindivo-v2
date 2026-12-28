@@ -23,7 +23,7 @@ le alcanza la base corta la conexión y no queda nada a medias.
 | `apagar` | Le quita a la API el permiso de confirmar pagos únicos. Nada más | Lo primero al revertir |
 | `revertir` | Deshace de la `0310` a la `0302` | Sin pagos únicos confirmados vivos |
 | `recuperar` | Repone de la `0302` a la `0311` y deja la confirmación **apagada** | Cuando se quiera volver |
-| `encender` | Devuelve el permiso de confirmar. Nada más | Lo último, con todos los motorizados en la app nueva |
+| `encender` | Devuelve el permiso de confirmar. Nada más | Lo último, con todos los motorizados en la app nueva. También sin haber revertido, si solo se apagó |
 
 **Por qué un solo archivo para las diez.** La CLI aplica cada archivo de `supabase/migrations/` en su propia transacción
 y para en el primero que falla. Sueltas, entre la `0302` y la `0306` el negocio ya podría confirmar un pago único y sus
@@ -37,7 +37,7 @@ puede confirmar el pago desde aquí», sea cual sea su versión.
 
 **Un archivo por push.** `supabase db push` aplica **todo** lo pendiente: arma cada archivo cuando toca, no los cuatro a
 la vez. `encender` no se puede colar junto a `recuperar`: el script no lo escribe si la reversión sigue sin recuperar, ni sin
-`--motorizados-renovados`, ni sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
+`--motorizados-renovados`, ni, si hubo reversión, sin `--recuperada <número>`, con el que quien lo corre dice que ya vio `recuperar` aplicada.
 
 **La `0312` no se revierte.** Ata los avisos de cada navegador y de cada app a su sesión (`session_id` en
 `push_subscriptions` y `push_devices`), no toca nada de la `0302` a la `0311` y la API de esta entrega la necesita para
@@ -119,7 +119,8 @@ pedido se cobra al entregar.
    ```
 
    Pásala por Codex. **Antes del push, sigue «Quien ya transfirió»**, con sus dos listas: nadie confirma ninguno más y se llama
-   por los confirmados y por los que no. Aplícala con `supabase db push`: solo quita un permiso y no frena los pedidos.
+   por los confirmados y por los que no. Si ya se apagó con el freno de la ventana, no se repite: ve al 2, y los números
+   que siguen se corren. Aplícala con `supabase db push`: solo quita un permiso y no frena los pedidos.
    Desde aquí nadie confirma un pago único; los que ya estaban confirmados siguen su camino. **Repite esa sección en el acto.**
 2. **Vacía los pagos únicos confirmados** (entrega o cancelación), hasta que la lista «Ya confirmados», de la sección «Quien ya
    transfirió», no devuelva filas.
@@ -183,8 +184,9 @@ select o.short_id, o.status, o.created_at, coalesce(o.payment_proof_status::text
 ```
 
 **Quién:** quien corre el push llama; no espera a que llamen ellos. **Cuándo:** las dos listas, antes de `apagar`, justo después (alguien
-pudo confirmar mientras tanto) y cada 5 minutos hasta que se entregue o cancele el último pedido **creado antes de apagar**. Un teléfono sin conexión puede
-seguir enseñando el número que ya tenía, así que esos pedidos se siguen todos, también los que no tienen captura.
+pudo confirmar mientras tanto) y cada 5 minutos. **Hasta cuándo:** la Lista 1, hasta que salga vacía. La Lista 2, **mientras siga apagado, también
+para los pedidos creados después de apagar**; si se revierte, hasta que termine el último pedido creado antes de revertir. Un teléfono sin
+conexión puede seguir enseñando el número que ya tenía, y alguien pudo guardarlo: se siguen todos, también los que no tienen captura.
 
 Con la lista 2:
 
@@ -202,6 +204,62 @@ Con la lista 2:
 3. **No se cancela un pedido con el dinero ya en el negocio** sin que Jesús diga cómo se devuelve: sin confirmar, la base no
    crea la devolución. Lo mismo si se llegó a cobrar dos veces. Anota el código del pedido, el monto y las dos operaciones.
 
+### Si solo se apagó: volver a encender
+
+Es la salida del freno del paso 20 de [`ventana-prod.md`](ventana-prod.md). Si además se revirtió, no es esto: sigue «Recuperar».
+
+<!-- salida-del-freno: este bloque está igual en ventana-prod.md y en revertir-la-version-final.md; una prueba lo comprueba -->
+
+**Cómo se vuelve a encender, si solo se apagó** (sin haber revertido nada).
+
+**Quién lo decide:** Jesús, nadie más. **Cuándo:** en cuanto se cumplan estas cuatro cosas. No hay otra prisa: apagado, el pago se cobra
+al entregar, como siempre.
+
+- [ ] Se sabe por qué al motorizado le pedía cobrar, y ya no pasa. Si era una app vieja, basta la casilla siguiente. Si le pasaba con la app
+  nueva, la versión corregida está publicada y la viste funcionar en un teléfono.
+- [ ] **Después** de ese arreglo, cada motorizado en turno cerró la app del todo y la volvió a abrir. Quien entre a turno más tarde, también.
+- [ ] La lista de pagos ya confirmados sale vacía.
+- [ ] Acabas de correr la lista de pagos sin confirmar (la Lista 2) y ya llamaste por cada pedido.
+
+**Mientras siga apagado, repite la Lista 2 cada 5 minutos en las horas de reparto, también para los pedidos nuevos.** La app ya no enseña
+el número para pagar por adelantado, pero quien lo guardó puede transferir igual, y ese pago no se puede confirmar: se cobraría dos veces.
+A un pedido nuevo se le hace lo mismo que a los demás. No se deja de repetir hasta ver `true` en la consulta de abajo.
+
+**Si a las 17:00 del día siguiente todavía no se puede encender,** Jesús elige una de dos y queda escrita en el registro: otra noche apagado, con
+una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado y sin nadie que
+la repita, no se abre la web esa noche.
+
+Se arma ese día, no antes: `supabase db push` aplicaría los dos archivos juntos. Con la `0318` ya aplicada:
+
+```bash
+cd "/d/Tinkuy Creativo/Proyectos/Tindivo/Code/tindivo-v2-apagar"
+supabase migration list --linked      # la 0318 sale en la columna del remoto
+node scripts/version-final-recuperacion.mjs armar encender 0319 --motorizados-renovados
+git add supabase/migrations && git commit -m "ventana: encender la confirmacion del pago unico"
+```
+
+Codex firma ese commit. Después, Jesús:
+
+```bash
+supabase db push --linked --dry-run   # solo la 0319
+supabase db push --linked
+```
+
+**No lleva `--recuperada`:** eso es solo para después de `recuperar`. Si el script lo pide, alguien armó una reversión: para, no es este caso.
+Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el script pueden verla.
+
+Comprueba en el SQL Editor:
+
+```sql
+-- ventana:permiso-de-confirmar
+select has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)', 'execute') as encendida;
+```
+
+**Debes ver:** `true`. **Si sale `false`:** sigue apagado; sigue con la Lista 2 y pásale la salida a Claude. Con `true`, corre la Lista 2 una vez más y avisa
+a los negocios de que ya pueden confirmar; los pedidos por los que ya llamaste siguen como quedaron: el motorizado no cobra.
+
+<!-- fin: salida-del-freno -->
+
 ### Qué se queda aunque se revierta todo
 
 | Se queda | Por qué |
@@ -217,7 +275,8 @@ Con la lista 2:
 
 - Dos cargos a la vez pueden dejar el saldo atrasado hasta el siguiente recálculo (`0308`).
 - Una sesión de admin vuelve a poder escribir tablas del servidor (`0307`).
-- El no-show de un pago único vuelve a ponerle falta al cliente aunque hubiera pagado (`0306`).
+- El no-show de un pedido con entrega vuelve a ponerle falta al cliente aunque el pago estuviera confirmado: el pago único **y también el
+  prepago ya verificado** (`0306`). Con el recojo no pasa: esa regla es anterior y se queda.
 - Un «soltar» que llega tarde vuelve a poder quitarle el pedido al motorizado que siguió con él (`0306`).
 - Una cuenta con un pago rechazado sin resolver puede volver a pedir (`0304`).
 - Dos envíos a la vez del mismo cliente vuelven a poder crear dos pedidos en el mismo restaurante (`0304`).
@@ -235,9 +294,10 @@ Con la lista 2:
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
-   'execute')` da **`false`**: todo repuesto y la confirmación apagada. **No se deja así de un día para otro:** mientras siga apagada, un pago por
-   adelantado que llegue igual (alguien que guardó el número) no se puede confirmar y se cobraría dos veces. Sigue
-   «Quien ya transfirió» y enciende el mismo día. Si algo lo impide, lo decide Jesús.
+   'execute')` da **`false`**: todo repuesto y la confirmación apagada. Lo normal es encender el mismo día. **Mientras siga apagada vale lo mismo que con el freno:** un pago
+   por adelantado que llegue igual (alguien que guardó el número) no se puede confirmar y se cobraría dos veces, así que se repite la Lista 2
+   de «Quien ya transfirió» cada 5 minutos en las horas de reparto, también para los pedidos nuevos. Si a las 17:00 del día siguiente no se puede
+   encender, Jesús decide como en «Si solo se apagó: volver a encender».
 4. Si, pese a lo de arriba, alguna app se había bajado, súbela: la API primero, luego motorizados y al final el panel.
 5. **Comprueba que cada motorizado en turno cerró del todo la app y la volvió a abrir.** Este paso lo hace una persona: ni
    la base ni el script pueden verlo. Quien entre a turno después también tiene que abrirla de cero.

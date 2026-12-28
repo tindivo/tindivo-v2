@@ -2,7 +2,8 @@
 
 > Verificado: 2026-12-27 · contra `origin/main` = `a0ef7091` y `fix/vf-r4-guia` (base `b4589d08`), con la base local en la
 > `0313` y la documentación oficial de Vercel, Supabase e Inngest · **nunca se ha ejecutado; ninguna consulta se ha corrido
-> contra producción (sin verificar)** · sin firmar por Codex · el 2026-12-28 se sumaron la `0314`, la `0315`, la `0316` y la `0317`, con sus filas y consultas
+> contra producción (sin verificar)** · sin firmar por Codex · el 2026-12-28 se sumaron la `0314`, la `0315`, la `0316` y la `0317`, con sus filas y consultas,
+> la hora de la copia (paso 5), la fila 23 del semáforo y cómo se sale del freno (paso 20)
 
 Lleva producción (`tindivo-prod`, `zpnipajgwfthxhdtzhly`) de lo que hay hoy a la versión final: 38 migraciones, los avisos
 (`send-push`), la API, las cuatro webs y, al final, la app Android. Sustituye a la guía firmada para `66658c34` y 22
@@ -50,6 +51,11 @@ Nada de esto cambia lo que ven los clientes.
 - [ ] Aprobaste **por escrito** lo que toca dinero: `0275`, `0283`, `0285`, `0286`, `0295`, `0302` a `0306`, `0308` a `0311`, `0314`.
 - [ ] Pruebas en verde sobre `<FIRMADO>`: `pnpm test:e2e`, `pnpm db:cycle` y el ensayo de
   [`revertir-la-version-final.md`](revertir-la-version-final.md) («Ensayo local»).
+- [ ] **La restauración está probada con una copia real de producción:** Jesús corrió el ensayo de
+  [`copia-de-produccion.md`](copia-de-produccion.md) §7 y terminó en `RESTAURACIÓN PROBADA: base y archivos`. Puede ser con una copia de
+  otro día. Fecha y copia: `____________`. **Si no se hizo, la única alternativa** es que Jesús escriba aquí que acepta aplicar la base sin
+  saber si la copia se puede restaurar: `____________`. Con las dos líneas en blanco no hay ventana. El ensayo que ya se hizo, con datos
+  inventados, no vale para esta casilla.
 - [ ] `supabase --version` dice `2.109.1`. **No la actualices:** el ensayo se hizo con esa y otra puede comportarse distinto.
 - [ ] La lista de migraciones es la de esta guía. En Git Bash, desde una carpeta limpia en ese commit:
 
@@ -60,7 +66,7 @@ git worktree add --detach ../tindivo-v2-ventana <FIRMADO>
 cd ../tindivo-v2-ventana
 git status --short                                              # nada
 git merge-base --is-ancestor origin/main HEAD && echo "bien"    # bien
-ls supabase/migrations | awk 'substr($0,1,4) >= "0272"' | wc -l # 37
+ls supabase/migrations | awk 'substr($0,1,4) >= "0272"' | wc -l # 38
 ls supabase/migrations | tail -1                                # 0317_…
 ```
 
@@ -96,10 +102,11 @@ supabase migration list --linked
 `0302` o mayor en el remoto, tiene una versión vieja y el cambio tiene que ir de otra forma.
 
 ### A3 · Copia de respaldo
-**Quién:** Jesús, en su propia ventana de Git Bash. **Cómo:** [`copia-de-produccion.md`](copia-de-produccion.md), la víspera
-fuera de 18:00–23:00 o el mismo día antes de empezar.
+**Quién:** Jesús, en su propia ventana de Git Bash. **Cómo:** [`copia-de-produccion.md`](copia-de-produccion.md).
+**Cuándo:** la misma mañana, antes de empezar, o la víspera **después de las 23:00**. Una de antes no lleva los pedidos ni los cobros de esa
+noche, y no vale. El paso 5 comprueba la hora.
 **Debes ver:** `Parte 1: OK` y la parte 2 completa. Termina en `COPIA PARCIAL` por «sin configuración externa»: si es el único
-motivo, vale. **Si no:** no hay ventana. Es lo único que devuelve un dato borrado, y restaurarla tampoco se ha ensayado.
+motivo, vale. **Si no:** no hay ventana. Es lo único que devuelve un dato borrado. Que se puede restaurar lo dice la casilla de A1, no este paso.
 
 Guarda además estas capturas (la copia no las trae): Supabase → Authentication (Providers, URL Configuration, Hooks, Sessions),
 la lista de Edge Functions, `supabase secrets list --project-ref zpnipajgwfthxhdtzhly` (solo nombres), y la lista de
@@ -264,6 +271,8 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
         and x.privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
         and ((d.defaclnamespace = 0 and x.grantee in (0, 'anon'::regrole, 'authenticated'::regrole))
           or (d.defaclnamespace = 'public'::regnamespace and x.grantee = 0))), '0'
+  union all select 23, 'Postgres 17 o más nuevo (sin él, el freno y la reversión fallan)',
+    (current_setting('server_version_num')::int >= 170000)::text, 'true'
   union all select 20, 'Los 7 permisos conocidos de customer_profiles (0004; los quita la 0276)',
     (select count(*)::text from pg_attribute a cross join lateral aclexplode(a.attacl) x
       where a.attrelid = 'public.customer_profiles'::regclass and not a.attisdropped
@@ -285,6 +294,7 @@ select n, que, dio, debe, dio is not distinct from debe as bien from (
 | 16 a 19 | La `0312` no es segura | Se mira antes; no se aplica |
 | 21 | Supabase ya no deja poner disparadores en `auth.sessions`: la `0315` fallaría, sola y al final, sin dejar nada a medias | Se mira antes; no se aplica |
 | 20 | Alguien tocó los permisos de `customer_profiles` a mano | Enséñaselo a Claude: producción no es como se cree |
+| 23 | Los archivos de `apagar` y de revertir usan un límite de tiempo (`transaction_timeout`) que solo existe desde Postgres 17: no se aplicarían | No hay ventana: te quedarías sin freno |
 
 **Consulta 2 · Números que tú aceptas.** Apunta cada uno; los marcados «sin vuelta» se pierden de verdad.
 
@@ -418,8 +428,22 @@ select value from public.app_settings where key = 'push_retry';
 
 **Debes ver:** `{"leaseSeconds": 900}`. **Si sale otra cosa:** para.
 
-### 5 · Ensayar sin aplicar
-**Quién:** Jesús, en `tindivo-v2-ventana`.
+### 5 · Comprobar la copia y ensayar sin aplicar
+**Quién:** Jesús, en `tindivo-v2-ventana`. **Primero, la hora de la copia** (A3). Pega el bloque entero:
+
+```bash
+# ventana:hora-de-la-copia
+copia=$(ls -d ~/tindivo-copias/prod-*Z | tail -1)
+hora=$(sed -n 's/^tomada (UTC): *\([0-9]*T[0-9]*Z\).*/\1/p' "$copia/RESUMEN.txt")
+echo "$copia"
+TZ='<-05>5' date -d "${hora:0:4}-${hora:4:2}-${hora:6:2} ${hora:9:2}:${hora:11:2}Z" '+tomada el %d/%m a las %H:%M, hora de Lima'
+if [ ! -e "$copia/INCOMPLETA.txt" ] && [[ "$hora" > "$(date -u +%Y%m%dT040000Z)" ]]; then echo "BIEN"; else echo "PARA: no vale"; fi
+```
+
+**Debes ver:** una hora de hoy, o de anoche después de las 23:00, y `BIEN`. **Si sale `PARA` o un error:** la copia es vieja o quedó a medias. La
+web ya está cerrada: saca otra ahora (A3), repite este bloque y sigue. Si no te da tiempo antes de las 12:00, abandona como dice abajo.
+
+**Después, el ensayo:**
 
 ```bash
 git rev-parse HEAD                      # <FIRMADO>, completo
@@ -447,13 +471,13 @@ supabase db push --linked --dry-run
 ---
 
 ### 6 · ⛔ PUNTO DE NO RETORNO · Aplicar la base
-**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia hecha, web cerrada, 38 archivos».
+**Quién:** Jesús. Antes de pulsar Enter, di en voz alta: «copia de hoy o de anoche después de las 23:00, web cerrada, 38 archivos».
 
 ```bash
 supabase db push --linked
 ```
 
-Pregunta una vez; responde `y`. **Debes ver:** 37 líneas `Applying migration…` y `Finished`. **Espera:** en local son 2 s; en
+Pregunta una vez; responde `y`. **Debes ver:** 38 líneas `Applying migration…` y `Finished`. **Espera:** en local son 2 s; en
 producción, sin medir. Copia toda la salida en el registro.
 
 **Si pasa un minuto sin avanzar**, otra sesión ocupa una tabla. Las migraciones esperan **sin límite** y la CLI no deja
@@ -867,7 +891,7 @@ ya le pagaron. Repítela cada 5 minutos hasta que salga vacía dos veces, y lueg
 cobrar otra vez: hay que llamar. En este orden:
 
 1. **Llama a los negocios:** «No confirmes ningún pago hasta que te avise».
-2. **Pagos ya confirmados y sin entregar.** Con la lista de abajo, **llama a cada motorizado**: «Ese pedido ya está pagado. **No cobres.** Al entregar,
+2. **Pagos ya confirmados y sin entregar.** Es la Lista 1, la de abajo. **Llama a cada motorizado**: «Ese pedido ya está pagado. **No cobres.** Al entregar,
    registra Yape, sin enseñar el QR». Si todavía no tiene motorizado, díselo al negocio y llama en cuanto alguien lo tome.
    **Si no contesta, llama al cliente:** «Ya está pagado, no pagues otra vez». **Si cambió el motorizado, llama también al nuevo.**
    Apunta a quién llamaste en cada pedido. Corre esto:
@@ -885,7 +909,7 @@ select o.short_id, o.status, o.payment_verified_at,
  order by o.payment_verified_at;
 ```
 
-3. **Pagos sin confirmar.** La otra lista está en «Quien ya transfirió», de
+3. **Pagos sin confirmar.** Es la Lista 2 y está en «Quien ya transfirió», de
    [`revertir-la-version-final.md`](revertir-la-version-final.md): sigue lo que dice ahí, sin esperar al negocio que no conteste.
 4. **Apaga:**
 
@@ -895,11 +919,66 @@ supabase db push --linked --dry-run   # solo la 0318
 supabase db push --linked
 ```
 
-   **Si la lista trae otra cosa que la `0318`:** no la apliques. **Debes ver:** `Finished`.
-5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban **y por los que cambiaron de motorizado**: alguien pudo confirmar o traspasar mientras llamabas. Repítelas cada
-   5 minutos hasta que no quede ninguno de los pedidos creados antes de apagar.
+   **Si la lista trae otra cosa que la `0318`:** no la apliques. **Debes ver:** `Finished`, y `false` en la consulta
+   `ventana:permiso-de-confirmar`, que está más abajo.
+5. **En el acto, corre otra vez las dos listas** y llama por los que no estaban **y por los que cambiaron de motorizado**: alguien pudo
+   confirmar o traspasar mientras llamabas. Repítelas cada 5 minutos: la Lista 1, hasta que salga vacía; **la Lista 2, hasta que se vuelva a
+   encender**, también para los pedidos que entren después de apagar.
 
-Al día siguiente, la rama `ventana/apagar` se une a `main`.
+<!-- salida-del-freno: este bloque está igual en ventana-prod.md y en revertir-la-version-final.md; una prueba lo comprueba -->
+
+**Cómo se vuelve a encender, si solo se apagó** (sin haber revertido nada).
+
+**Quién lo decide:** Jesús, nadie más. **Cuándo:** en cuanto se cumplan estas cuatro cosas. No hay otra prisa: apagado, el pago se cobra
+al entregar, como siempre.
+
+- [ ] Se sabe por qué al motorizado le pedía cobrar, y ya no pasa. Si era una app vieja, basta la casilla siguiente. Si le pasaba con la app
+  nueva, la versión corregida está publicada y la viste funcionar en un teléfono.
+- [ ] **Después** de ese arreglo, cada motorizado en turno cerró la app del todo y la volvió a abrir. Quien entre a turno más tarde, también.
+- [ ] La lista de pagos ya confirmados sale vacía.
+- [ ] Acabas de correr la lista de pagos sin confirmar (la Lista 2) y ya llamaste por cada pedido.
+
+**Mientras siga apagado, repite la Lista 2 cada 5 minutos en las horas de reparto, también para los pedidos nuevos.** La app ya no enseña
+el número para pagar por adelantado, pero quien lo guardó puede transferir igual, y ese pago no se puede confirmar: se cobraría dos veces.
+A un pedido nuevo se le hace lo mismo que a los demás. No se deja de repetir hasta ver `true` en la consulta de abajo.
+
+**Si a las 17:00 del día siguiente todavía no se puede encender,** Jesús elige una de dos y queda escrita en el registro: otra noche apagado, con
+una persona que solo repita la Lista 2 y llame, o revertir ([`revertir-la-version-final.md`](revertir-la-version-final.md)). Apagado y sin nadie que
+la repita, no se abre la web esa noche.
+
+Se arma ese día, no antes: `supabase db push` aplicaría los dos archivos juntos. Con la `0318` ya aplicada:
+
+```bash
+cd "/d/Tinkuy Creativo/Proyectos/Tindivo/Code/tindivo-v2-apagar"
+supabase migration list --linked      # la 0318 sale en la columna del remoto
+node scripts/version-final-recuperacion.mjs armar encender 0319 --motorizados-renovados
+git add supabase/migrations && git commit -m "ventana: encender la confirmacion del pago unico"
+```
+
+Codex firma ese commit. Después, Jesús:
+
+```bash
+supabase db push --linked --dry-run   # solo la 0319
+supabase db push --linked
+```
+
+**No lleva `--recuperada`:** eso es solo para después de `recuperar`. Si el script lo pide, alguien armó una reversión: para, no es este caso.
+Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el script pueden verla.
+
+Comprueba en el SQL Editor:
+
+```sql
+-- ventana:permiso-de-confirmar
+select has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)', 'execute') as encendida;
+```
+
+**Debes ver:** `true`. **Si sale `false`:** sigue apagado; sigue con la Lista 2 y pásale la salida a Claude. Con `true`, corre la Lista 2 una vez más y avisa
+a los negocios de que ya pueden confirmar; los pedidos por los que ya llamaste siguen como quedaron: el motorizado no cobra.
+
+<!-- fin: salida-del-freno -->
+
+Encendido o no, al día siguiente la rama `ventana/apagar` se une a `main` con lo que ya esté aplicado: si faltara ahí, el próximo
+`supabase db push` se negaría.
 
 Con el primer pedido entregado y cobrado bien, **la ventana está terminada**.
 
@@ -946,7 +1025,8 @@ las webs y la app nuevas no sirven con la API de hoy.
 | Qué | ¿Vuelve? |
 |---|---|
 | `0273` a `0278`, `0282` a `0287`, `0291`, `0293`, `0301` | **No hay archivo para revertirlas.** Se corrigen con una migración nueva |
-| Celulares desverificados por repetidos (`0277`), comentarios borrados (`0284`) y traslado apagado (`0293`) | Los datos solo están en la copia de A3 |
+| Celulares desverificados por repetidos (`0277`) | La marca de verificado no vuelve sola: cada cliente verifica otra vez. Qué celulares eran y desde cuándo sí queda en la base, en `phone_assignments`, con el motivo `duplicate_cleared` |
+| Comentarios borrados (`0284`) y si el traslado estaba encendido (`0293`) | Los comentarios solo están en la copia de A3. Lo del traslado, también en el número 3 que apuntaste en A8 |
 | `0272`, `0279`, `0280`, `0281`, `0290`, `0292`, `0295` | Hay archivo, pero no se usa en la ventana. El de la `0272` perdería avisos; el de la `0279` exige apagar antes el hook |
 | `0302` a `0310` (el pago único) | Sí, con [`revertir-la-version-final.md`](revertir-la-version-final.md) y fuera del horario de pedidos |
 | `0311` a `0313` | Se quedan: la API nueva las necesita |
@@ -959,8 +1039,12 @@ las webs y la app nuevas no sirven con la API de hoy.
 - **`supabase db push`, nunca.** El revisor de esta guía repitió el ensayo el 2026-12-27 sobre `570348c3`, ya con el candado de la `0304`:
   34 migraciones en 2,5 s, en una base local, con `migration up` y **datos inventados** (cinco cargos). No prueba el volumen, los datos
   reales ni la conexión de producción. La `0314`, la `0315`, la `0316` y la `0317` son
-  posteriores: se repite con las 37 antes de la ventana, y siempre que `<FIRMADO>` cambie alguna.
+  posteriores: se repite con las 38 antes de la ventana, y siempre que `<FIRMADO>` cambie alguna.
 - Las consultas se ejecutaron en la base local; contra producción, ninguna.
+- **Que la copia de producción se pueda restaurar.** Se ensayó con copias de la base local y datos inventados
+  ([`copia-de-produccion.md`](copia-de-produccion.md) §7). Con una copia real, nunca: es la casilla de A1.
+- Apagar y volver a encender, sin revertir, se ensayó el 2026-12-28 en la base local, con `migration up`: el permiso pasó de `true` a
+  `false` y a `true`, y las funciones, los permisos, los ajustes y los saldos quedaron como al empezar. No con `db push`.
 - Que cerrar la terminal no detiene una migración, y que `pg_cancel_backend` sí, se comprobó con una tabla bloqueada en la base local, no con
   `db push` contra producción.
 - Que la regla del Firewall con cuatro condiciones deje el seguimiento utilizable: se comprueba en A6.
