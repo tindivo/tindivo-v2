@@ -458,7 +458,8 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
       const h = abrir()
       // La memoria de la pestaña pasa de una prueba a otra: estos datos no los envió ninguna.
       await enviar(h.result, { phone, name: 'Sin huella' })
-      guardado.push(JSON.stringify(Object.entries(localStorage)))
+      // `turn` es el orden de los envíos de la pestaña: sube en cada vuelta.
+      guardado.push(JSON.stringify(Object.entries(localStorage)).replace(/,\\"turn\\":\d+/, ''))
       h.unmount()
     }
     expect(guardado[0]).toContain('sums')

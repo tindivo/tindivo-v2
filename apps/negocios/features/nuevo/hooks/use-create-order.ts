@@ -3,7 +3,7 @@
 import { ApiError, ApiHttpError } from '@tindivo/api-client'
 import type { ManualOrderAttempt } from '@tindivo/contracts'
 import { useRouter } from 'next/navigation'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDashboard } from '@/components/dashboard/chrome'
 import { api } from '@/lib/api'
 import { notifyPaymentChanged } from '@/lib/payment-change-bus'
@@ -63,7 +63,7 @@ export interface CreateOrderPayload {
 
 /** Un doble toque no responde a un aviso que nadie alcanzó a leer. */
 const READ_NOTICE_MS = 1000
-/** Lo que se espera por un envío anterior: con mala señal, mejor avisar que tener a la cajera esperando. */
+/** Lo que se espera por los envíos anteriores, consultados a la vez: con mala señal, mejor avisar que tener a la cajera esperando. */
 const ASK_MS = 5000
 
 const YA_REGISTRADO =
@@ -93,6 +93,14 @@ export function useCreateOrder() {
   /** El aviso de «ya hay un pedido reciente» que recibió ESTE formulario: enviarlo es decir que se creó sabiéndolo. */
   const noticeRef = useRef<{ key: string; shortId: string } | null>(null)
   const askedAtRef = useRef(0)
+  /** ¿Sigue la cajera en este formulario? Un aviso que no vio no cuenta como dicho. */
+  const isHereRef = useRef(false)
+  useEffect(() => {
+    isHereRef.current = true
+    return () => {
+      isHereRef.current = false
+    }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -178,6 +186,12 @@ export function useCreateOrder() {
       return
     }
     if ('stop' in attempt) {
+      if (!isHereRef.current) {
+        setBusy(false)
+        submittingRef.current = false
+        return
+      }
+      memory.told = attempt.shown() ?? memory.told
       memory.asked = attempt.question
       if (attempt.stop === 'unreachable') {
         setError(mapFormError(null))
@@ -185,7 +199,6 @@ export function useCreateOrder() {
         submittingRef.current = false
         return
       }
-      if (attempt.stop === 'registered') memory.told = attempt.told
       avisar(
         attempt.stop === 'registered'
           ? YA_REGISTRADO
