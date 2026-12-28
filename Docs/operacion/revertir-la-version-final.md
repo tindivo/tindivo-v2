@@ -81,8 +81,9 @@ las da por revisadas, con su huella. Tienen archivo en `supabase/rollbacks/`, ca
 revierte la `0314`: se para la purga (`Paused` en Inngest).
 
 **La `0316` no se revierte.** Con ella, un pedido solo nace con el total que el cliente confirmó, si la app lo manda
-(`expectedTotal`). Rehace `create_order_idempotently`, que nada de la `0302` a la `0311` define, y no toca datos. El script
-también la da por revisada. Tiene archivo en `supabase/rollbacks/`: sin ella nada falla, pero el total deja de comprobarse.
+(`expectedTotal`). Rehace `create_order_idempotently`, que nada de la `0302` a la `0311` define, y deja las tarifas
+de envío en céntimos completos, lo que ya se cobraba. El script también la da por revisada. Tiene archivo en
+`supabase/rollbacks/`: sin ella nada falla, pero el total deja de comprobarse.
 
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las

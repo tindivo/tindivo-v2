@@ -16,6 +16,11 @@
 --
 -- LA CLAVE VA PRIMERO. Repetir la clave de un pedido que ya nació lo devuelve antes de mirar ningún total.
 --
+-- LAS TARIFAS, EN CÉNTIMOS COMPLETOS. `app_settings.delivery_bands` es el único importe del total que no está en una
+-- columna `numeric(10,2)`. Con 1.005, `orders.delivery_fee` guarda 1.01, pero la función sigue sumando 1.005: el vuelto
+-- salía con un céntimo de más, y con 2.004 un pago exacto de 32.00 no cubría 32.004. La tarifa guardada pasa a ser la que
+-- ya se cobra; el panel ya no admite más de dos decimales. Una que no es un número se deja como está.
+--
 -- La firma, la ACL y el resto del cuerpo no cambian (copia literal de la 0281). `create_courier_order` no se mira.
 --
 -- ORDEN: antes que la API que manda el campo. Al revés no falla nada, pero el total no se comprueba.
@@ -205,6 +210,15 @@ revoke execute on function public.create_order_idempotently(uuid, text, uuid, te
   from public, anon, authenticated;
 grant execute on function public.create_order_idempotently(uuid, text, uuid, text, jsonb)
   to service_role;
+
+update public.app_settings s
+   set value = s.value || t.exactas
+  from (select jsonb_object_agg(b.key, round((b.value #>> '{}')::numeric, 2)) as exactas
+          from public.app_settings a,
+               jsonb_each(case when jsonb_typeof(a.value) = 'object' then a.value else '{}' end) b
+         where a.key = 'delivery_bands' and b.key in ('near', 'far')
+           and pg_input_is_valid(b.value #>> '{}', 'numeric') and b.value #>> '{}' !~* 'nan|inf') t
+ where s.key = 'delivery_bands' and s.value is distinct from s.value || t.exactas;
 
 do $check$
 declare

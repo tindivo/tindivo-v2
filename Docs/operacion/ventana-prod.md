@@ -334,6 +334,8 @@ select n, que, cuanto from (
   union all select 15, 'Registros de avisos de cuentas sin ninguna sesión abierta, que se quitan (0315); vuelven al entrar',
     ((select count(*) from public.push_subscriptions p where not exists (select 1 from auth.sessions s where s.user_id = p.user_id))
      + (select count(*) from public.push_devices d where not exists (select 1 from auth.sessions s where s.user_id = d.user_id)))::text
+  union all select 16, 'Tarifas de envío; con más de dos decimales se redondean a lo que ya se cobra (0316)',
+    coalesce((select value::text from public.app_settings where key = 'delivery_bands'), 'no existe')
 ) t(n, que, cuanto) order by n;
 ```
 
