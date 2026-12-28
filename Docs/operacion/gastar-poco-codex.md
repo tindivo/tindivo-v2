@@ -27,6 +27,11 @@ Un lote de la Ronda 1 gastó de 31 a 57 créditos (media, 47):
 **Equivalencias medidas:** 1 punto de la ventana de 5 horas ≈ 2 créditos; 1 punto semanal ≈ 11,8 créditos. Una ventana
 de 5 horas da para unos cuatro lotes. Cambian si cambia el plan, el modelo o la tarifa: vuelve a medirlas.
 
+**Límite medido el 2026-12-28:** el primer lote lanzado con las tandas de abajo (C3) no gastó menos: 69 créditos, con 52
+pasos y 114 comandos, cuando se preveían 33. Codex repitió lecturas aunque el encargo le pedía no hacerlo. Trata las
+previsiones como un mínimo y deja margen. Jesús reserva la cuota para su trabajo: si la semanal pasa del 40 % usado, no se
+lanza Codex y se sigue §10 (auditor Opus limpio, que no es firma).
+
 ## Antes de sellar el encargo
 
 1. **Pega el código que Codex tiene que leer sí o sí**, hasta unos 415 KB por encargo. Quitarlo para que lo lea él no
