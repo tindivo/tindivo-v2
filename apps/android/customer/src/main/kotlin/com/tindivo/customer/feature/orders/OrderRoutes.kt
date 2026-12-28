@@ -6,8 +6,12 @@ import kotlinx.serialization.Serializable
 @Serializable
 data object OrdersRoute
 
-/** El seguimiento de un pedido. [id] es el uuid del pedido; `OrderDetailViewModel` lo lee bajo la clave "id". */
+/**
+ * El seguimiento de un pedido. [id] es el uuid del pedido y [totalChanged], que se abre recién creado y nació con otro
+ * total: solo lo dice el checkout, así que reabrirlo después ya no avisa. `OrderDetailViewModel` los lee por su nombre.
+ */
 @Serializable
 data class OrderDetailRoute(
     val id: String,
+    val totalChanged: Boolean = false,
 )

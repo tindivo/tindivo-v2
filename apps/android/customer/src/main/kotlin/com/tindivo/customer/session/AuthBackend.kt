@@ -15,6 +15,18 @@ internal class TokenSnapshot(
     override fun toString(): String = "TokenSnapshot(userId=$userId)"
 }
 
+/** Cada cosa que, ella sola, impide restaurar una sesión cerrada que no se pudo borrar. */
+internal enum class CloseBarrier {
+    /** La nota de cierre pendiente ([SessionFile.markClosePending]). */
+    Note,
+
+    /** Sin su clave, lo guardado no se descifra ([SessionFile.destroyKeys]). */
+    Key,
+
+    /** Quitar lo guardado sin tocar la nota ni la clave ([SessionFile.erase]). */
+    Erase,
+}
+
 /**
  * Lo que [SupabaseSessionStore] necesita de Auth, sin tipos del SDK (DES-2): así su lógica se prueba sin red. Toda
  * función lanza si falla; el store decide qué hacer.
@@ -53,11 +65,14 @@ internal interface AuthBackend {
     /** Le pregunta a Auth, con el token de [snapshot], si su cuenta sigue existiendo. Con plazo corto; no lanza por la red. */
     suspend fun askAccount(snapshot: TokenSnapshot): AccountAnswer
 
+    /** La escritura del archivo de la sesión que está en curso, o `null`: ver [SessionWrite]. */
+    val writeInFlight: SessionWrite? get() = null
+
     /** Borra la sesión del aparato. */
     suspend fun clear()
 
-    /** Anota que cerrar la sesión no pudo borrar lo guardado (ver [SessionFile.markClosePending]); lanza si falla. */
-    suspend fun markClosePending() = Unit
+    /** Cerrar la sesión no pudo borrar lo guardado: deja [barrier] para que un reinicio no lo restaure; lanza si falla. */
+    suspend fun leave(barrier: CloseBarrier) = Unit
 
     /** `true` si quedó un cierre pendiente: lo guardado no se restaura hasta poder borrarlo. */
     suspend fun closePending(): Boolean = false

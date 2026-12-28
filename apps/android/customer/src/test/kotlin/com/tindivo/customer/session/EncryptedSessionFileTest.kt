@@ -144,16 +144,22 @@ class EncryptedSessionFileTest {
     }
 
     @Test
-    fun `CA-TRK-09 al anotar el cierre pendiente tambien se intenta destruir la clave por su alias`() {
+    fun `CA-TRK-09 la nota y la clave van por separado, y quitar lo guardado deja la nota`() {
         val file = java.io.File(folder.root, "sesion.bin")
         var destroyed = 0
         val store = EncryptedSessionFile(file, newAead(), SessionKeys { destroyed++ })
         store.write(session)
 
         store.markClosePending()
+        assertEquals("la nota no espera a la clave", 0, destroyed)
 
+        store.destroyKeys()
         assertEquals(1, destroyed)
-        assertTrue(store.closePending())
+
+        store.erase()
+        assertFalse(file.exists())
+        assertTrue("sin la nota, una escritura cortada que despierte se restauraría", store.closePending())
+        assertEquals(1, destroyed)
     }
 
     @Test

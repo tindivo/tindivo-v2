@@ -236,7 +236,7 @@ class CheckoutBlockedCaseTest {
         onOpenOrders: () -> Unit = {},
     ) = CheckoutActions(
         onBack = {},
-        onOrderOpened = {},
+        onOrderOpened = { _, _ -> },
         onOpenOrders = onOpenOrders,
         onSignIn = {},
         onSeeBusinesses = {},

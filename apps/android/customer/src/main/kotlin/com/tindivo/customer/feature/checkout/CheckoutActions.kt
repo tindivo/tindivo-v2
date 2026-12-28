@@ -6,7 +6,8 @@ package com.tindivo.customer.feature.checkout
  */
 class CheckoutActions(
     val onBack: () -> Unit,
-    val onOrderOpened: (orderId: String) -> Unit,
+    /** El pedido recién creado. [totalChanged]: nació con un total distinto del que la persona confirmó. */
+    val onOrderOpened: (orderId: String, totalChanged: Boolean) -> Unit,
     val onOpenOrders: () -> Unit,
     val onSignIn: () -> Unit,
     val onSeeBusinesses: () -> Unit,

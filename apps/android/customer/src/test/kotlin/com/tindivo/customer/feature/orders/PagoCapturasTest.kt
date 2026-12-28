@@ -227,6 +227,28 @@ internal abstract class PagoCapturasBase(
             hasta = "Si ya pagaste, escríbenos",
         )
 
+    /** Lo primero que se ve tras crearlo, sin desplazar: el aviso va en su sitio y el pago sigue debajo. */
+    @Test
+    fun `C1C-002 pedido recien creado que nacio con otro total`() =
+        captura("seguimiento_total_distinto") {
+            OrderDetailScreen(
+                state =
+                    OrderDetailUiState.Loaded(
+                        pedido.copy(
+                            phase = OrderPhase.Active(TrackingStep.Received),
+                            headline = OrderHeadline.Progress(OrderHero.PayNow),
+                            offersOptionalProof = false,
+                            awaitingPrepayment = true,
+                        ),
+                    ),
+                onRetry = {},
+                onOpenLink = {},
+                onBack = {},
+                prepay = PrepayUiState(info = normal, countdown = PrepayCountdown.Remaining(12)),
+                totalChanged = true,
+            )
+        }
+
     @Test
     fun `PAY-P3 pago opcional con Yape o Plin`() = pago("pago_opcional", foto = null)
 

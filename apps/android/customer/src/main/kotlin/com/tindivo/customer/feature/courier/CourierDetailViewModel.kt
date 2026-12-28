@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.config.ConfigService
+import com.tindivo.customer.config.ServerClock
 import com.tindivo.customer.error.isNotFound
 import com.tindivo.customer.error.isUnauthorized
 import com.tindivo.customer.error.reportIfUpgradeRequired
@@ -35,7 +36,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -106,7 +106,7 @@ internal class CourierDetailViewModel
         private val sessionStore: SessionStore,
         private val configService: ConfigService,
         private val pollingDelay: PollingDelay,
-        private val clock: Clock,
+        private val clock: ServerClock,
     ) : ViewModel() {
         private val courierId: UUID? = parseOrderId(savedStateHandle.get<String>("id"))
         private val shortId: String? = savedStateHandle.get<String>("shortId")?.takeIf { it.isNotBlank() }
@@ -138,8 +138,8 @@ internal class CourierDetailViewModel
 
         /**
          * «Se cancela sola en»: mientras la entrega espera motorizado y el servidor mandó el plazo (`acceptDeadline`, el
-         * mismo que ve el motorizado), cuenta segundo a segundo contra él; a cero se detiene (un tick más solo gastaría
-         * batería). `null` si no aplica.
+         * mismo que ve el motorizado), cuenta segundo a segundo contra él con la hora del servidor ([ServerClock]); a cero
+         * se detiene (un tick más solo gastaría batería). `null` si no aplica.
          */
         val countdown: StateFlow<AcceptCountdownUi?> =
             state
@@ -147,8 +147,14 @@ internal class CourierDetailViewModel
                     val waiting = (shown as? CourierDetailUiState.Loaded)?.tracking?.takeIf { it.phase.isCancellable() }
                     waiting?.acceptDeadline?.let { it to waiting.acceptMinutes }
                 }.distinctUntilChanged()
-                .flatMapLatest { plan -> if (plan == null) flowOf(null) else ticking(plan.first, plan.second) }
-                .stateIn(
+                .flatMapLatest { plan ->
+                    if (plan == null) {
+                        flowOf(null)
+                    } else {
+                        // Cada vez que el servidor da su hora se vuelve a contar, también si ya estaba en cero.
+                        clock.corrections.flatMapLatest { ticking(plan.first, plan.second) }
+                    }
+                }.stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS, replayExpirationMillis = 0),
                     initialValue = null,

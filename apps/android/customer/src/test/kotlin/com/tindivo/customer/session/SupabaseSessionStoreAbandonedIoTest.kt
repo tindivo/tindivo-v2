@@ -15,15 +15,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * La E/S del archivo que se cuelga NUNCA puede terminar tarde sobre una sesión que ya cambió: la marca de la aceptación
- * no se abandona (corre bajo el candado), y todo borrado abandonado se espera antes de entrar.
+ * La E/S del archivo que se cuelga NUNCA puede terminar tarde sobre una sesión que ya cambió: una llamada al backend que
+ * no está escribiendo no se corta (las escrituras paradas, en `SessionStalledWriteTest`), y todo borrado abandonado se
+ * espera antes de entrar.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SupabaseSessionStoreAbandonedIoTest {
     private val past = RESTORE_TIMEOUT_MILLIS + 1
 
     @Test
-    fun `una marca de aceptacion colgada no se abandona y salir espera detras, sin que se reescriba lo cerrado`() =
+    fun `sin una escritura en curso que cortar, salir espera detras y no se reescribe lo cerrado`() =
         runTest {
             val gate = CompletableDeferred<Unit>()
             val backend =
@@ -82,6 +83,57 @@ class SupabaseSessionStoreAbandonedIoTest {
             assertEquals(SignInResult.Failed, early.await())
 
             clearGate.complete(Unit)
+            runCurrent()
+            assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
+        }
+
+    @Test
+    fun `con el borrado y la nota colgados, la clave se destruye igual y sin sumar otra espera`() =
+        runTest {
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    clearGate = { CompletableDeferred<Unit>().await() }
+                    markClosePendingGate = { CompletableDeferred<Unit>().await() }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
+            runCurrent()
+
+            val out = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+            assertEquals("la clave esperó a la nota", 1, backend.destroyKeysCalls)
+
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue("tardó más de dos límites", out.isCompleted)
+            assertTrue(store.closePending.value)
+        }
+
+    @Test
+    fun `una destruccion de la clave que termina tarde no alcanza a la sesion siguiente`() =
+        runTest {
+            val keysGate = CompletableDeferred<Unit>()
+            val backend =
+                FakeBackend().apply {
+                    stored = testSnapshot("t1")
+                    clearFailuresLeft = Int.MAX_VALUE
+                    destroyKeysGate = { keysGate.await() }
+                    signInResult = { testSnapshot("nuevo") }
+                }
+            val store = SupabaseSessionStore(backend, testClock, backgroundScope, publisher = Dispatchers.Unconfined)
+            runCurrent()
+            val out = async { store.signOut() }
+            advanceTimeBy(past)
+            runCurrent()
+            assertTrue(out.isCompleted)
+
+            val early = async { store.signInWithGoogle("id", "nonce", termsPending = false) }
+            advanceTimeBy(past)
+            runCurrent()
+            assertEquals("entró con la destrucción de la clave aún viva", SignInResult.Failed, early.await())
+
+            keysGate.complete(Unit)
             runCurrent()
             assertEquals(SignInResult.Success, store.signInWithGoogle("id", "nonce", termsPending = false))
         }

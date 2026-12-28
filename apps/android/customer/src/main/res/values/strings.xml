@@ -315,6 +315,7 @@
     <string name="orders_step_progress">Etapa %1$d de %2$d: %3$s</string>
     <string name="order_business_fallback">Restaurante</string>
     <string name="order_short_id">#TDV-%1$s</string>
+    <string name="order_total_changed">El total de tu pedido es %1$s. Cambió mientras lo confirmabas.</string>
     <string name="order_card_cancelled">Cancelado</string>
     <string name="order_ago_now">hace un momento</string>
     <string name="order_ago_minutes">hace %1$d min</string>
@@ -793,7 +794,7 @@
     <string name="prepay_qr_description">Código QR de %1$s. Toca para agrandarlo.</string>
     <string name="prepay_qr_hint">o escanea con %1$s · toca para agrandar</string>
     <string name="prepay_no_qr">Esta cuenta no tiene QR: transfiere al número desde %1$s.</string>
-    <string name="prepay_no_account">Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.</string>
+    <string name="prepay_no_account">Todavía no vemos a qué número pagar. Cuando lo sepamos, aquí verás cómo pagar.</string>
     <string name="prepay_close">Cerrar</string>
     <string name="prepay_upload">Subir captura</string>
     <string name="prepay_upload_hint">Que se vea tu nombre y la hora del pago.</string>

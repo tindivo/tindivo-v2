@@ -80,7 +80,7 @@ fun CheckoutScreen(
 ) {
     // Una vez por pedido: la navegación reemplaza el checkout para que «atrás» no vuelva a una bolsa vacía.
     LaunchedEffect(state.createdOrderId) {
-        state.createdOrderId?.let(actions.onOrderOpened)
+        state.createdOrderId?.let { actions.onOrderOpened(it, state.bornWithTotal != null) }
     }
     LaunchedEffect(state.blockingOrder) {
         val order = state.blockingOrder

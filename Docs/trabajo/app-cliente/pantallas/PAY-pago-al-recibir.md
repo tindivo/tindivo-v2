@@ -35,7 +35,7 @@
 |---|---|---|
 | Cargando datos de pago | Esqueleto de monto y cuenta | CUS-PAY-002 |
 | Error al cargar | «No pudimos cargar los datos para pagar.» + «Reintentar» | CUS-PAY-002 |
-| Sin cuenta publicada | «Todavía no vemos a qué número pagar. Vuelve a abrir tu pedido en un momento.» | CUS-PAY-002 |
+| Sin cuenta publicada | «Todavía no vemos a qué número pagar. Cuando lo sepamos, aquí verás cómo pagar.» (aprobado por Jesús el 2026-12-28) | CUS-PAY-002 |
 | Sin captura todavía | «Subir captura» disponible; el pago puede hacerse igual al recibir | CUS-PAY-003 |
 | Captura elegida | Vista previa «Tu captura» con «Cambiar» y «Enviar comprobante» | CUS-PAY-003 |
 | Enviando | Botón con progreso, «Subiendo…» | CUS-PAY-004 |

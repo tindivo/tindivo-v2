@@ -127,8 +127,8 @@ data class CheckoutUiState(
     val createdOrderId: String? = null,
     /**
      * El total REAL del pedido, el de la respuesta, si nació con uno distinto del que la persona confirmó: un servidor sin la
-     * migración `0316` ignora `expectedTotal` (C1C-002). El pedido se abre igual y enseña ese total; el aviso de la diferencia
-     * espera su texto. `null` si nació con el confirmado.
+     * migración `0316` ignora `expectedTotal` (C1C-002). El pedido se abre igual y su pantalla avisa de la diferencia
+     * (`TotalChangedNotice`). `null` si nació con el confirmado.
      */
     val bornWithTotal: BigDecimal? = null,
     /** La hoja abierta encima del checkout, o ninguna. */

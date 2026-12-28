@@ -65,7 +65,7 @@ class NotificationsSheetRetireTest {
     private val notLive = listOf("cancelled", "delivered", "algo_nuevo", "")
 
     @Test
-    fun `C1-006 con la hoja abierta, un pedido que deja de estar vivo la retira`() {
+    fun `C1-006 con la hoja abierta, un pedido que deja de estar vivo la retira y ya cuenta como ofrecida`() {
         notLive.forEach { next ->
             prefs.flow.value = NotificationPrefs()
             val vm = NotificationsViewModel(prefs, access, push, SDK)
@@ -75,9 +75,16 @@ class NotificationsSheetRetireTest {
             vm.onOrderStatus(next)
 
             assertFalse(next, vm.state.value.sheetVisible)
-            // Retirarla no es responder: ni permiso, ni registro, ni «Ahora no» guardado.
+            // Retirarla no es responder: ni permiso, ni registro, ni «Ahora no» guardado. Pero ya se vio (CUS-NOT-001).
             assertEquals(next, emptyList<String>(), push.calls)
-            assertEquals(next, NotificationPrefs(), prefs.flow.value)
+            assertEquals(next, NotificationPrefs(offered = true), prefs.flow.value)
+
+            // Otro pedido, en esta pantalla o en otra: no se vuelve a ofrecer (CA-NOT-01).
+            vm.onOrderStatus("validando")
+            assertFalse(next, vm.state.value.sheetVisible)
+            val other = NotificationsViewModel(prefs, access, push, SDK)
+            other.onOrderStatus("confirmed")
+            assertFalse(next, other.state.value.sheetVisible)
         }
     }
 

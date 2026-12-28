@@ -83,8 +83,9 @@ class NotificationsViewModel
         /**
          * El detalle mostró un pedido con [status] (vacío si ya no hay un pedido que mostrar): si es el momento y nunca
          * se ofreció, sale la hoja (una sola vez). Si el pedido deja de estar vivo (cancelado, entregado o un estado que
-         * esta versión no conoce), la hoja se retira sin contar como respuesta, y una decisión pendiente de mostrarla
-         * (la lectura de preferencias aún en vuelo) ya no la muestra.
+         * esta versión no conoce), la hoja se retira sin contar como respuesta, aunque ya se ofreció y no vuelve a salir
+         * (CUS-NOT-001, CA-NOT-01), y una decisión pendiente de mostrarla (la lectura de preferencias aún en vuelo) ya no
+         * la muestra.
          */
         fun onOrderStatus(status: String) {
             moment = pushOfferMoment(status)
@@ -128,11 +129,12 @@ class NotificationsViewModel
                 if (moment) offer.value = Offer.Visible else giveBack()
             }
 
+        // Ya se vio: sigue anotada como ofrecida, aunque nadie respondiera (C3-E-R1-04). Queda el interruptor de Cuenta.
         private fun withdraw() {
-            if (offer.value == Offer.Visible) giveBack()
+            if (offer.value == Offer.Visible) offer.value = Offer.None
         }
 
-        // Nadie respondió: no cuenta como ofrecida.
+        // Se anotó, pero el pedido dejó de estar vivo (o la pantalla se cerró) antes de enseñarla: no cuenta.
         private fun giveBack() {
             prefsStore.remember { it.copy(offered = false) }
             offer.value = Offer.None

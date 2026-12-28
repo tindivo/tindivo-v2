@@ -2,6 +2,7 @@ package com.tindivo.customer.push
 
 import androidx.lifecycle.ViewModelStore
 import com.tindivo.customer.support.FaultyDataStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -163,12 +164,32 @@ class NotificationsAnswerRecoveryTest {
         }
 
     @Test
-    fun `salir de la pantalla sin responder no cuenta como ofrecida`() =
+    fun `C3-E-R1-04 salir de la pantalla con la hoja a la vista cuenta como ofrecida, tambien al reabrir`() =
         runTest {
             val owner = ViewModelStore()
             openOrder().also { owner.put("pedido", it) }
 
             owner.clear()
+
+            assertEquals(NotificationPrefs(offered = true), saved)
+            assertFalse(openOrder().state.value.sheetVisible)
+            restart()
+            assertFalse("reabierta", openOrder("confirmed").state.value.sheetVisible)
+        }
+
+    @Test
+    fun `C3-E-R1-04 si la pantalla se cierra antes de que la hoja se vea, no cuenta y sale con el siguiente pedido`() =
+        runTest {
+            val owner = ViewModelStore()
+            val held = CompletableDeferred<Unit>()
+            disk.holdWrites = held
+            val vm = openOrder().also { owner.put("pedido", it) }
+            assertFalse(vm.state.value.sheetVisible)
+
+            owner.clear()
+            held.complete(Unit)
+            disk.holdWrites = null
+            advance(ONE_MINUTE_MILLIS)
 
             assertEquals(NotificationPrefs(), saved)
             assertTrue(openOrder().state.value.sheetVisible)

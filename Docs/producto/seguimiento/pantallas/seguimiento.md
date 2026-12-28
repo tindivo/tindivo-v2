@@ -37,6 +37,7 @@ El pago de este seguimiento (efectivo con vuelto, Yape o Plin con su tarjeta, y 
 |---|---|---|
 | Cargando | Esqueleto del titular y de la tira | CUS-TRK-001 |
 | Esperando que el negocio acepte | La pantalla `seguimiento/esperando-aceptacion` | CUS-TRK-019 |
+| Recién creado con otro total (Android) | «El total de tu pedido es S/ [TOTAL]. Cambió mientras lo confirmabas.» (aprobado por Jesús el 2026-12-28), bajo el nombre del negocio y con el total del servidor. Lo lee el lector de pantalla y no tapa el plazo ni cómo pagar. Sale una sola vez: al volver a abrir el pedido ya no está, ni en uno entregado o cancelado | CUS-CHK-030 |
 | Recibido (`validando`, `pending_acceptance`, `awaiting_payment`, `confirmed`) | «Pedido recibido» · «Estamos confirmándolo con el restaurante» | CUS-TRK-002, CUS-TRK-003 |
 | Cualquier pago en `pending_acceptance` | La pantalla de espera, con «Responde en hasta [plazo] min» y, aparte, su cuenta atrás; «Esperando confirmación de disponibilidad» queda solo para un prepago en `validando` sin comprobante | CUS-TRK-019, CUS-TRK-005 |
 | Prepago, turno del cliente | «Restaurante confirmó. Paga ahora», con el bloque de `pagos` | CUS-TRK-003, CUS-TRK-020 |

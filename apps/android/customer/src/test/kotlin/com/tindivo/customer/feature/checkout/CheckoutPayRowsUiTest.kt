@@ -86,7 +86,7 @@ class CheckoutPayRowsUiTest {
                         actions =
                             CheckoutActions(
                                 onBack = {},
-                                onOrderOpened = {},
+                                onOrderOpened = { _, _ -> },
                                 onOpenOrders = {},
                                 onSignIn = {},
                                 onSeeBusinesses = {},

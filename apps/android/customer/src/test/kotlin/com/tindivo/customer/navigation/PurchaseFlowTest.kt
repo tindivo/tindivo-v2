@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -275,6 +277,29 @@ class PurchaseFlowTest {
         assertBagEmptyAndNothingUnhandled()
     }
 
+    /** La promoción acaba entre la cotización (S/ 12.50) y el pedido, y el servidor lo crea igual por S/ 17.50. */
+    @Test
+    fun `el pedido que nace con otro total lo avisa al abrirse y ya no al reabrirlo`() {
+        handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo = true)) }
+        handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo = false)) }
+        handlers["GET /customer/orders/$ORDER_ID"] = { json(200, fill(ORDER_DETAIL_TEMPLATE, promo = false)) }
+        compose.setContent { TindivoTheme { PurchaseGraph() } }
+
+        buyFromHome(promo = true)
+        compose.waitForText("#TDV-ABCD2345")
+        assertEquals(
+            listOf("El total de tu pedido es S/ 17.50. Cambió mientras lo confirmabas."),
+            compose.totalNotices(),
+        )
+
+        // El mismo pedido abierto después (Mis pedidos, un aviso): ya se dijo.
+        compose.runOnUiThread { nav.popBackStack() }
+        compose.waitUntil(WAIT_MS) { compose.totalNotices().isEmpty() }
+        compose.runOnUiThread { nav.openOrder(ORDER_ID) }
+        compose.waitForText("#TDV-ABCD2345")
+        assertEquals(emptyList<String>(), compose.totalNotices())
+    }
+
     private fun comprar(promo: Boolean) {
         handlers["POST /customer/checkout/quote"] = { json(200, fill(QUOTE_TEMPLATE, promo)) }
         handlers["POST /customer/orders"] = { json(201, fill(CREATED_TEMPLATE, promo)) }
@@ -296,6 +321,8 @@ class PurchaseFlowTest {
                         ?.substringBefore('?')
                 },
         )
+
+        assertEquals("nació con el total confirmado: sin aviso", emptyList<String>(), compose.totalNotices())
 
         // La cotización se pidió al servidor para un delivery, y su total es el que ve la persona.
         val quote = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/v1/customer/checkout/quote" }
@@ -355,31 +382,7 @@ class PurchaseFlowTest {
             if (!prepaidSelected()) compose.onNode(prepaid).performScrollTo().performClick()
             prepaidSelected()
         }
-        confirmWithServerTotal(promo)
-    }
-
-    /**
-     * Espera a que el botón muestre un total, exige que sea exactamente el del servidor («Confirmar pedido · S/ 17.50»
-     * con envío completo, 12.50 con la promo) y lo toca. El espacio de «S/ » puede ser no separable: se normaliza.
-     */
-    private fun confirmWithServerTotal(promo: Boolean) {
-        val button = compose.onNode(hasContentDescription("Confirmar pedido", substring = true))
-        val readLabel = {
-            button
-                .fetchSemanticsNode()
-                .config[SemanticsProperties.ContentDescription]
-                .joinToString()
-                .replace('\u00a0', ' ')
-        }
-        compose.waitUntil(WAIT_MS) {
-            compose
-                .onAllNodes(
-                    hasContentDescription("Confirmar pedido · ", substring = true),
-                ).fetchSemanticsNodes()
-                .isNotEmpty()
-        }
-        assertEquals("Confirmar pedido · S/ ${total(promo)}", readLabel())
-        button.performClick()
+        compose.confirmWithServerTotal(promo)
     }
 
     /** La bolsa se vació al crear el pedido y no hubo peticiones sin manejador fuera de las declaradas. */
@@ -449,7 +452,7 @@ class PurchaseFlowTest {
                         CheckoutActions(
                             onBack = { nav.popBackStack() },
                             // Igual que la app: el checkout sale de la pila y el detalle va encima del Inicio.
-                            onOrderOpened = { id -> nav.navigate(OrderDetailRoute(id)) { orderCreatedStack() } },
+                            onOrderOpened = nav::openCreatedOrder,
                             onOpenOrders = {},
                             onSignIn = {},
                             onSeeBusinesses = { nav.popBackStack<CatalogHomeRoute>(inclusive = false) },
@@ -460,17 +463,18 @@ class PurchaseFlowTest {
                     sessionSignedIn = { true },
                 )
             }
-            composable<OrderDetailRoute> { entry -> OrderDetail(entry.toRoute<OrderDetailRoute>().id) }
+            composable<OrderDetailRoute> { OrderDetail() }
         }
     }
 
     /** El seguimiento: el ViewModel real contra la API simulada y la pantalla pura (sin los ViewModels de pago). */
     @androidx.compose.runtime.Composable
-    private fun OrderDetail(id: String) {
+    private fun OrderDetail() {
+        // Como `hiltViewModel()`: los argumentos le llegan de la ruta, no de la prueba.
         val viewModel =
-            remember {
+            viewModel {
                 OrderDetailViewModel(
-                    SavedStateHandle(mapOf("id" to id)),
+                    createSavedStateHandle(),
                     customer,
                     session,
                     configService,
@@ -484,6 +488,7 @@ class PurchaseFlowTest {
             onRetry = viewModel::retry,
             onOpenLink = {},
             onBack = { nav.popBackStack() },
+            totalChanged = viewModel.totalChanged,
         )
     }
 
@@ -633,6 +638,37 @@ private fun assertOrderRequest(order: RecordedRequest) {
     assertNotNull(UUID.fromString(order.headers["Idempotency-Key"]))
     assertTrue(order.headers["Authorization"].orEmpty().startsWith("Bearer "))
 }
+
+/**
+ * Espera a que el botón muestre un total, exige que sea exactamente el del servidor («Confirmar pedido · S/ 17.50»
+ * con envío completo, 12.50 con la promo) y lo toca. El espacio de «S/ » puede ser no separable: se normaliza.
+ */
+private fun AndroidComposeTestRule<*, ComponentActivity>.confirmWithServerTotal(promo: Boolean) {
+    val button = onNode(hasContentDescription("Confirmar pedido", substring = true))
+    val readLabel = {
+        button
+            .fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription]
+            .joinToString()
+            .replace('\u00a0', ' ')
+    }
+    waitUntil(WAIT_MS) {
+        this
+            .onAllNodes(
+                hasContentDescription("Confirmar pedido · ", substring = true),
+            ).fetchSemanticsNodes()
+            .isNotEmpty()
+    }
+    assertEquals("Confirmar pedido · S/ ${total(promo)}", readLabel())
+    button.performClick()
+}
+
+/** Los avisos de «nació con otro total» a la vista, con el espacio de «S/ » normalizado. */
+private fun AndroidComposeTestRule<*, ComponentActivity>.totalNotices() =
+    this
+        .onAllNodesWithText("Cambió mientras lo confirmabas", substring = true, useUnmergedTree = true)
+        .fetchSemanticsNodes()
+        .map { node -> node.config[SemanticsProperties.Text].joinToString().replace('\u00a0', ' ') }
 
 private fun AndroidComposeTestRule<*, ComponentActivity>.waitForText(
     text: String,

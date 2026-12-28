@@ -8,7 +8,11 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +42,9 @@ private const val REFRESH_MARGIN_SECONDS = 60L
 
 /** Lo máximo que una llamada espera a que termine la restauración del archivo cifrado (Keystore y disco). */
 internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
+
+/** Cada cuánto mira quien quiere cerrar la sesión si una escritura del archivo sigue parada. */
+private const val STALL_CHECK_MILLIS = 5_000L
 
 /**
  * La sesión del cliente sobre Auth (CLI-7). Todo lo que cambia la sesión (restaurar, entrar, refrescar, salir) pasa
@@ -70,11 +77,13 @@ internal const val RESTORE_TIMEOUT_MILLIS = 15_000L
  * nota) o unos 50 s si la restauración está bien y la revocación normal agota su callTimeout (20 s) antes de los dos
  * límites del borrado y la nota; más hasta 20 s si además se aplica en esa llamada la revocación de una sesión tardía.
  *
- * RIESGO RESIDUAL declarado: la escritura del archivo NO está acotada. El `callTimeout` de OkHttp solo cubre la llamada
- * HTTP, no `file.write` (ni la marca de «gastado» que [refresh] escribe antes de la red). Un disco que no responde al
- * escribir retiene el candado sin límite en [confirmTerms], [signInWithGoogle] y el refresco, y [signOut] queda detrás.
- * Se prefirió eso a abandonar la escritura: una escritura abandonada terminaría tarde y reescribiría una sesión que ya
- * se cerró o pisaría la de otra cuenta. La restauración colgada sí está resuelta; la escritura colgada, no.
+ * La escritura del archivo (entrar, confirmar los Términos, refrescar) NO tiene plazo mientras nadie quiera salir: el
+ * `callTimeout` de OkHttp solo cubre la llamada HTTP, y una escritura lenta sigue valiendo. Quien quiere cerrar ESA
+ * sesión no se queda detrás (C3-E-R1-02): si al mirar dos veces, con [stallCheckMillis] en medio, sigue parada la misma
+ * escritura, la corta ([SessionWrite]) y cierra. El cierre queda pendiente ([closePending]) con sus barreras en disco; la
+ * escritura cortada, al despertar, se deshace sola, y hasta entonces no se puede entrar: ni resucita la sesión ni pisa
+ * la siguiente. Suma como mucho dos esperas (unos 10 s) al peor caso de arriba, más el turno de quien ya esperaba el
+ * candado: se pide una sola vez, así que las consultas que lleguen después no se adelantan.
  *
  * [scope] DEBE despachar de verdad (como `Dispatchers.Default`): nunca `Dispatchers.Unconfined` ni `Main.immediate`. La
  * E/S acotada de [boundedIo] arranca en ese alcance y quien llama sigue hasta instalar el plazo; con un despachador que
@@ -94,6 +103,7 @@ internal class SupabaseSessionStore(
     private val scope: CoroutineScope,
     private val publisher: CoroutineDispatcher,
     private val publishLock: SessionPublishLock = SessionPublishLock(),
+    private val stallCheckMillis: Long = STALL_CHECK_MILLIS,
 ) : SessionStore {
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SessionState>(SessionState.Unknown)
@@ -123,6 +133,11 @@ internal class SupabaseSessionStore(
     // TODAS las operaciones de E/S que se abandonaron por tiempo y pueden seguir vivas (borrado, destrucción de claves,
     // nota de cierre): entrar las espera todas, porque cualquiera terminaría tarde sobre el archivo de la sesión nueva.
     private val abandonedIo = ConcurrentLinkedQueue<Deferred<*>>()
+
+    // Se cortó una escritura y falta dejar las barreras del cierre: la única E/S que [drop] lanza con otra abandonada viva,
+    // y una sola vez.
+    @Volatile
+    private var barriersOwed = false
 
     private val mutableClosePending = MutableStateFlow(false)
     override val closePending: StateFlow<Boolean> = mutableClosePending.asStateFlow()
@@ -249,7 +264,7 @@ internal class SupabaseSessionStore(
             mutex.withLock {
                 restoreOnce()
                 if (current?.userId?.equals(accountId, ignoreCase = true) != true) return@withLock false
-                // Sin acotar a propósito (ver el KDoc de la clase): una marca abandonada reescribiría después el archivo.
+                // Sin plazo mientras nadie quiera salir; si quien cierra la corta, lanza y la aceptación no cuenta.
                 backend.markTermsAccepted()
                 mutableTermsRequired.value = false
                 termsRestricted = false
@@ -265,7 +280,7 @@ internal class SupabaseSessionStore(
             // Salir no se puede negar: si la restauración no responde, se cierra lo que haya (nada en memoria) y, cuando
             // termine, su sesión se revoca en el servidor y se descarta (ver applyRestoration).
             if (!awaitRestoration()) discardLateRestoration = true
-            mutex.withLock {
+            withLockToClose {
                 restoreOnce()
                 try {
                     backend.signOut()
@@ -282,10 +297,10 @@ internal class SupabaseSessionStore(
     override suspend fun signOutIf(accountId: String): Boolean =
         withContext(NonCancellable) {
             if (!awaitRestoration()) return@withContext false
-            mutex.withLock {
+            withLockToClose(accountId) {
                 restoreOnce()
                 val owner = current?.userId
-                if (owner == null || !owner.equals(accountId, ignoreCase = true)) return@withLock false
+                if (owner == null || !owner.equals(accountId, ignoreCase = true)) return@withLockToClose false
                 try {
                     backend.signOut()
                 } catch (_: Exception) {
@@ -299,7 +314,7 @@ internal class SupabaseSessionStore(
     override suspend fun signOutLocally(accountId: String): Boolean =
         withContext(NonCancellable) {
             if (!awaitRestoration()) return@withContext false
-            mutex.withLock {
+            withLockToClose(accountId) {
                 restoreOnce()
                 if (current?.userId == accountId) {
                     drop()
@@ -320,6 +335,40 @@ internal class SupabaseSessionStore(
             }
         return question.takeUnless { it.expired }
     }
+
+    // El candado para cerrar. Se pide UNA vez: el candado es justo, y volver a pedirlo perdería el turno frente a las
+    // consultas que siguen llegando. Mientras tanto, otra corrutina mira si lo retiene una escritura que no responde.
+    private suspend fun <T> withLockToClose(
+        account: String? = null,
+        block: suspend () -> T,
+    ): T =
+        coroutineScope {
+            val watch = launch { cutStalledWrite(account) }
+            mutex.withLock {
+                // Se la espera: ya con el candado, no puede cortar nada más.
+                watch.cancelAndJoin()
+                block()
+            }
+        }
+
+    // Corta la escritura que siga parada tras dos miradas. Con [account], solo si la sesión abierta es la suya: cerrar la de
+    // otra cuenta no puede estropear la que está abierta, y espera.
+    private suspend fun cutStalledWrite(account: String?) {
+        var seen: SessionWrite? = null
+        while (true) {
+            delay(stallCheckMillis)
+            val write = backend.writeInFlight
+            if (write != null && write === seen && isOpen(account)) {
+                abandonedIo.add(write.job)
+                barriersOwed = true
+                write.cut()
+            }
+            seen = write
+        }
+    }
+
+    private fun isOpen(account: String?): Boolean =
+        account == null || publishLock.withLock { current }?.userId.equals(account, ignoreCase = true)
 
     // Lo que leyó la restauración: la sesión guardada y si quedó un cierre pendiente. No toca el estado del almacén.
     private class RestoreOutcome(
@@ -475,6 +524,9 @@ internal class SupabaseSessionStore(
             withContext(NonCancellable) { adopt(backend.refresh()).accessToken }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SessionWriteStalledException) {
+            // La cortó quien está cerrando esta sesión, que espera el candado: él la revoca y la cierra.
+            null
         } catch (e: IOException) {
             if (e.neverReachedAuth()) {
                 // La petición nunca llegó a Auth: el refresh token no se gastó. Con el token vigente se sigue con él; ya
@@ -497,6 +549,8 @@ internal class SupabaseSessionStore(
             withContext(NonCancellable) { adopt(backend.refresh()).accessToken }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: SessionWriteStalledException) {
+            null
         } catch (_: Exception) {
             drop()
             null
@@ -518,12 +572,19 @@ internal class SupabaseSessionStore(
         val apply = {
             publishLock.withLock {
                 change()
+                if (leaves(mutableState.value, next)) publishLock.accountLeft()
                 mutableState.value = next
                 afterState()
             }
         }
         if (mutableState.value == next) apply() else withContext(NonCancellable + publisher) { apply() }
     }
+
+    // ¿Lo que hubiera a la vista era de otra sesión? Restaurar la guardada al abrir la app no: sus avisos son suyos.
+    private fun leaves(
+        previous: SessionState,
+        next: SessionState,
+    ): Boolean = previous != next && !(previous == SessionState.Unknown && next is SessionState.SignedIn)
 
     // [entering] = entrar a una cuenta: sube `signInGeneration` DESPUÉS del estado (ver SessionStore.signInGeneration),
     // en el mismo bloque.
@@ -555,11 +616,14 @@ internal class SupabaseSessionStore(
     // reintenta; `EncryptedSessionFile.delete` ya vacía el archivo y destruye las claves, así que solo si ni eso
     // pudo, el error de disco es el riesgo residual.
     // Devuelve `true` solo si lo guardado quedó borrado. Si se agotan los intentos, no hay sesión en memoria (nadie
-    // recibe un token) pero tampoco se declara éxito: [closePending] sube y se intenta dejar una nota APARTE del archivo
-    // cifrado (y destruir la clave por su alias). La nota es la segunda barrera, no una garantía: con ella puesta, el
-    // próximo arranque no restaura nada y vuelve a intentar borrar; «Reintentar» hace lo mismo sin reiniciar. Queda un
-    // riesgo residual cuando fallan TODOS a la vez (borrado, vaciado, destrucción de la clave y escritura de la nota):
-    // entonces el próximo arranque restauraría la cuenta anterior. [localClearFailures] cuenta esos fallos.
+    // recibe un token) pero tampoco se declara éxito: [closePending] sube y se dejan las barreras ([leaveBarriers]).
+    //
+    // LÍMITE EXACTO: el próximo arranque restaura la cuenta anterior si el proceso muere sin que NINGUNA de estas haya
+    // llegado al disco: el borrado, el vaciado, la destrucción de la clave o la nota. O porque todas fallaron o no
+    // respondieron, o porque murió antes (esperando el turno, la revocación o el disco). Con una sola basta, salvo que
+    // una escritura cortada despierte y el proceso muera justo antes de que ella misma se deshaga. Que Auth haya
+    // revocado la sesión NO cuenta: restaurar no le pregunta, y se vería abierta hasta que el servidor rechace el token o
+    // toque refrescarlo. Cerrada, este proceso no entrega ningún token. [localClearFailures] cuenta los fallos.
     private suspend fun drop(): Boolean {
         publishLock.withLock {
             current = null
@@ -569,38 +633,56 @@ internal class SupabaseSessionStore(
             generation.incrementAndGet()
         }
         var cleared = false
-        // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente.
+        // Con una E/S abandonada viva no se lanza otra (cada una retiene un hilo de E/S): el cierre queda pendiente. Tras
+        // cortar una escritura sí se dejan las barreras: sin ellas, morir ahora restauraría la sesión en el próximo arranque.
         val busy = abandonedAlive()
         withContext(NonCancellable) {
-            if (busy) return@withContext
-            var attempts = 0
-            while (!cleared && attempts < CLEAR_ATTEMPTS) {
-                attempts++
-                try {
-                    boundedIo { backend.clear() }
-                    cleared = true
-                } catch (_: IoTimeoutException) {
-                    // Un borrado que no responde no se repite (podría duplicar el que sigue vivo): se anota el cierre.
-                    localClearFailures++
-                    attempts = CLEAR_ATTEMPTS
-                } catch (_: Exception) {
-                    localClearFailures++
-                }
-            }
-            if (!cleared) {
-                try {
-                    boundedIo { backend.markClosePending() }
-                } catch (_: Exception) {
-                    localClearFailures++
-                }
-            }
+            if (busy && !barriersOwed) return@withContext
+            barriersOwed = false
+            cleared = !busy && clearStored()
+            // Con una escritura cortada viva no vale `clear`, que quitaría la nota: lo guardado se quita aparte.
+            if (!cleared) leaveBarriers(if (busy) CloseBarrier.entries else CloseBarrier.entries - CloseBarrier.Erase)
         }
         mutableClosePending.value = !cleared
-        // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y la
-        // limpieza del cierre lo retira) o ya ve esta sesión cerrada y no se pinta.
+        // «Sin sesión» se publica bajo `publishLock` (CAX-001): un aviso de la cuenta anterior o se pintó antes (y esta
+        // publicación lo retira) o ya ve esta sesión cerrada y no se pinta.
         publish(SessionState.SignedOut)
         return cleared
     }
+
+    private suspend fun clearStored(): Boolean {
+        repeat(CLEAR_ATTEMPTS) {
+            try {
+                boundedIo { backend.clear() }
+                return true
+            } catch (_: IoTimeoutException) {
+                // Un borrado que no responde no se repite (podría duplicar el que sigue vivo): se dejan las barreras.
+                localClearFailures++
+                return false
+            } catch (_: Exception) {
+                localClearFailures++
+            }
+        }
+        return false
+    }
+
+    // La nota (el próximo arranque no restaura nada y vuelve a intentar borrar) y la destrucción de la clave (lo guardado ya
+    // no se descifra), a la vez y cada una con su plazo: ninguna espera a la otra. La que no responda queda en
+    // [abandonedIo], y entrar la espera: una clave destruida tarde no puede ser la de la sesión siguiente.
+    private suspend fun leaveBarriers(barriers: List<CloseBarrier>) {
+        localClearFailures +=
+            coroutineScope {
+                barriers.map { barrier -> async { leaveBarrier(barrier) } }.awaitAll().count { done -> !done }
+            }
+    }
+
+    private suspend fun leaveBarrier(barrier: CloseBarrier): Boolean =
+        try {
+            boundedIo { backend.leave(barrier) }
+            true
+        } catch (_: IOException) {
+            false
+        }
 }
 
 // Prueban que el refresh token no salió del aparato: el nombre no resuelve, la conexión se rechaza, no hay ruta, o
