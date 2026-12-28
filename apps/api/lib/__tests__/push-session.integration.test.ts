@@ -40,8 +40,12 @@ async function entrar(correo = correos[0] as string) {
   })
   const { data, error } = await cliente.auth.signInWithPassword({ email: correo, password: CLAVE })
   if (error || !data.session) throw new Error(`entrar: ${error?.message}`)
+  const token = data.session.access_token
+  const carga = JSON.parse(Buffer.from(token.split('.')[1] as string, 'base64url').toString())
   return {
-    token: data.session.access_token,
+    token,
+    /** La fila de `auth.sessions`. */
+    sesion: carga.session_id as string,
     salir: async (scope: 'local' | 'global' = 'local') => {
       const { data: actual } = await cliente.auth.getSession()
       const r = await fetch(`${LOCAL_URL}/auth/v1/logout?scope=${scope}`, {
@@ -378,6 +382,50 @@ describe('el registro de la app vive lo que vive su sesión', () => {
     const cerrando = await sesionRetenida(`push-${b.install}`, cerrar)
     expect((await registrar(otro.token, b)).status).toBe(401)
     await cerrando.terminado
+    expect(await suenan()).toEqual([])
+  })
+
+  it('dos cierres de un solo aparato a la vez, las dos últimas sesiones: el segundo espera al primero y no queda nada', async () => {
+    const quedan = async () => [...(await reciben()), ...(await suenan())]
+    // En orden conocido: otra sesión ya borró la suya y todavía no confirma.
+    const [una, dos] = [await entrar(), await entrar()]
+    await antiguo(nuevo())
+    await antigua(TELEFONO)
+    const cerrando = await sesionRetenida(
+      `salir-${ids[0]}`,
+      `delete from auth.sessions where id = '${una.sesion}';`,
+    )
+    await dos.salir()
+    await cerrando.terminado
+    expect(await quedan()).toEqual([])
+
+    // Y con dos `/logout` reales en paralelo, varias veces: el cruce no sale siempre.
+    for (let i = 0; i < 12; i++) {
+      const [a, b] = [await entrar(), await entrar()]
+      await antiguo(nuevo())
+      await antigua(TELEFONO)
+      await Promise.all([a.salir(), b.salir()])
+      expect(await quedan(), `vuelta ${i}`).toEqual([])
+    }
+  }, 60_000)
+
+  it('LÍMITE: «cerrar en todos» y el aparato que ata su registro de antes se cruzan: la base corta a uno y nada queda sonando', async () => {
+    const a = nuevo()
+    await antiguo(a)
+    const telefono = await entrar()
+    // El que ata bloquea su registro y luego la sesión; el cierre, al revés.
+    const atando = await sesionRetenida(
+      `cruce-${a.install}`,
+      `select 1 from public.push_devices where install_id = '${a.install}' for update;
+       select pg_sleep(2);
+       update public.push_devices set session_id = '${telefono.sesion}' where install_id = '${a.install}';`,
+    )
+    const final = atando.terminado.then(
+      () => 'ató',
+      (e) => String(e),
+    )
+    await telefono.salir('global')
+    expect(await final).toContain('deadlock detected')
     expect(await suenan()).toEqual([])
   })
 
