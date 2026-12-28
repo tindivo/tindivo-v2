@@ -65,7 +65,11 @@ async function signOut(
   const saved = savedSession.get(client)
   leaving.set(client, account ?? (saved && (saved() ?? { account: '' }).account))
   revokedEverywhere.delete(client)
-  const result = await client.auth.signOut({ scope })
+  const result = await client.auth.signOut({ scope }).catch((error: unknown) => {
+    // No se pudo borrar la sesión de aquí: auth-js lanza lo que le dijo el almacenamiento.
+    if (isAuthRetryableFetchError(error)) return { error }
+    throw error
+  })
   if (result.error || !saved) return result
   if (saved()) {
     const error = new AuthApiError('Otra sesión entró en este navegador', 409, 'session_replaced')
