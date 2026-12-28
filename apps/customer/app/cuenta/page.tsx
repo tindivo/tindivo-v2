@@ -21,7 +21,7 @@ import type { Address } from '@/features/account/types'
 import { frameFallback } from '@/lib/address-record'
 import { NOT_SENT } from '@/lib/api'
 import { type ScreenAccount, useScreenAccount } from '@/lib/session-account'
-import { SIGN_OUT_MESSAGE } from '@/lib/sign-out'
+import { leavesNotice, SIGN_OUT_MESSAGE } from '@/lib/sign-out'
 
 /** Con otra cuenta en el navegador se monta de nuevo: ni lo cargado ni lo que llegue tarde pasa de una a otra. */
 export default function CuentaPage() {
@@ -100,8 +100,8 @@ function Cuenta({
   }
 
   // Ya salió, y tiene que alcanzar a leerlo: queda hasta que toque.
-  if (signOutError === 'unconfirmed') {
-    return <SignedOutNotice message={SIGN_OUT_MESSAGE.unconfirmed} />
+  if (signOutError && leavesNotice(signOutError)) {
+    return <SignedOutNotice message={SIGN_OUT_MESSAGE[signOutError]} />
   }
 
   return (

@@ -10,14 +10,22 @@ import { getSupabaseBrowser } from './supabase/client'
  * se le dice.
  * `unconfirmed`: solo al cerrar en todos. La sesión de aquí ya no valía, así que el servidor no cerró las demás y
  * reintentar no sirve: hay que entrar otra vez. En este navegador ya se salió.
+ * `pushesOn`: solo al cerrar en todos. La sesión se cerró, pero no consta que se apagaran los avisos en todos los equipos.
  * `stale`: mientras se cerraba entró otra cuenta en este navegador; no se toca nada suyo.
  */
-export type SignOutResult = 'ok' | 'error' | 'unconfirmed' | 'stale'
+export type SignOutResult = 'ok' | 'error' | 'unconfirmed' | 'pushesOn' | 'stale'
 
 export const SIGN_OUT_MESSAGE = {
   error: 'No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.',
   unconfirmed: 'No pudimos cerrar tus otros celulares. Entra otra vez y repítelo.',
+  // Texto aprobado por Jesús (2026-12-28).
+  pushesOn:
+    'Cerramos tu sesión, pero no pudimos apagar los avisos en todos tus equipos. Entra de nuevo e inténtalo otra vez.',
 }
+
+/** Ya se salió y queda algo que leer: no se va al inicio, que lo taparía. */
+export const leavesNotice = (result: SignOutResult): result is 'unconfirmed' | 'pushesOn' =>
+  result === 'unconfirmed' || result === 'pushesOn'
 
 /** El servidor contestó que esa sesión no vale; sin red o con un 5xx no dijo nada. */
 const rechazada = (error: unknown): boolean =>
@@ -171,18 +179,22 @@ export async function signOutDevice(
 export async function signOutEverywhereDevice(
   cuenta: string | null = savedAccount(getSupabaseBrowser()),
 ): Promise<SignOutResult> {
+  let apagados = false
   const baja = async () => {
     try {
       await apiFor(cuenta).request<void>('/push/subscriptions', {
         method: 'DELETE',
         body: { all: true },
       })
+      apagados = true
     } catch (err) {
-      // No bloquea: revocar la sesión sigue siendo lo urgente. Se registra porque
-      // la persona creerá que apagó los avisos del equipo perdido.
+      // No bloquea: revocar la sesión sigue siendo lo urgente. Se le dice, porque
+      // creería que apagó los avisos del equipo perdido.
       console.error('[auth] no se pudieron borrar las suscripciones push de todos los equipos', err)
     }
     await dropLocalPushSubscription(async () => !entroOtra(cuenta))
   }
-  return salir(cuenta, baja, () => signOutEverywhere(getSupabaseBrowser(), cuenta), true)
+  const cierre = () => signOutEverywhere(getSupabaseBrowser(), cuenta)
+  const resultado = await salir(cuenta, baja, cierre, true)
+  return resultado === 'ok' && !apagados ? 'pushesOn' : resultado
 }

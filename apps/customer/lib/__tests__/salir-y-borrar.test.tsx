@@ -543,3 +543,61 @@ it('todos, y la pregunta por la sesión se queda colgada: a los 30 s se dice y e
   expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
   expect(guardada()).toBeNull()
 })
+
+describe('todos, y falla la baja de los avisos de todos los equipos', () => {
+  const AVISO =
+    'Cerramos tu sesión, pero no pudimos apagar los avisos en todos tus equipos. Entra de nuevo e inténtalo otra vez.'
+  const BAJA = '/push/subscriptions'
+  const no = () => Response.json({ code: 'internal', title: 'x', status: 500 }, { status: 500 })
+
+  it.each<[string, () => Promise<Response> | Response]>([
+    ['sin red', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['el servidor no pudo borrarlos', no],
+  ])('%s: ya salió, y el aviso se queda hasta que lo toque', async (_n, respuesta) => {
+    const p = await abrirCuenta()
+    red.responde = { [BAJA]: respuesta }
+    await p.tocar('Perdí mi teléfono')
+    expect(guardada()).toBeNull()
+    expect(cambios().at(-1)).toBe('cliente-a POST /auth/v1/logout?scope=global')
+    const { act } = await import('react')
+    for (const ms of [0, 2_500]) {
+      await act(async () => void (await reposar(ms)))
+      expect(p.caja.querySelector('[role=alert] p')?.textContent).toBe(AVISO)
+      expect(p.caja.querySelector('[role=alert] a')?.getAttribute('href')).toBe(
+        '/entrar?next=/cuenta',
+      )
+      // Lo de la cuenta ya no está, y nada se lo lleva a otra pantalla.
+      expect(p.caja.textContent).toBe(`${AVISO}Entrar`)
+      expect(ir.replace).not.toHaveBeenCalled()
+    }
+  })
+
+  it('entró de nuevo y lo repite: sale sin aviso', async () => {
+    const p = await abrirCuenta()
+    red.responde = { [BAJA]: no }
+    await p.tocar('Perdí mi teléfono')
+    red.responde = {}
+    entra('cliente-a')
+    const otra = await abrirCuenta()
+    await otra.tocar('Perdí mi teléfono')
+    expect(ir.replace).toHaveBeenLastCalledWith('/')
+    expect(otra.alerta()).toBeNull()
+  })
+
+  it('si tampoco se cerró la sesión, no se dice que se cerró', async () => {
+    const p = await abrirCuenta()
+    red.responde = { [BAJA]: no, '/logout': no }
+    await p.tocar('Perdí mi teléfono')
+    expect(p.alerta()).toBe('No pudimos cerrar tu sesión. Revisa tu internet e inténtalo de nuevo.')
+    expect(guardada()).toBe('cliente-a')
+  })
+
+  it('«Cerrar sesión» solo en este no avisa de los demás equipos', async () => {
+    suscribir()
+    const p = await abrirCuenta()
+    red.responde = { [BAJA]: no }
+    await p.tocar('Cerrar sesión')
+    expect(p.alerta()).toBeNull()
+    expect(ir.replace).toHaveBeenCalledWith('/')
+  })
+})

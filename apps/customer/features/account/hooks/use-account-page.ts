@@ -18,7 +18,13 @@ import { isOtherAccountIn, NOT_SENT } from '@/lib/api'
 import { clearOnboardingResume } from '@/lib/onboarding-store'
 import { saveOwnName } from '@/lib/own-name'
 import { isStillIn } from '@/lib/session-account'
-import { type SignOutResult, signOutDevice, signOutEverywhereDevice } from '@/lib/sign-out'
+import {
+  leavesNotice,
+  type SIGN_OUT_MESSAGE,
+  type SignOutResult,
+  signOutDevice,
+  signOutEverywhereDevice,
+} from '@/lib/sign-out'
 import { getSupabaseBrowser } from '@/lib/supabase/client'
 
 export interface AccountStats {
@@ -88,7 +94,7 @@ export function useAccountPage(account: string | null) {
   const [left, setLeft] = useState(false)
   /** Lo que se está guardando: hasta saber si quedó, la pantalla no pasa a otra cuenta. */
   const [writing, setWriting] = useState(false)
-  const [signOutError, setSignOutError] = useState<'error' | 'unconfirmed' | null>(null)
+  const [signOutError, setSignOutError] = useState<keyof typeof SIGN_OUT_MESSAGE | null>(null)
 
   /**
    * Los pedidos en curso salen del store compartido con la BottomNav, que ya
@@ -330,12 +336,12 @@ export function useAccountPage(account: string | null) {
     setSignOutError(null)
     const result = await close()
     setSigningOut(false)
-    if (result === 'error' || result === 'unconfirmed') {
+    // Lo que haya a medias de otra cuenta que entró no es suyo.
+    if (result === 'ok' || result === 'pushesOn') clearOnboardingResume()
+    if (result === 'error' || leavesNotice(result)) {
       setSignOutError(result)
       return
     }
-    // Lo que haya a medias de otra cuenta que entró no es suyo.
-    if (result === 'ok') clearOnboardingResume()
     setLeft(true)
     router.replace('/')
   }
@@ -374,7 +380,12 @@ export function useAccountPage(account: string | null) {
     updateName,
     otherAccountIn,
     /** Hay algo en marcha o un aviso que leer. */
-    busy: signingOut || left || writing || otherAccountIn || signOutError === 'unconfirmed',
+    busy:
+      signingOut ||
+      left ||
+      writing ||
+      otherAccountIn ||
+      (signOutError !== null && signOutError !== 'error'),
     deleteHref: deleteAccountHref(account),
     signOut,
     signOutEverywhere,
