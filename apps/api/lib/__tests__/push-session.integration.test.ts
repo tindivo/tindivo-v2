@@ -562,6 +562,32 @@ describe('aplicar y revertir la 0312', () => {
   })
 })
 
+/** En una transacción que se deshace. Con un candado por cuenta fallaba con «out of shared memory». */
+it('cerrar de una vez las sesiones de 20 000 cuentas: solo hacen fila las que tienen registros de antes', async () => {
+  const n = 20_000
+  const cuenta = (i: string) => `('00000315-0000-4000-8000-' || lpad(${i}::text, 12, '0'))::uuid`
+  const r = await psql(
+    `BEGIN;
+     insert into auth.users (id, email, raw_user_meta_data)
+       select ${cuenta('i')}, 'test-push-masivo-' || i || '@integration.local', '{"full_name":"Masivo"}'
+         from generate_series(1, ${n}) i;
+     insert into auth.sessions (id, user_id) select gen_random_uuid(), ${cuenta('i')} from generate_series(1, ${n}) i;
+     insert into public.push_subscriptions (user_id, endpoint, p256dh, auth)
+       select ${cuenta('i')}, '${PREFIJO}-masivo-' || i, 'x', 'x' from generate_series(1, 3) i;
+     insert into auth.sessions (id, user_id) values (gen_random_uuid(), ${cuenta('3')});
+     delete from auth.sessions s using (
+       select distinct on (user_id) id from auth.sessions where user_id::text like '00000315-%'
+     ) una where s.id = una.id;
+     select 'candados ' || count(*) from pg_locks where pid = pg_backend_pid() and locktype = 'advisory';
+     select 'quedan ' || coalesce(string_agg(right(endpoint, 1), ','), 'ninguna')
+       from public.push_subscriptions where endpoint like '${PREFIJO}-masivo-%';
+     ROLLBACK;`,
+  )
+  expect(r.code, r.stderr).toBe(0)
+  // La tercera cuenta conserva otra sesión: su registro se queda.
+  expect(r.lineas).toEqual(['candados 3', 'quedan 3'])
+}, 120_000)
+
 describe('aplicar y revertir la 0315', () => {
   const NOMBRE = '0315_a_signed_out_account_keeps_no_push'
   const migracion = archivo(`migrations/${NOMBRE}.sql`)

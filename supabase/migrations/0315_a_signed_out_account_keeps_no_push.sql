@@ -19,13 +19,18 @@
 --
 -- DOS CIERRES A LA VEZ. Si las dos últimas sesiones se cierran al mismo tiempo, cada cierre veía viva la del otro y ninguno
 -- borraba. Por eso se hace fila por cuenta. No espera a nadie más: quien toma ese candado ya borró sus sesiones, y ninguna
--- otra función lo usa. Vale en READ COMMITTED, el nivel por defecto, con el que trabaja Auth.
+-- otra función lo usa. Vale en READ COMMITTED, el nivel por defecto, con el que trabaja Auth. Solo hacen fila las cuentas que
+-- aún tienen registros sin sesión: con un candado por cada una, cerrar miles de golpe agotaba la memoria de Postgres.
 --
--- INTERBLOQUEO QUE QUEDA. El cierre bloquea la sesión y luego el registro; el aparato que ata su registro de antes (0312)
--- bloquea el registro y luego la sesión, por la clave foránea. Si se cruzan en el mismo instante, Postgres corta a uno al
--- segundo y el otro sigue: si cae el registro, no queda atado; si cae el cierre, falla entero y se repite. No se puede poner
--- en el mismo orden desde aquí: un trigger de `auth.sessions` corre con la sesión ya bloqueada, y saltarse el registro
--- ocupado lo dejaría sonando. Solo pasa con registros de antes de la 0312 y se acaba cuando se atan.
+-- INTERBLOQUEOS QUE QUEDAN. Uno, con el aparato que ata su registro de antes. El cierre bloquea la sesión y luego el
+-- registro; el aparato (0312) bloquea el registro y luego la sesión, por la clave foránea. Si se cruzan en el mismo
+-- instante, Postgres corta a uno al segundo y el otro sigue: si cae el registro, no queda atado; si cae el cierre, falla
+-- entero y se repite. No se puede poner en el mismo orden desde aquí: un trigger de `auth.sessions` corre con la sesión ya
+-- bloqueada, y saltarse el registro ocupado lo dejaría sonando. Solo pasa con registros de antes de la 0312 y se acaba
+-- cuando se atan.
+-- Otro, con borrar la cuenta, y viene de la 0312: `delete_customer_account` quita los registros y luego las sesiones; el
+-- cierre, al revés, por la cascada. Postgres corta a uno. En lo medido cae el borrado, que falla entero y se repite; el cierre
+-- termina y no queda nada sonando.
 --
 -- LO QUE NO CUBRE: si solo se cierra UNA sesión y quedan otras, un registro sin sesión se queda (no se sabe de cuál es).
 --
@@ -55,7 +60,11 @@ begin
   -- Un cierre a la vez por cuenta, siempre en el mismo orden de candados. Va antes de mirar y en su propia sentencia: en
   -- READ COMMITTED cada una ve lo que ya está confirmado, así que quien esperó ve el cierre del otro.
   for v_key in
-    select distinct hashtextextended('push_signed_out:' || e.user_id::text, 0) from ended_sessions e order by 1
+    select distinct hashtextextended('push_signed_out:' || e.user_id::text, 0)
+      from ended_sessions e
+     where exists (select 1 from public.push_subscriptions p where p.user_id = e.user_id and p.session_id is null)
+        or exists (select 1 from public.push_devices d where d.user_id = e.user_id and d.session_id is null)
+     order by 1
   loop
     perform pg_advisory_xact_lock(v_key);
   end loop;
