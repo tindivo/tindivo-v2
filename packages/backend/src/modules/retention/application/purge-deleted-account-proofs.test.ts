@@ -27,6 +27,7 @@ function build(options: {
   objects: Record<string, ProofObject[]>
   failRemoveFor?: (bucket: string, paths: string[]) => boolean
   failFinishFor?: (userId: string) => boolean
+  waitingFor?: (userId: string) => boolean
   precheckFor?: (userId: string) => 'ok' | PurgeAbortReason
 }): Fakes & { pages: (DueCursor | undefined)[]; listed: string[] } {
   const pages: (DueCursor | undefined)[] = []
@@ -61,7 +62,7 @@ function build(options: {
       if (options.failFinishFor?.(userId)) throw new PurgeAbortedError('non_canonical_refs')
       finished.push(userId)
       done.add(userId)
-      return { status: 'purged', orders: 1, reports: 1 }
+      return { status: options.waitingFor?.(userId) ? 'waiting' : 'purged', orders: 1, reports: 1 }
     },
   }
   const storage: ProofStorage = {
@@ -95,7 +96,7 @@ describe('purgeDeletedAccountProofs', () => {
       storage: f.storage,
       logger: loggerInto(f.lines),
     })
-    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 2, failed: 0 })
+    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 2, waiting: 0, failed: 0 })
     expect(f.removed.map((r) => r.bucket).sort()).toEqual(['payment-proofs', 'receipts'])
     expect(f.finished).toEqual([USER_A])
   })
@@ -111,7 +112,20 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([])
-    expect(summary).toEqual({ accounts: 0, objects: 0, rows: 0, failed: 1 })
+    expect(summary).toEqual({ accounts: 0, objects: 0, rows: 0, waiting: 0, failed: 1 })
+  })
+
+  it('una cuenta con dinero abierto cuenta como en espera, no como cerrada ni como fallida (0317)', async () => {
+    const f = build({
+      objects: { [USER_A]: objectsOf(USER_A, 2), [USER_B]: objectsOf(USER_B, 1) },
+      waitingFor: (userId) => userId === USER_A,
+    })
+    const summary = await purgeDeletedAccountProofs({
+      retention: f.retention,
+      storage: f.storage,
+      logger: loggerInto(f.lines),
+    })
+    expect(summary).toEqual({ accounts: 1, objects: 3, rows: 4, waiting: 1, failed: 0 })
   })
 
   it('si una cuenta falla, sigue con la siguiente', async () => {
@@ -125,7 +139,7 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([USER_B])
-    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, failed: 1 })
+    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, waiting: 0, failed: 1 })
   })
 
   it('avanza por cursor: 100 cuentas que siempre fallan no tapan a la 101', async () => {
@@ -146,7 +160,7 @@ describe('purgeDeletedAccountProofs', () => {
       logger: loggerInto(f.lines),
     })
     expect(f.finished).toEqual([ids[100]])
-    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, failed: 100 })
+    expect(summary).toEqual({ accounts: 1, objects: 1, rows: 2, waiting: 0, failed: 100 })
     // La segunda página parte del cursor de la última cuenta de la primera.
     expect(f.pages[0]).toBeUndefined()
     expect(f.pages[1]?.userId).toBe(ids[99])

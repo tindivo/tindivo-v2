@@ -6,7 +6,7 @@
 Para cuando las migraciones `0302`–`0311` ya están en producción y hay que quitarlas, o volver a ponerlas después. Las
 reglas del pago viven en `Docs/producto/pagos/capacidad.md`; aquí solo está el cómo.
 
-**No devuelve producción a como estaba.** La versión final son 37 migraciones (`0272`–`0316`,
+**No devuelve producción a como estaba.** La versión final son 38 migraciones (`0272`–`0317`,
 [`ventana-prod.md`](ventana-prod.md)) y aquí solo se deshacen de la `0302` a la `0310`. Las demás se quedan, y la `0273`–`0278`, la
 `0282`–`0287`, la `0291`, la `0293` y la `0301` no tienen archivo para revertirlas: se corrigen con una migración nueva.
 
@@ -86,6 +86,11 @@ de envío en céntimos completos, lo que ya se cobraba. El script también la da
 `supabase/rollbacks/`. **Con la API nueva y sin la `0316`, porque falte aplicarla o porque se revierta solo ella, el total no se
 comprueba y nadie avisa:** no hay error, ni en la app ni en los registros.
 
+**La `0317` no se revierte.** Hace que el comprobante de una cuenta borrada espere a que se cierre su devolución o su reclamo
+([`retencion-de-datos.md`](retencion-de-datos.md)). No toca nada de la `0302` a la `0311` y el script ya la da por revisada. Tiene archivo
+en `supabase/rollbacks/`, que va antes que el de la `0314`. Sin ella, la noche siguiente se borran esos comprobantes, sin vuelta: si la
+purga fallara, se para (`Paused` en Inngest).
+
 **Si `armar` se niega** por migraciones sin revisar, son las posteriores a la `0311` o las que traen un número anterior que
 estaba libre (hay ramas con `0294` y `0296`–`0300`): esas también pueden no estar aplicadas. Las pide todas, también las
 que solo cambian un ajuste o un permiso, y dice qué nombra cada una de lo que el archivo repone. Míralas: si no cambian una
@@ -110,7 +115,7 @@ pedido se cobra al entregar.
 1. **Ensaya** (sección de abajo) y deja lista la primera migración, en una rama nueva, con el número siguiente al último:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar apagar 0317
+   node scripts/version-final-recuperacion.mjs armar apagar 0318
    ```
 
    Pásala por Codex. **Antes del push, sigue «Quien ya transfirió»**, con sus dos listas: nadie confirma ninguno más y se llama
@@ -122,7 +127,7 @@ pedido se cobra al entregar.
 3. Arma la reversión, pásala por Codex, **repite la consulta** y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar revertir 0318
+   node scripts/version-final-recuperacion.mjs armar revertir 0319
    ```
 
    Si quedara algún pago confirmado vivo, se niega y dice cuál.
@@ -226,7 +231,7 @@ Con la lista 2:
 2. En una rama nueva, con el número siguiente. Pásala por Codex y aplícala con `supabase db push`:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar recuperar 0319
+   node scripts/version-final-recuperacion.mjs armar recuperar 0320
    ```
 
 3. Comprueba, solo lectura, que `has_function_privilege('service_role', 'public.confirm_delivery_payment(uuid,uuid)',
@@ -239,10 +244,10 @@ Con la lista 2:
 6. Solo entonces:
 
    ```bash
-   node scripts/version-final-recuperacion.mjs armar encender 0320 --motorizados-renovados --recuperada 0319
+   node scripts/version-final-recuperacion.mjs armar encender 0321 --motorizados-renovados --recuperada 0320
    ```
 
-   Antes, `supabase migration list` tiene que enseñar la `0319` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
+   Antes, `supabase migration list` tiene que enseñar la `0320` en la columna del remoto. Aplícala con `supabase db push` y comprueba que la consulta del paso 3 ya da `true`. Si la `0306` no está aplicada, se niega.
 
 **Si falla en cualquier punto**, la base queda como antes de ese push, con la confirmación apagada: no hay estado intermedio.
 
@@ -253,7 +258,7 @@ posteriores a la `0311`, y se niega si alguna no está revisada. No cubre las qu
 
 ```bash
 node scripts/db-lock.mjs run -- node scripts/version-final-recuperacion.mjs ensayar --log ../ensayo-version-final.log
-pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0316, queda en la 0320)
+pnpm db:cycle   # el ensayo deja cuatro migraciones de más en la base local (con la 0317, queda en la 0321)
 ```
 
 El log es la evidencia que se adjunta a Codex: trae el commit, si había cambios sin confirmar, la versión de Postgres y de la

@@ -30,9 +30,10 @@ export class PurgeAbortedError extends Error {
   }
 }
 
-/** Lo que dejó `finish_proof_purge` (migración 0269). */
+/** Lo que dejó `finish_proof_purge` (migraciones 0269 y 0317). */
 export interface PurgeOutcome {
-  status: 'purged' | 'already_purged'
+  /** `waiting`: se fue todo menos el comprobante de un pedido con dinero abierto. Se vuelve a mirar mañana. */
+  status: 'purged' | 'already_purged' | 'waiting'
   /** Pedidos a los que se les quitó `comprobante_prepago_url`. */
   orders: number
   /** Reportes a los que se les quitó `evidence_url`. */
@@ -51,10 +52,10 @@ export interface RetentionRepository {
    * cuenta no se puede cerrar (por ejemplo `non_canonical_refs`). Si no es `ok`, no se borra nada.
    */
   precheck(userId: string): Promise<'ok' | PurgeAbortReason>
-  /** Objetos de la cuenta en `payment-proofs` y `receipts`. */
+  /** Objetos de la cuenta en `payment-proofs` y `receipts`, menos los que esperan a que se cierre su dinero (0317). */
   listProofObjects(userId: string): Promise<ProofObject[]>
   /**
-   * Quita las referencias y marca la cuenta como purgada. La base aborta si la cuenta no
+   * Quita las referencias y, si no queda nada en espera, marca la cuenta como purgada. La base aborta si la cuenta no
    * venció o si aún quedan objetos en Storage.
    */
   finishPurge(userId: string): Promise<PurgeOutcome>

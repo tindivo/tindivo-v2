@@ -144,7 +144,7 @@ Discusión: `Docs/trabajo/arquitectura/04-arquitectura-objetivo.md`
 | `expire_order_transfers` | función | sin asignar |  |
 | `extend_order_prep` | función | sin asignar |  |
 | `f_unaccent` | función | sin asignar |  |
-| `finish_proof_purge` | función | identity | 0269; purga de comprobantes a los 90 días (D-44); solo `service_role` |
+| `finish_proof_purge` | función | identity | 0269 y 0317; purga de comprobantes a los 90 días (D-44), menos el que espera a su dinero; solo `service_role` |
 | `generate_courier_short_id` | función | courier |  |
 | `generate_delivery_charges` | función | sin asignar |  |
 | `generate_short_id` | función | sin asignar |  |

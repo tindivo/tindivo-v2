@@ -39,7 +39,7 @@ migraciones del repo con las aplicadas en el remoto, dice cuáles faltan y marca
 YA asume. Si no puede consultar el remoto, **falla** — un permiso de despliegue dado a ciegas es
 lo que viene a impedir.
 
-### 0.2 La versión final (`0272`–`0316`): qué mirar antes y después
+### 0.2 La versión final (`0272`–`0317`): qué mirar antes y después
 
 La ventana entera, paso a paso y con todas sus consultas: [`ventana-prod.md`](ventana-prod.md). Mientras dure, **manda esa
 guía**. Aquí queda el detalle de la `0307`.
@@ -117,11 +117,11 @@ siguientes. Va por migración, **nunca por el SQL editor**:
    que `0307`; con uno mayor, la `0307` va antes y vuelve a fallar. `0288` y `0289` están libres: compruébalo con
    `git log --all --oneline -- 'supabase/migrations/0288_*'`, que no debe dar nada. Es un cambio de permisos: lo firma Codex.
 4. **Aplícala**, según dónde esté producción:
-   - **En la `0271`** (lo viste antes de la ventana): entra con las demás, en orden. Son 38 archivos y no 37: corrige esa cuenta en
+   - **En la `0271`** (lo viste antes de la ventana): entra con las demás, en orden. Son 39 archivos y no 38: corrige esa cuenta en
      [`ventana-prod.md`](ventana-prod.md) en el mismo commit.
    - **En la `0306`** (la `0307` ya se negó): la CLI pide `--include-all`, porque `0288` es menor que lo aplicado. **Es el único caso en que
-     se usa, y lo autoriza Jesús.** Antes, `supabase db push --linked --dry-run --include-all` tiene que listar exactamente 11: la
-     `0288` y de la `0307` a la `0316`. Si lista otra cosa, para.
+     se usa, y lo autoriza Jesús.** Antes, `supabase db push --linked --dry-run --include-all` tiene que listar exactamente 12: la
+     `0288` y de la `0307` a la `0317`. Si lista otra cosa, para.
 5. **Comprueba** que la consulta de privilegios por defecto sale vacía.
 
 **Para reponerlo**, copia el rollback de la `0288` a una migración nueva, con el número siguiente al último. Las tablas nuevas de

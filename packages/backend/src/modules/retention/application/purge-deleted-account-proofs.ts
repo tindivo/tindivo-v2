@@ -24,6 +24,8 @@ export interface PurgeSummary {
   objects: number
   /** Filas a las que se les quitó una referencia (pedidos y reportes). */
   rows: number
+  /** Cuentas que conservan el comprobante de un pedido con dinero abierto (0317). No es un fallo. */
+  waiting: number
   /** Cuentas que fallaron y se reintentan en la próxima corrida. */
   failed: number
 }
@@ -52,7 +54,7 @@ function groupByBucket(objects: ProofObject[]): Map<string, string[]> {
  */
 export async function purgeDeletedAccountProofs(deps: PurgeDeps): Promise<PurgeSummary> {
   const { retention, storage, logger } = deps
-  const summary: PurgeSummary = { accounts: 0, objects: 0, rows: 0, failed: 0 }
+  const summary: PurgeSummary = { accounts: 0, objects: 0, rows: 0, waiting: 0, failed: 0 }
   let cursor: DueCursor | undefined
 
   for (let batch = 0; batch < MAX_BATCHES; batch++) {
@@ -73,7 +75,8 @@ export async function purgeDeletedAccountProofs(deps: PurgeDeps): Promise<PurgeS
           }
         }
         const outcome = await retention.finishPurge(userId)
-        summary.accounts += 1
+        if (outcome.status === 'waiting') summary.waiting += 1
+        else summary.accounts += 1
         summary.objects += objects.length
         summary.rows += outcome.orders + outcome.reports
       } catch (error) {

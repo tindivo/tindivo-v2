@@ -307,6 +307,9 @@ describe('aplicar y revertir la 0314', () => {
   const NOMBRE = '0314_retention_waits_for_open_money'
   const migracion = archivo(`migrations/${NOMBRE}.sql`)
   const rollback = archivo(`rollbacks/${NOMBRE}.rollback.sql`)
+  const de0317 = archivo(
+    'rollbacks/0317_a_deleted_accounts_proof_waits_for_open_money.rollback.sql',
+  )
   /** El cuerpo que dejó la migración anterior, tal cual está en su archivo. */
   const cuerpo = (ruta: string, funcion: string) => {
     const sql = archivo(`migrations/${ruta}.sql`).replace(/\r\n/g, '\n')
@@ -328,9 +331,19 @@ describe('aplicar y revertir la 0314', () => {
 
   it('revertir devuelve los cuerpos de la 0284 y la 0285; reaplicar deja lo de ahora; repetir no falla', async () => {
     const r = await psql(
-      ['BEGIN;', FOTO, rollback, rollback, FOTO, migracion, migracion, FOTO, 'ROLLBACK;'].join(
-        '\n',
-      ),
+      // La 0317 va encima: rehace dos de estas.
+      [
+        'BEGIN;',
+        de0317,
+        FOTO,
+        rollback,
+        rollback,
+        FOTO,
+        migracion,
+        migracion,
+        FOTO,
+        'ROLLBACK;',
+      ].join('\n'),
     )
     expect(r.code, r.stderr).toBe(0)
     const [ahora, revertida, reaplicada] = r.lineas

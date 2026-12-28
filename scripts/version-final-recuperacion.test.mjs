@@ -162,6 +162,12 @@ for (const { numero, nombre, suyo, retoque } of [
     suyo: /drop_push_of_signed_out_accounts/,
     retoque: 'grant execute on function public.drop_push_of_signed_out_accounts to authenticated;',
   },
+  {
+    numero: '0317',
+    nombre: '0317_a_deleted_accounts_proof_waits_for_open_money.sql',
+    suyo: /proof_purge|retention_\w+_open/,
+    retoque: 'grant execute on function public.proof_purge_kept to authenticated;',
+  },
 ]) {
   test(`la ${numero} ya está revisada: se arma con ella puesta y no la toca; si alguien la cambia, vuelve a pedirse`, () => {
     const sql = readFileSync(new URL(`../supabase/migrations/${nombre}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')

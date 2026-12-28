@@ -67,6 +67,7 @@ interface Cliente {
 let world: LedgerWorld
 const creados: string[] = []
 const masaFiles: string[] = []
+const HACE_100_DIAS = new Date(Date.now() - 100 * 86_400_000).toISOString()
 const runId = crypto.randomUUID().slice(0, 8)
 const prepared = new Map<string, Cliente>()
 
@@ -227,6 +228,8 @@ beforeAll(async () => {
         type: 'rejected_proof_disputed',
         status: 'resolved',
         appeal_status: 'rejected',
+        // Cerrado antes de borrar la cuenta: uno reciente haría esperar a su comprobante (0317).
+        created_at: HACE_100_DIAS,
         order_id: cl.orderId,
         customer_user_id: cl.id,
         evidence_url: cl.proof,
@@ -397,7 +400,7 @@ describe('purga de comprobantes de cuentas borradas (0269)', () => {
 
   it('la segunda corrida no hace nada y finish_proof_purge es idempotente', async () => {
     const { summary } = correr()
-    expect(await summary).toEqual({ accounts: 0, objects: 0, rows: 0, failed: 0 })
+    expect(await summary).toEqual({ accounts: 0, objects: 0, rows: 0, waiting: 0, failed: 0 })
     const fin = await rpc('finish_proof_purge', { p_user_id: a.id })
     expect(fin.error).toBeNull()
     expect(fin.data).toEqual({ status: 'already_purged', orders: 0, reports: 0 })
@@ -537,6 +540,8 @@ describe('CAX-001 · el id solo, sin barra, no es una referencia canónica', () 
               type: 'rejected_proof_disputed',
               status: 'resolved',
               appeal_status: 'rejected',
+              // Cerrado antes de borrar la cuenta: uno reciente haría esperar a su comprobante (0317).
+              created_at: HACE_100_DIAS,
               order_id: c.orderId,
               customer_user_id: c.id,
               evidence_url: raiz,

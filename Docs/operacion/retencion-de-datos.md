@@ -20,17 +20,19 @@ responsable**. Si un plazo estuviera en «pendiente de decisión», la política
 - **La evidencia espera al dinero (0314, CAX-BS-001).** El plazo se cuenta desde lo último que pasó, no desde que se creó la
   fila, y no corre mientras el pedido tenga una devolución (`refund_charge` en `business_charges`) por cobrar al negocio.
   Cobrada, cuenta desde el cobro. Una comisión o un delivery pendientes no la retienen. **Pendiente de revisión de Jesús.**
-- **Excepción: una cuenta borrada.** Lo anterior vale para reclamos, reportes y caja. La purga de comprobantes de cuentas
-  borradas (0269) no mira el dinero: a los 90 días borra el comprobante de pago del cliente aunque ese pedido tenga una
-  devolución por cobrar o un reclamo pendiente. El importe y el estado se quedan. Cambiarlo lo decide Jesús: es lo prometido
-  al cliente.
+- **Una cuenta borrada, igual (0317).** Jesús lo decidió el 2026-12-28. El comprobante de un pedido se borra 90 días después de lo
+  último que pase: borrar la cuenta, cerrar el reclamo o la revisión, o cobrar la devolución al negocio. Mientras algo de eso siga
+  abierto, se queda **solo ese archivo**; todo lo demás de la cuenta se borra a los 90 días, como siempre. «Abierto» es lo mismo que en
+  la 0314 (`retention_order_money_open`). **Pendiente de revisión de Jesús.**
+- **Si nunca se cierra, no se borra nunca.** No hay tope: borrar la prueba no salda la deuda. Lo cierra una persona, y por eso se
+  revisa cada mes (abajo, «Comprobantes en espera»).
 
 ## Tabla de plazos
 
 | Dato | Tabla y columnas | Plazo y desde cuándo | Qué pasa | Estado |
 |---|---|---|---|---|
 | Comentario de una reseña | `order_reviews.comment` | Al borrar la cuenta | Se borra; quedan nota y etiquetas, sin autor | Automático (`delete_customer_account`, 0284) |
-| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde el borrado | Se borran archivo y referencia, también en `reports.evidence_url`, aunque haya una devolución por cobrar | Automático (0269, 04:30) |
+| Comprobantes de una cuenta borrada | `orders.comprobante_prepago_url`, archivos de `payment-proofs` y `receipts` | 90 días desde lo más reciente entre el borrado, el cierre del reclamo y el cobro de la devolución | Se borran archivo y referencia, también en `reports.evidence_url`. El de un pedido con dinero abierto espera; el resto de la cuenta, no | Automático (0269 y 0317, 04:30; la 0317, **pendiente de revisión de Jesús**) |
 | Incidentes antifraude revisados | `customer_incidents`: teléfono, referencia, descripción, `customer_user_id` | 24 meses desde el hecho o su revisión (lo más reciente) | Se anonimizan; el teléfono queda como `eliminado` (la columna no admite NULL). Un incidente sin revisar no se toca | Automático (`anonymize_old_customer_incidents`) |
 | Reportes cerrados | `reports`: teléfono, descripción, nota de resolución, `customer_user_id`, evidencia | 24 meses desde el hecho, la resolución, la devolución o su cobro al negocio (lo más reciente) | Se anonimizan. La base va primero: en una transacción se quita la referencia y se inscribe la ruta de la imagen en una lápida; Storage se borra después, desde la lápida, salvo que otra fila use el archivo. Un reporte abierto, una apelación pendiente o en revisión, una devolución pendiente y una que el negocio todavía debe no se tocan. `refund_proof_path` se conserva (comprobante de dinero) | Automático (`list_report_retention_due` → `report_retention_apply` → borrado desde la lápida) |
 | Restricciones del número levantadas o vencidas | `phone_restrictions` | 24 meses desde `lifted_at` o `until` (el más tardío) | Se eliminan. Una restricción activa nunca se toca | Automático (`purge_old_phone_restrictions`) |
@@ -129,6 +131,21 @@ la base de Tindivo.
    ```
    El job procesa como mucho 10 000 filas por categoría de lote y 1000 reportes por corrida: el primer
    día en producción puede quedar resto, que sale en los días siguientes.
-5. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts` y
+5. **Comprobantes en espera (0317), el primer día hábil de cada mes.** En `purge-deleted-account-proofs-cron`, `waiting` dice cuántas
+   cuentas esperan. Esta consulta dice qué falta cerrar en cada pedido; cada fila se resuelve en el panel, no aquí:
+   ```sql
+   select o.short_id, b.name as negocio, u.deleted_at::date as cuenta_borrada,
+          (select string_agg('S/ ' || c.amount || ' ' || c.status, ', ') from public.business_charges c
+            where c.order_id = o.id and c.charge_type = 'refund_charge') as devolucion,
+          (select string_agg(f.status::text, ', ') from public.fraud_coverage_claims f where f.order_id = o.id) as reclamo,
+          (select string_agg(r.type || ' ' || r.status, ', ') from public.reports r where r.order_id = o.id) as revision
+     from public.users u
+     join public.orders o on o.customer_user_id = u.id
+     join public.businesses b on b.id = o.business_id
+    where u.deleted_at < now() - interval '90 days' and u.proofs_purged_at is null
+      and o.comprobante_prepago_url is not null
+    order by u.deleted_at;
+   ```
+6. **Pruebas:** `apps/api/lib/__tests__/data-retention.integration.test.ts`, `deleted-account-open-money.integration.test.ts` y
    `apps/api/lib/__tests__/retention-open-money.integration.test.ts` (base local, `pnpm db:cycle`)
    y `packages/backend/src/modules/retention/application/apply-retention-policy.test.ts`.

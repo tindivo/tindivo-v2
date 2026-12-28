@@ -43,7 +43,7 @@ interface RetentionRpcClient {
 }
 
 const PurgeOutcomeSchema = z.object({
-  status: z.enum(['purged', 'already_purged']),
+  status: z.enum(['purged', 'already_purged', 'waiting']),
   orders: z.number().int().nonnegative(),
   reports: z.number().int().nonnegative(),
 })

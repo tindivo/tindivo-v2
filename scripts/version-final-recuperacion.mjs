@@ -67,6 +67,8 @@ const YA_REVISADAS = {
   '0315_a_signed_out_account_keeps_no_push.sql': '5b9cf9ad6075965febeb1044bfd48e7fb9f2b39505ae37650e5f1dc4343a554d',
   // Rehace `create_order_idempotently`, que nada de lo repuesto define: compara el total confirmado antes de dar el pedido por creado. Redondea `delivery_bands`, que tampoco se repone.
   '0316_an_order_is_born_only_at_the_confirmed_total.sql': 'bc04f91d047c99842acbb7a3df5f71630c79c37817b7803e0415934f160ad770',
+  // Rehace la purga de cuentas borradas y dos funciones de la 0314, que nada de lo repuesto define. Lee `business_charges`; no escribe dinero.
+  '0317_a_deleted_accounts_proof_waits_for_open_money.sql': '5c7f445c96b280d6ec9cbc9d4b62d25170086abf10b0d86fdd344a7b80aec9d2',
 }
 const NOMBRE = {
   apagar: 'se_apaga_la_confirmacion_del_pago',
