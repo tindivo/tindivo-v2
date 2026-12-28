@@ -207,6 +207,15 @@ function exigirRecuperada(raiz, recuperada) {
         `y repite con \`--recuperada ${recuperar}\`.`,
     )
   }
+  // Un `encender` viejo sin aplicar saldría en el mismo push que el nuevo, o antes que la migración que lo hizo esperar.
+  const encender = armada(raiz, 'encender')
+  const apagada = [armada(raiz, 'apagar'), recuperar].filter(Boolean).sort().at(-1)
+  if (encender && !(apagada > encender)) {
+    throw new Error(
+      `no se arma «encender»: ya está la ${encender} (encender), y nada la apaga después. Si no se aplicó, bórrala en un commit ` +
+        '(`git rm`) y repite. Si ya se aplicó, no hace falta otra.',
+    )
+  }
 }
 
 /** Quita comentarios de línea y cuerpos entre `$etiqueta$`, donde un `END;` es de PL/pgSQL. */

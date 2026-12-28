@@ -3,7 +3,7 @@
 #
 #   bash scripts/prod-restore/comprobar-copia.sh [carpeta]      # sin carpeta: la última prod-…Z de ~/tindivo-copias
 #
-# Última línea y código: BIEN (0) · DE ANOCHE (3), que solo vale con la consulta que imprime en cero · PARA (1).
+# Vale solo una copia entera de hoy, sacada entre las 05:00 y las 12:00 de Lima. Dice BIEN (código 0) o PARA y por qué (1).
 set -uo pipefail
 
 para() {
@@ -39,20 +39,11 @@ sello="$(sed -n 's/^tomada (UTC): *\([0-9]\{8\}T[0-9]\{6\}Z\).*/\1/p' "$copia/RE
 [ -n "$sello" ] || para 'RESUMEN.txt no dice cuándo se tomó'
 iso="${sello:0:4}-${sello:4:2}-${sello:6:2} ${sello:9:2}:${sello:11:2}:${sello:13:2}Z"
 echo "tomada el $(TZ='<-05>5' date -d "$iso" '+%d/%m/%Y a las %H:%M'), hora de Lima"
+# Solo la de esta mañana: así no queda fuera nada de la noche, sea un pedido, un efectivo confirmado o un reclamo.
 hoy="$(TZ='<-05>5' date +%Y%m%d)"
-[[ ! "$sello" < "${hoy}T040000Z" ]] || para 'es de antes de las 23:00 de anoche: no lleva todo el servicio'
-if [[ "$sello" < "${hoy}T100000Z" ]]; then
-  cat <<TXT
-Hay negocios que cierran después de las 23:00. Pega esto en el SQL Editor:
-
-select (select count(*) from public.orders where status::text not in ('delivered', 'cancelled'))
-     + (select count(*) from public.courier_orders where status::text not in ('delivered', 'cancelled')) as sin_terminar,
-       (select count(*) from public.orders where updated_at > '$iso')
-     + (select count(*) from public.courier_orders where updated_at > '$iso')
-     + (select count(*) from public.business_charges where created_at > '$iso' or settled_at > '$iso') as despues_de_la_copia;
-
-DE ANOCHE: vale solo si las dos cifras salen en 0. Si no, saca otra ahora.
-TXT
-  exit 3
-fi
+dia="$(TZ='<-05>5' date -d "$iso" +%Y%m%d)"
+hora="$(TZ='<-05>5' date -d "$iso" +%H%M%S)"
+[ "$dia" = "$hoy" ] || para 'no es de hoy: saca una esta mañana'
+[[ ! "$hora" < 050000 ]] || para 'es de antes de las 05:00: la noche podía no haber terminado'
+[[ ! "$hora" > 120000 ]] || para 'es de después de las 12:00: la ventana ya no se hace hoy'
 echo 'BIEN: es de esta mañana y está entera'

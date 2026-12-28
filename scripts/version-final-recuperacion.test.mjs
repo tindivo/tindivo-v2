@@ -50,6 +50,17 @@ test('recuperar termina con la confirmación apagada: encenderla es otro archivo
   })
 })
 
+test('con un «encender» viejo sin apagado posterior no se arma otro; tras apagar de nuevo, sí', () => {
+  const encender = armar('encender')
+  const apagar = armar('apagar')
+  conMigraciones({ '0318_a.sql': apagar, '0319_e.sql': encender }, (raiz) => {
+    assert.throws(() => armar('encender', raiz), /ya está la 0319 \(encender\)[\s\S]*git rm/)
+  })
+  conMigraciones({ '0318_a.sql': apagar, '0319_e.sql': encender, '0320_a.sql': apagar }, (raiz) => {
+    assert.ok(armar('encender', raiz))
+  })
+})
+
 test('sin decir que los motorizados ya renovaron su app, la orden de encender no escribe nada (CAX-A2-007)', () => {
   const script = fileURLToPath(new URL('./version-final-recuperacion.mjs', import.meta.url))
   const r = spawnSync(process.execPath, [script, 'armar', 'encender', '9999'], { encoding: 'utf8' })

@@ -85,14 +85,14 @@ const ESTRUCTURA = [
   objeto('CONSTRAINT', 'orders orders_pkey', 'ALTER TABLE ONLY public.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);'),
   objeto('INDEX', 'orders_total', 'CREATE INDEX orders_total ON public.orders USING btree (total);'),
 ]
-/** Lo que Postgres reescribe solo al restaurar, visto con la base local: ni un paréntesis de más ni el orden de los roles son diferencias. */
+/** Lo que Postgres reescribe solo al restaurar, visto con la base local: los paréntesis de un CHECK y el orden de los roles. */
 const REESCRITO = {
   copia: [
-    objeto('CHECK CONSTRAINT', 'orders c', 'ALTER TABLE public.orders ADD CONSTRAINT c CHECK (((a > 1) AND (a < 3)) AND (b > 0));'),
+    objeto('TABLE', 'zonas', 'CREATE TABLE public.zonas (\n    CONSTRAINT c CHECK ((((a > 1) AND (a < 3)) AND (b > 0)))\n);'),
     objeto('POLICY', 'orders p', 'CREATE POLICY p ON public.orders FOR SELECT TO authenticated, anon USING (true);'),
   ],
   restaurada: [
-    objeto('CHECK CONSTRAINT', 'orders c', 'ALTER TABLE public.orders ADD CONSTRAINT c CHECK ((a > 1) AND (a < 3) AND (b > 0));'),
+    objeto('TABLE', 'zonas', 'CREATE TABLE public.zonas (\n    CONSTRAINT c CHECK (((a > 1) AND (a < 3) AND (b > 0)))\n);'),
     objeto('POLICY', 'orders p', 'CREATE POLICY p ON public.orders FOR SELECT TO anon, authenticated USING (true);'),
   ],
 }
@@ -123,7 +123,9 @@ test('iguales: concilia, y dice cuánto comparó', () => {
   enCarpeta((dir) => {
     const r = comparar(dir)
     assert.ok(r.bien, r.texto)
-    assert.match(r.texto, /1 tablas con sus columnas, 2 restricciones, 1 índices, 1 secuencias/)
+    assert.match(r.texto, /2 tablas con sus columnas, 1 restricciones, 1 índices, 1 secuencias/)
+    assert.match(r.texto, /solo difieren en paréntesis[^\n]*\n {3}TABLE public\.zonas\n/)
+    assert.doesNotMatch(r.texto, /public\.orders/)
     assert.match(r.texto, /CONCILIADA/)
   })
 })
@@ -154,6 +156,8 @@ test('lo que la copia no trae, o trae vacío, es un fallo y no un «igual»', ()
 test('nota un índice, una restricción, una columna o una secuencia distintos, y dice cuál', () => {
   const casos = [
     [(t) => t.replace(ESTRUCTURA[3], ''), /INDEX public\.orders_total/],
+    // Fuera de las tablas, un paréntesis sí cuenta.
+    [(t) => t.replace('btree (total)', 'btree ((total))'), /cambiaron:\n {3}INDEX public\.orders_total/],
     [(t) => t.replace(ESTRUCTURA[2], ''), /CONSTRAINT public\.orders orders_pkey/],
     [(t) => t.replace('total numeric', 'total integer'), /TABLE public\.orders/],
     [(t) => t.replace(ESTRUCTURA[1], ''), /SEQUENCE public\.s/],
@@ -198,14 +202,22 @@ function comprobar(cuando, cambiar = () => {}) {
   return { codigo: r.status, texto: r.stdout }
 }
 
-test('la copia vale si es de esta mañana y está entera; la de anoche, solo con la consulta en cero', () => {
-  assert.match(comprobar(sello('131500')).texto, /\nBIEN: /)
-  const anoche = comprobar(sello('041000'))
-  assert.equal(anoche.codigo, 3)
-  assert.match(anoche.texto, /a las 23:10, hora de Lima[\s\S]*sin_terminar[\s\S]*\nDE ANOCHE: /)
-  assert.doesNotMatch(anoche.texto, /BIEN/)
-  assert.match(comprobar(sello('033000')).texto, /\nPARA: es de antes de las 23:00/)
-  assert.match(comprobar(sello('131500', -1)).texto, /\nPARA: es de antes de las 23:00/)
+test('solo vale una copia de hoy entre las 05:00 y las 12:00 de Lima', () => {
+  for (const hora of ['100000', '131500', '170000']) assert.match(comprobar(sello(hora)).texto, /\nBIEN: /, hora)
+  const casos = [
+    [sello('131500', -1), /\nPARA: no es de hoy/],
+    [sello('033000'), /\nPARA: no es de hoy/], // anoche, 22:30
+    [sello('045900'), /\nPARA: no es de hoy/], // anoche, 23:59
+    [sello('050000'), /\nPARA: es de antes de las 05:00/], // hoy, 00:00
+    [sello('095959'), /\nPARA: es de antes de las 05:00/],
+    [sello('170001'), /\nPARA: es de después de las 12:00/],
+  ]
+  for (const [cuando, dice] of casos) {
+    const r = comprobar(cuando)
+    assert.equal(r.codigo, 1, r.texto)
+    assert.match(r.texto, dice)
+    assert.doesNotMatch(r.texto, /BIEN/)
+  }
 })
 
 test('una copia sin archivos, a medias, dañada o de otra base no vale, sea de la hora que sea', () => {

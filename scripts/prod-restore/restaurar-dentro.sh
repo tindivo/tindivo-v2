@@ -134,8 +134,11 @@ comparar() {
   done
 
   # Estructura: cada objeto con su definición.
-  bloques "$R/estructura-copia.sql" >"$R/estructura.a"
-  bloques "$R/estructura-restaurada.sql" >"$R/estructura.b"
+  bloques "$R/estructura-copia.sql" >"$R/exacta.a"
+  bloques "$R/estructura-restaurada.sql" >"$R/exacta.b"
+  # Solo en las tablas se perdonan los paréntesis: al volver a leer un CHECK, Postgres quita los que sobran (`((a AND b) AND c)`
+  # pasa a `(a AND b AND c)`). Se nombran, para que alguien las mire.
+  for f in a b; do awk '/^-- Name: [^;]*; Type: TABLE; / { gsub(/[()]/, "") } { print }' "$R/exacta.$f" | sort >"$R/estructura.$f"; done
   for tipo in TABLE INDEX CONSTRAINT; do
     [ "$(cuantos "$tipo" "$R/estructura.a")" -gt 0 ] || fallo "la copia no trae ningún $tipo: la estructura no se puede comparar"
   done
@@ -144,7 +147,14 @@ comparar() {
   else
     mal=1
     log 'DISTINTA: estructura. Objetos que faltan, sobran o cambiaron:'
-    { diff "$R/estructura.a" "$R/estructura.b" || true; } | sed -nE 's/^[-+<>] ?-- Name: (.*); Type: ([^;]*); Schema: ([^;]*); .*/   \2 \3.\1/p' | sort -u | head -n 20 >&2
+    distintos estructura | head -n 20 >&2
+  fi
+  distintos estructura >"$R/de-verdad.txt"
+  # Con awk y no con `grep -vf`: el grep de esta imagen, con una lista vacía, no deja pasar nada.
+  distintos exacta | awk 'FILENAME != "-" { vista[$0]; next } !($0 in vista)' "$R/de-verdad.txt" - >"$R/parentesis.txt"
+  if [ -s "$R/parentesis.txt" ]; then
+    log 'OJO, tablas que solo difieren en paréntesis; no cuenta como diferencia:'
+    cat "$R/parentesis.txt" >&2
   fi
   for f in copia restauradas; do [ -e "$R/secuencias-$f.txt" ] || fallo 'no se leyó por dónde va cada secuencia'; done
   if cmp -s "$R/secuencias-copia.txt" "$R/secuencias-restauradas.txt"; then
@@ -164,15 +174,17 @@ comparar() {
 }
 
 # Un objeto por línea: su cabecera de pg_dump y su definición. Fuera, lo que no es un objeto y depende del orden, y lo que ya se
-# comparó con el inventario (permisos y políticas). Sin paréntesis: al volver a leer un CHECK, Postgres quita los que sobran
-# (`((a AND b) AND c)` pasa a `(a AND b AND c)`) y no es una diferencia.
+# comparó con el inventario (permisos y políticas).
 bloques() {
   [ -s "$1" ] || return 0
-  awk 'function sale() { if (cab != "" && cab !~ /; Type: (ACL|POLICY);/) { gsub(/[()]/, "", cuerpo); print cab cuerpo } }
+  awk 'function sale() { if (cab != "" && cab !~ /; Type: (ACL|POLICY);/) print cab cuerpo }
     /^-- Name: .*; Type: .*; Schema: .*; Owner: / { sale(); cab = $0; cuerpo = ""; next }
     /^$/ || /^--$/ || /^SET default_/ || /^\\(un)?restrict / || /^-- PostgreSQL database dump complete/ { next }
     { cuerpo = cuerpo "\001" $0 }
     END { sale() }' "$1" | sort
+}
+distintos() { # tipo y nombre de cada objeto que no es igual en los dos lados
+  { diff "$R/$1.a" "$R/$1.b" || true; } | sed -nE 's/^[-+<>] ?-- Name: (.*); Type: ([^;]*); Schema: ([^;]*); .*/   \2 \3.\1/p' | sort -u
 }
 cuantos() { grep -cE "^-- Name: .*; Type: $1; Schema: " "$2" || true; }
 

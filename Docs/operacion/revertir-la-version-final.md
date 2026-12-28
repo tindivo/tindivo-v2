@@ -244,7 +244,7 @@ git add supabase/migrations && git commit -m "ventana: encender la confirmacion 
 Codex firma ese commit. Después, Jesús:
 
 ```bash
-supabase db push --linked --dry-run   # solo la 0319
+supabase db push --linked --dry-run   # solo el archivo de `encender`
 supabase db push --linked
 ```
 
@@ -254,7 +254,8 @@ Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el scri
 **Si el arreglo trae una migración, el `0319` es para ella** y `encender` va después, con el siguiente:
 
 1. La `0318` se une a `main` antes que el arreglo. Si no, su `supabase db push` se niega: la base tiene un número que ese código no conoce.
-2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste, borra ese archivo.
+2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste,
+   bórralo en un commit (`git rm`). Mientras siga ahí, el script no arma otro.
 3. En `tindivo-v2-apagar`, `git fetch origin && git merge origin/main`. Claude mira que el arreglo no cambie quién puede confirmar, y se arma así:
    `node scripts/version-final-recuperacion.mjs armar encender 0320 --motorizados-renovados --revisada 0319`.
 

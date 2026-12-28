@@ -235,7 +235,8 @@ El 2026-12-28, con `copia.sh` de verdad:
 - El tamaño y el tiempo reales. Si no cabe, repite con `TINDIVO_COPIA_TMPFS_MB=6000` delante, como en §8.
 - Los datos reales, que son más y más variados que los inventados.
 - Que Tindivo funcione sobre lo restaurado: ninguna app se conectó, y nadie inició sesión.
-- Un paréntesis distinto en una regla de la base: la comparación no los mira, porque Postgres los reescribe solo.
+- Un paréntesis distinto dentro de una tabla: Postgres los reescribe solo, así que no cuenta como diferencia, pero la salida nombra esas tablas.
+  En todo lo demás la comparación es exacta.
 - Volver a poner en marcha un proyecto de Supabase con ella. Ahí no se es superusuario, así que el paso 6 no sirve tal cual.
 
 En la segunda copia, los guiones de `prod-backup` fueron los mismos salvo el puerto del Storage, que estaba en un contenedor aparte.

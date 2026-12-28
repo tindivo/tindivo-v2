@@ -25,12 +25,12 @@ salidas contigo y no toca nada.
   pedidos reales (paso 20). Los horarios de producción **no se tocan** para probar antes.
 - **La API y las webs no salen juntas.** Se construyen todas y tú las promueves a mano: **API → motorizados → panel → admin →
   cliente**. Si el panel nuevo sale antes de que un motorizado recargue su app, **el cliente puede pagar dos veces**.
-- **Cuándo:** de lunes a miércoles, desde las 9:00 de Lima. Nunca de 18:00 a 23:00. Si a las 12:00 no has llegado al paso 6,
+- **Cuándo:** de lunes a miércoles, desde las 9:00 de Lima, con la copia de respaldo sacada antes, desde las 8:00. Nunca de 18:00 a 23:00. Si a las 12:00 no has llegado al paso 6,
   déjalo para otro día. Esa noche tienes que estar libre de 18:00 a 23:00.
 
 ### Cuánto dura
 
-**No hay un total medido.** Reserva la mañana entera (9:00 a 13:00) y la noche. Lo único que se sabe:
+**No hay un total medido.** Reserva la mañana entera (8:00 a 13:00) y la noche. Lo único que se sabe:
 
 | Parte | Tiempo |
 |---|---|
@@ -42,7 +42,7 @@ salidas contigo y no toca nada.
 
 ## Antes: la víspera
 
-Nada de esto cambia lo que ven los clientes.
+Nada de esto cambia lo que ven los clientes. Todo se hace la víspera, menos la copia (A3), que es de la misma mañana.
 
 ### A1 · Lo que tiene que estar listo
 **Quién:** Jesús y Claude. Si falta uno, no hay ventana.
@@ -103,8 +103,8 @@ supabase migration list --linked
 
 ### A3 · Copia de respaldo
 **Quién:** Jesús, en su propia ventana de Git Bash. **Cómo:** [`copia-de-produccion.md`](copia-de-produccion.md).
-**Cuándo:** **la misma mañana**, antes de empezar. La de la víspera solo vale si la sacas después de las 23:00 **y** cuando ya terminó el último
-pedido: hay negocios que cierran a las 23:30. Una de antes no lleva los pedidos ni los cobros de esa noche. El paso 5 lo comprueba.
+**Cuándo:** **la misma mañana de la ventana, a las 8:00.** Solo vale una de ese día, entre las 05:00 y las 12:00: la de la víspera puede no llevar
+todos los pedidos y cobros de la noche. El paso 5 lo comprueba.
 **Debes ver:** `Parte 1: OK` y la parte 2 completa. Termina en `COPIA PARCIAL` por «sin configuración externa»: si es el único
 motivo, vale. **Si no:** no hay ventana. Es lo único que devuelve un dato borrado. Que se puede restaurar lo dice la casilla de A1, no este paso.
 
@@ -389,7 +389,7 @@ select d.full_name, d.phone,
 Claude abre un registro fuera del repositorio con la hora de cada paso y la salida que pegues.
 
 ### 1 · Sí o no
-**Quién:** Jesús. A1 a A9 hechos, son al menos las 9:00, Vercel, Supabase e Inngest sin incidentes en sus páginas de estado, y tienes
+**Quién:** Jesús. A1 a A9 hechos, también la copia de esta mañana (A3), son al menos las 9:00, Vercel, Supabase e Inngest sin incidentes en sus páginas de estado, y tienes
 la mañana libre. **Si algo falta:** otro día. No cuesta nada.
 
 ### 2 · Repetir las consultas
@@ -435,12 +435,11 @@ select value from public.app_settings where key = 'push_retry';
 bash scripts/prod-restore/comprobar-copia.sh
 ```
 
-**Debes ver:** la carpeta, la hora de Lima y, al final, una de tres:
+**Debes ver:** la carpeta, la hora de Lima y, al final, una de dos:
 
 | Dice | Qué haces |
 |---|---|
-| `BIEN` | Es de esta mañana y está entera: sigue |
-| `DE ANOCHE` | Pega en el SQL Editor la consulta que imprime. Si `sin_terminar` y `despues_de_la_copia` salen en 0, sigue. Si no, saca otra |
+| `BIEN` | Es de hoy, de entre las 05:00 y las 12:00, y está entera: sigue |
 | `PARA` | No vale; al lado dice por qué. Saca otra |
 
 La web ya está cerrada: si hay que sacar otra, es ahora (A3), y repites la orden. Si no te da tiempo antes de las 12:00, abandona como dice abajo.
@@ -962,7 +961,7 @@ git add supabase/migrations && git commit -m "ventana: encender la confirmacion 
 Codex firma ese commit. Después, Jesús:
 
 ```bash
-supabase db push --linked --dry-run   # solo la 0319
+supabase db push --linked --dry-run   # solo el archivo de `encender`
 supabase db push --linked
 ```
 
@@ -972,7 +971,8 @@ Con `--motorizados-renovados` declaras la segunda casilla; ni la base ni el scri
 **Si el arreglo trae una migración, el `0319` es para ella** y `encender` va después, con el siguiente:
 
 1. La `0318` se une a `main` antes que el arreglo. Si no, su `supabase db push` se niega: la base tiene un número que ese código no conoce.
-2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste, borra ese archivo.
+2. El arreglo se firma y se aplica solo, con el `0319`. Si ya habías armado `encender` con ese número y no lo aplicaste,
+   bórralo en un commit (`git rm`). Mientras siga ahí, el script no arma otro.
 3. En `tindivo-v2-apagar`, `git fetch origin && git merge origin/main`. Claude mira que el arreglo no cambie quién puede confirmar, y se arma así:
    `node scripts/version-final-recuperacion.mjs armar encender 0320 --motorizados-renovados --revisada 0319`.
 
