@@ -9,7 +9,7 @@
 -- todavía debe la devolución de ese pedido, o hay un reclamo sin resolver, se va la única prueba de que el cliente pagó.
 -- El borrado en Storage no se deshace.
 --
--- REGLA. El comprobante de un pedido se borra 90 días (`proofRetentionDays`) después de lo ÚLTIMO que pase: borrar la
+-- REGLA. Las capturas de un pedido se borran 90 días (`proofRetentionDays`) después de lo ÚLTIMO que pase: borrar la
 -- cuenta, cerrar el reclamo o cobrar la devolución. Mientras algo siga abierto, no se borra.
 --   · Los 90 días tras el cierre son el mismo plazo, y no cero, porque un cierre equivocado se puede corregir y un archivo
 --     borrado, no.
@@ -21,12 +21,13 @@
 -- demás, sí, también uno que se añada mañana: en duda, se conserva. Si además se debe una devolución, retiene ella. Este
 -- filtro es solo de esta purga: la de por plazo (0314) sigue esperando a cualquier reporte abierto.
 --
--- SOLO EL ÚLTIMO INTENTO. El pedido y sus reportes nombran un archivo, el último que se subió. Los intentos anteriores del
--- pedido en disputa se van a los 90 días de borrar la cuenta.
+-- TODAS LAS CAPTURAS DE ESE PEDIDO (Jesús, 2026-12-28). El pedido solo nombra la última, y la disputa puede ser por la primera.
+-- Se quedan todas las de su carpeta (`<cliente>/<pedido>/…`), también una subida que no llegó a registrarse, y las que nombran
+-- él, sus reportes o sus reclamos aunque estén en otra carpeta. La evidencia de un reporte abierto que ya no tiene pedido se
+-- queda sola.
 --
--- SOLO ESE ARCHIVO. A los 90 días de borrar la cuenta se va todo lo demás, como hasta ahora: los otros intentos del mismo
--- pedido, los comprobantes de los demás pedidos y `receipts`. Se queda el archivo que nombran el pedido con dinero abierto,
--- sus reportes o sus reclamos, con esas referencias. La cuenta sigue pendiente y se vuelve a mirar cada noche.
+-- NADA MÁS. A los 90 días de borrar la cuenta se va el resto, como hasta ahora: las capturas de los demás pedidos y `receipts`.
+-- La cuenta sigue pendiente y se vuelve a mirar cada noche.
 --
 -- UNA SOLA DEFINICIÓN DE «ABIERTO». La 0314 la tenía dentro de `retention_report_due` y `retention_fraud_claim_due`. Sale a
 -- `retention_report_open` y `retention_fraud_claim_open`; esas dos la usan sin cambiar lo que responden, y la purga de
@@ -146,12 +147,13 @@ begin
   where s.key = 'account_deletion';
 
   return query
-  select distinct o.name
-  from (
-    select ord.comprobante_prepago_url as ref
+  with abiertos as (
+    select ord.id::text as carpeta, ord.comprobante_prepago_url as ref
       from public.orders ord
      where ord.customer_user_id = p_user_id
        and public.retention_order_money_open(ord.id, v_cutoff)
+  ), nombradas as (
+    select a.ref from abiertos a
     union all
     select r.evidence_url
       from public.reports r
@@ -163,14 +165,18 @@ begin
       from public.fraud_coverage_claims c
      where left(c.evidence_url, 37) = p_user_id::text || '/'
        and public.retention_order_money_open(c.order_id, v_cutoff)
-  ) abiertas
-  join storage.objects o on o.bucket_id = 'payment-proofs' and o.name = abiertas.ref
-  where (storage.foldername(o.name))[1] = p_user_id::text;
+  )
+  select o.name
+  from storage.objects o
+  where o.bucket_id = 'payment-proofs'
+    and (storage.foldername(o.name))[1] = p_user_id::text
+    and ((storage.foldername(o.name))[2] in (select a.carpeta from abiertos a)
+         or o.name in (select n.ref from nombradas n));
 end;
 $$;
 
 comment on function public.proof_purge_kept(uuid) is
-  'Comprobantes de una cuenta borrada que la purga no toca todavía, porque su pedido tiene dinero abierto (0317).';
+  'Capturas de una cuenta borrada que la purga no toca todavía: todas las del pedido con dinero abierto (0317).';
 
 -- Los que hay que borrar: antes, todos los de la cuenta.
 create or replace function public.list_user_proof_objects(p_user_id uuid)

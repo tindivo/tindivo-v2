@@ -178,6 +178,18 @@ describe('/borrar-cuenta (CA-WPU-05)', () => {
     expect(main).not.toMatch(/<form|<input|href="\/entrar/)
   })
 
+  it('dice de las capturas de pago lo mismo que la Privacidad', () => {
+    const politica = loadLegalDocument('privacidad')
+      .sections.flatMap((s) => s.blocks)
+      .map((b) => (b.type === 'paragraph' ? b.text : ''))
+      .join(' ')
+    const frase = /Las capturas de tus pagos .*? y las borramos 90 días después\./.exec(
+      politica,
+    )?.[0]
+    expect(frase).toBeDefined()
+    expect(visibleText(html('borrar-cuenta'))).toContain(frase)
+  })
+
   it('no remite a un plazo de conservación que la Privacidad no da (CAX-002)', () => {
     expect(visibleText(html('borrar-cuenta'))).not.toMatch(/plazo exacto/i)
     expect(visibleText(html('privacidad'))).not.toMatch(/plazo exacto/i)

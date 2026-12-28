@@ -72,8 +72,9 @@ export default function BorrarCuentaPage() {
             teléfono, y el directorio de direcciones que usa la cajera para reconocer vecinos. Si tu
             número estaba bloqueado o solo podía pagar por adelantado, esa restricción se queda con
             el número hasta su fecha, aunque otra cuenta lo verifique después. Las reseñas se quedan
-            sin tu nombre. Las fotos de comprobantes de pago se guardan con el pedido anonimizado el
-            tiempo que su negocio las necesite para su caja.
+            sin tu nombre. Las capturas de tus pagos se borran 90 días después de que borres tu
+            cuenta. Si un pedido tiene una devolución o un reclamo sin cerrar, guardamos solo las
+            capturas de ese pedido hasta que se cierre, y las borramos 90 días después.
           </p>
         </section>
 

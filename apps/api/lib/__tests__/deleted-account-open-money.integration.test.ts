@@ -3,8 +3,8 @@
  * dinero abierto (0317).
  *
  * La 0269 lo borraba a los 90 días aunque el negocio todavía debiera la devolución. Aquí corre el caso de uso real contra
- * la base y el Storage locales. Cada cuenta tiene un pedido con dinero, con dos intentos de comprobante, otro pedido sin
- * nada pendiente y un recibo: solo se puede quedar el archivo que nombra el primero.
+ * la base y el Storage locales. Cada cuenta tiene un pedido con dinero, con tres capturas (la que nombra, el intento de antes
+ * y una subida que no llegó a registrarse), otro pedido sin nada pendiente y un recibo: solo se quedan las del primero.
  */
 import { readFileSync } from 'node:fs'
 import {
@@ -39,8 +39,10 @@ interface Cuenta {
   /** El pedido del dinero, y el comprobante que nombra. */
   pedido: string
   ruta: string
+  /** Las demás capturas de ese pedido, que nadie nombra: el intento anterior y una subida sin registrar. */
+  suyas: string[]
   otroPedido: string
-  /** Lo que se va siempre: el intento anterior, el del otro pedido y el recibo. */
+  /** Lo que se va siempre: la captura del otro pedido y el recibo. */
   sobra: { bucket: string; path: string }[]
 }
 
@@ -83,21 +85,22 @@ async function cuentaBorrada(
     id,
     pedido,
     ruta: `${id}/${pedido}/attempt-2-${run}.png`,
+    suyas: [`${id}/${pedido}/attempt-1-${run}.png`, `${id}/${pedido}/attempt-2-perdida-${run}.png`],
     otroPedido,
     sobra: [
-      { bucket: 'payment-proofs', path: `${id}/${pedido}/attempt-1-${run}.png` },
       { bucket: 'payment-proofs', path: `${id}/${otroPedido}/attempt-1-${run}.png` },
       { bucket: 'receipts', path: `${id}/recibo-${run}.png` },
     ],
   }
   cuentas.push(c)
-  for (const f of [{ bucket: 'payment-proofs', path: c.ruta }, ...c.sobra]) {
+  const delPedido = [c.ruta, ...c.suyas].map((path) => ({ bucket: 'payment-proofs', path }))
+  for (const f of [...delPedido, ...c.sobra]) {
     const subida = await db.storage.from(f.bucket).upload(f.path, PNG, { contentType: 'image/png' })
     if (subida.error) throw new Error(subida.error.message)
   }
   for (const [orden, ruta] of [
     [pedido, c.ruta],
-    [otroPedido, c.sobra[1]?.path],
+    [otroPedido, c.sobra[0]?.path],
   ]) {
     await sql(`update public.orders set customer_user_id = '${id}', status = 'cancelled',
         cancel_reason = 'proof_rejected_final', cancelled_at = ${hace(300)}, comprobante_prepago_url = '${ruta}'
@@ -135,10 +138,10 @@ const estado = (c: Cuenta) =>
          case when u.proofs_purged_at is null then 'en espera' else 'cerrada' end)
        from public.orders o join public.users u on u.id = o.customer_user_id where o.id = '${c.pedido}';`)
 
-async function seQuedaSoloElSuyo(c: Cuenta, reporte = 'sin reporte') {
+async function seQuedanSoloLasSuyas(c: Cuenta, reporte = 'sin reporte') {
   await purgar()
   expect(await estado(c)).toBe(`${c.ruta}|${reporte}|en espera`)
-  expect(await existe(c.ruta), 'el comprobante del dinero abierto').toBe(true)
+  for (const ruta of [c.ruta, ...c.suyas]) expect(await existe(ruta), ruta).toBe(true)
   for (const f of c.sobra) expect(await existe(f.path, f.bucket), f.path).toBe(false)
   expect(
     await sql(
@@ -149,7 +152,7 @@ async function seQuedaSoloElSuyo(c: Cuenta, reporte = 'sin reporte') {
 async function seBorraTodo(c: Cuenta, reporte = 'sin reporte') {
   await purgar()
   expect(await estado(c)).toBe(`∅|${reporte}|cerrada`)
-  expect(await existe(c.ruta)).toBe(false)
+  for (const ruta of [c.ruta, ...c.suyas]) expect(await existe(ruta), ruta).toBe(false)
   for (const f of c.sobra) expect(await existe(f.path, f.bucket), f.path).toBe(false)
 }
 
@@ -179,7 +182,7 @@ afterAll(async () => {
   for (const c of cuentas) {
     await db.storage
       .from('payment-proofs')
-      .remove([c.ruta, ...c.sobra.filter((f) => f.bucket === 'payment-proofs').map((f) => f.path)])
+      .remove([c.ruta, ...c.suyas, `${c.id}/${c.otroPedido}/attempt-1-${run}.png`])
     await db.storage.from('receipts').remove([`${c.id}/recibo-${run}.png`])
   }
   if (world) {
@@ -196,24 +199,24 @@ afterAll(async () => {
 })
 
 describe('una devolución que el negocio debe', () => {
-  it('por cobrar: se queda solo su comprobante, y otra pasada no cambia nada', async () => {
+  it('por cobrar: se quedan todas las capturas de su pedido y solo esas, y otra pasada no cambia nada', async () => {
     const c = await cuentaBorrada(400, cargo)
     const dinero = `select string_agg(to_jsonb(b)::text, '' order by b.id) from public.business_charges b
                      where b.order_id = '${c.pedido}';`
     const antes = await sql(dinero)
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     const segunda = await purgar()
     expect(segunda.waiting).toBeGreaterThanOrEqual(1)
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     expect(await sql(dinero)).toBe(antes)
   })
 
   it('cobrada después de los 90 días: espera otros 90 desde el cobro, se borra y no vuelve', async () => {
     const c = await cuentaBorrada(400, cargo)
     await cobrar(c, 0)
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     await cobrar(c, 89)
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     await cobrar(c, 91)
     await seBorraTodo(c)
     // Ya cerrada, ni otra pasada ni un dinero nuevo la reabren.
@@ -238,7 +241,7 @@ describe('un reclamo o una revisión', () => {
   it('el reclamo del negocio: pendiente y recién rechazado se queda; a los 90 días de cerrado, se borra', async () => {
     const c = await cuentaBorrada(400)
     const id = await reclamar(c)
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     const { error } = await db.rpc('resolve_fraud_claim', {
       p_claim_id: id,
       p_resolver: adminId,
@@ -246,7 +249,7 @@ describe('un reclamo o una revisión', () => {
       p_note: 'no procede',
     })
     expect(error).toBeNull()
-    await seQuedaSoloElSuyo(c)
+    await seQuedanSoloLasSuyas(c)
     await sql(
       `update public.fraud_coverage_claims set resolved_at = ${hace(91)} where id = '${id}';`,
     )
@@ -257,7 +260,7 @@ describe('un reclamo o una revisión', () => {
     const c = await cuentaBorrada(400)
     const { error } = await db.rpc('create_fallback_appeal_review', { p_order_id: c.pedido })
     expect(error).toBeNull()
-    await seQuedaSoloElSuyo(c, c.ruta)
+    await seQuedanSoloLasSuyas(c, c.ruta)
   })
 
   it('una revisión cerrada hace 91 días: se borran el archivo y las dos referencias', async () => {
@@ -297,7 +300,7 @@ describe('qué reportes son una devolución o un reclamo', () => {
       await reportar(x, 'no_show')
       await cargo(x)
     })
-    await seQuedaSoloElSuyo(c, '∅')
+    await seQuedanSoloLasSuyas(c, '∅')
   })
 
   it('cualquier otro tipo, también uno que se añada mañana, retiene', async () => {
@@ -306,7 +309,27 @@ describe('qué reportes son una devolución o un reclamo', () => {
     for (const tipo of tipos.filter((t) => !NO_SON.includes(t))) {
       const c = await cuentaBorrada(400)
       await reportar(c, tipo)
-      await seQuedaSoloElSuyo(c, '∅')
+      await seQuedanSoloLasSuyas(c, '∅')
+    }
+  })
+})
+
+describe('una evidencia cuyo reporte ya no tiene pedido', () => {
+  it('retiene ese archivo, y solo ese, con los mismos tipos: ni la falta ni la reactivación', async () => {
+    const tipos = (await sql('select unnest(enum_range(null::public.report_type));')).split('\n')
+    const casos: { tipo: string; c: Cuenta }[] = []
+    for (const tipo of tipos) {
+      const c = await cuentaBorrada(400)
+      await reportar(c, tipo, c.suyas[0], null)
+      casos.push({ tipo, c })
+    }
+    await purgar()
+    for (const { tipo, c } of casos) {
+      const retiene = !['no_show', 'strike_reactivation'].includes(tipo)
+      expect(await existe(c.suyas[0] ?? ''), tipo).toBe(retiene)
+      expect(await existe(c.ruta), tipo).toBe(false)
+      expect(await existe(c.suyas[1] ?? ''), tipo).toBe(false)
+      expect(await estado(c), tipo).toBe(`∅|sin reporte|${retiene ? 'en espera' : 'cerrada'}`)
     }
   })
 })
@@ -319,10 +342,10 @@ describe('la consulta mensual de la guía', () => {
   const consulta =
     /\*\*Comprobantes en espera[\s\S]*?```sql\r?\n([\s\S]*?)```/.exec(guia)?.[1] ?? ''
 
-  it('enseña cada archivo en espera, también el que solo nombra un reporte sin pedido', async () => {
+  it('da una fila por captura en espera, también las que nadie nombra y la de un reporte sin pedido', async () => {
     const debe = await cuentaBorrada(400, cargo)
     const suelta = await cuentaBorrada(400)
-    const evidencia = suelta.sobra[0]?.path ?? ''
+    const evidencia = suelta.suyas[0] ?? ''
     await reportar(suelta, 'prepay_refund_review', evidencia, null)
     const nada = await cuentaBorrada(400)
     const reciente = await cuentaBorrada(30, cargo)
@@ -331,10 +354,12 @@ describe('la consulta mensual de la guía', () => {
     const filas = (await sql(consulta)).split('\n')
     const de = (c: Cuenta) => filas.filter((f) => f.includes(c.id))
     const corto = await sql(`select short_id from public.orders where id = '${debe.pedido}';`)
-    expect(de(debe)).toHaveLength(1)
-    expect(de(debe)[0]).toContain(debe.ruta)
-    expect(de(debe)[0]).toContain(corto)
-    expect(de(debe)[0]).toContain('S/ 42 pending')
+    expect(de(debe)).toHaveLength(3)
+    for (const ruta of [debe.ruta, ...debe.suyas]) {
+      const fila = de(debe).find((f) => f.includes(ruta))
+      expect(fila, ruta).toContain(corto)
+      expect(fila, ruta).toContain('S/ 42 pending')
+    }
     expect(de(suelta)).toHaveLength(1)
     expect(de(suelta)[0]).toContain(evidencia)
     expect(de(suelta)[0]).toContain('prepay_refund_review open')

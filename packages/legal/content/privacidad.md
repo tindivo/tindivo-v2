@@ -27,7 +27,7 @@ Puedes solicitar acceso, rectificación, cancelación u oposición sobre tus dat
 
 ## 6. Conservación y seguridad
 
-Conservamos tus datos mientras tu cuenta esté activa y el tiempo necesario para cumplir obligaciones legales. Si borras tu cuenta, los reportes antifraude y las restricciones ligadas a tu número de teléfono (un bloqueo o el pago por adelantado obligatorio) se conservan con el número, hasta su fecha, aunque otra cuenta lo verifique después. Las capturas de tus pagos se borran 90 días después de que borres tu cuenta. Si un pedido tiene una devolución o un reclamo sin cerrar, guardamos solo la captura de ese pedido hasta que se cierre, y la borramos 90 días después. Aplicamos medidas de seguridad (control de acceso por roles, cifrado en tránsito) para protegerlos.
+Conservamos tus datos mientras tu cuenta esté activa y el tiempo necesario para cumplir obligaciones legales. Si borras tu cuenta, los reportes antifraude y las restricciones ligadas a tu número de teléfono (un bloqueo o el pago por adelantado obligatorio) se conservan con el número, hasta su fecha, aunque otra cuenta lo verifique después. Las capturas de tus pagos se borran 90 días después de que borres tu cuenta. Si un pedido tiene una devolución o un reclamo sin cerrar, guardamos solo las capturas de ese pedido hasta que se cierre, y las borramos 90 días después. Aplicamos medidas de seguridad (control de acceso por roles, cifrado en tránsito) para protegerlos.
 
 ## 7. Contacto
 
