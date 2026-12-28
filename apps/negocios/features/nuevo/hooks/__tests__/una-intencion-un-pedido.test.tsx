@@ -39,6 +39,8 @@ const { cuenta, tablero, avisos, red } = vi.hoisted(() => ({
     ordenes: [] as Orden[],
     /** Las que salieron y todavía no llegan. */
     enCamino: [] as (() => void)[],
+    /** Corta el envío que salió «sin fin». */
+    vence: () => {},
     alConsultar: null as (() => void) | null,
   },
 }))
@@ -70,7 +72,11 @@ const post = async (_ruta: string, cuerpo: Record<string, unknown>, clave: strin
   const quien = cuenta.id
   if (este === '401') throw vencida()
   // Se cierra el formulario antes de que venza el plazo.
-  if (este === 'sin fin') return new Promise(() => {})
+  if (este === 'sin fin') {
+    return new Promise((_, falla) => {
+      red.vence = () => falla(new TypeError('Failed to fetch'))
+    })
+  }
   if (este === 'en camino') {
     red.enCamino.push(() => {
       try {
@@ -335,6 +341,19 @@ describe('el último envío no es siempre el de la clave más nueva', () => {
     expect(creados()).toEqual([de(X31)])
   })
 
+  it('se reintentó la primera y después salió otra nueva, que sigue en camino: sale con la nueva', async () => {
+    const primero = await cortado('ida')
+    red.corte = 'ida'
+    expect(await enviar(primero, X)).toContain(CORTE)
+    const segundo = abrir()
+    expect(await enviar(segundo, X31)).toContain(DUDA)
+    red.corte = 'en camino'
+    expect(await enviar(segundo, X31)).toContain(CORTE)
+    expect(await enviar(primero, X31)).toBeNull()
+    for (const llega of red.enCamino) llega()
+    expect(creados()).toEqual([de(X31)])
+  })
+
   it('las dejó el panel anterior, que no anota el orden: sale con la más nueva', async () => {
     await cortado('ida')
     const primera = pendientes()[0]
@@ -476,6 +495,20 @@ describe('un pendiente ya avisado se sigue consultando', () => {
     expect(await enviar(abrir(), X31)).toContain(REGISTRADO)
   })
 
+  it('ya no se consultaba y vuelve a salir: se consulta otra vez', async () => {
+    await avisado('ida')
+    pasaDeVerdad(25 * 60 * MIN)
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    pasaDeVerdad(2 * MIN)
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    red.consultas = []
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    expect(red.consultas).toEqual([])
+    red.corte = 'vuelta'
+    expect(await enviar(abrir(), X)).toContain(CORTE)
+    expect(await enviar(abrir(), X31)).toContain(REGISTRADO)
+  })
+
   it('otra pestaña lo resuelve mientras se consulta: el aviso no lo revive', async () => {
     await cortado('ida')
     red.alConsultar = () => localStorage.clear()
@@ -487,11 +520,113 @@ describe('un pendiente ya avisado se sigue consultando', () => {
     await avisado('en camino')
     pasa(8 * 24 * 60 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
+    // Solo cambia la hora del equipo: no ha pasado un minuto de verdad.
+    pasa(5 * MIN)
     expect(await enviar(abrir(), OTRO)).toBeNull()
     for (const llega of red.enCamino) llega()
     expect(await enviar(abrir(), { ...X, amount: '31' })).toContain(REGISTRADO)
     expect(creados()).toContainEqual(de(X))
     expect(creados()).not.toContainEqual(de({ ...X, amount: '31' }))
+  })
+})
+
+describe('el pendiente no contesta y lo nuevo es del mismo cliente', () => {
+  const con = (amount: string) => ({ ...X, amount })
+  /** X se corta. La consulta no contesta: se avisa, y Don Pepe se crea. */
+  async function sinSenal(corte: 'ida' | 'vuelta' | '401' = 'vuelta') {
+    red.consulta = 'sin señal'
+    const form = abrir()
+    red.corte = corte
+    expect(await enviar(form, X)).not.toBeNull()
+    if (corte === '401') return
+    const otro = abrir()
+    expect(await enviar(otro, OTRO)).toContain(DUDA)
+    expect(await enviar(otro, OTRO)).toBeNull()
+  }
+
+  it('se escribe con otro monto: se avisa otra vez, y no se crea otro', async () => {
+    await sinSenal()
+    expect(await enviar(abrir(), con('31'))).toContain(DUDA)
+    expect(creados()).toEqual([de(X), de(OTRO)])
+  })
+
+  it('una vez por datos: si insiste, sale; con otros datos se vuelve a decir', async () => {
+    await sinSenal('ida')
+    const form = abrir()
+    expect(await enviar(form, con('31'))).toContain(DUDA)
+    expect(await enviar(form, con('31'))).toBeNull()
+    expect(await enviar(abrir(), con('32'))).toContain(DUDA)
+    expect(await enviar(abrir(), con('32'))).toBeNull()
+  })
+
+  it('va y vuelve entre dos correcciones: cada una se dice una sola vez', async () => {
+    await sinSenal('ida')
+    const form = abrir()
+    expect(await enviar(form, con('31'))).toContain(DUDA)
+    expect(await enviar(form, con('32'))).toContain(DUDA)
+    expect(await enviar(form, con('31'))).toBeNull()
+  })
+
+  it('con la API anterior, que no sabe contestar: también se avisa', async () => {
+    await sinSenal()
+    red.consulta = 'api anterior'
+    expect(await enviar(abrir(), con('31'))).toContain(DUDA)
+  })
+
+  it('es de otro cliente: no se repite el aviso', async () => {
+    await sinSenal()
+    expect(await enviar(abrir(), { ...OTRO, amount: '44' })).toBeNull()
+  })
+
+  it('el servidor rechazó aquel envío (401): no entró, y no se avisa', async () => {
+    await sinSenal('401')
+    expect(await enviar(abrir(), con('31'))).toBeNull()
+  })
+
+  it('tras el 401 volvió a salir y la cajera se fue: ese sí pudo entrar, y se avisa', async () => {
+    await sinSenal('401')
+    red.corte = 'sin fin'
+    const form = renderHook(() => panel.useCreateOrder())
+    await act(async () => void form.result.current.submit(X, true))
+    form.unmount()
+    expect(await enviar(abrir(), con('31'))).toContain(DUDA)
+  })
+})
+
+describe('la cajera sale con el envío en camino y escribe otro enseguida', () => {
+  const X31 = { ...X, amount: '31' }
+  async function saleYEscribe() {
+    red.corte = 'sin fin'
+    const form = renderHook(() => panel.useCreateOrder())
+    await act(async () => void form.result.current.submit(X, true))
+    form.unmount()
+  }
+
+  it('del mismo cliente, y no consta: se avisa una vez, aunque aquel falle mientras lo lee', async () => {
+    await saleYEscribe()
+    const form = abrir()
+    expect(await enviar(form, X31)).toContain(DUDA)
+    await act(async () => red.vence())
+    expect(await enviar(form, X31)).toBeNull()
+    expect(await enviar(abrir(), OTRO)).toContain(DUDA)
+  })
+
+  it('del mismo cliente, y ya entró: lo dice y no crea otro', async () => {
+    await saleYEscribe()
+    red.ordenes.push({
+      cuenta: 'cajera-a',
+      clave: pendientes()[0] ?? '',
+      cuerpo: JSON.stringify({ customerName: X.name, customerPhone: X.phone, totalAmount: 30 }),
+      estado: 'accepted',
+    })
+    expect(await enviar(abrir(), X31)).toContain(REGISTRADO)
+    expect(creados()).toEqual([de(X)])
+  })
+
+  it('de otro cliente: ni consulta ni aviso', async () => {
+    await saleYEscribe()
+    expect(await enviar(abrir(), OTRO)).toBeNull()
+    expect(red.consultas).toEqual([])
   })
 })
 
@@ -560,6 +695,18 @@ describe('la cajera sale mientras se consulta: el aviso no cuenta como dicho', (
     form.rerender()
     expect(form.result.current.busy).toBe(false)
     expect(await enviar(form.result, OTRO)).toContain(DUDA)
+  })
+
+  it('se canceló, pero con esa clave viajaron varios: de los demás se dice en el siguiente', async () => {
+    const clave = crypto.randomUUID()
+    localStorage.setItem(
+      `tindivo:new-order-attempt:cajera-a:${clave}`,
+      JSON.stringify({ at: Date.now(), sums: ['una', 'otra'], state: 'unsure', mixed: true }),
+    )
+    red.ordenes.push({ cuenta: 'cajera-a', clave, cuerpo: '{}', estado: 'cancelled' })
+    await seVa(OTRO)
+    expect(await enviar(abrir(), OTRO)).toContain(DUDA)
+    expect(pendientes()).toEqual([])
   })
 
   it('un recordatorio tampoco se pierde', async () => {

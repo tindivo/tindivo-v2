@@ -335,7 +335,12 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
       )
       .mockResolvedValue({})
     const una = abrir()
-    const otra = abrir()
+    // Cada pestaña tiene su memoria: con el mismo módulo, la segunda sabría lo que solo sabe la primera.
+    vi.resetModules()
+    const suSesion = await import('@/lib/session-scope')
+    suSesion.bindSessionOwner('cajera-a')
+    const suPanel = await import('../use-create-order')
+    const otra = renderHook(() => suPanel.useCreateOrder())
     let envio: Promise<void> = Promise.resolve()
     act(() => {
       envio = una.result.current.submit(pedido, true)
@@ -456,8 +461,9 @@ describe('useCreateOrder · la clave es de su cuenta y de su pedido', () => {
     for (const phone of ['987654001', '912345678']) {
       localStorage.clear()
       const h = abrir()
-      // La memoria de la pestaña pasa de una prueba a otra: estos datos no los envió ninguna.
-      await enviar(h.result, { phone, name: 'Sin huella' })
+      // La memoria de la pestaña pasa de una prueba a otra, y las de «sin almacenamiento» dejan ahí un pendiente: con
+      // su celular y su referencia sería el mismo cliente, y habría aviso. Aquí solo se mira la huella.
+      await enviar(h.result, { phone, name: 'Sin huella', reference: 'Casa sin huella' })
       // `turn` es el orden de los envíos de la pestaña: sube en cada vuelta.
       guardado.push(JSON.stringify(Object.entries(localStorage)).replace(/,\\"turn\\":\d+/, ''))
       h.unmount()
