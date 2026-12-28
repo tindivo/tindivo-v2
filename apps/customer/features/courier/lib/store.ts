@@ -6,20 +6,10 @@ import {
   type CourierEditingPoint,
   type CourierFlowStep,
   type CourierOrderResult,
-  type CourierPoint,
   emptyCourierDraft,
 } from '../types'
 import { placeReference } from './places'
 import type { CourierRoute } from './routes'
-
-/** Lo que se está escribiendo en el mapa y aún no está en el borrador. Lo pone la pantalla que lo tiene. */
-export const typing: { current: (() => Partial<CourierPoint>) | null } = { current: null }
-
-/** Todo lo que hace falta para seguir donde se estaba. */
-export type CourierSnapshot = Pick<
-  CourierState,
-  'step' | 'draft' | 'fromBusiness' | 'editingPoint' | 'returnStep'
->
 
 interface CourierState {
   open: boolean
@@ -38,9 +28,9 @@ interface CourierState {
    * corrección de un punto desde `trip-details`.
    */
   returnStep: CourierFlowStep | null
-  /** La solicitud ya salió y falta la respuesta. */
-  sending: boolean
-  /** Entró otra cuenta mientras se pedía: en qué quedó, para `owner`. */
+  /** La solicitud que ya salió y espera respuesta. `forget` la suelta: lo que se escriba después ya no es de ella. */
+  sending: symbol | null
+  /** En qué quedó una solicitud de `owner` que ya no está en su pantalla. */
   notice: { message: string; owner: string } | null
 
   openSheet: (opts?: { step?: CourierFlowStep }) => void
@@ -72,9 +62,6 @@ interface CourierState {
   closeSheet: () => void
   /** Se fue la cuenta que lo escribió: sus contactos y sus puntos no quedan. El seguimiento es público y sigue abierto. */
   forget: () => void
-  /** Lo escrito hasta ahora, con lo que aún está solo en el mapa. `null`: no hay nada a medias. */
-  snapshot: () => CourierSnapshot | null
-  restore: (snapshot: CourierSnapshot) => void
   goTo: (step: CourierFlowStep) => void
   updateDraft: (patch: Partial<CourierDraft>) => void
   updatePoint: (which: CourierEditingPoint, patch: Partial<CourierDraft['origin']>) => void
@@ -119,7 +106,7 @@ export const useCourierStore = create<CourierState>((set, get) => ({
   trackingShortId: null,
   editingPoint: null,
   returnStep: null,
-  sending: false,
+  sending: null,
   notice: null,
 
   // Sin `step` es el camino por defecto, mapa primero: se abre directo el
@@ -197,19 +184,9 @@ export const useCourierStore = create<CourierState>((set, get) => ({
       draft: emptyCourierDraft(),
       tracking: null,
       fromBusiness: false,
+      sending: null,
       ...(s.step === 'tracking' ? {} : { open: false, editingPoint: null, returnStep: null }),
     })),
-
-  snapshot: () => {
-    const { open, step, draft, fromBusiness, editingPoint, returnStep } = get()
-    if (!open || step === 'tracking') return null
-    const point = editingPoint && {
-      [editingPoint]: { ...draft[editingPoint], ...typing.current?.() },
-    }
-    return { step, draft: { ...draft, ...point }, fromBusiness, editingPoint, returnStep }
-  },
-
-  restore: (snapshot) => set({ ...snapshot, open: true }),
 
   goTo: (step) => set({ step }),
 

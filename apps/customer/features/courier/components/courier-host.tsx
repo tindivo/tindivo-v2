@@ -1,12 +1,13 @@
 'use client'
 
-import { usePathname, useSearchParams } from 'next/navigation'
+import { BottomSheet, Button, ScreenHeader } from '@tindivo/ui'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useEffect } from 'react'
 import { SwitchAccountSheet } from '@/components/switch-account'
-import { keepDraft } from '@/lib/kept-draft'
+import { isOtherAccountIn, UNKNOWN_BY_OTHER } from '@/lib/api'
 import { useOnboarding } from '@/lib/onboarding-store'
-import { onAccountChange } from '@/lib/session-account'
-import { COURIER_DRAFT, openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
+import { onAccountChange, useOtherAccountIn } from '@/lib/session-account'
+import { openCourierFlow, resumeCourierAfterLogin } from '../lib/open-flow'
 import { useCourierStore } from '../lib/store'
 import { ConfirmSheet } from './confirm-sheet'
 import { PinNoteSheet } from './map/pin-note-sheet'
@@ -39,26 +40,18 @@ export function CourierHost() {
   useEffect(
     () =>
       onAccountChange((ahora, antes) => {
-        const { notice, snapshot, forget, sending } = useCourierStore.getState()
-        if (ahora !== null && ahora === notice?.owner) useCourierStore.setState({ notice: null })
+        const { open, step, sending, notice, forget } = useCourierStore.getState()
+        // Volvió: ya no hay que pedirle que entre. La duda sí se queda.
+        if (ahora !== null && ahora === notice?.owner && notice.message !== UNKNOWN_BY_OTHER)
+          useCourierStore.setState({ notice: null })
         if (antes === null) return
-        const draft = ahora === null ? snapshot() : null
-        const kept = draft !== null && keepDraft(COURIER_DRAFT, antes, draft)
         forget()
-        // La sesión se cayó sola: se pide entrar, y al volver sigue donde estaba. Con la solicitud en camino se espera
+        // Se quedó sin sesión a medio pedir: se pide entrar, no se cierra callada. Con la solicitud en camino se espera
         // a saber en qué quedó (`use-courier-request.ts`).
-        if (kept && !sending) void openCourierFlow()
+        if (ahora === null && open && step !== 'tracking' && !sending) void openCourierFlow()
       }),
     [],
   )
-
-  const notice = useCourierStore((s) => s.notice)
-  const pathname = usePathname()
-  // «Cambiar de cuenta» lleva a /entrar, y este host no se desmonta.
-  useEffect(() => {
-    void pathname
-    useCourierStore.setState({ notice: null })
-  }, [pathname])
 
   return (
     <>
@@ -72,16 +65,53 @@ export function CourierHost() {
       <PinNoteSheet />
       <ConfirmSheet />
       <TrackingSheet />
-      {notice && (
-        <SwitchAccountSheet
-          title="Tindivo Entregas"
-          message={notice.message}
-          owner={notice.owner}
-          next="/pedidos"
-          onClose={() => useCourierStore.setState({ notice: null })}
-        />
-      )}
+      <CourierNotice />
     </>
+  )
+}
+
+const NOTICE_TITLE = 'Tindivo Entregas'
+
+/** En qué quedó una solicitud cuya hoja ya se retiró. Con otra cuenta dentro, «Cambiar de cuenta»; si no, sus pedidos. */
+function CourierNotice() {
+  const router = useRouter()
+  const pathname = usePathname()
+  const notice = useCourierStore((s) => s.notice)
+  const owner = notice?.owner ?? null
+  // También se lee ahora: el aviso puede salir antes de que esta pestaña se entere de que entró otra.
+  const other = useOtherAccountIn(owner) || isOtherAccountIn(owner)
+  const close = () => useCourierStore.setState({ notice: null })
+  // Sus botones llevan a otra pantalla, y este host no se desmonta.
+  useEffect(() => {
+    void pathname
+    useCourierStore.setState({ notice: null })
+  }, [pathname])
+
+  if (!notice) return null
+  if (other) {
+    return <SwitchAccountSheet title={NOTICE_TITLE} {...notice} next="/pedidos" onClose={close} />
+  }
+  return (
+    <BottomSheet open label={NOTICE_TITLE} onClose={close}>
+      <ScreenHeader title={NOTICE_TITLE} onBack={close} as="h2" />
+      <div className="px-4 pt-1 pb-6">
+        <p role="alert" className="mb-4 font-semibold text-[15px] text-ink leading-snug">
+          {notice.message}
+        </p>
+        <Button
+          type="button"
+          variant="brand"
+          size="lg"
+          className="w-full"
+          onClick={() => {
+            close()
+            router.push('/pedidos')
+          }}
+        >
+          Ver mis pedidos
+        </Button>
+      </div>
+    </BottomSheet>
   )
 }
 

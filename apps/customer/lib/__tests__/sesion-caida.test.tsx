@@ -14,8 +14,8 @@ import {
 
 /**
  * La sesión que se cae sin que nadie la cierre (CA-ACC-13). Si el servidor rechaza una renovación, auth-js la borra, y se
- * ve igual que una salida: lo de A se retira lo mismo, pero lo que estaba escribiendo vuelve si entra A otra vez. Con
- * `@supabase/auth-js` de verdad; se simulan la red y las otras pestañas.
+ * ve igual que una salida: lo de A se retira lo mismo, se pide entrar y lo escrito no se guarda. Con `@supabase/auth-js`
+ * de verdad; se simulan la red y las otras pestañas.
  */
 vi.mock('@supabase/ssr', async (importOriginal) => {
   const real = await importOriginal<typeof import('@supabase/ssr')>()
@@ -223,78 +223,21 @@ describe('el checkout', () => {
 
   it.each([
     400, 429, 500,
-  ])('el servidor rechaza la renovación (%i): se oculta, y al volver A la nota sigue', async (status) => {
+  ])('el servidor rechaza la renovación (%i): se oculta y pide entrar; lo escrito no vuelve', async (status) => {
     const p = await abrirCheckout()
     await seCae(p, status)
     vacio(p)
     expect((await ingreso()).open).toBe(true)
     await entraAqui(p, 'cliente-a')
-    expect(p.campo(/timbre dos veces/).value).toBe(NOTA)
+    expect(p.campo(/timbre dos veces/).value).toBe('')
     expect(p.texto()).toContain('Jr. Lima')
   })
 
-  it('vuelven también el nombre y la dirección que eligió', async () => {
-    const p = await abrirCheckout()
-    await p.tocar('ANA')
-    await p.escribir(/^Tu nombre$/, 'ANA MARÍA')
-    await p.tocar('Guardar')
-    await p.tocar('Jr. Lima')
-    await p.tocar('Av. Piura 9')
-    expect(p.texto()).toContain('Av. Piura')
-    await seCae(p)
-    await entraAqui(p, 'cliente-a')
-    expect(p.texto()).toContain('Av. Piura')
-    expect(p.texto()).toContain('ANA MARÍA')
-    expect(p.texto()).not.toContain('Jr. Lima')
-  })
-
-  it('entra B: lo de A no lo ve, y si después vuelve A tampoco', async () => {
+  it('entra B después de caerse: no ve lo que A escribía', async () => {
     const p = await abrirCheckout()
     await seCae(p)
     await entraAqui(p, 'cliente-b')
-    expect(p.escrito()).not.toContain(NOTA)
-    sinSesion()
-    await p.espera(SOLA_MS)
-    await entraAqui(p, 'cliente-a')
     expect(p.campo(/timbre dos veces/).value).toBe('')
-  })
-
-  it('A cierra sesión a propósito en otra pestaña: no se guarda nada', async () => {
-    const p = await abrirCheckout()
-    const hoja = await ingreso()
-    await p.hacer(saleEnOtraPestana, SOLA_MS)
-    vacio(p)
-    await p.hacer(() => {
-      entra('cliente-a')
-      hoja.closeSheet()
-    }, SOLA_MS)
-    expect(p.campo(/timbre dos veces/).value).toBe('')
-  })
-
-  it('se cayó, volvió en otra pantalla y ahí cerró sesión: tampoco queda', async () => {
-    const p = await abrirCheckout()
-    const borradores = await import('../kept-draft')
-    await seCae(p)
-    expect(borradores.hasDraft('checkout')).toBe(true)
-    const hoja = await ingreso()
-    entra('cliente-a')
-    await saleEnOtraPestana()
-    await p.hacer(() => {
-      entra('cliente-a')
-      hoja.closeSheet()
-    }, SOLA_MS)
-    expect(p.campo(/timbre dos veces/).value).toBe('')
-    expect(borradores.hasDraft('checkout')).toBe(false)
-  })
-
-  it('una salida de antes no cuenta: la sesión de ahora se cayó sola', async () => {
-    await saleEnOtraPestana()
-    await reposar(5)
-    entra('cliente-a')
-    const p = await abrirCheckout()
-    await seCae(p)
-    await entraAqui(p, 'cliente-a')
-    expect(p.campo(/timbre dos veces/).value).toBe(NOTA)
   })
 })
 
@@ -331,20 +274,25 @@ describe('Entregas', () => {
     })
   const pedidas = () => cambios().filter((l) => l.includes('/customer/courier-orders'))
 
-  it('la sesión se cae: pide entrar, no se cierra callada, y al volver A sigue donde estaba', async () => {
+  const enElMapa = { open: true, step: 'pin-drop', editingPoint: 'origin' }
+  const rechaza = () => Response.json({ code: 'conflict', detail: 'x' }, { status: 409 })
+
+  it.each([
+    'cliente-a',
+    'cliente-b',
+  ])('la sesión se cae: pide entrar, no se cierra callada, y entra %s: empieza de cero', async (quien) => {
     const p = await abrirDetalles()
     await seCae(p)
     expect(p.escrito()).not.toMatch(DE_A)
     expect(p.texto()).not.toMatch(DE_A)
     expect(JSON.stringify((await store()).getState().draft)).not.toMatch(DE_A)
     expect(await ingreso()).toMatchObject({ open: true, inPlace: true })
-    await entraAqui(p, 'cliente-a')
-    expect((await store()).getState()).toMatchObject({ open: true, step: 'trip-details' })
-    expect(p.escrito()).toMatch(/sobre rojo/)
-    expect(p.texto()).toContain('Pedir entrega ·')
+    await entraAqui(p, quien)
+    expect((await store()).getState()).toMatchObject(enElMapa)
+    expect(JSON.stringify((await store()).getState().draft)).not.toMatch(/ANA|ROSA|sobre rojo/)
   })
 
-  it('cierra el ingreso sin entrar: no salta sola después, y al tocar Entregas ya dentro vuelve', async () => {
+  it('cierra el ingreso sin entrar: no salta sola después', async () => {
     const p = await abrirDetalles()
     await seCae(p)
     const hoja = await ingreso()
@@ -352,64 +300,44 @@ describe('Entregas', () => {
     entra('cliente-a')
     await p.espera(SOLA_MS)
     expect((await store()).getState().open).toBe(false)
-    const { openCourierFlow } = await import('@/features/courier/lib/open-flow')
-    await p.hacer(() => openCourierFlow())
-    expect(p.escrito()).toMatch(/sobre rojo/)
   })
 
-  it('entra B: empieza de cero', async () => {
-    const p = await abrirDetalles()
-    await seCae(p)
-    await entraAqui(p, 'cliente-b')
-    expect((await store()).getState()).toMatchObject({ open: true, step: 'pin-drop' })
-    expect(JSON.stringify((await store()).getState().draft)).not.toMatch(DE_A)
-  })
-
-  it('A cierra sesión a propósito en otra pestaña: se cierra y no queda nada', async () => {
+  it('con el seguimiento abierto, que es público, no se pide entrar', async () => {
     const p = await abrirDetalles()
     const s = await store()
+    await p.hacer(() => s.getState().openTracking('ENTREGA1'))
+    await seCae(p)
+    expect(s.getState()).toMatchObject({ open: true, step: 'tracking' })
+    expect((await ingreso()).open).toBe(false)
+  })
+
+  it('dejó a medias la de Rosa, pide otra para Luis y el servidor la rechaza: sigue en la de Luis', async () => {
+    const p = await abrirDetalles()
+    await seCae(p)
     const hoja = await ingreso()
-    const { hasDraft } = await import('../kept-draft')
-    await p.hacer(saleEnOtraPestana, SOLA_MS)
-    expect(s.getState().open).toBe(false)
-    expect(hoja.open).toBe(false)
-    expect(hasDraft('entregas')).toBe(false)
-  })
-
-  it('en el mapa: también vuelven la referencia a medio escribir y el pin', async () => {
-    const p = await abrirDetalles()
-    const s = await store()
-    const { typing } = await import('@/features/courier/lib/store')
-    await p.hacer(() => s.getState().beginEditPoint('destination'))
-    typing.current = () => ({ referenceText: 'Puerta ver', coordinates: { lat: -9.1, lng: -78.2 } })
-    await seCae(p)
-    await entraAqui(p, 'cliente-a')
-    expect(s.getState()).toMatchObject({
-      step: 'pin-drop',
-      editingPoint: 'destination',
-      returnStep: 'trip-details',
-      draft: {
-        destination: {
-          referenceText: 'Puerta ver',
-          coordinates: { lat: -9.1, lng: -78.2 },
-          contactName: 'ROSA',
-        },
-      },
-    })
-  })
-
-  it('el mapa dice qué hay escrito en la referencia', async () => {
-    const p = await abrir(async () => {
-      const { CourierMapHost } = await import('@/features/courier/components/map/courier-map-host')
-      return <CourierMapHost />
-    })
+    await p.hacer(() => hoja.closeSheet())
+    entra('cliente-a')
+    await p.espera(SOLA_MS)
     const s = (await store()).getState()
-    const { typing } = await import('@/features/courier/lib/store')
-    await p.hacer(() => s.openSheet(), 200)
-    await p.escribir(/^Dirección y referencia$/, 'Puerta ver')
-    expect(typing.current?.().referenceText).toBe('Puerta ver')
-    await p.hacer(() => s.closeSheet())
-    expect(typing.current).toBeNull()
+    await p.hacer(() => {
+      s.openSheet({ step: 'trip-details' })
+      s.updatePoint('origin', punto('ANA', '987654321'))
+      s.updatePoint('destination', punto('LUIS', '987654323'))
+      s.updateDraft({
+        weightConfirmed: true,
+        prepaidConfirmed: true,
+        itemDescription: 'Unas llaves',
+      })
+    })
+    red.responde['/customer/courier-orders'] = rechaza
+    await p.tocar('Pedir entrega')
+    expect(pedidas()).toHaveLength(1)
+    expect((await store()).getState()).toMatchObject({
+      open: true,
+      step: 'trip-details',
+      draft: { destination: { contactName: 'LUIS' }, itemDescription: 'Unas llaves' },
+    })
+    expect(p.texto()).not.toContain('Enviando')
   })
 
   it('la cookie no se puede leer justo cuando el servidor contesta: se dice que se pidió', async () => {
@@ -445,7 +373,7 @@ describe('Entregas', () => {
     expect(JSON.stringify(s.getState().draft)).not.toMatch(DE_A)
   })
 
-  it('la sesión se cae con la solicitud en camino: se espera, se abre el seguimiento y no vuelve el borrador', async () => {
+  it('la sesión se cae con la solicitud en camino: se espera y se abre el seguimiento', async () => {
     const tarde = pausa<Response>()
     red.responde['/customer/courier-orders'] = () => tarde.espera
     const p = await abrirDetalles()
@@ -459,11 +387,9 @@ describe('Entregas', () => {
       trackingShortId: 'ENTREGA1',
       step: 'tracking',
     })
-    const { hasDraft } = await import('../kept-draft')
-    expect(hasDraft('entregas')).toBe(false)
   })
 
-  it('la sesión se cae con la solicitud en camino y el servidor la rechaza: pide entrar y vuelve lo escrito', async () => {
+  it('la sesión se cae con la solicitud en camino y el servidor la rechaza: pide entrar', async () => {
     const tarde = pausa<Response>()
     red.responde['/customer/courier-orders'] = () => tarde.espera
     const p = await abrirDetalles()
@@ -474,17 +400,100 @@ describe('Entregas', () => {
     )
     expect((await ingreso()).open).toBe(true)
     await entraAqui(p, 'cliente-a')
-    expect(p.escrito()).toMatch(/sobre rojo/)
+    expect((await store()).getState()).toMatchObject(enElMapa)
     expect(pedidas()).toHaveLength(1)
   })
 
   it.each([
-    ['se creó', creada, SI_SE_ENVIO],
+    ['500', () => Response.json({}, { status: 500 })],
     [
-      'el servidor la rechazó',
-      () => Response.json({ code: 'conflict', detail: 'x' }, { status: 409 }),
-      NO_SE_ENVIO,
+      'sin red',
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
     ],
+  ])('la sesión se cae con la solicitud en camino y no se sabe si entró (%s): se dice, con sus pedidos', async (_n, contesta) => {
+    // Antes de que la pantalla se entere, y después de que ya se retiró.
+    for (const enterada of [false, true]) {
+      entra('cliente-a')
+      const tarde = pausa<null>()
+      red.responde['/customer/courier-orders'] = async () => {
+        await tarde.espera
+        return contesta()
+      }
+      const p = await abrirDetalles()
+      await p.tocar('Pedir entrega')
+      if (enterada) await seCae(p)
+      else sinSesion()
+      await p.hacer(() => tarde.soltar(null))
+      await p.espera(SOLA_MS)
+      expect(p.texto()).toContain(NO_SE_SABE)
+      expect(p.escrito()).not.toMatch(DE_A)
+      expect((await ingreso()).open).toBe(false)
+      await p.tocar('Ver mis pedidos')
+      expect(ir.push).toHaveBeenLastCalledWith('/pedidos')
+      expect(p.texto()).not.toContain(NO_SE_SABE)
+      cerrar()
+      cerrar = () => {}
+    }
+  })
+
+  it('A volvió a entrar antes de que se supiera: también se le dice que quedó en duda', async () => {
+    const tarde = pausa<Response>()
+    red.responde['/customer/courier-orders'] = () => tarde.espera
+    const p = await abrirDetalles()
+    await p.tocar('Pedir entrega')
+    await seCae(p)
+    entra('cliente-a')
+    await p.espera(SOLA_MS)
+    await p.hacer(() => tarde.soltar(Response.json({}, { status: 500 })))
+    expect(p.texto()).toContain(NO_SE_SABE)
+    expect(p.texto()).toContain('Ver mis pedidos')
+  })
+
+  it.each([
+    ['se creó', creada],
+    ['el servidor la rechazó', rechaza],
+    ['no se supo', () => Response.json({}, { status: 500 })],
+  ])('B ya está pidiendo lo suyo cuando se sabe de la de A y %s: ni se borra ni se le dice nada', async (_n, contesta) => {
+    const deA = pausa<Response>()
+    const deB = pausa<Response>()
+    const p = await abrirDetalles()
+    red.responde['/customer/courier-orders'] = () => deA.espera
+    await p.tocar('Pedir entrega')
+    entra('cliente-b')
+    await p.espera(SOLA_MS)
+    const s = await store()
+    await p.hacer(() => {
+      s.getState().openSheet({ step: 'trip-details' })
+      s.getState().updatePoint('origin', punto('BETO', '987654324'))
+      s.getState().updatePoint('destination', punto('CARLA', '987654325'))
+      s.getState().updateDraft({
+        weightConfirmed: true,
+        prepaidConfirmed: true,
+        itemDescription: 'Una torta',
+      })
+    })
+    red.responde['/customer/courier-orders'] = () => deB.espera
+    await p.tocar('Pedir entrega')
+    expect(pedidas()).toHaveLength(2)
+    await p.hacer(() => deA.soltar(contesta()))
+    expect(s.getState()).toMatchObject({
+      open: true,
+      step: 'trip-details',
+      notice: null,
+      draft: { destination: { contactName: 'CARLA' }, itemDescription: 'Una torta' },
+    })
+    expect(s.getState().sending).not.toBeNull()
+    for (const aviso of [SI_SE_ENVIO, NO_SE_ENVIO, NO_SE_SABE])
+      expect(p.texto()).not.toContain(aviso)
+    await p.hacer(() => deB.soltar(creada()))
+    expect(s.getState()).toMatchObject({ step: 'tracking', trackingShortId: 'ENTREGA1' })
+  })
+
+  it.each([
+    ['se creó', creada, SI_SE_ENVIO],
+    ['el servidor la rechazó', rechaza, NO_SE_ENVIO],
     ['no se supo', () => Response.json({}, { status: 500 }), NO_SE_SABE],
   ])('entra B con la solicitud en camino y %s: se dice, sin lo de A ni su seguimiento', async (_n, contesta, aviso) => {
     // Enseguida, antes de que la pantalla se entere, y después de que ya se retiró.
@@ -534,6 +543,21 @@ describe('Entregas', () => {
     entra('cliente-a')
     await p.espera(SOLA_MS)
     expect(p.texto()).not.toContain(NO_SE_ENVIO)
+  })
+
+  it('vuelve A y no se sabe si su entrega entró: el aviso se queda, con sus pedidos', async () => {
+    red.responde['/customer/courier-orders'] = async () => {
+      entra('cliente-b')
+      return Response.json({}, { status: 500 })
+    }
+    const p = await abrirDetalles()
+    await p.tocar('Pedir entrega')
+    await p.espera(SOLA_MS)
+    expect(p.texto()).toContain('Cambiar de cuenta')
+    entra('cliente-a')
+    await p.espera(SOLA_MS)
+    expect(p.texto()).toContain(NO_SE_SABE)
+    expect(p.texto()).toContain('Ver mis pedidos')
   })
 })
 

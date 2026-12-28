@@ -3,7 +3,6 @@ import { dropLocalPushSubscription, holdPush, unsubscribeFromPush } from '@tindi
 import { useActiveCourierOrdersStore } from './active-courier-orders'
 import { useActiveOrdersStore } from './active-orders'
 import { apiFor, isOtherAccountIn as entroOtra } from './api'
-import { markSignedOut } from './session-account'
 import { getSupabaseBrowser } from './supabase/client'
 
 /**
@@ -111,13 +110,7 @@ async function salir(
     soltarPedidos()
     return 'ok'
   }
-  const intento = intentar()
-    .catch((): SignOutResult => 'error')
-    .then((resultado) => {
-      // Ya no está y la persona lo pidió: lo que dejó a medias no se guarda en ninguna pestaña.
-      if (savedAccount(getSupabaseBrowser()) === null) markSignedOut()
-      return resultado
-    })
+  const intento = intentar().catch((): SignOutResult => 'error')
   let reloj: ReturnType<typeof setTimeout> | undefined
   const plazo = new Promise<SignOutResult>((resolve) => {
     reloj = setTimeout(() => {

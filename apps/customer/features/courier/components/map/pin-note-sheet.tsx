@@ -3,7 +3,7 @@
 import { BottomSheet, Icon } from '@tindivo/ui'
 import { useEffect, useState } from 'react'
 import { courierReferenceError } from '../../lib/reference'
-import { typing, useCourierStore } from '../../lib/store'
+import { useCourierStore } from '../../lib/store'
 
 const QUICK_REFS = ['Frente a…', 'Al costado de…', 'Cerca de…']
 
@@ -28,15 +28,6 @@ export function PinNoteSheet() {
     // Solo al abrir: si se sigue tecleando, `draft` cambiaría en cada letra.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const read = () => ({ referenceText: text })
-    typing.current = read
-    return () => {
-      if (typing.current === read) typing.current = null
-    }
-  }, [open, text])
 
   const problem = courierReferenceError(text)
   const ready = problem === null

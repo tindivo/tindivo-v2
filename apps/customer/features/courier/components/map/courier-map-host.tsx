@@ -12,7 +12,7 @@ import { getLandmarks, type Landmark } from '@/lib/landmarks'
 import { useCourierTracking } from '../../hooks/use-courier-tracking'
 import { EMPTY_FLOW_CONTEXT, type FlowContext, loadFlowContext } from '../../lib/flow-context'
 import { type PointOption, searchPoints } from '../../lib/point-search'
-import { typing, useCourierStore } from '../../lib/store'
+import { useCourierStore } from '../../lib/store'
 import type { CourierFlowStep, CourierPoint } from '../../types'
 import { PinDropOverlay } from './pin-drop-overlay'
 
@@ -396,20 +396,6 @@ export function CourierMapHost() {
   )
 
   const isPinDrop = step === 'pin-drop'
-  /** Lo avanzado en el punto que se está fijando: la referencia y, si el pin quedó asentado dentro de la zona, dónde. */
-  const pinDraft = (): Partial<CourierPoint> => ({
-    referenceText: reference,
-    ...(pinSettled && pinInside && pinCoords
-      ? { coordinates: pinCoords, accuracyM: pinAccuracyM }
-      : {}),
-  })
-  useEffect(() => {
-    if (!open || !isPinDrop) return
-    typing.current = pinDraft
-    return () => {
-      if (typing.current === pinDraft) typing.current = null
-    }
-  })
   const isPinNote = step === 'pin-note'
   // Ref: `routePins` es un memo y no debe rehacerse por una función nueva en
   // cada render; el globo del recojo llama a lo que haya en ese momento.
@@ -577,7 +563,13 @@ export function CourierMapHost() {
   // Del paso 2 al 1 sin salir del mapa. Lo ya avanzado en B (referencia y, si el
   // pin estaba asentado dentro de la zona, su coordenada) se guarda para que al
   // volver a B siga donde estaba.
-  const goToOrigin = () => switchEditingPoint('origin', pinDraft())
+  const goToOrigin = () => {
+    const keepPin = pinSettled && pinInside && pinCoords != null
+    switchEditingPoint('origin', {
+      referenceText: reference,
+      ...(keepPin ? { coordinates: pinCoords, accuracyM: pinAccuracyM } : {}),
+    })
+  }
   goToOriginRef.current = goToOrigin
   backRef.current = stepIndex === 2 ? goToOrigin : cancelEditPoint
 

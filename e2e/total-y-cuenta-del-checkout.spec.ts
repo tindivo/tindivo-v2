@@ -210,7 +210,7 @@ test('el envío gratis se acaba entre la cotización y el pedido: el servidor no
   execFileSync('pnpm', ['db:seed:e2e:clean'], { stdio: 'pipe', shell: true })
 })
 
-test('el servidor rechaza renovar la sesión en el checkout: se oculta, y al entrar la misma cuenta la nota sigue', async ({
+test('el servidor rechaza renovar la sesión en el checkout: se oculta y pide entrar, y la nota no se guarda', async ({
   page,
 }) => {
   await entrar(page, A.email)
@@ -254,7 +254,8 @@ test('el servidor rechaza renovar la sesión en el checkout: se oculta, y al ent
   await form.getByPlaceholder('tu@correo.com').fill(A.email)
   await form.getByPlaceholder('Tu contraseña').fill(E2E.PASSWORD)
   await form.locator('button[type="submit"]').click()
-  await expect(nota).toHaveValue('Es el portón azul', { timeout: 20_000 })
+  await expect(page.getByText(E2E.CUSTOMER_ADDRESS).first()).toBeVisible({ timeout: 20_000 })
+  await expect(nota).toHaveValue('')
   expect(await pedidosDe(A.userId)).toEqual([])
 })
 
