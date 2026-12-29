@@ -54,6 +54,7 @@ enum class PerfilCaptura(
 
 const val QUALIFIERS_TELEFONO = "w411dp-h891dp-xhdpi"
 const val QUALIFIERS_TABLET = "w753dp-h1205dp-xhdpi"
+const val QUALIFIERS_ANGOSTO = "w360dp-h800dp-xhdpi"
 
 /** La escala de letra grande del workflow de pruebas de UI (perfil `fuente`, T-06). */
 const val LETRA_GRANDE = 1.3f

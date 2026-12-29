@@ -234,6 +234,8 @@ internal data class OrderDetailUi(
     val proofSent: Boolean = false,
     /** Cómo se paga, para decirlo en la espera y en el resumen; `null` si es mixto o esta versión no lo conoce. */
     val payMethod: PayMethod? = null,
+    /** El `amount` del detalle: lo pedido sin el envío. El servidor calcula `total` sumándole `deliveryFee`. */
+    val subtotal: String? = null,
 )
 
 /**

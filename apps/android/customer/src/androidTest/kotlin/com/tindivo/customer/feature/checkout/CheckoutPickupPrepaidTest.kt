@@ -83,8 +83,9 @@ class CheckoutPickupPrepaidTest {
     @Test
     fun en_todo_recojo_se_avisa_antes_de_pagar_que_no_se_devuelve_si_no_pasa() {
         show()
-        // Dos copias: una en la sección de pago y otra junto al botón.
-        compose.onAllNodesWithText(text(R.string.checkout_pickup_policy)).assertCountEquals(2)
+        // Una sola vez y siempre a la vista: junto al botón que confirma.
+        compose.onAllNodesWithText(text(R.string.checkout_pickup_policy)).assertCountEquals(1)
+        compose.onNodeWithTag(PICKUP_POLICY_BAR_TAG).assertIsDisplayed()
         compose.onNodeWithText(text(R.string.checkout_pay_prepaid)).performScrollTo().assertIsDisplayed()
     }
 

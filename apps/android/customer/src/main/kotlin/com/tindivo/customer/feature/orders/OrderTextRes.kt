@@ -72,12 +72,17 @@ internal fun CancelCopy.titleRes(): Int =
 
 /**
  * El cuerpo del aviso de cancelación. Con [alreadyPaid], los cuatro motivos en los que la web diría «sin costo» o «no
- * se te cobró nada» cambian a la frase que pide escribir por WhatsApp para coordinar el pago (`cancelledCopy`).
+ * se te cobró nada» cambian a la frase que pide escribir por WhatsApp para coordinar el pago (`cancelledCopy`). Con
+ * [pill], la pastilla «No se te cobró nada» ya está encima y el cuerpo no repite esa misma frase.
  */
 internal fun CancelCopy.bodyRes(
     alreadyPaid: Boolean,
     mayHavePaid: Boolean,
-): Int = (if (mayHavePaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
+    pill: Boolean = false,
+): Int {
+    val body = (if (mayHavePaid && !alreadyPaid) withoutChargeClaimRes() else null) ?: baseBodyRes(alreadyPaid)
+    return if (pill && body == R.string.order_cancel_business_body) R.string.order_cancel_business_prepay_body else body
+}
 
 /**
  * Si pudo pagar no se afirma nada sobre el cobro (igual que la pastilla, ver [nothingCharged]): el Yape va directo al

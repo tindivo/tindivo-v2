@@ -128,6 +128,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): Orde
         prepaid = payment.prepaid,
         proofSent = payment.proofSent,
         payMethod = PayMethod.fromWire(paymentIntent),
+        subtotal = apiMoneyTextOrNull(amount),
     )
 }
 

@@ -68,8 +68,6 @@ internal fun LazyListScope.paymentSection(
                 TindivoRowSupport(stringResource(R.string.checkout_totals_loading))
             } else {
                 PayCard(state, quote, form)
-                // Todo recojo es prepago y el dinero no se devuelve si no pasa (DECISIONS §0224): se dice antes de pagar.
-                if (state.isPickup) TindivoRowSupport(stringResource(R.string.checkout_pickup_policy))
                 if (quote.options.any { it.unavailableReason == PREPAY_REQUIRED }) PrepayErrorHelp()
                 if (explainLocation) LocationDetail()
             }

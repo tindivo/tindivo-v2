@@ -35,7 +35,7 @@ internal abstract class PagoCapturasBase(
                         name = "1/4 de pollo a la brasa",
                         note = "Sin ají, por favor",
                         lineTotal = "S/ 45.00",
-                        options = listOf(OrderOptionUi("Guarnición", "Arroz chaufa", "+S/ 3.00")),
+                        options = listOf(OrderOptionUi("Guarnición", "Arroz chaufa", "+S/\u00A03.00")),
                     ),
                     OrderLineUi(
                         quantity = 1,
@@ -56,6 +56,7 @@ internal abstract class PagoCapturasBase(
             appealViaSupport = false,
             offersOptionalProof = true,
             payMethod = PayMethod.Yape,
+            subtotal = "S/ 53.50",
         )
 
     private val detalles =

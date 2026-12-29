@@ -2,7 +2,9 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
+import com.tindivo.customer.support.LETRA_GRANDE
 import com.tindivo.customer.support.PerfilCaptura
+import com.tindivo.customer.support.QUALIFIERS_ANGOSTO
 import com.tindivo.customer.support.QUALIFIERS_TABLET
 import com.tindivo.customer.support.QUALIFIERS_TELEFONO
 import org.junit.Test
@@ -10,10 +12,10 @@ import org.robolectric.annotation.Config
 import java.util.UUID
 
 /**
- * La espera con su plazo (CA-T2-5): los cuatro `kind`, el último tercio en rojo y «Confirmando…». El reloj monótono va
- * fijo en [ANCLA] y el plazo se mueve con `remainingSeconds`, así la captura no depende de la hora.
+ * La espera con su plazo. El reloj monótono va fijo en [ANCLA] y el plazo se mueve con `remainingSeconds`, así la captura
+ * no depende de la hora.
  */
-internal abstract class EsperaCapturasBase(
+internal abstract class EsperaCapturasDatos(
     perfil: PerfilCaptura,
 ) : CapturaV31(perfil) {
     private val base =
@@ -34,6 +36,7 @@ internal abstract class EsperaCapturasBase(
             customerNotes = null,
             driver = null,
             appealViaSupport = false,
+            subtotal = "S/ 45.00",
         )
 
     private fun espera(
@@ -48,7 +51,7 @@ internal abstract class EsperaCapturasBase(
         prepaid = prepaid,
         proofSent = proofSent,
         payMethod = if (prepaid) PayMethod.Prepaid else PayMethod.Cash,
-        cash = if (prepaid) null else base.cash,
+        cash = if (prepaid) null else CashPaymentUi("S/ 50.00", CashChange.Amount("S/ 1.00")),
         currentWait = CurrentWait(kind, total, remaining, ANCLA),
     )
 
@@ -66,17 +69,24 @@ internal abstract class EsperaCapturasBase(
             "confirmando" to espera(WaitKind.Validation, total = 8, remaining = 0),
         )
 
-    private fun espera(estado: String) =
-        captura("espera_$estado") {
-            OrderDetailScreen(
-                state = OrderDetailUiState.Loaded(estados.getValue(estado)),
-                onRetry = {},
-                onOpenLink = {},
-                onBack = {},
-                nanoClock = { ANCLA },
-            )
-        }
+    protected fun espera(
+        estado: String,
+        escalaDeFuente: Float = 1f,
+    ) = captura("espera_$estado", escalaDeFuente = escalaDeFuente) {
+        OrderDetailScreen(
+            state = OrderDetailUiState.Loaded(estados.getValue(estado)),
+            onRetry = {},
+            onOpenLink = {},
+            onBack = {},
+            nanoClock = { ANCLA },
+        )
+    }
+}
 
+/** La espera (CA-T2-5): los cuatro `kind`, el último tercio en rojo y «Confirmando…». */
+internal abstract class EsperaCapturasBase(
+    perfil: PerfilCaptura,
+) : EsperaCapturasDatos(perfil) {
     @Test
     fun `CA-T2-5 validacion con cuenta atras`() = espera("validacion")
 
@@ -107,3 +117,13 @@ internal class EsperaCapturasTelefonoTest : EsperaCapturasBase(PerfilCaptura.Tel
 
 @Config(qualifiers = QUALIFIERS_TABLET)
 internal class EsperaCapturasTabletTest : EsperaCapturasBase(PerfilCaptura.Tablet)
+
+/** El teléfono angosto con letra grande: la cuenta y las etapas, sin cortes. */
+@Config(qualifiers = QUALIFIERS_ANGOSTO)
+internal class EsperaCapturasAngostoTest : EsperaCapturasDatos(PerfilCaptura.Angosto) {
+    @Test
+    fun `T-06 validacion con letra grande`() = espera("validacion", escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `T-06 aceptacion con letra grande`() = espera("aceptacion", escalaDeFuente = LETRA_GRANDE)
+}

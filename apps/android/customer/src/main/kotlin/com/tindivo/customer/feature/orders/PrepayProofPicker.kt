@@ -27,8 +27,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoRowSupport
-import com.tindivo.core.designsystem.TindivoSecondaryButton
-import com.tindivo.core.designsystem.TindivoTextButton
+import com.tindivo.core.designsystem.TindivoSoftButton
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.NumberedStep
 
@@ -49,26 +48,25 @@ internal fun ProofPicker(
     val problem = failure?.takeUnless { use.alreadySays(it) }
     PickerFrame(use = use) {
         if (photo == null) {
-            // Elegir la foto es el paso previo; el botón de la acción es «Enviar comprobante».
-            TindivoSecondaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
+            // Un solo botón naranja, el del paso que toca: sin foto, elegirla; con foto, enviarla.
+            TindivoPrimaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
             TindivoRowSupport(stringResource(R.string.prepay_upload_hint))
         } else if (use == ProofPickerUse.Retry) {
             SmallProof(photo = photo, problem = problem, onChange = pick)
         } else {
-            // «Cambiar» es una salida, no la acción: texto bajo la imagen, sin competir con «Enviar comprobante».
             ProofPreview(photo = photo, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
-            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick, flush = true)
+            ChangeProof(onClick = pick)
         }
         // Reintentar la misma foto: el aviso ya se leyó encima del botón, así que va debajo y «Reintentar» queda a la vista.
-        val resending = use == ProofPickerUse.Retry && failure != null
+        val resending = use == ProofPickerUse.Retry && failure != null && photo != null
         if (!resending) ProofNotice()
         if (problem != null && use != ProofPickerUse.Retry) SendFailure(problem = problem)
-        if (problem?.needsAnotherPhoto == true) {
+        if (photo != null && problem?.needsAnotherPhoto == true) {
             TindivoPrimaryButton(text = stringResource(R.string.prepay_pick_other), onClick = pick)
         } else {
-            // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4).
+            // Sin foto «Enviar» se ve apagado y dice por qué (CA-PAY-P4); no hay nada que reintentar.
             TindivoPrimaryButton(
-                text = stringResource(sendLabel(use, failure)),
+                text = stringResource(sendLabel(use, failure.takeIf { photo != null })),
                 onClick = actions.send,
                 enabled = state.canSend,
             )
@@ -78,6 +76,12 @@ internal fun ProofPicker(
             TindivoRowSupport(stringResource(R.string.prepay_send_needs_photo))
         }
     }
+}
+
+/** Elegir otra foto: una salida en gris, que no compite con «Enviar comprobante». */
+@Composable
+private fun ChangeProof(onClick: () -> Unit) {
+    TindivoSoftButton(text = stringResource(R.string.prepay_change), onClick = onClick)
 }
 
 /** Quién verá la captura (CUS-PAY-015): encima de «Enviar comprobante» (CA-PAY-P8). */
@@ -97,7 +101,7 @@ private fun SmallProof(
         ProofPreview(photo = photo, modifier = Modifier.size(72.dp), contentScale = ContentScale.Crop)
         Column {
             if (problem != null) SendFailure(problem = problem)
-            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = onChange, flush = true)
+            ChangeProof(onClick = onChange)
         }
     }
 }

@@ -40,6 +40,7 @@ import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
 import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.push.NotificationsEffects
 import com.tindivo.customer.push.NotificationsOffBanner
 import com.tindivo.customer.push.NotificationsViewModel
@@ -391,7 +392,7 @@ private fun StatusCard(
                 OrderSteps(phase = order.phase, isPickup = order.isPickup)
             }
         }
-        val method = order.shownPayMethod.takeIf { order.awaitsBusiness }
+        val method = order.payMethod.takeIf { order.awaitsBusiness }
         if (method != null) {
             TindivoRowDivider()
             PayMethodRow(method = method, cash = order.cash, amount = order.total)
@@ -458,8 +459,8 @@ private class OrderEnv(
     val scroll: ScrollState,
 )
 
-/** El local todavía no acepta: es cuando se recuerda cómo se eligió pagar. */
-private val OrderDetailUi.awaitsBusiness: Boolean
+/** El local todavía no acepta: cómo se eligió pagar va en la tarjeta del estado y no en el resumen. */
+internal val OrderDetailUi.awaitsBusiness: Boolean
     get() = status in WAITING_STATUSES || currentWait.showsBlock()
 
 private val WAITING_STATUSES = setOf("validando", "pending_acceptance")
@@ -504,6 +505,8 @@ private fun OrderDetailPreview() {
             customerNotes = "Tocar el timbre",
             driver = DriverUi(name = "Luis Quispe", atDoor = false),
             appealViaSupport = false,
+            payMethod = PayMethod.Cash,
+            subtotal = "S/ 45.00",
         )
     TindivoTheme {
         OrderDetailScreen(

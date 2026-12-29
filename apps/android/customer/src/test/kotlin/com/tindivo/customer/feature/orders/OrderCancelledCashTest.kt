@@ -90,11 +90,14 @@ class OrderCancelledCashTest {
     }
 
     @Test
-    fun `efectivo que nadie cobro lo sigue diciendo, con la pastilla y en el texto`() {
+    fun `efectivo que nadie cobro lo sigue diciendo, con la pastilla y sin repetir la frase en el texto`() {
         start()
         for ((reason, body) in FREE) {
             show(reason, "pending_cash", null, "delivery")
             composeRule.onNodeWithText(text(R.string.order_cancel_nothing_charged)).assertExists(reason)
+            composeRule
+                .onAllNodesWithText(text(R.string.order_cancel_nothing_charged), substring = true)
+                .assertCountEquals(1)
             composeRule.onNodeWithText(text(body)).assertExists(reason)
         }
         for ((reason, body) in others("delivery")) {
@@ -118,7 +121,7 @@ class OrderCancelledCashTest {
             mapOf(
                 "customer_cancelled" to R.string.order_cancel_customer_body,
                 "validation_timeout" to R.string.order_cancel_unconfirmed_body,
-                "business_cancelled" to R.string.order_cancel_business_body,
+                "business_cancelled" to R.string.order_cancel_business_prepay_body,
                 "pending_acceptance_timeout" to R.string.order_cancel_no_response_body,
             )
 

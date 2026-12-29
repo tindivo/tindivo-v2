@@ -217,6 +217,14 @@ class OrderDetailMappingTest {
     }
 
     @Test
+    fun `el subtotal es el amount del servidor, tal cual`() {
+        val order = detail(amount = "45.00", deliveryFee = "3.50", total = "48.50").toDetailUi()
+        assertEquals("S/\u00A045.00", order?.subtotal)
+        assertEquals("S/\u00A03.50", order?.deliveryFee)
+        assertEquals("S/\u00A048.50", order?.total)
+    }
+
+    @Test
     fun `un prepago cancelado por el negocio sin pago enviado no afirma nada sobre el cobro`() {
         // awaiting_payment → cancelled por el negocio: la pastilla ya no dice «No se te cobró nada»; el cuerpo tampoco.
         val headline =
@@ -235,6 +243,15 @@ class OrderDetailMappingTest {
         assertEquals(
             R.string.order_cancel_business_body,
             CancelCopy.BusinessCancelled.bodyRes(false, mayHavePaid = false),
+        )
+        // Con la pastilla encima, que ya lo dice, el cuerpo no repite la frase; los que dicen «sin costo» quedan igual.
+        assertEquals(
+            R.string.order_cancel_business_prepay_body,
+            CancelCopy.BusinessCancelled.bodyRes(false, mayHavePaid = false, pill = true),
+        )
+        assertEquals(
+            R.string.order_cancel_customer_body,
+            CancelCopy.CustomerCancelled.bodyRes(false, mayHavePaid = false, pill = true),
         )
         // Los otros tres motivos con la misma frase siguen la misma regla; los demás no cambian.
         assertEquals(R.string.order_cancel_customer_prepay_body, CancelCopy.CustomerCancelled.bodyRes(false, true))

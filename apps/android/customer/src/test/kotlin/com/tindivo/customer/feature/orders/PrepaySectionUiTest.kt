@@ -1,13 +1,25 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.tindivo.core.designsystem.TindivoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -44,29 +56,46 @@ class PrepaySectionUiTest {
         paymentConfirmed = paymentConfirmed,
     )
 
+    private data class Shown(
+        val details: PrepayDetails,
+        val photo: String? = null,
+        val send: SendState = SendState.Idle,
+    )
+
+    private var shown by mutableStateOf<Shown?>(null)
+
     private fun show(
         details: PrepayDetails,
         photo: String? = null,
         send: SendState = SendState.Idle,
     ) {
+        shown = Shown(details, photo, send)
         composeRule.setContent {
             TindivoTheme {
-                PrepaySection(
-                    state =
+                shown?.let {
+                    Section(
                         PrepayUiState(
-                            info = PrepayInfoState.Ready(details),
-                            countdown = if (details.optional) null else PrepayCountdown.Remaining(10),
-                            photo = photo,
-                            send = send,
+                            info = PrepayInfoState.Ready(it.details),
+                            countdown = if (it.details.optional) null else PrepayCountdown.Remaining(10),
+                            photo = it.photo,
+                            send = it.send,
                         ),
-                    amount = "S/ 43.50",
-                    actions = PrepayActions(onForeground = {}),
-                    supportLink = null,
-                    onOpenLink = {},
-                )
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
+    }
+
+    @Composable
+    private fun Section(state: PrepayUiState) {
+        PrepaySection(
+            state = state,
+            amount = "S/ 43.50",
+            actions = PrepayActions(onForeground = {}),
+            supportLink = null,
+            onOpenLink = {},
+        )
     }
 
     private fun count(text: String) = composeRule.onAllNodesWithText(text)
@@ -108,6 +137,65 @@ class PrepaySectionUiTest {
         show(details(), photo = "content://captura/1")
         composeRule.onNodeWithText("Enviar comprobante").assertIsEnabled()
         count("Adjunta la captura para enviar").assertCountEquals(0)
+    }
+
+    /** Los botones naranjas que se pueden tocar: los de relleno `primary`, mirado en su borde izquierdo, sin letras. */
+    private fun activePrimaries(): List<String> {
+        val nodes = composeRule.onAllNodes(hasClickAction() and isEnabled())
+        return nodes.fetchSemanticsNodes().indices.mapNotNull { index ->
+            val image = nodes[index].captureToImage()
+            val edge = image.toPixelMap()[EDGE_PX, image.height / 2]
+            val texts = nodes[index].fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)
+            texts?.joinToString { it.text }?.takeIf { edge == PRIMARY }
+        }
+    }
+
+    @Test
+    fun `CA-PAY-P4 sin foto hay un solo principal activo, Subir captura`() {
+        show(details())
+        for (optional in listOf(true, false)) {
+            shown = Shown(details(optional = optional))
+            composeRule.waitForIdle()
+            assertEquals("opcional: $optional", listOf("Subir captura"), activePrimaries())
+            composeRule.onNodeWithText("Enviar comprobante").assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun `CA-PAY-P4 con foto el unico principal es el que la envia`() {
+        show(details(), photo = PHOTO)
+        assertEquals(listOf("Enviar comprobante"), activePrimaries())
+        count("Cambiar").assertCountEquals(1)
+    }
+
+    @Test
+    fun `CA-PAY-P4 al reenviar tambien hay un solo principal, con foto y sin ella`() {
+        val uncertain = PrepayUiState(info = PrepayInfoState.Ready(details()), proofUncertain = true)
+        val notSent = PrepayUiState(info = PrepayInfoState.Ready(details()), recordUnknown = true, tried = true)
+        val cases =
+            listOf(
+                uncertain to "Subir captura",
+                uncertain.copy(photo = PHOTO) to "Volver a enviar la captura",
+                notSent to "Subir captura",
+                notSent.copy(photo = PHOTO, send = SendState.Failed(SendProblem.Offline)) to "Reintentar",
+                notSent.copy(photo = PHOTO, send = SendState.Failed(SendProblem.Unreadable)) to "Elegir otra captura",
+                notSent.copy(send = SendState.Failed(SendProblem.Unreadable)) to "Subir captura",
+            )
+        var state by mutableStateOf(uncertain)
+        composeRule.setContent { TindivoTheme { Section(state) } }
+        for ((case, expected) in cases) {
+            state = case
+            composeRule.waitForIdle()
+            assertEquals(listOf(expected), activePrimaries())
+        }
+    }
+
+    @Test
+    fun `si el fallo queda sin su foto se sigue leyendo y toca subir otra`() {
+        show(details(), send = SendState.Failed(SendProblem.Rejected("Tu comprobante no fue válido.")))
+        count("Tu comprobante no fue válido.").assertCountEquals(1)
+        assertEquals(listOf("Subir captura"), activePrimaries())
+        composeRule.onNodeWithText("Enviar comprobante").assertIsNotEnabled()
     }
 
     @Test
@@ -174,5 +262,13 @@ class PrepaySectionUiTest {
         count("Le pagas al motorizado cuando llegue.").assertCountEquals(1)
         count("Subir captura").assertCountEquals(0)
         count("Pagaré al motorizado al llegar").assertCountEquals(0)
+    }
+
+    private companion object {
+        const val PHOTO = "content://captura/1"
+
+        /** Dentro de la píldora, antes de que empiece la letra. */
+        const val EDGE_PX = 16
+        val PRIMARY = Color(color = 0xFFC2410C)
     }
 }

@@ -2,7 +2,7 @@ package com.tindivo.customer.feature.orders
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,8 +59,9 @@ private enum class WaitPhase { Counting, Urgent, Overdue }
 
 /**
  * La espera con su sujeto, su plazo y lo que pasa si vence (CUS-TRK-005, CUS-TRK-019, tabla de Fable del 2026-12-08):
- * título, «Quedan m:ss» en grande con «de N min» al lado, y una sola línea con qué pasa si no responde. El reloj va anclado al reloj
- * monótono ([nanoClock]): la hora del aparato no lo mueve. Rojo en el último tercio y, al vencer, «Confirmando…».
+ * título, que manda y mide lo mismo que en los demás estados; debajo, del tamaño de «Llega en…» ([EtaLine]), «Quedan m:ss»
+ * con «de N min» al lado; y una sola línea con qué pasa si no responde. El reloj va anclado al reloj monótono
+ * ([nanoClock]): la hora del aparato no lo mueve. Rojo en el último tercio y, al vencer, «Confirmando…».
  *
  * Accesibilidad: el reloj no es región viva segundo a segundo. El título es la región viva y su descripción cambia solo
  * al entrar, al pasar a urgente y al vencer, que es cuando TalkBack lo anuncia. No hay ninguna animación que reducir.
@@ -113,7 +114,7 @@ internal fun WaitBlock(
             AcceptanceClock.Overdue -> {
                 Text(
                     text = stringResource(R.string.order_wait_confirming),
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.titleLarge,
                 )
             }
         }
@@ -121,7 +122,7 @@ internal fun WaitBlock(
     }
 }
 
-/** La cifra de la espera: lo que queda, grande, y de cuánto, al lado. Roja en el último tercio. */
+/** Lo que queda y de cuánto, al lado; si no caben juntos, «de N min» baja entero. Rojo en el último tercio. */
 @Composable
 private fun TimeLeft(
     left: String,
@@ -129,10 +130,10 @@ private fun TimeLeft(
     urgent: Boolean,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
         Text(
             text = left,
-            style = MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.titleLarge,
             color = if (urgent) scheme.error else scheme.onSurface,
             modifier = Modifier.alignByBaseline(),
         )

@@ -8,6 +8,7 @@ import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
 import com.tindivo.customer.support.LETRA_GRANDE
 import com.tindivo.customer.support.PerfilCaptura
+import com.tindivo.customer.support.QUALIFIERS_ANGOSTO
 import com.tindivo.customer.support.QUALIFIERS_TABLET
 import com.tindivo.customer.support.QUALIFIERS_TELEFONO
 import org.junit.Test
@@ -22,7 +23,7 @@ internal const val ANCLA = 1_000_000_000L
  * Seguimiento (tableros 6a–6g): los seis estados con ilustración y el cancelado (SEG-01, SEG-02, SEG-03, SEG-05). Sin
  * relojes: `pendingAcceptanceAt`, `estimatedReadyAt` y el plazo van en `null`, así la captura no depende de la hora.
  */
-internal abstract class SeguimientoCapturasBase(
+internal abstract class SeguimientoCapturasDatos(
     perfil: PerfilCaptura,
 ) : CapturaV31(perfil) {
     private val base =
@@ -40,7 +41,7 @@ internal abstract class SeguimientoCapturasBase(
                         name = "1/4 de pollo a la brasa",
                         note = "Sin ají, por favor",
                         lineTotal = "S/ 45.00",
-                        options = listOf(OrderOptionUi("Guarnición", "Arroz chaufa", "+S/ 3.00")),
+                        options = listOf(OrderOptionUi("Guarnición", "Arroz chaufa", "+S/\u00A03.00")),
                     ),
                     OrderLineUi(
                         quantity = 1,
@@ -60,6 +61,7 @@ internal abstract class SeguimientoCapturasBase(
             driver = null,
             appealViaSupport = false,
             payMethod = PayMethod.Cash,
+            subtotal = "S/ 53.50",
         )
 
     private val estados: Map<String, OrderDetailUi> =
@@ -167,7 +169,7 @@ internal abstract class SeguimientoCapturasBase(
     ) { Pantalla(estado) }
 
     /** Lo que no es un pedido: cargando, sin conexión y un pedido ajeno. */
-    private fun sinPedido(
+    protected fun sinPedido(
         nombre: String,
         state: OrderDetailUiState,
     ) = captura("seguimiento_$nombre") {
@@ -189,7 +191,12 @@ internal abstract class SeguimientoCapturasBase(
             nanoClock = { ANCLA },
         )
     }
+}
 
+/** Las pantallas del seguimiento, a los dos anchos de siempre. */
+internal abstract class SeguimientoCapturasBase(
+    perfil: PerfilCaptura,
+) : SeguimientoCapturasDatos(perfil) {
     @Test
     fun `resumen de un pedido en efectivo`() = resumen("en_camino")
 
@@ -248,3 +255,10 @@ internal class SeguimientoCapturasTelefonoTest : SeguimientoCapturasBase(PerfilC
 
 @Config(qualifiers = QUALIFIERS_TABLET)
 internal class SeguimientoCapturasTabletTest : SeguimientoCapturasBase(PerfilCaptura.Tablet)
+
+/** El teléfono angosto con letra grande: «Preparando» entero en su etapa. */
+@Config(qualifiers = QUALIFIERS_ANGOSTO)
+internal class SeguimientoCapturasAngostoTest : SeguimientoCapturasDatos(PerfilCaptura.Angosto) {
+    @Test
+    fun `T-06 preparando con letra grande`() = seguimiento("preparando", escalaDeFuente = LETRA_GRANDE)
+}

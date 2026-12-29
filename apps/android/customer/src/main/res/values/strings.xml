@@ -447,6 +447,7 @@
     <string name="order_driver_arrived_title">%1$s llegó</string>
     <string name="order_driver_arrived_anonymous">Tu pedido llegó</string>
     <string name="order_driver_arrived_sub">Sal a recibir tu pedido</string>
+    <string name="order_subtotal">Subtotal</string>
     <string name="order_delivery_fee">Envío</string>
     <string name="order_total">Total</string>
     <string name="order_total_paid">Total pagado</string>

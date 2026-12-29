@@ -74,21 +74,27 @@ private fun OrderLines(lines: List<OrderLineUi>) {
     }
 }
 
-/** El envío, el total y, debajo, con qué se paga. Un pedido de recojo no tiene envío. */
+/**
+ * El subtotal, el envío, el total y, debajo, con qué se paga. Un pedido de recojo no tiene envío: con el total basta.
+ * Mientras se espera al local el método ya va en la tarjeta del estado ([awaitsBusiness]) y aquí no se repite.
+ */
 @Composable
 private fun OrderPayment(order: OrderDetailUi) {
     Column(
         modifier = Modifier.padding(TindivoSpacing.screen),
         verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight),
     ) {
-        if (!order.isPickup) TindivoAmountRow(stringResource(R.string.order_delivery_fee), order.deliveryFee)
+        if (!order.isPickup) {
+            order.subtotal?.let { TindivoAmountRow(stringResource(R.string.order_subtotal), it) }
+            TindivoAmountRow(stringResource(R.string.order_delivery_fee), order.deliveryFee)
+        }
         TindivoAmountRow(
             label = stringResource(if (order.totalPaid) R.string.order_total_paid else R.string.order_total),
             amount = order.total,
             total = true,
         )
     }
-    order.shownPayMethod?.let { method ->
+    order.payMethod?.takeUnless { order.awaitsBusiness }?.let { method ->
         TindivoRowDivider()
         PayMethodRow(method = method, cash = order.cash)
     }
@@ -117,10 +123,6 @@ private fun CashPaymentUi.detail(): String =
         is CashChange.Amount -> stringResource(R.string.order_cash_change, paysWith, change.text)
         CashChange.Exact -> stringResource(R.string.order_cash_exact, paysWith)
     }.replace("S/ ", "S/\u00A0")
-
-/** El método, si se sabe. Con cuánto paga solo existe en efectivo. */
-internal val OrderDetailUi.shownPayMethod: PayMethod?
-    get() = payMethod ?: PayMethod.Cash.takeIf { cash != null }
 
 /** A dónde va, con su referencia, o dónde se recoge; y la nota del cliente. */
 @Composable
