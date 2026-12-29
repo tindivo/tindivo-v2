@@ -48,7 +48,7 @@ Nada de esto cambia lo que ven los clientes. Todo se hace la víspera, menos la 
 **Quién:** Jesús y Claude. Si falta uno, no hay ventana.
 
 - [ ] Codex firmó el código (`<FIRMADO>`) y esta guía, sin condiciones abiertas (`Docs/operacion/codex-auditor.md`).
-- [ ] Aprobaste **por escrito** lo que toca dinero: `0275`, `0283`, `0285`, `0286`, `0295`, `0302` a `0306`, `0308` a `0311`, `0314`.
+- [ ] Aprobaste **por escrito** lo que toca dinero: `0275`, `0283`, `0285`, `0286`, `0295`, `0302` a `0306`, `0308` a `0311`, `0314`, `0316`, `0317`.
 - [ ] Pruebas en verde sobre `<FIRMADO>`: `pnpm test:e2e`, `pnpm db:cycle` y el ensayo de
   [`revertir-la-version-final.md`](revertir-la-version-final.md) («Ensayo local»).
 - [ ] **La restauración está probada con una copia real de producción:** Jesús corrió el ensayo de
