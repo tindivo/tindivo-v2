@@ -131,7 +131,8 @@ object TindivoColors {
 
     /**
      * Relleno del botón secundario y de los botones suaves (`#E8EBEF`): se distingue del blanco de las tarjetas y del
-     * fondo sin necesitar contorno (Jesús, 2026-12-29). Con la tinta da más de 10:1.
+     * fondo sin contorno, aunque por debajo de 3:1 (2026-12-29: rediseño delegado, pendiente de su visto bueno). Con la
+     * tinta da más de 10:1.
      */
     val fill: Color = Palette.SurfaceMid
 }

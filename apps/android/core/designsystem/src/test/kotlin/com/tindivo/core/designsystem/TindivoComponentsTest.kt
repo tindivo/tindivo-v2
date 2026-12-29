@@ -9,10 +9,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -92,6 +96,27 @@ class TindivoComponentsTest {
         val button = composeRule.onNodeWithContentDescription("Continuar, S/ 58.50")
         button.assert(role(Role.Button)).assertIsNotEnabled().performClick()
         assertEquals(0, clicks)
+    }
+
+    /** TalkBack activa un botón por su acción de clic: el toque con el dedo funciona aunque falte. */
+    @Test
+    fun `el boton con importe ofrece su clic al lector de pantalla y lo cumple`() {
+        var clicks by mutableIntStateOf(0)
+        show {
+            TindivoAmountButton(
+                text = "Continuar",
+                amount = "S/ 58.50",
+                description = "Continuar, S/ 58.50",
+                onClick = { clicks++ },
+            )
+        }
+        val button = composeRule.onNodeWithContentDescription("Continuar, S/ 58.50")
+        button
+            .assert(role(Role.Button))
+            .assertIsEnabled()
+            .assertHasClickAction()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, clicks)
     }
 
     @Test

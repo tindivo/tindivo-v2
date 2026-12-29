@@ -55,7 +55,7 @@ private fun style(
  *   Inicio («¿Qué pedimos hoy?», 22/28).
  * - `titleLarge`: barra superior, encabezado de sección y etiqueta del botón principal (18/24, negrita).
  * - `titleMedium`: nombre de negocio o de plato (16/22, semi-negrita). `titleSmall`: dato destacado. La negrita (700)
- *   queda para el título y el total (Jesús, 2026-12-29).
+ *   queda para el título y el total (2026-12-29: rediseño delegado, pendiente del visto bueno de Jesús).
  * - `bodyLarge`: campos y texto principal. `bodyMedium`: texto de apoyo. `bodySmall`: subtítulos, notas y ayudas.
  * - `labelLarge`: botones secundarios y de texto. `labelMedium`: chips e insignias. `labelSmall`: metadatos.
  * - `displaySmall`: una cifra protagonista (el total a pagar).

@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -56,8 +57,9 @@ private val ButtonMinFontSize = 14.sp
 
 /**
  * Bordes de la app. En reposo, ninguno oscuro: un control se reconoce por su relleno y, si hace falta, por la línea
- * [subtle] (Jesús, 2026-12-29). Lo elegido ([selected]) lleva el naranja y va con el relleno `primaryContainer`; el campo
- * donde se escribe, [focused]. Ninguna pantalla escribe un grosor suyo: usa [Modifier.border] con estos valores.
+ * [subtle]. Jesús lo pidió para las notas y «Agregar más» (2026-12-29); como regla general es rediseño delegado, pendiente
+ * de su visto bueno. Lo elegido ([selected]) lleva el naranja y va con el relleno `primaryContainer`; el campo donde se
+ * escribe, [focused]. Ninguna pantalla escribe un grosor suyo: usa [Modifier.border] con estos valores.
  */
 object TindivoBorder {
     val width: Dp = 1.dp
@@ -110,7 +112,7 @@ fun TindivoPrimaryButton(
             ButtonDefaults.buttonColors(
                 containerColor = if (pressed) TindivoColors.primaryPressed else scheme.primary,
                 disabledContainerColor = scheme.surfaceVariant,
-                disabledContentColor = scheme.onSurfaceVariant,
+                disabledContentColor = TindivoColors.textMuted,
             )
         }
     Button(
@@ -268,7 +270,7 @@ fun TindivoAmountButton(
         interactionSource = interaction,
         shape = CircleShape,
         color = container,
-        contentColor = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant,
+        contentColor = if (enabled) scheme.onPrimary else TindivoColors.textMuted,
         modifier =
             modifier
                 .fillMaxWidth()
@@ -276,7 +278,16 @@ fun TindivoAmountButton(
                 .clearAndSetSemantics {
                     contentDescription = description
                     role = Role.Button
-                    if (!enabled) disabled()
+                    // Al borrar la semántica se va también la acción que puso Surface: sin esto TalkBack lee el botón y
+                    // no lo puede activar.
+                    if (enabled) {
+                        onClick {
+                            onClick()
+                            true
+                        }
+                    } else {
+                        disabled()
+                    }
                 },
     ) {
         Row(

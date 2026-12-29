@@ -29,8 +29,9 @@ import androidx.compose.ui.tooling.preview.Preview
 
 /**
  * El campo de texto de la app: relleno gris suave con la etiqueta dentro, 56 dp como mínimo y sin contorno oscuro. El
- * naranja aparece al escribir y el rojo si hay error (Jesús, 2026-12-29). La línea fina de reposo está para que se note
- * también sobre el fondo de la página.
+ * naranja aparece al escribir y el rojo si hay error. La línea fina de reposo está para que se note también sobre el fondo
+ * de la página. Quitar el borde negro de las notas lo decidió Jesús (2026-12-29); llevarlo a todos los campos es rediseño
+ * delegado, pendiente de su visto bueno.
  *
  * Quien lo usa pone la semántica del error (`Modifier.semantics { error(…) }`), porque solo él sabe el mensaje.
  */
