@@ -51,7 +51,8 @@ Los pedidos manuales de la cajera no pasan por estas reglas: ella tiene al clien
 
 ## La revisión (`validando`)
 
-La hace la **cajera** desde el tablero; Jesús escala. No llama al cliente: el panel ya no lo pide ni ofrece «Cliente no
+La hace la **cajera** desde el tablero; Jesús escala. No llama al cliente: ni el panel ni la notificación de pedido
+nuevo lo piden, y el panel ya no ofrece «Cliente no
 responde llamada» al rechazar, y la app y los términos ya no lo anuncian (Jesús, 2026-12-29; reemplaza lo del
 2026-12-26). El código `no_answer` sigue en el servidor para leer los pedidos que ya lo tienen. **Lo que cuesta:** el GPS
 se puede falsificar y nadie comprueba por teléfono el primer pedido; mostrarle a la cajera qué filtro pasó cada cliente

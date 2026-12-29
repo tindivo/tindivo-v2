@@ -155,8 +155,6 @@ La captura de Yape o Plin acredita una operación de pago y no sustituye el comp
 
 **7.1. Verificación humana.** Para proteger a los negocios del fraude, Tindivo decide en cada pedido si puedes pagar al recibir o si se requiere prepago, y si el negocio debe validar el pedido antes de prepararlo. La app te indica antes de confirmar qué opciones de pago tienes.
 
-Cuando corresponde una llamada, la hace la cajera antes de cocinar. Su finalidad es verificar el pedido; no sustituye los avisos de estado de Tindivo. Un pedido prepagado no se valida mediante esta llamada.
-
 **7.2. Incidencias por falta de recepción.** Si el motorizado llega y no apareces, puede reportar la falta de recepción después de esperar el tiempo que indica la app desde que registró su llegada. El reporte puede generar una incidencia o *strike*, una comunicación al cliente y un reporte para la administración de Tindivo.
 
 En el recojo en el local, la falta de asistencia puede reportarse pasado ese mismo tiempo desde que el pedido quedó listo. La incidencia se vincula al teléfono; **si el recojo ya estaba pagado, no genera un strike**.
@@ -207,7 +205,7 @@ Tus notas y comentarios se utilizan para atender el servicio y revisar su calida
 
 **10.1. Avisos del servicio.** Tindivo muestra y envía avisos sobre el estado de tu pedido mediante sus funciones de seguimiento y notificaciones. Su recepción depende también de los permisos y ajustes de tu dispositivo. Puedes consultar el estado dentro de Tindivo.
 
-Estos avisos son distintos de las promociones y no dependen de que aceptes recibir publicidad. La llamada de verificación de la cajera tiene la finalidad indicada en la cláusula 7.
+Estos avisos son distintos de las promociones y no dependen de que aceptes recibir publicidad.
 
 **10.2. Promociones.** Si Tindivo habilita promociones, solo te las enviará cuando des tu consentimiento mediante un control separado, **apagado por defecto**. Aceptar estos términos o permitir las notificaciones del dispositivo no activa por sí solo las promociones.
 

@@ -10,7 +10,7 @@ import type { OrderStatus, TrackingStep } from './enums'
  *   (cualquier estado no terminal -> cancelled)
  *
  * El estado `validando` solo aparece en contraentrega de cliente nuevo / con
- * strike (validación humana por llamada).
+ * strike (la cajera lo revisa).
  *
  * El flujo de RECOJO (0219/0220) comparte todo el tramo de arriba y se separa
  * al salir de cocina, donde no hay motorizado a quien esperar:

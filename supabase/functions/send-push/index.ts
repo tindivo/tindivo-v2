@@ -521,7 +521,7 @@ async function newOrderBusinessNotes(orderId: string): Promise<Note[]> {
       // verificacion no ocurre y el canal se queda sin su unica garantia.
       body:
         status === 'validando'
-          ? `${who} · llámalo para validarlo antes de que se cancele`
+          ? `${who} · revísalo antes de que se cancele`
           : o.delivery_method === 'pickup' && o.pickup_timing === 'now'
             ? `${who} dice estar en tu local · míralo y acéptalo`
             : `${who} · acéptalo antes de que se cancele`,

@@ -17,7 +17,7 @@ export type UserRole = z.infer<typeof UserRoleSchema>
 
 // --- Pedido: estados internos del backend (granular) ---
 export const ORDER_STATUSES = [
-  'validando', // contraentrega cliente nuevo / con strike: la cajera llama (5 min)
+  'validando', // contraentrega cliente nuevo / con strike: la cajera lo revisa (timers.validationMinutes)
   'pending_acceptance', // negocio debe aceptar (5 min); en prepago valida comprobante (10 min)
   'awaiting_payment', // cliente paga y sube captura
   'confirmed', // negocio aceptó

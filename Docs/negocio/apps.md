@@ -14,7 +14,7 @@ en un seguimiento de cuatro pasos (recibido, preparando, en camino, entregado) y
 
 - El seguimiento simplifica los estados internos: lo define `STATUS_TO_TRACKING` (`packages/contracts`).
 - Los avisos de estado le llegan **solo por la app** (push, la pantalla abierta, la pestaña, el pedido en curso al
-  volver); la llamada de la cajera es antifraude, no aviso.
+  volver).
 
 ## Negocio, para la cajera
 

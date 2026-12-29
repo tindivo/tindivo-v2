@@ -69,6 +69,12 @@ describe('DetailScreen · validar no es llamar al cliente', () => {
     expect(container.querySelector('a[href="tel:+51900000001"]')).not.toBeNull()
   })
 
+  it.each([null, ''])('sin celular (%j) no hay enlace roto y se puede aceptar', (phone) => {
+    const { container } = abrir(pedido({ phone }))
+    expect(container.querySelector('a[href^="tel:"]')).toBeNull()
+    expect(screen.getByRole('button', { name: /Aceptar pedido$/ })).toBeTruthy()
+  })
+
   it('«Aceptar pedido» abre la confirmación', () => {
     abrir(pedido())
     const aceptar = screen.getByRole('button', { name: /Aceptar pedido$/ }) as HTMLButtonElement
