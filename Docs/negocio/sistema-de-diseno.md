@@ -62,8 +62,9 @@ Contrastes **medidos** (WCAG 2.x, luminancia relativa) el 2026-11-17.
    texto grande, decidida por Jesús: el naranja del logo pasa a `#EE6417` para llegar a 3:1).
 2. `brand` es identidad, no fondo de texto. Los degradados con `brand` llevan el texto en la zona oscura o sobre una
    pastilla `secondary`.
-3. Los controles se delimitan con `outline` (≥ 3:1); `outlineVariant` solo decora. **Android, 2026-12-29 (Jesús):** ningún
-   borde oscuro en reposo; un control se reconoce por su relleno suave. Ver §6.
+3. Los controles se delimitan con `outline` (≥ 3:1); `outlineVariant` solo decora. **Android, 2026-12-29:** ningún
+   borde oscuro en reposo; un control se reconoce por su relleno suave. Jesús lo pidió para las notas y «Agregar más»;
+   como regla general es parte del rediseño delegado, pendiente de su visto bueno. Ver §6.
 4. El tinte de elevación de Material 3 queda **transparente** (`surfaceTint`): la elevación la dan las sombras de §3.
 5. Un test de contraste en CI bloquea el cambio de tono de `primary`, `primaryPressed` y `primaryText`: está a décimas del
    umbral. **(Pendiente de crear: no existe hoy.)**
@@ -135,27 +136,31 @@ altura fija: el tamaño de letra del sistema (Dynamic Type, `fontScale`) debe po
 - Barra de CTA inferior: `surface`, `elevation2`, relleno 12/16, respeta la barra de gestos.
 - Nada queda bajo la barra del sistema ni tapado por el teclado (3 botones, gestos, tablets).
 
-## 6. Android: superficies, bordes y piezas (Jesús, 2026-12-29)
+## 6. Android: superficies, bordes y piezas (2026-12-29)
 
-Jesús pidió una interfaz limpia, con bordes suaves y siempre la misma presentación. En Android rige esto; los valores
-viven en `apps/android/core/designsystem` y las pantallas no escriben los suyos.
+**Qué decidió Jesús:** una interfaz limpia y siempre con la misma presentación, sin bordes negros en las notas ni en «Agregar
+más», y «Vaciar» con un rojo sutil. El diseño lo delegó: **todo lo demás de esta sección es rediseño delegado, pendiente de su
+visto bueno**. Es lo que hace Android hoy; los valores viven en `apps/android/core/designsystem` y las pantallas no escriben
+los suyos.
 
 - **Bordes.** En reposo no hay ninguno oscuro. Campo: relleno `surfaceSunken` con una línea `outlineVariant`. Botón
   secundario: relleno `#E8EBEF`, sin línea. Al enfocar, 1,5 dp de `primary`; con error, 1,5 dp de `error`. `outline` queda en
   el botón de Google, por su guía de marca, y en el aro del botón de radio.
-- **Lo que cuesta.** El relleno del campo y el del botón secundario no llegan a 3:1 con el blanco. Es decisión de Jesús; se
-  compensa con el relleno, la etiqueta siempre visible, el texto a más de 4,5:1 y el foco naranja.
+- **Lo que cuesta.** El relleno del campo y el del botón secundario no llegan a 3:1 con el blanco (rediseño delegado,
+  pendiente de su visto bueno). Se compensa con el relleno, la etiqueta siempre visible, el texto a más de 4,5:1 y el foco
+  naranja.
 - **Superficies.** Página, tarjeta blanca con `elevation1` y, dentro, solo rellenos suaves. Nunca una tarjeta dentro de otra
   ni gris sobre gris.
 - **Lo elegido.** Fondo `primaryContainer` y un visto en su círculo; nunca solo el color. Una fila elegible mide lo mismo
   elegida o no, y lo propio de lo elegido va debajo del grupo.
 - **Peso.** 700 solo en el título y el total; 600 en botones y pasos; 500 en el nombre de una fila; 400 en lo demás, importes
-  incluidos. El estado del pedido va en 22/28 y su cifra (lo que queda, lo que se paga) en 28/34.
+  incluidos. El estado del pedido va en 22/28 y manda; lo que queda o cuándo llega, debajo, en 18/24. Solo el monto que se
+  transfiere va en 28/34.
 - **Espacios.** 4 · 8 · 12 · 16 · 24 · 32: 16 de margen, 12 entre un título y su tarjeta, 24 entre secciones.
 - **Una sola cabecera** en las pantallas internas: volver, título de 18/24 y una línea de apoyo; la línea de abajo sale al
   desplazar.
-- **Botones.** Principal (56 dp, uno por pantalla), principal con importe, secundario gris (48 dp), suave (píldora de 40 dp, 48
-  al tacto) y de texto. Lo que borra o cancela va en rojo suave: `errorContainer` con letra `error`.
+- **Botones.** Principal (56 dp, uno solo activo: el del paso que toca), principal con importe, secundario gris (48 dp), suave
+  (píldora de 40 dp, 48 al tacto) y de texto. El principal apagado va en `surfaceSunken` con letra `inkTertiary` (4,8:1). Lo que borra o cancela va en rojo suave: `errorContainer` con letra `onErrorContainer` (`#991B1B`).
 
 ## Pendientes de confirmar por Jesús
 

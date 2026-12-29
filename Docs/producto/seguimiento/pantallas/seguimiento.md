@@ -29,7 +29,7 @@ El pago de este seguimiento (efectivo con vuelto, Yape o Plin con su tarjeta, y 
 5. Motorizado: nombre completo y «Tu motorizado». Sin teléfono, WhatsApp ni placa en ningún estado (CUS-TRK-021). Foto: abierta (DA-19); mientras tanto, iniciales. En Android va dentro de la tarjeta del estado.
 6. Lugar reservado, sin tarjeta, para las 5 estrellas al entregar: lo define `resenas`.
 7. Bloque de pago, según la forma de pago elegida: lo define `pagos` y aparece cuando el negocio acepta (CUS-TRK-020).
-8. El resumen, por sentido (Android, 2026-12-29): «Tu pedido» (platos, extras y nota), «Pago» (envío, total y el método, con cuánto se paga y el vuelto) y «Entrega» o «Recojo» (dirección, referencia y nota). Al final, «Ayuda con este pedido».
+8. El resumen, por sentido (Android, 2026-12-29; rediseño delegado, pendiente del visto bueno de Jesús): «Tu pedido» (platos, extras y nota), «Pago» (subtotal, envío, total y el método, con cuánto se paga y el vuelto) y «Entrega» o «Recojo» (dirección, referencia y nota). Al final, «Ayuda con este pedido».
 
 ## Estados
 

@@ -18,22 +18,22 @@ codigo:
 | **Se llega desde** | El pedido recién creado en el checkout (esta pantalla reemplaza a la de «pedido confirmado») · «Ver pedido» del Inicio · `mis-pedidos/mis-pedidos` · una notificación. |
 | **Se sale hacia** | El negocio acepta: `seguimiento/seguimiento`. El plazo vence o el negocio rechaza: el pedido cancelado, con su motivo (CUS-TRK-015). «Ver resumen del pedido»: el detalle. «Cancelar pedido»: confirmación y cancelado. «Ayuda con este pedido»: WhatsApp de soporte (capacidad `soporte`). Volver: el Inicio. |
 
-Es el primer estado del seguimiento: no hay pantalla intermedia entre el checkout y esta. A qué número pagar no se muestra aquí; aparece dentro del seguimiento cuando el negocio acepta (capacidad `pagos`). Sí se dice qué método se eligió y cuánto es (Jesús, 2026-12-29).
+Es el primer estado del seguimiento: no hay pantalla intermedia entre el checkout y esta. A qué número pagar no se muestra aquí; aparece dentro del seguimiento cuando el negocio acepta (capacidad `pagos`). Sí se dice qué método se eligió (Jesús, 2026-12-29); decir también cuánto es forma parte del rediseño delegado, pendiente de su visto bueno.
 
 ## Contenido, de arriba abajo
 
-Como está en Android desde el 2026-12-29 (rediseño que Jesús delegó; manda sobre el tablero).
+Como está en Android desde el 2026-12-29 (rediseño delegado por Jesús, pendiente de su visto bueno; mientras, Android sigue esto y no el tablero).
 
 1. Cabecera: volver · el negocio · «#TDV-K7M3PQ2A» (CUS-ORD-007).
 2. Una tarjeta con la ilustración del negocio y, debajo:
-   - Qué pasa: «Esperando que el restaurante acepte» o «El restaurante está revisando tu pedido».
-   - Cuánto queda, lo más grande de la pantalla: «Quedan 6:40» y, al lado, «de 8 min» (CUS-TRK-005, CA-TRK-06).
+   - Qué pasa, que es lo que manda: «Esperando que el restaurante acepte» o «El restaurante está revisando tu pedido».
+   - Cuánto queda, debajo y más chico: «Quedan 6:40» y, al lado, «de 8 min», que baja entero si no cabe (CUS-TRK-005, CA-TRK-06, DA-25).
    - Una sola línea de apoyo: qué pasa si no responde a tiempo o, en un prepago, que todavía no pague.
    - Progreso en cuatro etapas, con la primera activa (CUS-TRK-002).
    - Cómo eligió pagar y cuánto: «Efectivo · Pagas con S/ 100.00 · vuelto S/ 42.50», «Yape o Plin» o «Yape o Plin por adelantado». Con
      un pago mixto o que la app no conoce, la fila no sale.
 3. «Cancelar pedido», pequeño y en rojo suave, y hasta cuándo se puede sin costo (CUS-TRK-006).
-4. El resumen: «Tu pedido», «Pago» y «Entrega», igual que en `seguimiento/seguimiento`.
+4. El resumen: «Tu pedido», «Pago» y «Entrega», como en `seguimiento/seguimiento`, pero sin el método en «Pago»: mientras se espera, ya está arriba.
 5. «Ayuda con este pedido».
 
 ## Estados
@@ -55,4 +55,6 @@ La ilustración entra con fundido de 200 ms y el reloj corre en vivo. Con «redu
 
 ## Pendiente
 
-- Nada.
+- **DA-25, abierta:** si se enseña el plazo completo, lo que queda o los dos, y con qué texto. Hoy Android enseña los dos en una
+  línea, «Quedan 6:40» y «de 8 min» (rediseño delegado, pendiente del visto bueno de Jesús).
+- El visto bueno de Jesús a esta pantalla: de ella solo decidió que se diga el método y que no se anuncie ninguna llamada.

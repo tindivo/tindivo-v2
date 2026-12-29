@@ -39,12 +39,13 @@ codigo:
    | **Confiable** (`trusted`) | «Efectivo» y «Yape o Plin» (con logos; «Ves el número cuando el negocio acepte»). Sin selector «Al recibir» / «Pagar ahora» | ninguna |
    | **No confiable** por faltas o riesgo (`risk_blocked`) | «Yape o Plin por adelantado» y «Pagas apenas el local acepte» | «Efectivo», con candado y el texto **una sola vez**. Android: «Por ahora no puedes elegir esta opción en este pedido.», sin atribuir faltas (Jesús, 2026-12-25). La web, congelada, no cambia: «Por ahora tus pedidos van con pago adelantado. Si crees que es un error, escríbenos.» |
    | **No confiable por monto** (total con envío sobre el umbral) | igual | motivo: «Pedido mayor a S/ [umbral]» |
-   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` (la cajera llama) | ninguna. No se anuncia ninguna llamada (CUS-CHK-027) |
+   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` y la app no anuncia ninguna llamada (CUS-CHK-027). El panel del negocio todavía le pide a la cajera que llame: pendiente de Jesús | ninguna |
    | **Sin historial y sin GPS** (permiso negado o sin señal) | prepago, o llamada (regla 6 de [`antifraude.md`](../../../negocio/antifraude.md)); **nunca se le impide pedir** | «Efectivo», con el motivo una sola vez, si le toca prepago |
 
    - **Método propuesto (una sola regla, D-50; Jesús, 2026-12-26):** llega puesto el método del último pedido, solo si la cotización lo permite para **este** pedido. Si no lo permite o no hay pedido anterior, no se propone ninguno y el botón dice «Elige cómo pagas»; si solo se puede pagar de una forma, va esa. El **monto del efectivo nunca** se propone: la persona elige siempre con cuánto paga. Se cambia con un toque.
    - Las filas miden lo mismo elegidas o no y no se mueven al cambiar de método: lo propio del elegido (su explicación, con cuánto
-     se paga o cómo funciona el adelanto) va debajo de las filas, en la misma tarjeta (Jesús, 2026-12-29).
+     se paga o cómo funciona el adelanto) va debajo de las filas, en la misma tarjeta (rediseño delegado, pendiente
+     del visto bueno de Jesús, 2026-12-29).
    - **Ubicación** (Android, delivery que se paga al recibir, antes de pedir el permiso, a quien la necesita para eso según el servidor, CA-CHK-16): al final de la sección, «Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.»
    - **Efectivo elegido:** «¿Con cuánto pagas?» con baldosas iguales, de dos en dos: «Exacto», «S/ 20», «S/ 50», «S/ 100» y «Otro», y las reglas de billete y vuelto de CUS-CHK-008. Si el vuelto de la noche es cero: «Esta noche el negocio no tiene vuelto». El chip «S/ 20» sigue como está hasta que Jesús lo decida (punto Y de `Docs/trabajo/app-cliente/decisiones-abiertas.md`).
    - **Yape o Plin:** con los logos de Yape y de Plin. No se paga aquí: el número aparece en el seguimiento cuando el negocio acepta (CUS-PAY-014).
