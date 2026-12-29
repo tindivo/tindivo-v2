@@ -34,7 +34,7 @@ reglas: [app_settings:reviews]
 
 | ID | Requisito | Fuente | ★ |
 |---|---|---|---|
-| CUS-REV-001 | La app debe preguntar por la reseña de un pedido entregado en el siguiente contacto, no al entregar: al abrir el inicio con sesión, al salir del seguimiento y en el historial; nunca junto al banner de un pedido activo. | `DECISIONS.md §28` · `apps/customer/features/reviews/lib/pending.ts` | |
+| CUS-REV-001 | La app debe preguntar por la reseña de un pedido entregado en el siguiente contacto, no al entregar: al abrir el inicio con sesión, al salir del seguimiento y en el historial; nunca junto al banner de un pedido activo ni encima de Tindivo Entregas. | `DECISIONS.md §28` · `apps/customer/features/reviews/lib/pending.ts` | |
 | CUS-REV-002 | La app debe permitir puntuar de 1 a 5 con etiquetas y un comentario opcional; el negocio ve la nota y las etiquetas, no el texto. | `apps/customer/features/reviews/components/review-sheet.tsx` · `app_settings:reviews` | |
 | CUS-REV-003 | La app debe permitir descartar la pregunta con «Ahora no» sin cerrar la ventana; la hoja se cierra al instante, antes de esperar a la base. | `apps/customer/features/reviews/hooks/use-pending-review.ts` | |
 | CUS-REV-004 | Cuando el cliente borra su cuenta, la app debe decirle que sus reseñas se conservan sin su nombre y sin su comentario, y que la nota y las etiquetas se quedan. | Decisión de Jesús, 2026-11-19 (opción C, PR #201); reemplaza el comentario conservado de CUS-ACC-008 | |
@@ -43,7 +43,7 @@ reglas: [app_settings:reviews]
 
 | CA | Criterio | Requisitos |
 |---|---|---|
-| CA-REV-01 | Dado un pedido entregado dentro de la ventana, sin reseña ni descarte, cuando el cliente abre el inicio con sesión, entonces sale la pregunta una sola vez; no sale al entregar ni mientras hay un pedido activo. | CUS-REV-001 |
+| CA-REV-01 | Dado un pedido entregado dentro de la ventana, sin reseña ni descarte, cuando el cliente abre el inicio con sesión, entonces sale la pregunta una sola vez; no sale al entregar ni mientras hay un pedido activo, y espera a que se cierre Entregas si está abierto. | CUS-REV-001 |
 | CA-REV-02 | Dado que el cliente toca una estrella de la pregunta, entonces se abre el detalle con esa nota puesta; la nota se puede cambiar y se envía con las etiquetas marcadas. | CUS-REV-002 |
 | CA-REV-03 | Dado un comentario más largo que el máximo de `app_settings:reviews`, entonces la app lo recorta a ese máximo y un comentario en blanco no se envía. | CUS-REV-002 |
 | CA-REV-04 | Dado una reseña enviada, entonces el negocio la ve con nota y etiquetas y sin el texto, y ningún cliente ni visitante la ve. | CUS-REV-002 |
