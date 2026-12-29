@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.checkout
 
+import com.tindivo.customer.feature.PayMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

@@ -5,8 +5,6 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataCurrentWait
 import com.tindivo.customer.R
-import com.tindivo.customer.ui.fields.formatPePhone
-import com.tindivo.customer.ui.fields.normalizePePhoneInput
 
 /** Qué plazo corre sobre el pedido (`currentWait.kind`). Un valor que esta versión no conoce no se representa. */
 internal enum class WaitKind {
@@ -103,18 +101,10 @@ internal fun waitClockOf(
     return AcceptanceClock.Running(secondsLeft = seconds, urgent = leftMillis <= wait.urgentFromMillis())
 }
 
-/** Una frase de la segunda línea: [usesPhone] dice que su texto lleva el celular (`%1$s`). */
-internal data class WaitNote(
-    @param:StringRes val res: Int,
-    val usesPhone: Boolean = false,
-) {
-    /** La misma frase sin el celular, para cuando no se conoce. */
-    fun withoutPhone(): WaitNote = if (usesPhone) WaitNote(R.string.order_wait_note_call_no_phone) else this
-}
-
+/** Lo que dice la espera: quién tiene el turno y, si hace falta, una sola línea de apoyo. */
 internal data class WaitCopy(
     @param:StringRes val title: Int,
-    val notes: List<WaitNote>,
+    @param:StringRes val note: Int? = null,
 )
 
 /**
@@ -128,45 +118,30 @@ internal fun waitCopyOf(
     proofSent: Boolean,
 ): WaitCopy {
     val cancels =
-        WaitNote(
-            if (CancelCopy.BusinessNoResponse.nothingCharged(prepaid)) {
-                R.string.order_wait_note_cancel_free
-            } else {
-                R.string.order_wait_note_cancel
-            },
-        )
+        if (CancelCopy.BusinessNoResponse.nothingCharged(prepaid)) {
+            R.string.order_wait_note_cancel_free
+        } else {
+            R.string.order_wait_note_cancel
+        }
     return when (kind) {
         WaitKind.Validation -> {
-            WaitCopy(
-                R.string.order_wait_title_validation,
-                listOf(WaitNote(R.string.order_wait_note_call, true), cancels),
-            )
+            WaitCopy(R.string.order_wait_title_validation, cancels)
         }
 
         WaitKind.Acceptance -> {
-            WaitCopy(
-                R.string.order_wait_title,
-                if (prepaid) listOf(WaitNote(R.string.order_wait_note_pay_later)) else listOf(cancels),
-            )
+            WaitCopy(R.string.order_wait_title, if (prepaid) R.string.order_wait_note_pay_later else cancels)
         }
 
         WaitKind.ProofReview -> {
             if (proofSent) {
-                WaitCopy(R.string.order_wait_title_proof, listOf(WaitNote(R.string.order_wait_note_help)))
+                WaitCopy(R.string.order_wait_title_proof, R.string.order_wait_note_help)
             } else {
-                WaitCopy(R.string.order_wait_title_validation, emptyList())
+                WaitCopy(R.string.order_wait_title_validation)
             }
         }
 
         WaitKind.Payment -> {
-            WaitCopy(R.string.order_hero_received, emptyList())
+            WaitCopy(R.string.order_hero_received)
         }
     }
 }
-
-/** El celular como lo escribe el checkout («987 654 321», sin +51), o `null` si no hay un número que enseñar. */
-internal fun waitPhoneOf(phone: String?): String? =
-    phone
-        ?.let(::normalizePePhoneInput)
-        ?.takeIf { it.isNotEmpty() }
-        ?.let(::formatPePhone)

@@ -2,6 +2,7 @@ package com.tindivo.customer.feature.orders
 
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataCurrentWait
 import com.tindivo.customer.R
+import com.tindivo.customer.feature.PayMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -154,18 +155,18 @@ class CurrentWaitTest {
             kind: WaitKind,
             prepaid: Boolean,
             proofSent: Boolean = false,
-        ) = waitCopyOf(kind, prepaid, proofSent).notes.map { textOf(it.res) }
+        ) = waitCopyOf(kind, prepaid, proofSent).note?.let(::textOf).orEmpty()
 
         for (kind in listOf(WaitKind.Validation, WaitKind.Acceptance, WaitKind.ProofReview)) {
             for (proof in listOf(false, true)) {
                 assertFalse(
                     kind.name,
-                    notes(kind, prepaid = true, proofSent = proof).any { it.contains("no pagas nada") },
+                    notes(kind, prepaid = true, proofSent = proof).contains("no pagas nada"),
                 )
             }
         }
-        assertTrue(notes(WaitKind.Validation, prepaid = false).any { it.contains("no pagas nada") })
-        assertTrue(notes(WaitKind.Acceptance, prepaid = false).any { it.contains("no pagas nada") })
+        assertTrue(notes(WaitKind.Validation, prepaid = false).contains("no pagas nada"))
+        assertTrue(notes(WaitKind.Acceptance, prepaid = false).contains("no pagas nada"))
     }
 
     @Test
@@ -173,31 +174,27 @@ class CurrentWaitTest {
         val validation = waitCopyOf(WaitKind.Validation, prepaid = false, proofSent = false)
         assertEquals("El restaurante está revisando tu pedido", textOf(validation.title))
         assertEquals(
-            "Puede que te llamen al %1\$s para confirmarlo.",
-            textOf(validation.notes.first().res),
-        )
-        assertEquals(
             "Si no responde a tiempo, el pedido se cancela solo y no pagas nada.",
-            textOf(validation.notes.last().res),
+            validation.note?.let(::textOf),
         )
         val accept = waitCopyOf(WaitKind.Acceptance, prepaid = false, proofSent = false)
         assertEquals("Esperando que el restaurante acepte", textOf(accept.title))
         assertEquals(
-            listOf("Si no responde a tiempo, el pedido se cancela solo y no pagas nada."),
-            accept.notes.map { textOf(it.res) },
+            "Si no responde a tiempo, el pedido se cancela solo y no pagas nada.",
+            accept.note?.let(::textOf),
         )
         val acceptPrepaid = waitCopyOf(WaitKind.Acceptance, prepaid = true, proofSent = false)
         assertEquals(
-            listOf("Todavía no pagues: el número te aparece aquí cuando acepte."),
-            acceptPrepaid.notes.map { textOf(it.res) },
+            "Todavía no pagues: el número te aparece aquí cuando acepte.",
+            acceptPrepaid.note?.let(::textOf),
         )
         val proof = waitCopyOf(WaitKind.ProofReview, prepaid = true, proofSent = true)
         assertEquals("El restaurante está revisando tu pago", textOf(proof.title))
         assertEquals(
-            listOf("Si necesitas ayuda, escríbenos por «Ayuda con este pedido»."),
-            proof.notes.map { textOf(it.res) },
+            "Si necesitas ayuda, escríbenos por «Ayuda con este pedido».",
+            proof.note?.let(::textOf),
         )
-        assertEquals("Responde en hasta %1\$d min", textOf(R.string.order_wait_respond))
+        assertEquals("de %1\$d min", textOf(R.string.order_wait_total))
         assertEquals("Quedan %1\$s", textOf(R.string.order_wait_left))
         assertEquals("Confirmando…", textOf(R.string.order_wait_confirming))
     }
@@ -207,7 +204,7 @@ class CurrentWaitTest {
         val noProof = waitCopyOf(WaitKind.ProofReview, prepaid = true, proofSent = false)
 
         assertEquals("El restaurante está revisando tu pedido", textOf(noProof.title))
-        assertTrue(noProof.notes.isEmpty())
+        assertNull(noProof.note)
         // Con comprobante enviado, sí es «tu pago».
         assertEquals(
             "El restaurante está revisando tu pago",
@@ -229,26 +226,23 @@ class CurrentWaitTest {
         assertTrue(ui(0).prepaid)
     }
 
+    /** El cajero ya no valida llamando (Jesús, 2026-12-29). */
     @Test
-    fun `la nota de la llamada lleva el celular solo si se conoce`() {
-        val withPhone = waitCopyOf(WaitKind.Validation, prepaid = false, proofSent = false).notes.first()
-        assertTrue(withPhone.usesPhone)
-        val without = withPhone.withoutPhone()
-        assertFalse(without.usesPhone)
-        assertEquals(
-            "Puede que te llamen para confirmarlo.",
-            textOf(without.res),
-        )
+    fun `ningun texto de la app anuncia una llamada para confirmar`() {
+        assertFalse(strings.contains("te llamen"))
+        assertFalse(strings.contains("llamaremos"))
     }
 
     @Test
-    fun `C6 el celular de la nota se escribe como en el checkout, sin +51 y de tres en tres`() {
-        assertEquals("987 654 321", waitPhoneOf("987654321"))
-        assertEquals("987 654 321", waitPhoneOf("+51987654321"))
-        assertEquals("987 654 321", waitPhoneOf(" 51 987-654-321 "))
-        assertNull(waitPhoneOf(null))
-        assertNull(waitPhoneOf("   "))
-        assertNull(waitPhoneOf("sin número"))
+    fun `el metodo de pago solo se dice cuando se sabe`() {
+        fun method(intent: String) =
+            requireNotNull(detail(status = "pending_acceptance", paymentIntent = intent).toDetailUi(anchor)).payMethod
+
+        assertEquals(PayMethod.Cash, method("pending_cash"))
+        assertEquals(PayMethod.Yape, method("pending_yape"))
+        assertEquals(PayMethod.Prepaid, method("prepaid"))
+        assertNull(method("pending_mixed"))
+        assertNull(method("metodo_nuevo"))
     }
 
     private fun textOf(id: Int): String {

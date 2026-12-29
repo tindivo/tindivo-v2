@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.checkout
 
 import com.tindivo.core.network.generated.model.QuoteCheckout200ResponseDataPaymentOptionsInner
+import com.tindivo.customer.feature.PayMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

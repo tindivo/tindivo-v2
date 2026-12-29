@@ -3,14 +3,12 @@ package com.tindivo.customer.feature.courier
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -18,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
@@ -37,8 +36,15 @@ internal fun CourierRequestForm(
     form: CourierFormActions,
     openSheet: (CourierSheet) -> Unit,
 ) {
+    val scroll = rememberScrollState()
     Scaffold(
-        topBar = { CourierTopBar(title = stringResource(R.string.courier_request_title), onBack = onBack) },
+        topBar = {
+            CourierTopBar(
+                title = stringResource(R.string.courier_request_title),
+                onBack = onBack,
+                scrolled = scroll.canScrollBackward,
+            )
+        },
         bottomBar = { SubmitBar(state = state, form = form, openSheet = openSheet) },
     ) { padding ->
         Column(
@@ -47,19 +53,18 @@ internal fun CourierRequestForm(
                     .fillMaxSize()
                     .padding(padding)
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(TindivoSpacing.screen),
             verticalArrangement = Arrangement.spacedBy(TindivoSpacing.section),
         ) {
             CourierEnd.entries.forEach { end -> PointSection(state, end, form, openSheet) }
             ItemSection(state.draft.item, form.onItem)
             PayerSection(state, form.onPayer)
-            OutlinedTextField(
+            TindivoField(
                 value = state.draft.note,
                 onValueChange = form.onNote,
-                label = { Text(stringResource(R.string.courier_note_label)) },
-                placeholder = { Text(stringResource(R.string.courier_note_hint)) },
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.courier_note_label),
+                placeholder = stringResource(R.string.courier_note_hint),
             )
             PrepaidCheck(checked = state.draft.prepaidConfirmed, onChange = form.onPrepaid)
             AllowedCheck(

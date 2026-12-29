@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.checkout
 
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.addresses.FakeLocationSource
 import com.tindivo.customer.feature.addresses.GeoPoint
 import com.tindivo.customer.feature.addresses.LocationReading

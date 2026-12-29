@@ -12,7 +12,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,11 +24,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import com.tindivo.core.designsystem.TindivoCard
+import com.tindivo.core.designsystem.TindivoChoiceRow
+import com.tindivo.core.designsystem.TindivoField
+import com.tindivo.core.designsystem.TindivoRowDivider
 import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSectionTitle
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
-import com.tindivo.customer.feature.checkout.ChoiceRow
 import com.tindivo.customer.ui.fields.NameField
 import com.tindivo.customer.ui.fields.PhoneField
 
@@ -75,11 +77,10 @@ internal fun PointSection(
                 }
             }
             if (point.located) {
-                OutlinedTextField(
+                TindivoField(
                     value = point.reference,
                     onValueChange = { form.onReference(end, it) },
-                    label = { Text(stringResource(R.string.courier_reference_label)) },
-                    modifier = Modifier.fillMaxWidth(),
+                    label = stringResource(R.string.courier_reference_label),
                 )
             } else {
                 TindivoSecondaryButton(
@@ -143,7 +144,7 @@ internal fun ItemSection(
     onItem: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
-        SectionTitle(stringResource(R.string.courier_item_title))
+        TindivoSectionTitle(stringResource(R.string.courier_item_title))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
             CATEGORIES.forEach { res ->
                 val label = stringResource(res)
@@ -156,11 +157,10 @@ internal fun ItemSection(
                 )
             }
         }
-        OutlinedTextField(
+        TindivoField(
             value = item,
             onValueChange = onItem,
-            placeholder = { Text(stringResource(R.string.courier_item_hint)) },
-            modifier = Modifier.fillMaxWidth(),
+            placeholder = stringResource(R.string.courier_item_hint),
         )
         Text(
             text = stringResource(R.string.courier_prohibited_info),
@@ -176,21 +176,20 @@ internal fun PayerSection(
     onPayer: (CourierPayer) -> Unit,
 ) {
     Column {
-        SectionTitle(stringResource(R.string.courier_payer_title))
-        ChoiceRow(
-            selected = state.draft.payer == CourierPayer.Origin,
-            enabled = true,
-            title = stringResource(R.string.courier_payer_origin),
-            hint = null,
-            onClick = { onPayer(CourierPayer.Origin) },
-        )
-        ChoiceRow(
-            selected = state.draft.payer == CourierPayer.Destination,
-            enabled = true,
-            title = stringResource(R.string.courier_payer_destination),
-            hint = null,
-            onClick = { onPayer(CourierPayer.Destination) },
-        )
+        TindivoSectionTitle(stringResource(R.string.courier_payer_title))
+        TindivoCard(modifier = Modifier.fillMaxWidth().padding(vertical = TindivoSpacing.item)) {
+            TindivoChoiceRow(
+                selected = state.draft.payer == CourierPayer.Origin,
+                title = stringResource(R.string.courier_payer_origin),
+                onClick = { onPayer(CourierPayer.Origin) },
+            )
+            TindivoRowDivider()
+            TindivoChoiceRow(
+                selected = state.draft.payer == CourierPayer.Destination,
+                title = stringResource(R.string.courier_payer_destination),
+                onClick = { onPayer(CourierPayer.Destination) },
+            )
+        }
         state.service?.let {
             Text(
                 text = stringResource(R.string.courier_payer_note, it.priceText),
@@ -247,14 +246,4 @@ private fun ConfirmRow(
         Checkbox(checked = checked, onCheckedChange = null)
         Text(text = text, style = MaterialTheme.typography.bodyMedium)
     }
-}
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.semantics { heading() },
-    )
 }

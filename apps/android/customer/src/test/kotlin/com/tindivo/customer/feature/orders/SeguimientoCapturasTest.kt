@@ -1,5 +1,10 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import com.tindivo.core.network.AppError
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
 import com.tindivo.customer.support.LETRA_GRANDE
 import com.tindivo.customer.support.PerfilCaptura
@@ -7,6 +12,7 @@ import com.tindivo.customer.support.QUALIFIERS_TABLET
 import com.tindivo.customer.support.QUALIFIERS_TELEFONO
 import org.junit.Test
 import org.robolectric.annotation.Config
+import java.io.IOException
 import java.util.UUID
 
 /** El reloj monótono fijo de las capturas: el plazo no avanza y la imagen no depende de la hora. */
@@ -53,6 +59,7 @@ internal abstract class SeguimientoCapturasBase(
             customerNotes = null,
             driver = null,
             appealViaSupport = false,
+            payMethod = PayMethod.Cash,
         )
 
     private val estados: Map<String, OrderDetailUi> =
@@ -84,6 +91,7 @@ internal abstract class SeguimientoCapturasBase(
                     total = "S/ 53.50",
                     totalPaid = true,
                     cash = null,
+                    payMethod = PayMethod.Prepaid,
                     address = null,
                     reference = null,
                     etaStage = EtaStage.ReadyForPickup,
@@ -93,6 +101,7 @@ internal abstract class SeguimientoCapturasBase(
                     phase = OrderPhase.Active(TrackingStep.OnTheWay),
                     headline = OrderHeadline.Progress(OrderHero.OnTheWay),
                     driver = DriverUi(name = "Luis Quispe", atDoor = false),
+                    customerNotes = "Toca el timbre dos veces",
                 ),
             "llego" to
                 base.copy(
@@ -116,8 +125,21 @@ internal abstract class SeguimientoCapturasBase(
                     total = "S/ 53.50",
                     totalPaid = true,
                     cash = null,
+                    payMethod = PayMethod.Prepaid,
                     address = null,
                     reference = null,
+                    etaStage = EtaStage.Finished,
+                ),
+            "comprobante_rechazado" to
+                base.copy(
+                    phase = OrderPhase.Cancelled("proof_rejected_final"),
+                    headline =
+                        OrderHeadline.Cancelled(
+                            CancelCopy.ProofRejected,
+                            alreadyPaid = true,
+                            mayHavePaid = true,
+                        ),
+                    appealViaSupport = true,
                     etaStage = EtaStage.Finished,
                 ),
             "cancelado" to
@@ -131,15 +153,61 @@ internal abstract class SeguimientoCapturasBase(
     protected fun seguimiento(
         estado: String,
         escalaDeFuente: Float = 1f,
-    ) = captura("seguimiento_$estado", escalaDeFuente = escalaDeFuente) {
+        onRate: (() -> Unit)? = null,
+    ) = captura("seguimiento_$estado", escalaDeFuente = escalaDeFuente) { Pantalla(estado, onRate) }
+
+    /** El resumen: el final de la misma pantalla, con el local y el código arriba. */
+    protected fun resumen(
+        estado: String,
+        escalaDeFuente: Float = 1f,
+    ) = captura(
+        "resumen_$estado",
+        escalaDeFuente = escalaDeFuente,
+        antes = { onNodeWithText("Ayuda con este pedido").performScrollTo() },
+    ) { Pantalla(estado) }
+
+    /** Lo que no es un pedido: cargando, sin conexión y un pedido ajeno. */
+    private fun sinPedido(
+        nombre: String,
+        state: OrderDetailUiState,
+    ) = captura("seguimiento_$nombre") {
+        OrderDetailScreen(state = state, onRetry = {}, onOpenLink = {}, onBack = {})
+    }
+
+    @Composable
+    private fun Pantalla(
+        estado: String,
+        onRate: (() -> Unit)? = null,
+    ) {
         OrderDetailScreen(
             state = OrderDetailUiState.Loaded(estados.getValue(estado)),
+            canRate = { onRate != null },
+            onRate = onRate ?: {},
             onRetry = {},
             onOpenLink = {},
             onBack = {},
             nanoClock = { ANCLA },
         )
     }
+
+    @Test
+    fun `resumen de un pedido en efectivo`() = resumen("en_camino")
+
+    @Test
+    fun `resumen de un recojo pagado`() = resumen("recojo_listo")
+
+    @Test
+    fun `SEG-02 comprobante rechazado del todo`() = seguimiento("comprobante_rechazado")
+
+    @Test
+    fun `cargando el pedido`() = sinPedido("cargando", OrderDetailUiState.Loading)
+
+    @Test
+    fun `no se pudo cargar el pedido`() =
+        sinPedido("sin_conexion", OrderDetailUiState.Failed(AppError.Network(IOException("sin red"))))
+
+    @Test
+    fun `el pedido no es de esta cuenta`() = sinPedido("ajeno", OrderDetailUiState.NotFound)
 
     @Test
     fun `SEG-01 esperando que el negocio acepte`() = seguimiento("esperando")
@@ -160,7 +228,7 @@ internal abstract class SeguimientoCapturasBase(
     fun `SEG-05 el motorizado llego`() = seguimiento("llego")
 
     @Test
-    fun `SEG-01 entregado`() = seguimiento("entregado")
+    fun `SEG-01 entregado`() = seguimiento("entregado", onRate = {})
 
     @Test
     fun `SEG-02 cancelado por el negocio`() = seguimiento("cancelado")
@@ -170,6 +238,12 @@ internal abstract class SeguimientoCapturasBase(
 internal class SeguimientoCapturasTelefonoTest : SeguimientoCapturasBase(PerfilCaptura.Telefono) {
     @Test
     fun `T-06 seguimiento con letra grande`() = seguimiento("en_camino", escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `T-06 resumen con letra grande`() = resumen("llego", escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `T-06 espera con letra grande`() = seguimiento("esperando", escalaDeFuente = LETRA_GRANDE)
 }
 
 @Config(qualifiers = QUALIFIERS_TABLET)

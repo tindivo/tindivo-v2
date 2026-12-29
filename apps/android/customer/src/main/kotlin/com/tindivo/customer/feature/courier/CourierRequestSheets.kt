@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import com.tindivo.core.designsystem.TindivoChoiceRow
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTextButton
@@ -29,7 +30,6 @@ import com.tindivo.customer.feature.addresses.GeoPoint
 import com.tindivo.customer.feature.addresses.isReferenceOk
 import com.tindivo.customer.feature.checkout.AddressSheet
 import com.tindivo.customer.feature.checkout.CheckoutSheetActions
-import com.tindivo.customer.feature.checkout.ChoiceRow
 import com.tindivo.customer.feature.checkout.PhoneSheet
 import com.tindivo.customer.feature.checkout.ProfileSheet
 import com.tindivo.customer.feature.checkout.SheetFrame
@@ -130,11 +130,11 @@ private fun ChoosePointSheet(
             }
             val noLocation = stringResource(R.string.courier_sheet_no_location)
             state.addresses.forEach { address ->
-                ChoiceRow(
+                TindivoChoiceRow(
                     selected = false,
                     enabled = address.hasLocation,
                     title = address.label,
-                    hint = if (address.hasLocation) address.line else noLocation,
+                    support = if (address.hasLocation) address.line else noLocation,
                     onClick = { onPickAddress(address.id) },
                 )
             }
@@ -145,11 +145,10 @@ private fun ChoosePointSheet(
             if (state.contacts.isNotEmpty()) {
                 SheetSubtitle(stringResource(R.string.courier_sheet_recent))
                 state.contacts.forEachIndexed { index, contact ->
-                    ChoiceRow(
+                    TindivoChoiceRow(
                         selected = false,
-                        enabled = true,
                         title = contact.name.ifBlank { contact.referenceText },
-                        hint = contact.referenceText.takeIf { contact.name.isNotBlank() },
+                        support = contact.referenceText.takeIf { contact.name.isNotBlank() },
                         onClick = { onPickContact(index) },
                     )
                 }
@@ -205,13 +204,12 @@ private fun PinSheet(
             verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight),
         ) {
             PinStatus(point = point, inside = inside)
-            OutlinedTextField(
+            TindivoField(
                 value = reference,
                 onValueChange = { reference = it.take(COURIER_REFERENCE_MAX) },
-                label = { Text(stringResource(R.string.courier_reference_label)) },
-                placeholder = { Text(stringResource(end.referencePlaceholder())) },
+                label = stringResource(R.string.courier_reference_label),
+                placeholder = stringResource(end.referencePlaceholder()),
                 supportingText = { Text(stringResource(R.string.courier_pin_hint)) },
-                modifier = Modifier.fillMaxWidth(),
             )
             TindivoPrimaryButton(
                 text = stringResource(end.confirmLabel()),

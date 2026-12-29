@@ -5,33 +5,32 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.NoticeTone
+import com.tindivo.core.designsystem.SoftTone
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoNotice
+import com.tindivo.core.designsystem.TindivoPrimaryButton
+import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSoftButton
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 
@@ -49,7 +48,7 @@ internal data class CancelSection(
 )
 
 /**
- * La fila de cancelar, justo debajo del titular, como enlace y no como botón grande (`TrackingCancelRow` de la web).
+ * Cancelar, justo debajo de la tarjeta del estado: un botón pequeño en rojo suave y hasta cuándo se puede, sin tarjeta.
  * Con [CancelOffer.ViaSupport] no hay botón: hubo dinero de por medio y se cancela escribiendo a soporte.
  */
 @Composable
@@ -65,45 +64,45 @@ internal fun CancelRow(
         }
 
         CancelOffer.ViaSupport -> {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.order_cancel_via_support),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+            CancelColumn {
+                CancelNote(stringResource(R.string.order_cancel_via_support))
                 SupportLink(link = supportLink, onOpenLink = onOpenLink)
             }
         }
 
         CancelOffer.PayOnDelivery, CancelOffer.Prepaid -> {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.order_cancel_row_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.order_cancel_row_sub),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TindivoTextButton(
-                        text = stringResource(R.string.order_cancel_action),
-                        onClick = section.actions.askToConfirm,
-                        enabled = !section.state.cancelling && !section.state.settled,
-                        destructive = true,
-                    )
-                }
+            CancelColumn {
+                TindivoSoftButton(
+                    text = stringResource(R.string.order_cancel_action),
+                    onClick = section.actions.askToConfirm,
+                    enabled = !section.state.cancelling && !section.state.settled,
+                    tone = SoftTone.Danger,
+                )
+                CancelNote(stringResource(R.string.order_cancel_row_sub))
             }
             if (section.state.confirming) CancelDialog(offer = offer, section = section)
         }
     }
+}
+
+@Composable
+private fun CancelColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.hairline),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+@Composable
+private fun CancelNote(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
 }
 
 /** «¿Cancelar tu pedido?». El aviso de dinero depende del método: el prepago aún no ha pagado nada. */
@@ -128,25 +127,20 @@ private fun CancelDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            val label = if (cancelling) R.string.order_cancel_confirming else R.string.order_cancel_confirm
+            TindivoTextButton(
+                text = stringResource(label),
                 onClick = section.actions.confirm,
                 enabled = !cancelling,
-                modifier = Modifier.heightIn(min = 48.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(
-                    stringResource(if (cancelling) R.string.order_cancel_confirming else R.string.order_cancel_confirm),
-                )
-            }
+                destructive = true,
+            )
         },
         dismissButton = {
-            TextButton(
+            TindivoTextButton(
+                text = stringResource(R.string.order_cancel_keep),
                 onClick = section.actions.dismiss,
                 enabled = !cancelling,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.order_cancel_keep))
-            }
+            )
         },
     )
 }
@@ -184,7 +178,7 @@ internal fun CancelProblemText(problem: CancelProblem) {
             is CancelProblem.NotCancellable -> problem.detail ?: stringResource(R.string.order_cancel_not_cancellable)
             CancelProblem.Generic -> stringResource(R.string.order_cancel_failed)
         }
-    Text(text = text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+    TindivoNotice(text = text, tone = NoticeTone.Danger)
 }
 
 /** «Ayuda con este pedido»: abre WhatsApp de soporte con el pedido en el mensaje (CUS-SUP-006). */
@@ -193,13 +187,15 @@ internal fun SupportLink(
     link: String?,
     onOpenLink: (String) -> Unit,
     @StringRes label: Int = R.string.order_help_with_order,
+    flush: Boolean = false,
 ) {
     if (link == null) return
-    TextButton(onClick = { onOpenLink(link) }, modifier = Modifier.heightIn(min = 48.dp)) {
-        Icon(TindivoIcons.Chat, contentDescription = null, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = stringResource(label))
-    }
+    TindivoTextButton(
+        text = stringResource(label),
+        onClick = { onOpenLink(link) },
+        icon = TindivoIcons.Chat,
+        flush = flush,
+    )
 }
 
 /**
@@ -214,29 +210,24 @@ internal fun CancelledBody(
     onBackToMenu: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = TindivoSpacing.tight, bottom = TindivoSpacing.section),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Mismo marco que los demás estados: tarjeta con su panel crema y, debajo, el titular.
-        TindivoCard(modifier = Modifier.fillMaxWidth()) {
+        TindivoCard(modifier = Modifier.fillMaxWidth().padding(bottom = TindivoSpacing.tight)) {
             CancelledPanel()
-            Column(modifier = Modifier.padding(16.dp)) { OrderHeadlineBlock(headline = order.headline) }
+            Column(modifier = Modifier.padding(TindivoSpacing.screen)) { OrderHeadlineBlock(headline = order.headline) }
         }
+        val backToMenu = stringResource(R.string.order_back_to_menu)
         if (order.appealViaSupport && supportLink != null) {
-            Button(
+            TindivoPrimaryButton(
+                text = stringResource(R.string.order_support_whatsapp),
                 onClick = { onOpenLink(supportLink) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(text = stringResource(R.string.order_support_whatsapp))
-            }
-        }
-        Button(
-            onClick = onBackToMenu,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-            Text(text = stringResource(R.string.order_back_to_menu))
+            )
+            TindivoSecondaryButton(text = backToMenu, onClick = onBackToMenu)
+        } else {
+            TindivoPrimaryButton(text = backToMenu, onClick = onBackToMenu)
         }
         if (!order.appealViaSupport) {
             // Cancelado por no pagar a tiempo: quien ya transfirió tiene que escribir, no pagar otro pedido.

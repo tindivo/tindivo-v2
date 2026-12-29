@@ -1,5 +1,7 @@
 package com.tindivo.customer.feature.checkout
 
+import com.tindivo.customer.feature.PayMethod
+
 /** Lo que el formulario del checkout le pide al [CheckoutViewModel]. En las pruebas de pantalla se arma a mano. */
 class CheckoutFormActions(
     val onSetMethod: (DeliveryChoice) -> Unit,

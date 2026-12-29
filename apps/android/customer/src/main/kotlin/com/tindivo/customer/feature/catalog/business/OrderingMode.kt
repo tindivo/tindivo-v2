@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.common.LIMA
+import com.tindivo.core.designsystem.TindivoSoftButton
 import com.tindivo.customer.R
 import com.tindivo.customer.support.rememberLinkOpener
 import java.time.Instant
@@ -130,9 +130,7 @@ internal fun ContactBar(whatsappNumber: String) {
                 }
             }
             tel?.let {
-                OutlinedButton(onClick = { openLink(it) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(text = stringResource(R.string.business_call))
-                }
+                TindivoSoftButton(text = stringResource(R.string.business_call), onClick = { openLink(it) })
             }
         }
     }

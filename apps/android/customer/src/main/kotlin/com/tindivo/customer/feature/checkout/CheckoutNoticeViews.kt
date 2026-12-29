@@ -1,13 +1,11 @@
 package com.tindivo.customer.feature.checkout
 
-import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,12 +13,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.ErrorState
+import com.tindivo.core.designsystem.NoticeTone
+import com.tindivo.core.designsystem.TindivoNotice
+import com.tindivo.core.designsystem.TindivoPrimaryButton
+import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSpacing
+import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 import com.tindivo.customer.support.CustomerNameViewModel
 import com.tindivo.customer.support.SupportViewModel
@@ -38,8 +47,11 @@ internal fun LoadFailedView(
     onRetry: () -> Unit,
 ) {
     CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.checkout_load_failed))
-        BigButton(R.string.checkout_retry, onRetry)
+        ErrorState(
+            title = stringResource(R.string.checkout_load_failed),
+            retryLabel = stringResource(R.string.checkout_retry),
+            onRetry = onRetry,
+        )
     }
 }
 
@@ -49,17 +61,17 @@ internal fun ProfileRequiredView(
     onComplete: () -> Unit,
 ) {
     CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.checkout_profile_title), style = MaterialTheme.typography.titleLarge)
-        Text(stringResource(R.string.checkout_profile_message))
-        BigButton(R.string.profile_complete, onComplete)
+        NoticeTitle(stringResource(R.string.checkout_profile_title))
+        NoticeText(stringResource(R.string.checkout_profile_message))
+        NoticeActions { TindivoPrimaryButton(stringResource(R.string.profile_complete), onComplete) }
     }
 }
 
 @Composable
 internal fun EmptyBagView(actions: CheckoutActions) {
     CheckoutFrame(actions.onBack) {
-        Text(stringResource(R.string.cart_empty), style = MaterialTheme.typography.titleMedium)
-        BigButton(R.string.cart_see_businesses, actions.onSeeBusinesses)
+        NoticeTitle(stringResource(R.string.cart_empty))
+        NoticeActions { TindivoPrimaryButton(stringResource(R.string.cart_see_businesses), actions.onSeeBusinesses) }
     }
 }
 
@@ -94,40 +106,30 @@ internal fun BlockedView(
         }
     CheckoutFrame(actions.onBack) {
         if (paymentBlockShortId != null) {
-            Text(stringResource(R.string.checkout_blocked_payment_title), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.checkout_blocked_payment_message, paymentBlockShortId))
+            NoticeTitle(stringResource(R.string.checkout_blocked_payment_title))
+            NoticeText(stringResource(R.string.checkout_blocked_payment_message, paymentBlockShortId))
         } else {
-            Text(stringResource(R.string.checkout_blocked_title), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.checkout_blocked_message))
+            NoticeTitle(stringResource(R.string.checkout_blocked_title))
+            NoticeText(stringResource(R.string.checkout_blocked_message))
         }
-        Text(stringResource(R.string.support_error_phrase))
-        state.blockedDetail?.let { Text(it) }
-        if (paymentBlockShortId == null) {
-            BigButton(R.string.checkout_blocked_whatsapp) { uriHandler.openSafely(helpLink) }
-        } else {
-            val searching = state.blockingOrder == BlockingOrder.Searching
-            Button(
-                onClick = onFindOrder,
-                enabled = !searching,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Text(
+        NoticeText(stringResource(R.string.support_error_phrase))
+        state.blockedDetail?.let { NoticeText(it) }
+        NoticeActions {
+            val whatsapp = stringResource(R.string.checkout_blocked_whatsapp)
+            if (paymentBlockShortId == null) {
+                TindivoPrimaryButton(text = whatsapp, onClick = { uriHandler.openSafely(helpLink) })
+            } else {
+                val searching = state.blockingOrder == BlockingOrder.Searching
+                val seeOrder =
                     if (searching) {
                         stringResource(R.string.checkout_blocked_finding_order)
                     } else {
                         stringResource(R.string.checkout_blocked_see_order, paymentBlockShortId)
-                    },
-                )
+                    }
+                TindivoPrimaryButton(text = seeOrder, onClick = onFindOrder, enabled = !searching)
+                TindivoSecondaryButton(text = whatsapp, onClick = { uriHandler.openSafely(helpLink) })
             }
-            OutlinedButton(
-                onClick = { uriHandler.openSafely(helpLink) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Text(stringResource(R.string.checkout_blocked_whatsapp))
-            }
-        }
-        TextButton(onClick = actions.onSeeBusinesses, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.checkout_blocked_home))
+            TindivoTextButton(text = stringResource(R.string.checkout_blocked_home), onClick = actions.onSeeBusinesses)
         }
     }
 }
@@ -154,37 +156,58 @@ internal fun ReconcileView(
     }
     CheckoutFrame(actions.onBack) {
         if (state.earlierOrderArrived) {
-            Text(stringResource(R.string.checkout_reconcile_arrived), style = MaterialTheme.typography.titleLarge)
+            NoticeTitle(stringResource(R.string.checkout_reconcile_arrived))
         } else {
-            Text(stringResource(R.string.checkout_reconcile_title), style = MaterialTheme.typography.titleLarge)
-            Text(stringResource(R.string.checkout_reconcile_message))
+            NoticeTitle(stringResource(R.string.checkout_reconcile_title))
+            NoticeText(stringResource(R.string.checkout_reconcile_message))
         }
-        state.message?.let { Text(text = it.text(), color = MaterialTheme.colorScheme.error) }
-        OutlinedButton(
-            onClick = {
-                form.onOrdersOpened()
-                actions.onOpenOrders()
-            },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.checkout_reconcile_orders))
-        }
-        Button(
-            onClick = { if (takesTaps) form.onAcknowledge() },
-            enabled = state.canOrderAnother,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(stringResource(R.string.checkout_reconcile_continue))
+        state.message?.let { TindivoNotice(text = it.text(), tone = NoticeTone.Danger) }
+        // Primero lo que no arriesga nada: mirar «Mis pedidos». Hacer otro es la segunda opción.
+        NoticeActions {
+            TindivoPrimaryButton(
+                text = stringResource(R.string.checkout_reconcile_orders),
+                onClick = {
+                    form.onOrdersOpened()
+                    actions.onOpenOrders()
+                },
+            )
+            TindivoSecondaryButton(
+                text = stringResource(R.string.checkout_reconcile_continue),
+                onClick = { if (takesTaps) form.onAcknowledge() },
+                enabled = state.canOrderAnother,
+            )
         }
     }
 }
 
 @Composable
-private fun BigButton(
-    @StringRes textRes: Int,
-    onClick: () -> Unit,
-) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(stringResource(textRes))
+private fun NoticeTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineSmall,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun NoticeText(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+}
+
+/** Los botones de un aviso, separados del texto: el principal de 56 dp y, si hay, el secundario de 48. */
+@Composable
+private fun NoticeActions(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = TindivoSpacing.screen),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        content()
     }
 }

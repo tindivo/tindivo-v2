@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.checkout
 import com.tindivo.core.network.ApiErrorCode
 import com.tindivo.core.network.AppError
 import com.tindivo.core.network.generated.model.GetCustomerProfile200ResponseData
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.cart.Cart
 import java.math.BigDecimal
 import java.time.Instant

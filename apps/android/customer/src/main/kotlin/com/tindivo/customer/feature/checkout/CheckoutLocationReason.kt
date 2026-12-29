@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
+import com.tindivo.customer.feature.PayMethod
 
 /**
  * ¿De la ubicación depende que pueda pagar al recibir? Solo a esa persona se le dice que la comparta (Jesús,
@@ -81,8 +82,9 @@ internal fun ConfirmLocationReason(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Decorativo: el texto de al lado ya lo dice todo.
-        Icon(imageVector = TindivoIcons.Place, contentDescription = null, modifier = Modifier.size(16.dp))
-        Text(text = stringResource(text), style = MaterialTheme.typography.bodySmall)
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(TindivoIcons.Place, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+        Text(text = stringResource(text), style = MaterialTheme.typography.bodySmall, color = color)
     }
 }
 

@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -80,8 +82,15 @@ internal fun StoreDetailScreen(
     onBuy: (StoreBuyAction) -> Unit,
 ) {
     val loaded = state as? StoreDetailUiState.Loaded
+    val list = rememberLazyListState()
     Scaffold(
-        topBar = { StoreTopBar(title = stringResource(R.string.store_title), onBack = nav.onBack) },
+        topBar = {
+            StoreTopBar(
+                title = stringResource(R.string.store_title),
+                onBack = nav.onBack,
+                scrolled = list.canScrollBackward,
+            )
+        },
         bottomBar = { loaded?.let { StoreBuyBar(it.detail.buyAction, onBuy) } },
     ) { padding ->
         val modifier = Modifier.fillMaxSize().padding(padding)
@@ -111,7 +120,7 @@ internal fun StoreDetailScreen(
             }
 
             is StoreDetailUiState.Loaded -> {
-                StoreDetailBody(state.detail, nav.onOpenProduct, modifier)
+                StoreDetailBody(state.detail, nav.onOpenProduct, list, modifier)
             }
         }
     }
@@ -121,9 +130,10 @@ internal fun StoreDetailScreen(
 private fun StoreDetailBody(
     detail: StoreDetailUi,
     onOpenProduct: (String) -> Unit,
+    list: LazyListState,
     modifier: Modifier,
 ) {
-    LazyColumn(modifier = modifier, contentPadding = PaddingValues(bottom = TindivoSpacing.section)) {
+    LazyColumn(state = list, modifier = modifier, contentPadding = PaddingValues(bottom = TindivoSpacing.section)) {
         item { StoreGallery(images = detail.images, title = detail.title, badge = detail.badge) }
         item {
             Column(

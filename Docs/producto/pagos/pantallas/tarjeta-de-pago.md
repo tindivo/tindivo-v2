@@ -27,11 +27,14 @@ La tarjeta vive dentro del seguimiento; no es una pantalla aparte. Qué ofrece d
 
 ## Contenido, de arriba abajo
 
+Android, 2026-12-29: el monto va en grande («Transfiere exacto»), y el número, el pago y la captura son los pasos 1, 2 y 3, sin recuadros.
+«Copiar», «Copiar monto» y «Ver QR» son botones suaves; «Subir captura» es secundario y el único principal es «Enviar comprobante».
+
 1. **Título:** «Paga a [NEGOCIO]» y debajo «Con Yape o Plin», con los logos (CUS-PAY-017).
 2. **Monto:** «Total S/ [TOTAL]» grande, el del pedido.
 3. **Cuenta de cobro:** el número del negocio, «Titular: [nombre]» y «Copiar» (cambia a «Copiado» con check durante 2 s) (CUS-PAY-011).
 4. **QR:** «Ver QR» abre una hoja inferior con el código grande. Si la cuenta no tiene QR: «Esta cuenta no tiene QR: transfiere al número desde tu billetera.» (CUS-PAY-013).
-5. **Acción:** «Subir captura» (botón primario). Antes de enviarla, el aviso de que el restaurante y el motorizado asignado podrán verla y de que solo el restaurante confirma el pago (CUS-PAY-015).
+5. **Acción:** «Subir captura» (en Android, secundario: el principal es «Enviar comprobante»). Antes de enviarla, el aviso de que el restaurante y el motorizado asignado podrán verla y de que solo el restaurante confirma el pago (CUS-PAY-015).
 6. **Solo el confiable:** «Pagaré al motorizado al llegar» (el texto está pendiente de Jesús, PG-4; mientras, rige este).
 7. **Ayuda:** «Ayuda con este pedido», para cualquier incidencia de pago (CUS-PAY-016).
 

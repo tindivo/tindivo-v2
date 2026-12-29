@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.checkout
 
+import com.tindivo.customer.feature.PayMethod
 import java.math.BigDecimal
 
 enum class CheckoutPhase {

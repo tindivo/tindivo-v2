@@ -3,7 +3,10 @@ package com.tindivo.customer.feature.checkout
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.hasScrollToKeyAction
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
 import com.tindivo.customer.support.LETRA_GRANDE
 import com.tindivo.customer.support.PerfilCaptura
@@ -21,7 +24,7 @@ import java.math.BigDecimal
 abstract class CheckoutCapturasDatos(
     perfil: PerfilCaptura,
 ) : CapturaV31(perfil) {
-    private val casa =
+    protected val casa =
         AddressUi(
             id = "a",
             label = "Casa",
@@ -151,8 +154,9 @@ abstract class CheckoutCapturasDatos(
         nombre: String,
         estado: CheckoutUiState,
         escalaDeFuente: Float = 1f,
+        conVentanas: Boolean = false,
         antes: ComposeContentTestRule.() -> Unit = {},
-    ) = captura("checkout_$nombre", escalaDeFuente = escalaDeFuente, antes = antes) {
+    ) = captura("checkout_$nombre", escalaDeFuente = escalaDeFuente, conVentanas = conVentanas, antes = antes) {
         CompositionLocalProvider(
             LocalSupportNumber provides "51900000000",
             LocalAccountName provides "María Quispe",
@@ -214,6 +218,61 @@ abstract class CheckoutCapturasBase(
 class CheckoutCapturasTelefonoTest : CheckoutCapturasBase(PerfilCaptura.Telefono) {
     @Test
     fun `T-06 checkout con letra grande`() = checkout("delivery", delivery, escalaDeFuente = LETRA_GRANDE)
+
+    @Test
+    fun `resumen con el detalle abierto`() =
+        checkout("detalle_abierto", delivery, antes = { onNodeWithText("Tu pedido").performClick() })
+
+    @Test
+    fun `importes con el envio gratis`() =
+        checkout(
+            "envio_gratis",
+            delivery.copy(
+                quote =
+                    cotizacion(envio = "0.00", total = "53.50", opciones = delivery.quote?.options.orEmpty())
+                        .copy(nominalDeliveryFee = BigDecimal("4.00"), freeDelivery = true, freeReason = "launch"),
+            ),
+            antes = { onNode(hasScrollToKeyAction()).performScrollToKey("totals") },
+        )
+
+    @Test
+    fun `sin direccion ni celular`() =
+        checkout(
+            "faltan_datos",
+            delivery.copy(addresses = emptyList(), selectedAddressId = null, phone = null, phoneVerified = false),
+        )
+
+    @Test
+    fun `direccion incompleta y aviso de que algo se agoto`() =
+        checkout(
+            "agotado",
+            delivery.copy(
+                addresses = listOf(casa.copy(line = null, reference = "")),
+                message = CheckoutMessage.ItemUnavailable,
+            ),
+        )
+
+    @Test
+    fun `hoja para elegir direccion`() =
+        checkout(
+            "hoja_direcciones",
+            delivery.copy(
+                addresses =
+                    listOf(casa, casa.copy(id = "b", label = "Trabajo", line = "Av. Grau 310", isDefault = false)),
+                sheet = CheckoutSheet.ChooseAddress,
+            ),
+            conVentanas = true,
+        )
+
+    @Test
+    fun `cargando el checkout`() = checkout("cargando", delivery.copy(phase = CheckoutPhase.Loading))
+
+    @Test
+    fun `no se pudo cargar el checkout`() = checkout("sin_conexion", delivery.copy(phase = CheckoutPhase.LoadFailed))
+
+    @Test
+    fun `no consta si el pedido anterior llego`() =
+        checkout("pedido_anterior_en_duda", delivery.copy(phase = CheckoutPhase.Reconcile))
 }
 
 /** El teléfono angosto: qué se ve de «¿Cómo pagas?» sin bajar y el detalle de la ubicación en la sección de pago. */

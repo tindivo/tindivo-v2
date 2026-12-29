@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoPrimaryButton
+import com.tindivo.core.designsystem.TindivoRowSupport
+import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.NumberedStep
@@ -47,18 +49,15 @@ internal fun ProofPicker(
     val problem = failure?.takeUnless { use.alreadySays(it) }
     PickerFrame(use = use) {
         if (photo == null) {
-            TindivoPrimaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
-            Text(
-                text = stringResource(R.string.prepay_upload_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // Elegir la foto es el paso previo; el botón de la acción es «Enviar comprobante».
+            TindivoSecondaryButton(text = stringResource(R.string.prepay_upload), onClick = pick)
+            TindivoRowSupport(stringResource(R.string.prepay_upload_hint))
         } else if (use == ProofPickerUse.Retry) {
             SmallProof(photo = photo, problem = problem, onChange = pick)
         } else {
             // «Cambiar» es una salida, no la acción: texto bajo la imagen, sin competir con «Enviar comprobante».
             ProofPreview(photo = photo, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
-            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick)
+            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = pick, flush = true)
         }
         // Reintentar la misma foto: el aviso ya se leyó encima del botón, así que va debajo y «Reintentar» queda a la vista.
         val resending = use == ProofPickerUse.Retry && failure != null
@@ -76,11 +75,7 @@ internal fun ProofPicker(
         }
         if (resending) ProofNotice()
         if (photo == null) {
-            Text(
-                text = stringResource(R.string.prepay_send_needs_photo),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            TindivoRowSupport(stringResource(R.string.prepay_send_needs_photo))
         }
     }
 }
@@ -88,11 +83,7 @@ internal fun ProofPicker(
 /** Quién verá la captura (CUS-PAY-015): encima de «Enviar comprobante» (CA-PAY-P8). */
 @Composable
 private fun ProofNotice() {
-    Text(
-        text = stringResource(R.string.prepay_proof_notice),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    TindivoRowSupport(stringResource(R.string.prepay_proof_notice))
 }
 
 /** La foto que no llegó, pequeña, con el motivo y «Cambiar» al lado. */
@@ -103,10 +94,10 @@ private fun SmallProof(
     onChange: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ProofPreview(photo = photo, modifier = Modifier.size(72.dp))
+        ProofPreview(photo = photo, modifier = Modifier.size(72.dp), contentScale = ContentScale.Crop)
         Column {
             if (problem != null) SendFailure(problem = problem)
-            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = onChange)
+            TindivoTextButton(text = stringResource(R.string.prepay_change), onClick = onChange, flush = true)
         }
     }
 }
@@ -122,7 +113,7 @@ internal fun SendingProof(photo: String?) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
             PrepayHeading(stringResource(R.string.prepay_sending))
         }
-        Text(text = stringResource(R.string.prepay_sending_stay), style = MaterialTheme.typography.bodyLarge)
+        TindivoRowSupport(stringResource(R.string.prepay_sending_stay))
     }
     if (photo != null) ProofPreview(photo = photo, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
 }
@@ -131,11 +122,12 @@ internal fun SendingProof(photo: String?) {
 private fun ProofPreview(
     photo: String,
     modifier: Modifier,
+    contentScale: ContentScale = ContentScale.Fit,
 ) {
     AsyncImage(
         model = photo,
         contentDescription = stringResource(R.string.prepay_preview_description),
-        contentScale = ContentScale.Fit,
+        contentScale = contentScale,
         modifier = modifier.clip(RoundedCornerShape(12.dp)),
     )
 }
@@ -176,14 +168,14 @@ private fun PickerFrame(
     when (use) {
         ProofPickerUse.Step -> {
             NumberedStep(number = 3) {
-                Text(text = stringResource(R.string.prepay_step_upload), style = MaterialTheme.typography.titleMedium)
+                StepTitle(stringResource(R.string.prepay_step_upload))
                 content()
             }
         }
 
         ProofPickerUse.AlreadyPaid -> {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = stringResource(R.string.prepay_already_paid), style = MaterialTheme.typography.titleMedium)
+                StepTitle(stringResource(R.string.prepay_already_paid))
                 content()
             }
         }

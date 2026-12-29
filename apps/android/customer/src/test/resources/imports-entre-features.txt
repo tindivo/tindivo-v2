@@ -92,13 +92,11 @@ courier/CourierMapping.kt -> cart.formatSoles
 courier/CourierMapping.kt -> cart.menuPriceOrNull
 courier/CourierMapping.kt -> orders.apiInstantOrNull
 courier/CourierMapping.kt -> orders.apiMoneyTextOrNull
-courier/CourierRequestSections.kt -> checkout.ChoiceRow
 courier/CourierRequestSheets.kt -> addresses.AddressMap
 courier/CourierRequestSheets.kt -> addresses.GeoPoint
 courier/CourierRequestSheets.kt -> addresses.isReferenceOk
 courier/CourierRequestSheets.kt -> checkout.AddressSheet
 courier/CourierRequestSheets.kt -> checkout.CheckoutSheetActions
-courier/CourierRequestSheets.kt -> checkout.ChoiceRow
 courier/CourierRequestSheets.kt -> checkout.PhoneSheet
 courier/CourierRequestSheets.kt -> checkout.ProfileSheet
 courier/CourierRequestSheets.kt -> checkout.SheetFrame

@@ -98,14 +98,14 @@ class BagContinueUiTest {
 
     @Test
     fun `con un plato agotado el boton sigue activo, dice que hacer y baja hasta el primero marcado`() {
-        showIssues(null, null, null, null, LineIssue.SoldOut, LineIssue.SoldOut)
-        composeRule.onNodeWithText("Plato 5").assertIsNotDisplayed()
+        showIssues(null, null, null, null, null, null, LineIssue.SoldOut, LineIssue.SoldOut)
+        composeRule.onNodeWithText("Plato 7").assertIsNotDisplayed()
 
         button(QUITA_LO_AGOTADO).assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Plato 5").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Quitar Plato 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Plato 7").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Quitar Plato 7").assertIsDisplayed()
         assertEquals("No se avanza ni se quita nada por la persona", 0, checkouts + bagTouched + seeBusinesses)
     }
 
@@ -123,7 +123,7 @@ class BagContinueUiTest {
 
     @Test
     fun `si la causa no es un agotado, el boton no dice agotado y lleva igual a la linea`() {
-        showIssues(null, null, null, null, LineIssue.PriceChanged)
+        showIssues(null, null, null, null, null, null, LineIssue.PriceChanged)
 
         composeRule.onAllNodesWithContentDescription(QUITA_LO_AGOTADO).assertCountEquals(0)
         button(REVISA_TU_BOLSA).assertIsEnabled().performClick()
@@ -143,7 +143,7 @@ class BagContinueUiTest {
 
     @Test
     fun `con un precio que no se puede mostrar el boton lleva a esa linea y no avanza`() {
-        showIssues(null, null, null, null, LineIssue.PriceUnavailable, gate = ContinueGate.UnreadableAmount)
+        showIssues(null, null, null, null, null, null, LineIssue.PriceUnavailable, gate = ContinueGate.UnreadableAmount)
 
         button("$REVISA_TU_BOLSA, Precio no disponible").assertIsEnabled().performClick()
         composeRule.waitForIdle()
@@ -230,7 +230,7 @@ class BagContinueUiTest {
         const val SATURDAY = 5
 
         /** «Vaciar», al final de la lista. */
-        const val LAST_ITEM = 4
+        const val LAST_ITEM = 2
         val MONDAY_NOON: Instant = Instant.parse("2026-10-26T17:00:00Z")
     }
 }

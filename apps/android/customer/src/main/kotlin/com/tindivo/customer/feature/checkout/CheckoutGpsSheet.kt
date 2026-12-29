@@ -40,6 +40,7 @@ internal fun GpsBlockSheet(
                     Text(
                         text = stringResource(R.string.checkout_gps_after_retry),
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 }

@@ -390,9 +390,8 @@
     <string name="order_cancel_generic_body">Tu pedido fue cancelado. Si tienes dudas, escríbenos por WhatsApp.</string>
 
     <!-- Cancelar desde el detalle: los textos de tracking-cancel-row.tsx de la web. -->
-    <string name="order_cancel_row_title">Estamos confirmando tu pedido</string>
-    <string name="order_cancel_row_sub">Hasta entonces puedes cancelar sin costo</string>
-    <string name="order_cancel_action">Cancelar</string>
+    <string name="order_cancel_row_sub">Hasta que confirmemos tu pedido puedes cancelarlo sin costo</string>
+    <string name="order_cancel_action">Cancelar pedido</string>
     <string name="order_cancel_dialog_title">¿Cancelar tu pedido?</string>
     <string name="order_cancel_dialog_body_prepaid">Esta acción no se puede deshacer. Todavía no has pagado nada, así que no se te cobrará.</string>
     <string name="order_cancel_dialog_body_on_delivery">Esta acción no se puede deshacer. No se te cobrará nada.</string>
@@ -429,10 +428,8 @@
     <string name="order_wait_title">Esperando que el restaurante acepte</string>
     <string name="order_wait_title_validation">El restaurante está revisando tu pedido</string>
     <string name="order_wait_title_proof">El restaurante está revisando tu pago</string>
-    <string name="order_wait_respond">Responde en hasta %1$d min</string>
+    <string name="order_wait_total">de %1$d min</string>
     <string name="order_wait_left">Quedan %1$s</string>
-    <string name="order_wait_note_call">Puede que te llamen al %1$s para confirmarlo.</string>
-    <string name="order_wait_note_call_no_phone">Puede que te llamen para confirmarlo.</string>
     <string name="order_wait_note_cancel_free">Si no responde a tiempo, el pedido se cancela solo y no pagas nada.</string>
     <string name="order_wait_note_cancel">Si no responde a tiempo, el pedido se cancela solo.</string>
     <string name="order_wait_note_pay_later">Todavía no pagues: el número te aparece aquí cuando acepte.</string>
@@ -450,16 +447,16 @@
     <string name="order_driver_arrived_title">%1$s llegó</string>
     <string name="order_driver_arrived_anonymous">Tu pedido llegó</string>
     <string name="order_driver_arrived_sub">Sal a recibir tu pedido</string>
-    <string name="order_delivery_fee">Delivery</string>
+    <string name="order_delivery_fee">Envío</string>
     <string name="order_total">Total</string>
     <string name="order_total_paid">Total pagado</string>
-    <string name="order_pays_with">Pagas con</string>
-    <string name="order_change">vuelto %1$s</string>
-    <string name="order_change_exact">importe exacto</string>
-    <string name="order_address">Dirección</string>
-    <string name="order_reference">Referencia</string>
+    <string name="order_title">Tu pedido</string>
+    <string name="order_payment_title">Pago</string>
+    <string name="order_payment_method">Método de pago</string>
+    <string name="order_cash_change">Pagas con %1$s · vuelto %2$s</string>
+    <string name="order_cash_exact">Pagas con %1$s · importe exacto</string>
     <string name="order_customer_note">Nota</string>
-    <string name="order_quantity_name">%1$d× %2$s</string>
+    <string name="order_option_extra">%1$s · %2$s</string>
 
     <string name="update_title">Actualiza la app</string>
     <string name="update_message">Hay una versión nueva de Tindivo y necesitas instalarla para seguir usando la app.</string>
@@ -544,7 +541,6 @@
     <string name="checkout_contact_title">Contacto</string>
     <string name="checkout_name_label">Tu nombre</string>
     <string name="checkout_name_missing">Agrega tu nombre</string>
-    <string name="checkout_phone">Celular: %1$s</string>
     <string name="checkout_phone_missing">Sin teléfono verificado</string>
     <string name="checkout_phone_verify">Verificar celular</string>
     <string name="checkout_note_label">Nota para el motorizado · opcional</string>
@@ -585,9 +581,9 @@
     <string name="checkout_cash_change_too_high">Con %1$s el vuelto sería %2$s, y esta noche hay hasta %3$s. Paga con %4$s o menos, o elige Yape o Plin.</string>
 
     <string name="checkout_totals_subtotal">Subtotal</string>
-    <string name="checkout_totals_delivery">Delivery</string>
+    <string name="checkout_totals_delivery">Envío</string>
     <string name="checkout_totals_far">(zona lejana)</string>
-    <string name="checkout_totals_free">GRATIS</string>
+    <string name="checkout_totals_free">Gratis</string>
     <string name="checkout_totals_total">Total</string>
     <string name="checkout_promo_launch">Promo de lanzamiento: tu envío va por nuestra cuenta.</string>
     <string name="checkout_promo_dish">Promo: el envío de este pedido va por nuestra cuenta.</string>
@@ -789,6 +785,7 @@
     <string name="prepay_hide_qr">Ocultar QR</string>
     <string name="prepay_copy_amount_description">Copiar el monto %1$s</string>
     <string name="prepay_copy">Copiar</string>
+    <string name="prepay_copy_amount">Copiar monto</string>
     <string name="prepay_copied">Copiado</string>
     <string name="prepay_copy_description">Copiar el número %1$s</string>
     <string name="prepay_qr_description">Código QR de %1$s. Toca para agrandarlo.</string>

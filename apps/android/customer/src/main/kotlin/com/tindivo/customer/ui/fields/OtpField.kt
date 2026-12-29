@@ -1,6 +1,5 @@
 package com.tindivo.customer.ui.fields
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +40,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.TindivoBorder
 
 /** Dígitos del código que llega por SMS. */
 internal const val OTP_LENGTH = 6
@@ -136,13 +136,13 @@ private fun RowScope.OtpCell(
     val scheme = MaterialTheme.colorScheme
     val border =
         when {
-            isError -> BorderStroke(2.dp, scheme.error)
-            active -> BorderStroke(2.dp, scheme.primary)
-            else -> BorderStroke(1.dp, scheme.outline)
+            isError -> TindivoBorder.error
+            active -> TindivoBorder.focused
+            else -> TindivoBorder.subtle
         }
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = scheme.surfaceContainerLowest,
+        color = scheme.surfaceVariant,
         border = border,
         modifier = Modifier.weight(1f, fill = false).widthIn(min = 40.dp, max = 52.dp).height(FieldHeight),
     ) {

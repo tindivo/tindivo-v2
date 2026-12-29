@@ -1,13 +1,12 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,7 +17,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
+import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.network.AppError
 import com.tindivo.customer.R
 
@@ -30,31 +31,27 @@ internal fun OrdersLoading() {
     }
 }
 
+@StringRes
+internal fun AppError.messageRes(): Int =
+    if (this is AppError.Network) R.string.error_network else R.string.error_generic
+
 /** El mensaje de error y, si [onRetry] no es `null`, el botón para volver a intentar. */
 @Composable
 internal fun OrdersFailure(
     error: AppError,
     onRetry: (() -> Unit)?,
 ) {
-    val message =
-        if (error is AppError.Network) {
-            stringResource(
-                R.string.error_network,
-            )
-        } else {
-            stringResource(R.string.error_generic)
-        }
-    Column(modifier = Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = message, style = MaterialTheme.typography.bodyLarge)
-        if (onRetry != null) {
-            Button(
-                onClick = onRetry,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(text = stringResource(R.string.orders_retry))
-            }
-        }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = TindivoSpacing.section),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.screen),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(error.messageRes()),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
+        if (onRetry != null) TindivoSecondaryButton(text = stringResource(R.string.orders_retry), onClick = onRetry)
     }
 }
 

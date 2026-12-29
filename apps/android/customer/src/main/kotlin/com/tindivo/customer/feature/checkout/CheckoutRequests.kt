@@ -6,6 +6,7 @@ import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.core.network.generated.model.CreateOrderRequestItemsInner
 import com.tindivo.core.network.generated.model.QuoteCheckoutRequest
 import com.tindivo.core.network.generated.model.QuoteCheckoutRequestItemsInner
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.cart.Cart
 import java.math.BigDecimal
 import java.math.RoundingMode

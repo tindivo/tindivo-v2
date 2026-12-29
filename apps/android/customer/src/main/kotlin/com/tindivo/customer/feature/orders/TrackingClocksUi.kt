@@ -3,15 +3,12 @@ package com.tindivo.customer.feature.orders
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -20,9 +17,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoRowSupport
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -63,7 +59,7 @@ private enum class WaitPhase { Counting, Urgent, Overdue }
 
 /**
  * La espera con su sujeto, su plazo y lo que pasa si vence (CUS-TRK-005, CUS-TRK-019, tabla de Fable del 2026-12-08):
- * título, «Responde en hasta N min», «Quedan m:ss» y la nota de qué pasa si no responde. El reloj va anclado al reloj
+ * título, «Quedan m:ss» en grande con «de N min» al lado, y una sola línea con qué pasa si no responde. El reloj va anclado al reloj
  * monótono ([nanoClock]): la hora del aparato no lo mueve. Rojo en el último tercio y, al vencer, «Confirmando…».
  *
  * Accesibilidad: el reloj no es región viva segundo a segundo. El título es la región viva y su descripción cambia solo
@@ -73,7 +69,6 @@ private enum class WaitPhase { Counting, Urgent, Overdue }
 internal fun WaitBlock(
     wait: CurrentWait,
     copy: WaitCopy,
-    customerPhone: String?,
     nanoClock: () -> Long = ::monotonicNanos,
 ) {
     val nowNanos = rememberNanos(wait, nanoClock) { waitClockOf(wait, it) !is AcceptanceClock.Overdue }.value
@@ -84,7 +79,6 @@ internal fun WaitBlock(
             (clock as AcceptanceClock.Running).urgent -> WaitPhase.Urgent
             else -> WaitPhase.Counting
         }
-    val phone = waitPhoneOf(customerPhone)
     val title = stringResource(copy.title)
     val left =
         (clock as? AcceptanceClock.Running)?.let {
@@ -100,11 +94,10 @@ internal fun WaitBlock(
             WaitPhase.Urgent -> atUrgent
             WaitPhase.Overdue -> atOverdue
         }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineSmall,
             modifier =
                 Modifier.semantics {
                     heading()
@@ -112,39 +105,43 @@ internal fun WaitBlock(
                     contentDescription = announcement
                 },
         )
-        // Un plazo que el servidor ya da por vencido (0 min o menos) no dice «Responde en hasta 0 min».
-        if (wait.totalMinutes > 0) {
-            Text(
-                text = stringResource(R.string.order_wait_respond, wait.totalMinutes),
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
         when (clock) {
             is AcceptanceClock.Running -> {
-                Text(
-                    text = left.orEmpty(),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (clock.urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                )
+                TimeLeft(left = left.orEmpty(), totalMinutes = wait.totalMinutes, urgent = clock.urgent)
             }
 
             AcceptanceClock.Overdue -> {
-                Text(text = stringResource(R.string.order_wait_confirming), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = stringResource(R.string.order_wait_confirming),
+                    style = MaterialTheme.typography.displaySmall,
+                )
             }
         }
-        for (note in copy.notes) {
-            val shown = if (note.usesPhone && phone == null) note.withoutPhone() else note
-            Text(
-                text =
-                    if (shown.usesPhone) {
-                        stringResource(shown.res, phone.orEmpty())
-                    } else {
-                        stringResource(shown.res)
-                    },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        copy.note?.let { TindivoRowSupport(stringResource(it)) }
+    }
+}
+
+/** La cifra de la espera: lo que queda, grande, y de cuánto, al lado. Roja en el último tercio. */
+@Composable
+private fun TimeLeft(
+    left: String,
+    totalMinutes: Int,
+    urgent: Boolean,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
+        Text(
+            text = left,
+            style = MaterialTheme.typography.displaySmall,
+            color = if (urgent) scheme.error else scheme.onSurface,
+            modifier = Modifier.alignByBaseline(),
+        )
+        Text(
+            text = stringResource(R.string.order_wait_total, totalMinutes),
+            style = MaterialTheme.typography.bodyLarge,
+            color = scheme.onSurfaceVariant,
+            modifier = Modifier.alignByBaseline(),
+        )
     }
 }
 
@@ -154,6 +151,8 @@ internal fun EtaLine(order: OrderDetailUi) {
     val now = rememberNow(active = order.etaStage != EtaStage.Finished).value
     val atDoor = order.driver?.atDoor == true
     val eta = etaOf(order.etaStage, order.isPickup, atDoor, order.estimatedReadyAt, order.travel, now) ?: return
+    // «Listo para recoger» ya lo dice el titular.
+    if (eta == EtaView.Ready && order.isPickup) return
     val text =
         when (eta) {
             EtaView.Ready -> stringResource(R.string.order_eta_ready)
@@ -161,15 +160,7 @@ internal fun EtaLine(order: OrderDetailUi) {
             is EtaView.Single -> stringResource(R.string.order_eta_single, eta.minutes)
             is EtaView.Range -> stringResource(R.string.order_eta_range, eta.min, eta.max)
         }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(
-            TindivoIcons.Schedule,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(text = text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-    }
+    Text(text = text, style = MaterialTheme.typography.titleLarge)
 }
 
 /** Mientras [keepOn], la pantalla no se apaga (CUS-TRK-012); al salir o al terminar el pedido, vuelve a lo normal. */

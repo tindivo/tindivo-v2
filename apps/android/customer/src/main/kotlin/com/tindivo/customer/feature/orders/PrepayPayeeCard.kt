@@ -4,19 +4,15 @@ import android.content.ClipData
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,113 +32,82 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.tindivo.core.designsystem.TindivoRowSupport
+import com.tindivo.core.designsystem.TindivoSoftButton
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.NumberedStep
 import kotlinx.coroutines.launch
 
 /**
- * Los pasos 1 y 2 del pago: «Copia el número» y «Paga S/ X en Yape». [amount] es el total del servidor ya con «S/»;
- * el monto también se copia, para no teclearlo. El QR queda plegado tras «Ver QR».
+ * Cuánto se paga, en grande, y los pasos 1 y 2: «Copia el número» y «Paga S/ X en Yape». [amount] es el total del
+ * servidor ya con «S/»; el monto también se copia, para no teclearlo. El QR queda plegado tras «Ver QR».
  */
 @Composable
 internal fun PrepayPayeeCard(
     amount: String,
     payee: PrepayPayee,
+    modifier: Modifier = Modifier,
 ) {
     val walletName = stringResource(payee.wallet.nameRes())
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(TindivoSpacing.section)) {
+        Column {
+            TindivoRowSupport(stringResource(R.string.prepay_amount_label))
+            Text(text = amount, style = MaterialTheme.typography.displaySmall)
+        }
         NumberedStep(number = 1) {
-            Text(text = stringResource(R.string.prepay_step_copy), style = MaterialTheme.typography.titleMedium)
-            AccountBox(payee = payee, walletName = walletName)
+            StepTitle(stringResource(R.string.prepay_step_copy))
+            Account(payee = payee, walletName = walletName)
         }
         NumberedStep(number = 2) {
-            Text(
-                text = stringResource(R.string.prepay_step_pay, amount, walletName),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            AmountBox(amount = amount)
-            QrToggle(qr = payee.qrUrl, walletName = walletName)
+            StepTitle(stringResource(R.string.prepay_step_pay, amount, walletName))
+            QrToggle(qr = payee.qrUrl, walletName = walletName) {
+                CopyButton(
+                    label = stringResource(R.string.prepay_copy_amount),
+                    text = amountToCopy(amount),
+                    description = stringResource(R.string.prepay_copy_amount_description, amount),
+                )
+            }
         }
     }
 }
 
+/** El título de un paso para pagar: 16/22. */
 @Composable
-private fun AccountBox(
+internal fun StepTitle(text: String) {
+    Text(text = text, style = MaterialTheme.typography.titleMedium)
+}
+
+/** El número, con de quién es debajo, y «Copiar» al lado; sin recuadro. */
+@Composable
+private fun Account(
     payee: PrepayPayee,
     walletName: String,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.prepay_wallet_of_business, walletName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = payee.accountNumber,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                payee.accountName?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            CopyButton(
-                text = payee.accountNumber,
-                description = stringResource(R.string.prepay_copy_description, payee.accountNumber),
-            )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = payee.accountNumber, style = MaterialTheme.typography.titleLarge)
+            TindivoRowSupport(stringResource(R.string.prepay_wallet_of_business, walletName))
+            payee.accountName?.let { TindivoRowSupport(it) }
         }
-    }
-}
-
-@Composable
-private fun AmountBox(amount: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.prepay_amount_label),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(text = amount, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            }
-            CopyButton(
-                text = amountToCopy(amount),
-                description = stringResource(R.string.prepay_copy_amount_description, amount),
-            )
-        }
+        CopyButton(
+            label = stringResource(R.string.prepay_copy),
+            text = payee.accountNumber,
+            description = stringResource(R.string.prepay_copy_description, payee.accountNumber),
+        )
     }
 }
 
 /** Copia [text] al portapapeles y dice «Copiado»; [description] es lo que lee TalkBack antes de copiar. */
 @Composable
 private fun CopyButton(
+    label: String,
     text: String,
     description: String,
 ) {
@@ -150,38 +115,43 @@ private fun CopyButton(
     val scope = rememberCoroutineScope()
     var copied by remember(text) { mutableStateOf(false) }
     val copiedText = stringResource(R.string.prepay_copied)
-    FilledTonalButton(
+    TindivoSoftButton(
+        text = if (copied) copiedText else label,
         onClick = {
             scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(text, text))) }
             copied = true
         },
         modifier =
-            Modifier
-                .heightIn(min = 48.dp)
-                .semantics {
-                    contentDescription = if (copied) copiedText else description
-                    liveRegion = LiveRegionMode.Polite
-                },
-    ) {
-        Text(text = if (copied) copiedText else stringResource(R.string.prepay_copy))
-    }
+            Modifier.semantics {
+                contentDescription = if (copied) copiedText else description
+                liveRegion = LiveRegionMode.Polite
+            },
+    )
 }
 
-/** «Ver QR» despliega el código; plegado no ocupa media pantalla. Sin QR, dice desde dónde transferir. */
+/**
+ * «Ver QR», junto a [copyAmount], despliega el código; plegado no ocupa media pantalla. Sin QR, dice desde dónde
+ * transferir.
+ */
 @Composable
 private fun QrToggle(
     qr: String?,
     walletName: String,
+    copyAmount: @Composable () -> Unit,
 ) {
     if (qr == null) {
-        Text(text = stringResource(R.string.prepay_no_qr, walletName), style = MaterialTheme.typography.bodyMedium)
+        TindivoRowSupport(stringResource(R.string.prepay_no_qr, walletName))
+        copyAmount()
         return
     }
     var shown by rememberSaveable { mutableStateOf(false) }
-    TindivoTextButton(
-        text = stringResource(if (shown) R.string.prepay_hide_qr else R.string.prepay_show_qr),
-        onClick = { shown = !shown },
-    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight)) {
+        copyAmount()
+        TindivoSoftButton(
+            text = stringResource(if (shown) R.string.prepay_hide_qr else R.string.prepay_show_qr),
+            onClick = { shown = !shown },
+        )
+    }
     if (shown) QrPreview(url = qr, walletName = walletName)
 }
 
@@ -213,9 +183,7 @@ private fun QrPreview(
         AlertDialog(
             onDismissRequest = { zoomed = false },
             confirmButton = {
-                TextButton(onClick = { zoomed = false }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(text = stringResource(R.string.prepay_close))
-                }
+                TindivoTextButton(text = stringResource(R.string.prepay_close), onClick = { zoomed = false })
             },
             text = {
                 AsyncImage(

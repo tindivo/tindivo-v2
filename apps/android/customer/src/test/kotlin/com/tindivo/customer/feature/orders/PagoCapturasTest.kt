@@ -3,6 +3,7 @@ package com.tindivo.customer.feature.orders
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
 import com.tindivo.customer.support.PerfilCaptura
 import com.tindivo.customer.support.QUALIFIERS_TABLET
@@ -54,6 +55,7 @@ internal abstract class PagoCapturasBase(
             driver = null,
             appealViaSupport = false,
             offersOptionalProof = true,
+            payMethod = PayMethod.Yape,
         )
 
     private val detalles =
@@ -110,6 +112,7 @@ internal abstract class PagoCapturasBase(
                         headline = OrderHeadline.Progress(OrderHero.PayNow),
                         offersOptionalProof = false,
                         awaitingPrepayment = true,
+                        payMethod = PayMethod.Prepaid,
                     ),
                 ),
             onRetry = {},
@@ -239,6 +242,7 @@ internal abstract class PagoCapturasBase(
                             headline = OrderHeadline.Progress(OrderHero.PayNow),
                             offersOptionalProof = false,
                             awaitingPrepayment = true,
+                            payMethod = PayMethod.Prepaid,
                         ),
                     ),
                 onRetry = {},
@@ -248,6 +252,32 @@ internal abstract class PagoCapturasBase(
                 totalChanged = true,
             )
         }
+
+    /** Lo que se ve al tocarle pagar: el plazo arriba, el monto, el número y el QR. */
+    @Test
+    fun `prepago con todo para pagar`() =
+        prepago(
+            "prepago_listo",
+            PrepayUiState(
+                info =
+                    PrepayInfoState.Ready(
+                        detalles.copy(
+                            optional = false,
+                            payee = PrepayPayee(PayWallet.Yape, "987654321", "Rosa P.", "https://ejemplo.test/qr.png"),
+                        ),
+                    ),
+                countdown = PrepayCountdown.Remaining(12),
+            ),
+            hasta = "Enviar comprobante",
+        )
+
+    @Test
+    fun `prepago vencido`() =
+        prepago(
+            "prepago_vencido",
+            PrepayUiState(info = normal, countdown = PrepayCountdown.Expired),
+            hasta = "Si ya pagaste, escríbenos",
+        )
 
     @Test
     fun `PAY-P3 pago opcional con Yape o Plin`() = pago("pago_opcional", foto = null)

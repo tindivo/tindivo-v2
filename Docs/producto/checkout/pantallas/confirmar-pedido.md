@@ -25,11 +25,13 @@ codigo:
 
 ## Contenido, de arriba abajo
 
-1. **Barra superior (fija).** Volver, nombre del negocio, «[N] productos · llega en [PLAZO] min» y «Ver», que abre una hoja con los productos, sus opciones y notas (CUS-CHK-001). No lleva el título «Confirmar pedido»: lo dice el botón.
+1. **Barra superior (fija).** La cabecera de toda la app: volver, «Confirmar pedido» y, debajo, «[negocio] · Llega en [PLAZO] min».
+   Lo primero de la pantalla es «Tu pedido»: cuántos productos, el subtotal y «Ver detalle», que abre ahí mismo los productos con sus
+   opciones y notas (CUS-CHK-001).
 2. **Tarjeta de entrega** (solo delivery; en recojo no existe, CUS-CHK-018, CUS-ADR-014):
-   - Dirección: «[línea] · [etiqueta]» y la referencia debajo. «Cambiar» abre la hoja de elegir dirección.
+   - Dirección: la línea y, debajo, «[etiqueta] · [referencia]». «Cambiar» abre la hoja de elegir dirección.
    - Quién recibe: nombre y celular. «Cambiar» abre la verificación del celular.
-   - Nota para el motorizado: campo de una línea, opcional, de hasta 200 caracteres, con «Nota para el motorizado (opcional)» (CUS-CHK-005). En Android la ayuda («La verá solo el motorizado, al salir a tu dirección.») sale al escribir, para que «¿Cómo pagas?» se vea sin bajar.
+   - Nota para el motorizado: campo de una línea, opcional, de hasta 200 caracteres, con «Nota para el motorizado · opcional» (CUS-CHK-005). Relleno suave, sin borde oscuro (Jesús, 2026-12-29). En Android la ayuda («La verá solo el motorizado, al salir a tu dirección.») sale al escribir, para que «¿Cómo pagas?» se vea sin bajar.
 3. **«¿Cómo pagas?»**: las opciones dependen de la decisión del servidor (`quoteCheckout`), nunca de la app (CUS-CHK-006, CUS-CHK-007):
 
    | Situación del cliente | Opciones habilitadas | Opciones en gris |
@@ -37,18 +39,19 @@ codigo:
    | **Confiable** (`trusted`) | «Efectivo» y «Yape o Plin» (con logos; «Ves el número cuando el negocio acepte»). Sin selector «Al recibir» / «Pagar ahora» | ninguna |
    | **No confiable** por faltas o riesgo (`risk_blocked`) | «Yape o Plin por adelantado» y «Pagas apenas el local acepte» | «Efectivo», con candado y el texto **una sola vez**. Android: «Por ahora no puedes elegir esta opción en este pedido.», sin atribuir faltas (Jesús, 2026-12-25). La web, congelada, no cambia: «Por ahora tus pedidos van con pago adelantado. Si crees que es un error, escríbenos.» |
    | **No confiable por monto** (total con envío sobre el umbral) | igual | motivo: «Pedido mayor a S/ [umbral]» |
-   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` (la cajera llama) | ninguna; bajo el botón: «Te llamaremos para confirmar tu pedido» y, debajo, el número verificado (CUS-CHK-027) |
+   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` (la cajera llama) | ninguna. No se anuncia ninguna llamada (CUS-CHK-027) |
    | **Sin historial y sin GPS** (permiso negado o sin señal) | prepago, o llamada (regla 6 de [`antifraude.md`](../../../negocio/antifraude.md)); **nunca se le impide pedir** | «Efectivo», con el motivo una sola vez, si le toca prepago |
 
    - **Método propuesto (una sola regla, D-50; Jesús, 2026-12-26):** llega puesto el método del último pedido, solo si la cotización lo permite para **este** pedido. Si no lo permite o no hay pedido anterior, no se propone ninguno y el botón dice «Elige cómo pagas»; si solo se puede pagar de una forma, va esa. El **monto del efectivo nunca** se propone: la persona elige siempre con cuánto paga. Se cambia con un toque.
-   - La opción elegida se expande; las demás quedan en una línea.
+   - Las filas miden lo mismo elegidas o no y no se mueven al cambiar de método: lo propio del elegido (su explicación, con cuánto
+     se paga o cómo funciona el adelanto) va debajo de las filas, en la misma tarjeta (Jesús, 2026-12-29).
    - **Ubicación** (Android, delivery que se paga al recibir, antes de pedir el permiso, a quien la necesita para eso según el servidor, CA-CHK-16): al final de la sección, «Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.»
-   - **Efectivo elegido:** «¿Con cuánto pagas?» con chips «Exacto», «S/ 20», «S/ 50», «S/ 100» y «Otro», y las reglas de billete y vuelto de CUS-CHK-008. Si el vuelto de la noche es cero: «Esta noche el negocio no tiene vuelto». El chip «S/ 20» sigue como está hasta que Jesús lo decida (punto Y de `Docs/trabajo/app-cliente/decisiones-abiertas.md`).
+   - **Efectivo elegido:** «¿Con cuánto pagas?» con baldosas iguales, de dos en dos: «Exacto», «S/ 20», «S/ 50», «S/ 100» y «Otro», y las reglas de billete y vuelto de CUS-CHK-008. Si el vuelto de la noche es cero: «Esta noche el negocio no tiene vuelto». El chip «S/ 20» sigue como está hasta que Jesús lo decida (punto Y de `Docs/trabajo/app-cliente/decisiones-abiertas.md`).
    - **Yape o Plin:** con los logos de Yape y de Plin. No se paga aquí: el número aparece en el seguimiento cuando el negocio acepta (CUS-PAY-014).
    - **Recojo** (sin tarjeta de entrega): solo «Yape o Plin por adelantado» y la línea «Pagas por adelantado y lo preparamos apenas confirmemos el pago» (CUS-CHK-028). No hay pregunta «¿Vas al local ahora?». En Android, si el horario dice que ahora atiende, «Cierra a las [HORA]», según la hora del servidor (la del celular solo si aún no llegó).
 4. **Resumen:** siempre «Subtotal S/ [SUBTOTAL]», «Envío S/ [ENVÍO]» y «Total S/ [TOTAL]» (CUS-CHK-026); el envío se tacha si hay promoción (CUS-CHK-016). Los montos son los de la cotización.
 5. **Términos:** «Al confirmar aceptas los Términos y la Privacidad», con enlaces de 48 dp de alto.
-6. **Barra de acción (fija):** «Confirmar pedido» y la píldora «S/ [TOTAL]». Si falta algo, el botón dice qué hacer y lleva al campo, en el orden de CUS-CHK-013. Bajo el botón va siempre el método elegido («Incluye S/ 4.00 de envío · Efectivo al recibir»): nada se envía sin que se lea ahí. Encima, solo mientras falte pedir el permiso y solo a quien la necesita para pagar al recibir (CA-CHK-16), «Comparte tu ubicación para poder pagar al recibir.» (Jesús, 2026-12-26 y 2026-12-27); en duda de si la necesita, en su lugar, «Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.» (Jesús, 2026-12-28).
+6. **Barra de acción (fija):** «Confirmar pedido» y, a la derecha, «S/ [TOTAL]». Si falta algo, el botón dice qué hacer y lleva al campo, en el orden de CUS-CHK-013. Bajo el botón va siempre el método elegido («Incluye S/ 4.00 de envío · Efectivo al recibir»): nada se envía sin que se lea ahí. Encima, solo mientras falte pedir el permiso y solo a quien la necesita para pagar al recibir (CA-CHK-16), «Comparte tu ubicación para poder pagar al recibir.» (Jesús, 2026-12-26 y 2026-12-27); en duda de si la necesita, en su lugar, «Usamos tu ubicación mientras haces el pedido para saber si puedes pagar al recibir. Si no la compartes, igual puedes pedir.» (Jesús, 2026-12-28).
 
 ## Estados
 
@@ -72,7 +75,7 @@ codigo:
 
 ## Movimiento
 
-Botón: escala 0,97 al tocar. Opción elegida: se expande en 200 ms. Opciones en gris: si se tocan, la línea del motivo vibra 150 ms. Al confirmar: check animado y paso al seguimiento. Respeta «reducir movimiento».
+Botón: escala 0,97 al tocar. Opciones en gris: si se tocan, la línea del motivo vibra 150 ms. Al confirmar: check animado y paso al seguimiento. Respeta «reducir movimiento».
 
 ## Diferencias por plataforma
 

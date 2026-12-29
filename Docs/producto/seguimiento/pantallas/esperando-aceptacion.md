@@ -18,16 +18,23 @@ codigo:
 | **Se llega desde** | El pedido recién creado en el checkout (esta pantalla reemplaza a la de «pedido confirmado») · «Ver pedido» del Inicio · `mis-pedidos/mis-pedidos` · una notificación. |
 | **Se sale hacia** | El negocio acepta: `seguimiento/seguimiento`. El plazo vence o el negocio rechaza: el pedido cancelado, con su motivo (CUS-TRK-015). «Ver resumen del pedido»: el detalle. «Cancelar pedido»: confirmación y cancelado. «Ayuda con este pedido»: WhatsApp de soporte (capacidad `soporte`). Volver: el Inicio. |
 
-Es el primer estado del seguimiento: no hay pantalla intermedia entre el checkout y esta. El pago no se muestra aquí; aparece dentro del seguimiento cuando el negocio acepta (capacidad `pagos`).
+Es el primer estado del seguimiento: no hay pantalla intermedia entre el checkout y esta. A qué número pagar no se muestra aquí; aparece dentro del seguimiento cuando el negocio acepta (capacidad `pagos`). Sí se dice qué método se eligió y cuánto es (Jesús, 2026-12-29).
 
 ## Contenido, de arriba abajo
 
-1. Barra superior: volver · «Pedido #TDV-K7M3PQ2A» · «Actualizar estado». El tablero no lleva el prefijo; manda la decisión 15 (CUS-ORD-007).
-2. Ilustración del negocio recibiendo el pedido (etiqueta accesible «Ilustración: el negocio recibe tu pedido»).
-3. Progreso en cuatro etapas, con la primera activa: «Paso 1 de 4: Recibido, Preparando, En camino, Entregado» (CUS-TRK-002).
-4. Estado: «Esperando al negocio» y «Responde en hasta» el plazo de aceptación completo en minutos (CA-TRK-06), y aparte la cuenta atrás de lo que queda en `m:ss`, sin texto propio, que cuenta desde `pendingAcceptanceAt` (CUS-TRK-005; DA-25).
-5. Resumen corto: nombre del negocio · número de productos y total · «Ver resumen del pedido».
-6. Acciones de texto: «Cancelar pedido» y «Ayuda con este pedido», con ícono.
+Como está en Android desde el 2026-12-29 (rediseño que Jesús delegó; manda sobre el tablero).
+
+1. Cabecera: volver · el negocio · «#TDV-K7M3PQ2A» (CUS-ORD-007).
+2. Una tarjeta con la ilustración del negocio y, debajo:
+   - Qué pasa: «Esperando que el restaurante acepte» o «El restaurante está revisando tu pedido».
+   - Cuánto queda, lo más grande de la pantalla: «Quedan 6:40» y, al lado, «de 8 min» (CUS-TRK-005, CA-TRK-06).
+   - Una sola línea de apoyo: qué pasa si no responde a tiempo o, en un prepago, que todavía no pague.
+   - Progreso en cuatro etapas, con la primera activa (CUS-TRK-002).
+   - Cómo eligió pagar y cuánto: «Efectivo · Pagas con S/ 100.00 · vuelto S/ 42.50», «Yape o Plin» o «Yape o Plin por adelantado». Con
+     un pago mixto o que la app no conoce, la fila no sale.
+3. «Cancelar pedido», pequeño y en rojo suave, y hasta cuándo se puede sin costo (CUS-TRK-006).
+4. El resumen: «Tu pedido», «Pago» y «Entrega», igual que en `seguimiento/seguimiento`.
+5. «Ayuda con este pedido».
 
 ## Estados
 
@@ -38,7 +45,7 @@ Es el primer estado del seguimiento: no hay pantalla intermedia entre el checkou
 | Plazo vencido sin respuesta | «Confirmando…» hasta que el servidor resuelva; después el pedido se cancela y se explica el motivo | CUS-TRK-005, CUS-TRK-015 |
 | Cancelar | «¿Cancelar tu pedido?» · «Sí, cancelar pedido» / «No, mantener pedido», solo mientras el servidor lo permita | CUS-TRK-006, CA-TRK-01 |
 | El negocio acepta | Pasa a `seguimiento/seguimiento`, sigue en «Recibido» con otro titular y aparece el bloque de pago de `pagos` | CUS-TRK-020, CA-TRK-07 |
-| Cliente sin historial (`validando`) | «Te llamaremos para confirmar tu pedido» y, debajo, el número verificado; sin cuenta atrás | CUS-TRK-005 |
+| Cliente sin historial (`validando`) | «El restaurante está revisando tu pedido», con su cuenta atrás. No se anuncia ninguna llamada: el cajero ya no valida llamando (Jesús, 2026-12-29) | CUS-TRK-005, CUS-CHK-027 |
 | Sin conexión | Se conserva lo último mostrado y se sigue consultando | CUS-TRK-014, CA-TRK-13 |
 | Pedido de otra cuenta | «No puedes abrir este pedido» · «Mis pedidos» / «Entrar con otra cuenta» | CUS-TRK-023, CA-TRK-09 |
 
@@ -48,4 +55,4 @@ La ilustración entra con fundido de 200 ms y el reloj corre en vivo. Con «redu
 
 ## Pendiente
 
-- El texto exacto de la línea bajo «Te llamaremos para confirmar tu pedido» es propuesta de la junta del 17-nov, no decisión de Jesús.
+- Nada.

@@ -1,23 +1,12 @@
 package com.tindivo.customer.feature.orders
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,23 +14,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import com.tindivo.core.designsystem.TindivoPrimaryButton
+import com.tindivo.core.designsystem.TindivoCard
+import com.tindivo.core.designsystem.TindivoRowSupport
+import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSectionTitle
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
-import com.tindivo.customer.ui.NumberedStep
 
 /**
  * «Paga tu pedido»: cuánto y a quién pagar, el tiempo que queda y la subida de la captura. [amount] es el total del
@@ -61,8 +48,8 @@ internal fun PrepaySection(
     // Se decide aquí y no junto al selector para que no se olvide si la cuenta desaparece y vuelve.
     var atDoor by rememberSaveable { mutableStateOf(false) }
     val door = DoorChoice(chosen = atDoor, choose = { atDoor = it })
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    TindivoCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = PayCardPadding, verticalArrangement = PayCardGap) {
             // Con la captura ya enviada no se vuelve a ordenar pagar, diga lo que diga `prepay-info` (que quizá ya no espera
             // el pago, justamente porque la recibió): solo que el negocio la está revisando.
             if (state.send is SendState.Sent && !state.isOptional) {
@@ -78,27 +65,32 @@ internal fun PrepaySection(
             // Quizá la captura llegó: ni se manda pagar otra vez ni se dice que se acabó el tiempo (C1D-003).
             if (state.proofUncertain) {
                 UncertainProof(state = state, actions = actions)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help, flush = true)
                 return@Column
             }
             // Vencido no se manda pagar ni se deja a la vista con qué: la transferencia se hace fuera de la app y nadie
             // la pararía. El detalle se vuelve a consultar solo y dirá en qué quedó el pedido (C1-007).
             if (state.expiredUnpaid) {
                 ExpiredNotice(sending = state.send is SendState.Sending)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_expired_paid_help)
+                SupportLink(
+                    link = supportLink,
+                    onOpenLink = onOpenLink,
+                    label = R.string.prepay_expired_paid_help,
+                    flush = true,
+                )
                 return@Column
             }
             // Con una que no llegó va primero su aviso: dice qué pasó y tampoco manda pagar.
             if (state.deadlineUnknown && !state.tried) {
                 DeadlineUnknown(state = state, actions = actions)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help, flush = true)
                 return@Column
             }
             // Se quiso mandar una captura y no consta que llegara (C1D-003), o el celular perdió la constancia (C1D-005):
             // quizá ya transfirió, así que no se enseña a quién pagar.
             if (state.recordUnknown && state.info !is PrepayInfoState.NotAwaiting) {
                 RecordUnknown(state = state, actions = actions)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = R.string.prepay_help, flush = true)
                 return@Column
             }
             // Quien se guardó el número de antes no debe transferir: quizá nadie podría confirmarlo (C1P-R1-001). Y si se dejó
@@ -106,7 +98,7 @@ internal fun PrepaySection(
             if (state.holdsTransfer || (optionalOrder && state.doubtOutlivesOffer)) {
                 val hold = transferHold(state = state, atDoor = atDoor)
                 TransferHeld(state = state, hold = hold, actions = actions, door = door)
-                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = hold.help)
+                SupportLink(link = supportLink, onOpenLink = onOpenLink, label = hold.help, flush = true)
                 return@Column
             }
             // Si el servidor ya no espera el pago, «Paga tu pedido» contradiría el aviso: va solo el aviso.
@@ -117,7 +109,7 @@ internal fun PrepaySection(
                 }
 
                 is PrepayInfoState.Failed -> {
-                    Text(text = stringResource(R.string.prepay_info_error), style = MaterialTheme.typography.bodyLarge)
+                    Text(text = stringResource(R.string.prepay_info_error), style = MaterialTheme.typography.bodyMedium)
                     RetryInfoButton(actions = actions)
                 }
 
@@ -125,7 +117,7 @@ internal fun PrepaySection(
                 PrepayInfoState.NotAwaiting -> {
                     Text(
                         text = stringResource(R.string.prepay_not_awaiting),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
 
@@ -147,11 +139,17 @@ internal fun PrepaySection(
     }
 }
 
+private val PayCardPadding = Modifier.fillMaxWidth().padding(TindivoSpacing.screen)
+private val PayCardGap = Arrangement.spacedBy(TindivoSpacing.item)
+
+/** Con el hueco de la tarjeta, 24 dp: el paso 3 queda a la misma distancia del 2 que el 2 del 1. */
+internal val PayeePadding = Modifier.padding(bottom = TindivoSpacing.item)
+
 /** El detalle del pedido ya trae el pago confirmado: solo eso, sin nada con qué pagar (C1D-002). */
 @Composable
 internal fun PaidCard() {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    TindivoCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = PayCardPadding, verticalArrangement = PayCardGap) {
             PrepayHeading(stringResource(R.string.prepay_title_verified))
             PaymentVerifiedNotice()
         }
@@ -162,8 +160,8 @@ internal fun PaidCard() {
 internal fun PaymentVerifiedNotice() {
     Text(
         text = stringResource(R.string.prepay_verified),
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
@@ -176,11 +174,11 @@ private fun ReadyContent(
     actions: PrepayActions,
 ) {
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
-    Text(text = stringResource(R.string.prepay_confirmed, business), style = MaterialTheme.typography.bodyLarge)
+    TindivoRowSupport(stringResource(R.string.prepay_confirmed, business))
     if (details.lastTry) LastTryNotice()
     // «Te quedan N min» va fija arriba de la pantalla (PrepayCountdownPill); si venció, o si no hay a quién pagar,
     // PrepaySection no llega aquí.
-    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it) }
+    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it, modifier = PayeePadding) }
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions)
 }
 
@@ -214,12 +212,7 @@ private fun PrepayTitle(state: PrepayUiState) {
 
 @Composable
 internal fun PrepayHeading(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.semantics { heading() },
-    )
+    TindivoSectionTitle(text)
 }
 
 /** «Paga a <negocio>» con «Con Yape o Plin» debajo: el pago único que todavía se puede hacer desde aquí. */
@@ -228,22 +221,14 @@ private fun PayToTitle(details: PrepayDetails) {
     val business = details.businessName.ifBlank { stringResource(R.string.order_business_fallback) }
     Column {
         PrepayHeading(stringResource(R.string.prepay_title_business, business))
-        Text(
-            text = stringResource(R.string.prepay_with_wallets),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        TindivoRowSupport(stringResource(R.string.prepay_with_wallets))
     }
 }
 
 /** Ya se rechazó un comprobante y queda un solo intento. */
 @Composable
 internal fun LastTryNotice() {
-    Text(
-        text = stringResource(R.string.prepay_last_try),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.error,
-    )
+    TindivoRowSupport(text = stringResource(R.string.prepay_last_try), color = MaterialTheme.colorScheme.error)
 }
 
 /**
@@ -277,14 +262,13 @@ private fun ExpiredNotice(sending: Boolean) {
         Text(
             text = stringResource(R.string.prepay_expired_title),
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.semantics { heading() },
         )
-        Text(text = stringResource(R.string.prepay_expired_body), style = MaterialTheme.typography.bodyMedium)
+        TindivoRowSupport(stringResource(R.string.prepay_expired_body))
         if (sending) {
-            Text(text = stringResource(R.string.prepay_sending), style = MaterialTheme.typography.bodyLarge)
-            Text(text = stringResource(R.string.prepay_sending_stay), style = MaterialTheme.typography.bodyLarge)
+            Text(text = stringResource(R.string.prepay_sending), style = MaterialTheme.typography.bodyMedium)
+            Text(text = stringResource(R.string.prepay_sending_stay), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -353,16 +337,18 @@ private fun RecordUnknown(
     if (state.info is PrepayInfoState.Failed) RetryInfoButton(actions = actions)
     if (state.showsProofPicker) ProofPicker(state = state, actions = actions, use = use)
     if (state.canSayNotPaid) {
-        TindivoTextButton(text = stringResource(R.string.prepay_not_paid_yet), onClick = actions.notPaidYet)
+        TindivoTextButton(
+            text = stringResource(R.string.prepay_not_paid_yet),
+            onClick = actions.notPaidYet,
+            flush = true,
+        )
     }
 }
 
 /** Vuelve a leer `prepay-info`. */
 @Composable
 private fun RetryInfoButton(actions: PrepayActions) {
-    OutlinedButton(onClick = actions.retryInfo, modifier = Modifier.heightIn(min = 48.dp)) {
-        Text(text = stringResource(R.string.prepay_retry))
-    }
+    TindivoSecondaryButton(text = stringResource(R.string.prepay_retry), onClick = actions.retryInfo)
 }
 
 /** Por qué ahora no se manda pagar: el título y qué hacer mientras tanto. Se anuncia solo. */
@@ -371,9 +357,16 @@ internal fun HoldNotice(
     @StringRes title: Int,
     @StringRes body: Int,
 ) {
-    Column(modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+    Column(
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.hairline),
+    ) {
         PrepayHeading(stringResource(title))
-        Text(text = stringResource(body), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = stringResource(body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -381,8 +374,8 @@ internal fun HoldNotice(
 internal fun SentNotice() {
     Text(
         text = stringResource(R.string.prepay_sent),
-        style = MaterialTheme.typography.bodyLarge,
-        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
 }

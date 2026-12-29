@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -76,10 +77,16 @@ internal fun CourierHomeScreen(
     val title = if (listOnly) R.string.courier_my_title else R.string.courier_entry_title
     // Las tarjetas son de la cuenta de la lista: el seguimiento se abre atado a ella.
     val open: (CourierCardUi) -> Unit = { card -> state.accountId?.let { actions.onOpen(card, it) } }
+    val list = rememberLazyListState()
     Scaffold(topBar = {
-        CourierTopBar(title = stringResource(title), onBack = actions.onBack.takeIf { listOnly })
+        CourierTopBar(
+            title = stringResource(title),
+            onBack = actions.onBack.takeIf { listOnly },
+            scrolled = list.canScrollBackward,
+        )
     }) { padding ->
         LazyColumn(
+            state = list,
             modifier = Modifier.fillMaxSize(),
             contentPadding =
                 PaddingValues(

@@ -9,7 +9,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoColors
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
 
@@ -95,15 +95,15 @@ internal fun TindivoTextField(
     }
     val shownError = immediateError ?: error?.takeIf { shouldShowError(error, touched, submitted) }
     val counter = maxLength?.takeIf { showsCounter(value.length, it) }
-    OutlinedTextField(
+    TindivoField(
         value = value,
         onValueChange = { onValueChange(if (maxLength != null) it.take(maxLength) else it) },
         enabled = enabled,
         singleLine = singleLine,
         minLines = minLines,
-        label = { Text(text = label) },
-        placeholder = placeholder?.let { { Text(text = it) } },
-        prefix = prefix?.let { { Text(text = it) } },
+        label = label,
+        placeholder = placeholder,
+        prefix = prefix,
         trailingIcon = if (valid && shownError == null && value.isNotEmpty()) ValidCheck else null,
         isError = shownError != null,
         supportingText = supporting(shownError, counter, value.length, maxLength),

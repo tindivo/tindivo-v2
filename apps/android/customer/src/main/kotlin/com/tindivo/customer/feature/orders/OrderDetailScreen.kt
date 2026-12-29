@@ -1,24 +1,17 @@
 package com.tindivo.customer.feature.orders
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,16 +23,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.TindivoCard
-import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoNotice
 import com.tindivo.core.designsystem.TindivoPrimaryButton
+import com.tindivo.core.designsystem.TindivoRowDivider
+import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
 import com.tindivo.customer.push.NotificationsEffects
 import com.tindivo.customer.push.NotificationsOffBanner
@@ -82,7 +81,6 @@ internal fun OrderDetailDestination(
     val cancel = cancelViewModel.state.collectAsStateWithLifecycle().value
     val supportNumber = supportViewModel.number.collectAsStateWithLifecycle().value
     val customerName = nameViewModel.name.collectAsStateWithLifecycle().value
-    val customerPhone = nameViewModel.phone.collectAsStateWithLifecycle().value
     val openLink = rememberLinkOpener()
     // «Entrar con otra cuenta»: al cerrarse la sesión se va a entrar; en cualquier otro cierre, se vuelve atrás.
     var switching by rememberSaveable { mutableStateOf(false) }
@@ -131,7 +129,6 @@ internal fun OrderDetailDestination(
         supportNumber = supportNumber,
         customerName = customerName,
         onBackToMenu = onBackToMenu,
-        customerPhone = customerPhone,
         // La cuenta del plazo usa el mismo reloj con el que el ViewModel ancla cada lectura.
         nanoClock = viewModel.nanoClock::nanos,
         onOpenOrders = onOpenOrders,
@@ -181,18 +178,18 @@ internal fun OrderDetailScreen(
     supportNumber: String = SUPPORT_FALLBACK_WHATSAPP,
     customerName: String? = null,
     onBackToMenu: () -> Unit = {},
-    customerPhone: String? = null,
     nanoClock: () -> Long = ::monotonicNanos,
     onOpenOrders: () -> Unit = {},
     onSwitchAccount: () -> Unit = {},
     totalChanged: Boolean = false,
     notificationsBanner: @Composable () -> Unit = {},
 ) {
-    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)) {
-            IconButton(onClick = onBack, modifier = Modifier.padding(top = 4.dp).size(48.dp)) {
-                Icon(TindivoIcons.ArrowBack, contentDescription = stringResource(R.string.orders_back))
-            }
+    val scroll = rememberScrollState()
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { OrderTopBar(state = state, onBack = onBack, scrolled = scroll.canScrollBackward) },
+    ) { innerPadding ->
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = TindivoSpacing.screen)) {
             when (state) {
                 OrderDetailUiState.Loading, OrderDetailUiState.LoggedOut -> {
                     OrdersLoading()
@@ -204,7 +201,11 @@ internal fun OrderDetailScreen(
                 }
 
                 is OrderDetailUiState.Failed -> {
-                    OrdersFailure(error = state.error, onRetry = onRetry)
+                    ErrorState(
+                        title = stringResource(state.error.messageRes()),
+                        retryLabel = stringResource(R.string.orders_retry),
+                        onRetry = onRetry,
+                    )
                 }
 
                 is OrderDetailUiState.Loaded -> {
@@ -213,8 +214,7 @@ internal fun OrderDetailScreen(
                     if (!order.phase.isTerminal()) notificationsBanner()
                     val supportLink = orderHelpLink(supportNumber, order.shortId, order.businessName, customerName)
                     if (order.phase is OrderPhase.Cancelled) {
-                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            OrderTitle(order = order)
+                        Column(modifier = Modifier.fillMaxSize().verticalScroll(scroll)) {
                             CancelledBody(
                                 order = order,
                                 supportLink = supportLink,
@@ -230,13 +230,35 @@ internal fun OrderDetailScreen(
                             prepay = PrepayParts(prepay, prepayActions),
                             cancel = cancel,
                             supportLink = supportLink,
-                            env = OrderEnv(customerPhone, nanoClock, totalChanged && !order.phase.isTerminal()),
+                            env = OrderEnv(nanoClock, totalChanged && !order.phase.isTerminal(), scroll),
                         )
                     }
                 }
             }
         }
     }
+}
+
+/** La cabecera: de qué local es y el código del pedido. Sin pedido a la vista, solo «Tu pedido»: no se dice nada de él. */
+@Composable
+private fun OrderTopBar(
+    state: OrderDetailUiState,
+    onBack: () -> Unit,
+    scrolled: Boolean,
+) {
+    val order = (state as? OrderDetailUiState.Loaded)?.order
+    TindivoTopBar(
+        title =
+            if (order == null) {
+                stringResource(R.string.order_title)
+            } else {
+                order.businessName ?: stringResource(R.string.order_business_fallback)
+            },
+        subtitle = order?.let { stringResource(R.string.order_short_id, it.shortId) },
+        backLabel = stringResource(R.string.orders_back),
+        onBack = onBack,
+        scrolled = scrolled,
+    )
 }
 
 @Composable
@@ -277,7 +299,7 @@ private fun OrderBody(
     Column(modifier = Modifier.fillMaxSize()) {
         // Fija arriba, fuera del desplazamiento: el plazo para pagar se ve mientras se copia, se paga y se sube.
         if (countdown is PrepayCountdown.Remaining) {
-            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                 PrepayCountdownPill(countdown = countdown)
             }
         }
@@ -306,74 +328,105 @@ private fun OrderScrollBody(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .verticalScroll(env.scroll)
+                .padding(top = TindivoSpacing.tight, bottom = TindivoSpacing.section),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.section),
     ) {
-        OrderTitle(order = order)
-        if (env.totalChanged) TotalChangedNotice(total = order.total)
-        // La tarjeta héroe del tablero «Seguimiento»: el estado, los pasos y la hora estimada juntos.
-        TindivoCard(modifier = Modifier.fillMaxWidth()) {
-            // Solo el plazo que manda el servidor: sin `currentWait` (nulo, ausente o de un tipo desconocido) no hay
-            // cuenta atrás, ni se reconstruye una con datos de la app (contrato §8).
-            val block = order.currentWait.takeIf { it.showsBlock() }
-            val art = orderArtOf(order.headline, block != null, driverAtDoor = order.driver?.atDoor == true)
-            art?.let { OrderArtPanel(it) }
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (block != null) {
-                    WaitBlock(
-                        wait = block,
-                        copy = waitCopyOf(block.kind, order.prepaid, order.proofSent),
-                        customerPhone = env.customerPhone,
-                        nanoClock = env.nanoClock,
-                    )
-                } else {
-                    OrderHeadlineBlock(
-                        headline = order.headline.withPrepay(prepay.state, paid = order.totalPaid),
-                        driver = order.driver,
-                    )
-                }
-                if (order.phase is OrderPhase.Active || order.phase is OrderPhase.Delivered) {
-                    OrderSteps(phase = order.phase, isPickup = order.isPickup)
-                }
-                EtaLine(order = order)
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(TindivoSpacing.item)) {
+            if (env.totalChanged) TotalChangedNotice(total = order.total)
+            StatusCard(order = order, prepay = prepay.state, nanoClock = env.nanoClock)
+            pickupSayItOf(order)?.let { PickupSayItCard(sayIt = it) }
+            CancelRow(offer = order.cancel, section = cancel, supportLink = supportLink, onOpenLink = onOpenLink)
+            cancel.state.problem?.let { CancelProblemText(problem = it) }
+            if (onRate != null) TindivoPrimaryButton(text = stringResource(R.string.review_rate), onClick = onRate)
         }
-        pickupSayItOf(order)?.let { PickupSayItCard(sayIt = it) }
-        CancelRow(offer = order.cancel, section = cancel, supportLink = supportLink, onOpenLink = onOpenLink)
-        cancel.state.problem?.let { CancelProblemText(problem = it) }
-        if (onRate != null) {
-            TindivoPrimaryButton(
-                text = stringResource(R.string.review_rate),
-                onClick = onRate,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        PaymentPart(order = order, prepay = prepay, supportLink = supportLink, onOpenLink = onOpenLink)
+        OrderSummary(order = order)
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            SupportLink(link = supportLink, onOpenLink = onOpenLink)
         }
-        if (order.takesPayment && order.totalPaid) {
-            // El detalle manda: diga lo que diga `prepay-info` (vieja, en vuelo o fallida), ya no se ofrece pagar.
-            PaidCard()
-        } else if (order.awaitingPrepayment || (order.offersOptionalProof && prepay.state.showsOptionalCard)) {
-            PrepaySection(
-                state = prepay.state,
-                amount = order.total,
-                actions = prepay.actions,
-                supportLink = supportLink,
-                onOpenLink = onOpenLink,
-                optionalOrder = !order.awaitingPrepayment,
-            )
-        } else if (prepay.state.send is SendState.Sent &&
-            order.headline == OrderHeadline.Progress(OrderHero.VerifyingProof)
+    }
+}
+
+/**
+ * La tarjeta héroe: el dibujo, qué está pasando, cuánto falta y los pasos. Abajo, mientras el local responde, cómo se
+ * eligió pagar y cuánto; con el pedido en camino, quién lo trae.
+ */
+@Composable
+private fun StatusCard(
+    order: OrderDetailUi,
+    prepay: PrepayUiState,
+    nanoClock: () -> Long,
+) {
+    TindivoCard(modifier = Modifier.fillMaxWidth()) {
+        // Solo el plazo que manda el servidor: sin `currentWait` (nulo, ausente o de un tipo desconocido) no hay
+        // cuenta atrás, ni se reconstruye una con datos de la app (contrato §8).
+        val block = order.currentWait.takeIf { it.showsBlock() }
+        orderArtOf(
+            order.headline,
+            block != null,
+            driverAtDoor = order.driver?.atDoor == true,
+        )?.let { OrderArtPanel(it) }
+        Column(
+            modifier = Modifier.padding(TindivoSpacing.screen),
+            verticalArrangement = Arrangement.spacedBy(TindivoSpacing.screen),
         ) {
-            SentNotice()
-        }
-        order.driver?.let { DriverBlock(driver = it) }
-        TindivoCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OrderLines(lines = order.lines)
-                OrderTotals(order = order)
-                OrderDelivery(order = order)
+            if (block != null) {
+                WaitBlock(
+                    wait = block,
+                    copy = waitCopyOf(block.kind, order.prepaid, order.proofSent),
+                    nanoClock = nanoClock,
+                )
+            } else {
+                OrderHeadlineBlock(
+                    headline = order.headline.withPrepay(prepay, paid = order.totalPaid),
+                    driver = order.driver,
+                )
+            }
+            EtaLine(order = order)
+            if (order.phase is OrderPhase.Active || order.phase is OrderPhase.Delivered) {
+                OrderSteps(phase = order.phase, isPickup = order.isPickup)
             }
         }
-        SupportLink(link = supportLink, onOpenLink = onOpenLink)
+        val method = order.shownPayMethod.takeIf { order.awaitsBusiness }
+        if (method != null) {
+            TindivoRowDivider()
+            PayMethodRow(method = method, cash = order.cash, amount = order.total)
+        }
+        order.driver?.let {
+            TindivoRowDivider()
+            DriverRow(driver = it)
+        }
+    }
+}
+
+/** El pago que se hace desde aquí, o en qué quedó. */
+@Composable
+private fun PaymentPart(
+    order: OrderDetailUi,
+    prepay: PrepayParts,
+    supportLink: String?,
+    onOpenLink: (String) -> Unit,
+) {
+    if (order.takesPayment && order.totalPaid) {
+        // El detalle manda: diga lo que diga `prepay-info` (vieja, en vuelo o fallida), ya no se ofrece pagar.
+        PaidCard()
+    } else if (order.awaitingPrepayment || (order.offersOptionalProof && prepay.state.showsOptionalCard)) {
+        PrepaySection(
+            state = prepay.state,
+            amount = order.total,
+            actions = prepay.actions,
+            supportLink = supportLink,
+            onOpenLink = onOpenLink,
+            optionalOrder = !order.awaitingPrepayment,
+        )
+    } else if (prepay.state.send is SendState.Sent &&
+        order.headline == OrderHeadline.Progress(OrderHero.VerifyingProof)
+    ) {
+        TindivoNotice(text = stringResource(R.string.prepay_sent))
     }
 }
 
@@ -383,27 +436,33 @@ private fun NotYourOrder(
     onOpenOrders: () -> Unit,
     onSwitchAccount: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(TindivoSpacing.item, Alignment.CenterVertically),
+    ) {
         Text(
             text = stringResource(R.string.order_not_yours_title),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(bottom = TindivoSpacing.item).semantics { heading() },
         )
-        Button(onClick = onOpenOrders, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(text = stringResource(R.string.order_not_yours_orders))
-        }
-        OutlinedButton(onClick = onSwitchAccount, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(text = stringResource(R.string.order_not_yours_switch))
-        }
+        TindivoPrimaryButton(text = stringResource(R.string.order_not_yours_orders), onClick = onOpenOrders)
+        TindivoSecondaryButton(text = stringResource(R.string.order_not_yours_switch), onClick = onSwitchAccount)
     }
 }
 
-/** Lo que el cuerpo necesita de fuera del pedido: el celular de la llamada, el reloj monótono y si nació con otro total. */
-private data class OrderEnv(
-    val customerPhone: String?,
+/** Lo que el cuerpo necesita de fuera del pedido: el reloj monótono, si nació con otro total y su desplazamiento. */
+private class OrderEnv(
     val nanoClock: () -> Long,
     val totalChanged: Boolean,
+    val scroll: ScrollState,
 )
+
+/** El local todavía no acepta: es cuando se recuerda cómo se eligió pagar. */
+private val OrderDetailUi.awaitsBusiness: Boolean
+    get() = status in WAITING_STATUSES || currentWait.showsBlock()
+
+private val WAITING_STATUSES = setOf("validando", "pending_acceptance")
 
 /** El detalle tiene sección de pago: espera el prepago, o es un pago único con captura opcional. */
 private val OrderDetailUi.takesPayment: Boolean
@@ -414,22 +473,6 @@ private data class PrepayParts(
     val state: PrepayUiState,
     val actions: PrepayActions,
 )
-
-@Composable
-private fun OrderTitle(order: OrderDetailUi) {
-    Column {
-        Text(
-            text = order.businessName ?: stringResource(R.string.order_business_fallback),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            text = stringResource(R.string.order_short_id, order.shortId),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
 @Preview(showBackground = true)
 @Composable

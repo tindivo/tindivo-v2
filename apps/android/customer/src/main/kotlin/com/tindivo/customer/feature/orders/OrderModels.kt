@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.orders
 
+import com.tindivo.customer.feature.PayMethod
 import java.time.Instant
 import java.util.UUID
 
@@ -231,6 +232,8 @@ internal data class OrderDetailUi(
     val prepaid: Boolean = false,
     /** Ya mandó un comprobante: decide si la revisión es «de tu pago» o «de tu pedido». */
     val proofSent: Boolean = false,
+    /** Cómo se paga, para decirlo en la espera y en el resumen; `null` si es mixto o esta versión no lo conoce. */
+    val payMethod: PayMethod? = null,
 )
 
 /**

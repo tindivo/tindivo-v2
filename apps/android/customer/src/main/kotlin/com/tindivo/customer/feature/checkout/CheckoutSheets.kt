@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,8 +40,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tindivo.core.designsystem.TindivoChoiceRow
 import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoRowDivider
 import com.tindivo.core.designsystem.TindivoSecondaryButton
+import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 import com.tindivo.customer.feature.SheetClose
 import com.tindivo.customer.feature.addresses.AddressFormActions
@@ -133,26 +134,24 @@ private fun ChooseAddressSheet(
     onAddNew: () -> Unit,
 ) {
     SheetFrame(title = stringResource(R.string.checkout_sheet_choose_title), onClose = actions.onClose) {
-        Column(
-            modifier =
-                Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-        ) {
-            state.addresses.forEach { address ->
-                ChoiceRow(
+        Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            state.addresses.forEachIndexed { index, address ->
+                if (index > 0) {
+                    val besideSelected =
+                        state.selectedAddressId in setOf(address.id, state.addresses[index - 1].id)
+                    TindivoRowDivider(visible = !besideSelected)
+                }
+                TindivoChoiceRow(
                     selected = address.id == state.selectedAddressId,
-                    enabled = true,
                     title = address.label,
-                    hint = addressChoiceHint(address),
+                    support = addressChoiceHint(address),
                     onClick = { actions.onPickAddress(address.id) },
                 )
             }
             TindivoSecondaryButton(
                 text = stringResource(R.string.checkout_sheet_add_new),
                 onClick = onAddNew,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(TindivoSpacing.screen),
             )
         }
     }

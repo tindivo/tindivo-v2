@@ -51,14 +51,13 @@ internal fun PickupSayItCard(sayIt: PickupSayIt) {
         ) {
             Text(
                 text = stringResource(R.string.pickup_say_it_title),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val spoken = stringResource(R.string.pickup_say_it_number_desc, spokenCode(sayIt.shortId))
             Text(
                 text = stringResource(R.string.pickup_say_it_number, sayIt.shortId),
                 style = MaterialTheme.typography.displayMedium,
-                color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { contentDescription = spoken },
             )

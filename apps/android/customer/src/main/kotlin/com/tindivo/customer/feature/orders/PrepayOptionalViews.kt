@@ -1,9 +1,11 @@
 package com.tindivo.customer.feature.orders
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.tindivo.core.designsystem.TindivoTextButton
 import com.tindivo.customer.R
@@ -31,7 +33,7 @@ internal fun OptionalContent(
     }
     if (details.lastTry) LastTryNotice()
     // Sin cuenta, o sin poder subir la captura, PrepaySection no llega aquí ([PrepayUiState.holdsTransfer]).
-    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it) }
+    details.payee?.let { PrepayPayeeCard(amount = amount, payee = it, modifier = PayeePadding) }
     if (state.showsProofPicker) OptionalProof(state = state, actions = actions, use = ProofPickerUse.Step, door = door)
 }
 
@@ -111,10 +113,14 @@ private fun OptionalProof(
     door: DoorChoice,
 ) {
     if (door.chosen) {
-        Text(text = stringResource(R.string.prepay_pay_at_door_chosen), style = MaterialTheme.typography.bodyLarge)
-        TindivoTextButton(text = stringResource(R.string.prepay_upload), onClick = { door.choose(false) })
+        Text(text = stringResource(R.string.prepay_pay_at_door_chosen), style = MaterialTheme.typography.bodyMedium)
+        TindivoTextButton(text = stringResource(R.string.prepay_upload), onClick = { door.choose(false) }, flush = true)
     } else {
         ProofPicker(state = state, actions = actions, use = use)
-        TindivoTextButton(text = stringResource(R.string.prepay_pay_at_door), onClick = { door.choose(true) })
+        TindivoTextButton(
+            text = stringResource(R.string.prepay_pay_at_door),
+            onClick = { door.choose(true) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

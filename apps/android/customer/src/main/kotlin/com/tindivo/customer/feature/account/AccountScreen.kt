@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.TindivoCard
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
@@ -367,14 +368,15 @@ private fun NameEditDialog(
         title = { Text(text = stringResource(R.string.account_name_edit_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                val invalid = stringResource(R.string.profile_name_error)
+                TindivoField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text(text = stringResource(R.string.profile_name_label)) },
+                    label = stringResource(R.string.profile_name_label),
                     singleLine = true,
                     enabled = !saving,
                     isError = state == NameEditState.Invalid,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.semantics { if (state == NameEditState.Invalid) error(invalid) },
                 )
                 when (state) {
                     NameEditState.Invalid -> NameEditError(R.string.profile_name_error)

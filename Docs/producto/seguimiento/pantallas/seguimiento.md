@@ -22,14 +22,14 @@ El pago de este seguimiento (efectivo con vuelto, Yape o Plin con su tarjeta, y 
 
 ## Contenido, de arriba abajo
 
-1. Barra superior: volver · «Pedido #TDV-K7M3PQ2A» · «Actualizar estado» (CUS-ORD-007).
+1. Cabecera: volver · el negocio · «#TDV-K7M3PQ2A» (CUS-ORD-007).
 2. Titular del estado: «Preparando tu pedido», «En camino» y los de cada fase. Sobre la ruta, la moto avanza: en «Preparando» se acerca al local y, al recoger, salta al tramo hacia la casa (CUS-TRK-024).
-3. Progreso en cuatro etapas: Recibido, Preparando, En camino, Entregado. La activa late; la pendiente va en gris. En recojo la tercera dice «Listo» (CUS-TRK-002).
+3. Progreso en cuatro etapas: Recibido, Preparando, En camino, Entregado. Las alcanzadas van en naranja, con la actual en negrita; la pendiente, en gris muy claro. En recojo la tercera dice «Listo» (CUS-TRK-002).
 4. «Llega en» y un rango de minutos, nunca una hora exacta; en recojo no se suma trayecto (CUS-TRK-004).
-5. Motorizado: nombre completo y «Tu motorizado». Sin teléfono, WhatsApp ni placa en ningún estado (CUS-TRK-021). Foto: abierta (DA-19); mientras tanto, iniciales.
+5. Motorizado: nombre completo y «Tu motorizado». Sin teléfono, WhatsApp ni placa en ningún estado (CUS-TRK-021). Foto: abierta (DA-19); mientras tanto, iniciales. En Android va dentro de la tarjeta del estado.
 6. Lugar reservado, sin tarjeta, para las 5 estrellas al entregar: lo define `resenas`.
 7. Bloque de pago, según la forma de pago elegida: lo define `pagos` y aparece cuando el negocio acepta (CUS-TRK-020).
-8. «Ver resumen del pedido» (fila de texto) y «Ayuda con este pedido» (acción de texto con ícono).
+8. El resumen, por sentido (Android, 2026-12-29): «Tu pedido» (platos, extras y nota), «Pago» (envío, total y el método, con cuánto se paga y el vuelto) y «Entrega» o «Recojo» (dirección, referencia y nota). Al final, «Ayuda con este pedido».
 
 ## Estados
 
@@ -39,7 +39,7 @@ El pago de este seguimiento (efectivo con vuelto, Yape o Plin con su tarjeta, y 
 | Esperando que el negocio acepte | La pantalla `seguimiento/esperando-aceptacion` | CUS-TRK-019 |
 | Recién creado con otro total (Android) | «El total de tu pedido es S/ [TOTAL]. Cambió mientras lo confirmabas.» (aprobado por Jesús el 2026-12-28), bajo el nombre del negocio y con el total del servidor. Lo lee el lector de pantalla y no tapa el plazo ni cómo pagar. Sale una sola vez: al volver a abrir el pedido ya no está, ni en uno entregado o cancelado | CUS-CHK-030 |
 | Recibido (`validando`, `pending_acceptance`, `awaiting_payment`, `confirmed`) | «Pedido recibido» · «Estamos confirmándolo con el restaurante» | CUS-TRK-002, CUS-TRK-003 |
-| Cualquier pago en `pending_acceptance` | La pantalla de espera, con «Responde en hasta [plazo] min» y, aparte, su cuenta atrás; «Esperando confirmación de disponibilidad» queda solo para un prepago en `validando` sin comprobante | CUS-TRK-019, CUS-TRK-005 |
+| Cualquier pago en `pending_acceptance` | La pantalla de espera, con su cuenta atrás y el plazo completo; «Esperando confirmación de disponibilidad» queda solo para un prepago en `validando` sin comprobante | CUS-TRK-019, CUS-TRK-005 |
 | Prepago, turno del cliente | «Restaurante confirmó. Paga ahora», con el bloque de `pagos` | CUS-TRK-003, CUS-TRK-020 |
 | Prepago, verificando | «Verificando tu comprobante de pago» | CUS-TRK-003 |
 | Prepago verificado | «Pago verificado. En preparación» | CUS-TRK-003 |
@@ -49,7 +49,7 @@ El pago de este seguimiento (efectivo con vuelto, Yape o Plin con su tarjeta, y 
 | El motorizado llegó | «[Nombre] llegó» · «Sal a recibir tu pedido»; sin botón de contacto | CUS-TRK-021, CA-TRK-08 |
 | No se presentó | El motorizado se va; de noche el pedido se marca «no se presentó» y el cliente recibe la falta; Jesús la confirma o anula | CUS-TRK-022, CA-TRK-10 |
 | Entregado | «Entregado» · «¡Buen provecho!»; la consulta se detiene; se ofrece calificar | CUS-TRK-002, CA-TRK-12 |
-| Se puede cancelar | «Estamos confirmando tu pedido» · «Hasta entonces puedes cancelar sin costo» · «Cancelar» → «¿Cancelar tu pedido?» · «Sí, cancelar pedido» / «No, mantener pedido» | CUS-TRK-006, CA-TRK-01 |
+| Se puede cancelar | «Cancelar pedido» · «Hasta que confirmemos tu pedido puedes cancelarlo sin costo» → «¿Cancelar tu pedido?» · «Sí, cancelar pedido» / «No, mantener pedido» | CUS-TRK-006, CA-TRK-01 |
 | Ya pagó y quiere cancelar | «Ya enviaste tu pago, así que este pedido no se cancela desde la app; escríbenos por soporte» | CUS-TRK-006, CA-TRK-01 |
 | Cancelado | Titular y cuerpo según el motivo (cliente, tiempo de pago, negocio sin respuesta, restaurante, admin, comprobante rechazado, recojo sin retirar, entrega sin éxito) y «Escribir por WhatsApp» y «Volver al menú»; si ya pagó, pide escribir por WhatsApp para coordinarlo; «sin costo» y «No se te cobró nada», solo en efectivo que la caja no cobró; si se venció el plazo de pago sin captura, el enlace dice «Si ya pagaste, escríbenos» | CUS-TRK-015, CA-TRK-11 |
 | Estado desconocido | «Tu pedido sigue en curso»; sigue consultando | CA-TRK-03 |

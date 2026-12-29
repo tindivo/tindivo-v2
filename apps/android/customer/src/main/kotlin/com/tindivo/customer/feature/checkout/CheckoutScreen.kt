@@ -1,24 +1,13 @@
 package com.tindivo.customer.feature.checkout
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,13 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.LoadingState
+import com.tindivo.core.designsystem.TindivoSpacing
+import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
 import kotlinx.coroutines.launch
 
@@ -103,14 +91,39 @@ fun CheckoutScreen(
         actions = actions,
     )
     when (state.phase) {
-        CheckoutPhase.Loading, CheckoutPhase.SignInRequired -> LoadingFrame(actions.onBack)
-        CheckoutPhase.Opening -> CheckoutFrame(actions.onBack) { Text(stringResource(R.string.checkout_opening)) }
-        CheckoutPhase.LoadFailed -> LoadFailedView(actions, form.onRetryLoad)
-        CheckoutPhase.ProfileRequired -> ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
-        CheckoutPhase.EmptyBag -> EmptyBagView(actions)
-        CheckoutPhase.Blocked -> BlockedView(state, actions, onFindOrder = form.onFindBlockingOrder)
-        CheckoutPhase.Reconcile -> ReconcileView(state, actions, form)
-        CheckoutPhase.Form -> CheckoutForm(state, actions, form, openSheet)
+        CheckoutPhase.Loading, CheckoutPhase.SignInRequired -> {
+            LoadingFrame(actions.onBack)
+        }
+
+        CheckoutPhase.Opening -> {
+            CheckoutFrame(
+                actions.onBack,
+            ) { LoadingState(stringResource(R.string.checkout_opening)) }
+        }
+
+        CheckoutPhase.LoadFailed -> {
+            LoadFailedView(actions, form.onRetryLoad)
+        }
+
+        CheckoutPhase.ProfileRequired -> {
+            ProfileRequiredView(actions) { openSheet(CheckoutSheet.CompleteProfile) }
+        }
+
+        CheckoutPhase.EmptyBag -> {
+            EmptyBagView(actions)
+        }
+
+        CheckoutPhase.Blocked -> {
+            BlockedView(state, actions, onFindOrder = form.onFindBlockingOrder)
+        }
+
+        CheckoutPhase.Reconcile -> {
+            ReconcileView(state, actions, form)
+        }
+
+        CheckoutPhase.Form -> {
+            CheckoutForm(state, actions, form, openSheet)
+        }
     }
     CheckoutSheetHost(state = state, actions = form.sheets, openSheet = openSheet, opening = openings)
 }
@@ -144,7 +157,7 @@ internal fun SignInHandoff(
 
 @Composable
 private fun LoadingFrame(onBack: () -> Unit) {
-    CheckoutFrame(onBack) { Text(stringResource(R.string.checkout_loading)) }
+    CheckoutFrame(onBack) { LoadingState(stringResource(R.string.checkout_loading)) }
 }
 
 /** Marco con barra superior y contenido centrado, para los estados que no son el formulario. */
@@ -155,8 +168,8 @@ internal fun CheckoutFrame(
 ) {
     Scaffold(topBar = { CheckoutTopBar(subtitle = null, onBack = onBack) }) { padding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            modifier = Modifier.fillMaxSize().padding(padding).padding(TindivoSpacing.screen),
+            verticalArrangement = Arrangement.spacedBy(TindivoSpacing.tight, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             content()
@@ -164,43 +177,18 @@ internal fun CheckoutFrame(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CheckoutTopBar(
     subtitle: String?,
     onBack: () -> Unit,
+    scrolled: Boolean = false,
 ) {
-    TopAppBar(
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-        title = {
-            Column {
-                Text(
-                    text = stringResource(R.string.checkout_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.semantics { heading() },
-                )
-                subtitle?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-        navigationIcon = {
-            Surface(
-                onClick = onBack,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shadowElevation = 2.dp,
-                modifier = Modifier.padding(start = 8.dp).size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(TindivoIcons.ArrowBack, contentDescription = stringResource(R.string.business_back))
-                }
-            }
-        },
+    TindivoTopBar(
+        title = stringResource(R.string.checkout_title),
+        subtitle = subtitle,
+        backLabel = stringResource(R.string.business_back),
+        onBack = onBack,
+        scrolled = scrolled,
     )
 }
 
@@ -225,7 +213,13 @@ private fun CheckoutForm(
     val paymentFocus = remember { FocusRequester() }
     val confirm = rememberConfirmWithLocation(state, form.onConfirm)
     Scaffold(
-        topBar = { CheckoutTopBar(subtitle = subtitle.takeIf { it.isNotEmpty() }, onBack = actions.onBack) },
+        topBar = {
+            CheckoutTopBar(
+                subtitle = subtitle.takeIf { it.isNotEmpty() },
+                onBack = actions.onBack,
+                scrolled = listState.canScrollBackward,
+            )
+        },
         bottomBar = {
             CheckoutBottomBar(
                 state = state,
@@ -247,12 +241,12 @@ private fun CheckoutForm(
             modifier = Modifier.fillMaxSize(),
             contentPadding =
                 PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = padding.calculateTopPadding() + 8.dp,
-                    bottom = padding.calculateBottomPadding() + 16.dp,
+                    start = TindivoSpacing.screen,
+                    end = TindivoSpacing.screen,
+                    top = padding.calculateTopPadding() + TindivoSpacing.tight,
+                    bottom = padding.calculateBottomPadding() + TindivoSpacing.section,
                 ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(TindivoSpacing.section),
         ) {
             bagSection(state, actions.onBack)
             deliverySection(state, form, openSheet)

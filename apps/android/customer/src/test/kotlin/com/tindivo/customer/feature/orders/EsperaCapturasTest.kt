@@ -1,5 +1,6 @@
 package com.tindivo.customer.feature.orders
 
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.support.CapturaV31
 import com.tindivo.customer.support.PerfilCaptura
 import com.tindivo.customer.support.QUALIFIERS_TABLET
@@ -46,6 +47,8 @@ internal abstract class EsperaCapturasBase(
         cancel = if (prepaid) CancelOffer.Prepaid else CancelOffer.PayOnDelivery,
         prepaid = prepaid,
         proofSent = proofSent,
+        payMethod = if (prepaid) PayMethod.Prepaid else PayMethod.Cash,
+        cash = if (prepaid) null else base.cash,
         currentWait = CurrentWait(kind, total, remaining, ANCLA),
     )
 
@@ -53,6 +56,8 @@ internal abstract class EsperaCapturasBase(
         mapOf(
             "validacion" to espera(WaitKind.Validation, total = 8, remaining = 480),
             "aceptacion" to espera(WaitKind.Acceptance, total = 8, remaining = 400),
+            "aceptacion_yape" to
+                espera(WaitKind.Acceptance, total = 8, remaining = 400).copy(payMethod = PayMethod.Yape, cash = null),
             "aceptacion_prepago" to espera(WaitKind.Acceptance, total = 8, remaining = 400, prepaid = true),
             "revision_pago" to
                 espera(WaitKind.ProofReview, total = 10, remaining = 580, prepaid = true, proofSent = true),
@@ -68,7 +73,6 @@ internal abstract class EsperaCapturasBase(
                 onRetry = {},
                 onOpenLink = {},
                 onBack = {},
-                customerPhone = "987 654 321",
                 nanoClock = { ANCLA },
             )
         }
@@ -78,6 +82,9 @@ internal abstract class EsperaCapturasBase(
 
     @Test
     fun `CA-T2-5 aceptacion con cuenta atras`() = espera("aceptacion")
+
+    @Test
+    fun `CA-T2-5 aceptacion con Yape o Plin`() = espera("aceptacion_yape")
 
     @Test
     fun `CA-T2-5 aceptacion de un prepago sin no pagas nada`() = espera("aceptacion_prepago")

@@ -5,6 +5,7 @@ import com.tindivo.core.network.ApiResult
 import com.tindivo.core.network.CatalogRepository
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.core.network.generated.model.GetPublicConfig200ResponseData
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.addresses.CoverageArea
 import com.tindivo.customer.feature.addresses.GeoPoint
 import com.tindivo.customer.feature.addresses.LOCATE_GIVE_UP_MS

@@ -4,14 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,18 +16,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.EmptyState
 import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.LoadingState
-import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
+import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
 
 /** Lo que «Pedir una entrega» le pide a la navegación. */
@@ -233,21 +226,16 @@ private fun RequestFrame(
 }
 
 /** La barra de arriba de las pantallas de Entregas: volver y el título (encabezado para TalkBack). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CourierTopBar(
     title: String,
     onBack: (() -> Unit)?,
+    scrolled: Boolean = false,
 ) {
-    TopAppBar(
-        title = { Text(text = title, modifier = Modifier.semantics { heading() }) },
-        navigationIcon = {
-            // Sin flecha cuando la pantalla es la raíz de una pestaña: no hay a dónde volver.
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.size(TindivoSpacing.touchTarget)) {
-                    Icon(TindivoIcons.ArrowBack, contentDescription = stringResource(R.string.courier_back))
-                }
-            }
-        },
+    TindivoTopBar(
+        title = title,
+        backLabel = stringResource(R.string.courier_back),
+        onBack = onBack,
+        scrolled = scrolled,
     )
 }

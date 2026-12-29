@@ -15,7 +15,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoPrimaryButton
 import com.tindivo.core.designsystem.TindivoSpacing
@@ -80,11 +80,11 @@ private fun StoreSearchRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.tight),
     ) {
-        OutlinedTextField(
+        TindivoField(
             value = state.query,
             onValueChange = actions.onQueryChange,
             singleLine = true,
-            placeholder = { Text(stringResource(R.string.store_search_hint)) },
+            placeholder = stringResource(R.string.store_search_hint),
             leadingIcon = { Icon(TindivoIcons.Search, contentDescription = null) },
             trailingIcon =
                 if (state.searching) {

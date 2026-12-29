@@ -69,7 +69,7 @@ class CurrentWaitNoFallbackTest {
         assertNull(order.currentWait)
         show(order)
         composeRule.onAllNodesWithText("Quedan", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("Responde en hasta", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("de 8 min").assertCountEquals(0)
         composeRule.onAllNodesWithText("Confirmando…").assertCountEquals(0)
     }
 
@@ -98,6 +98,7 @@ class CurrentWaitNoFallbackTest {
         assertEquals(CurrentWait(WaitKind.Acceptance, 8, 480, ANCLA), order.currentWait)
         show(order)
         composeRule.onAllNodesWithText("Quedan 8:00").assertCountEquals(1)
+        composeRule.onAllNodesWithText("de 8 min").assertCountEquals(1)
     }
 
     private fun assertShownExpired(total: Int) {
@@ -110,7 +111,7 @@ class CurrentWaitNoFallbackTest {
         show(order)
         composeRule.onAllNodesWithText("Confirmando…").assertCountEquals(1)
         composeRule.onAllNodesWithText("Quedan", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText("Responde en hasta", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("de $total min").assertCountEquals(0)
     }
 
     @Test

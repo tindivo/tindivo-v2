@@ -20,14 +20,14 @@ codigo:
 
 ## Contenido, de arriba abajo
 
-1. Barra fija: volver · «Tu bolsa» · «[n] productos».
-2. Negocio: nombre y etiqueta «Delivery» con su plazo, o «Recojo».
-3. Líneas: nombre, precio de la línea, opciones, nota, selector de cantidad (− / n / +) y «Editar» si el plato tiene
+1. Barra fija: volver · «Mi bolsa» · debajo, el negocio y las unidades. Es la misma cabecera de toda la app.
+2. Una sola tarjeta con las líneas, separadas por una línea fina, y «Agregar más» como última fila.
+3. Líneas: nombre, precio de la línea, opciones y nota como texto de apoyo, selector de cantidad (− / n / +) y «Editar» si el plato tiene
    opciones. Con cantidad 1, «−» es un tacho rojo.
-4. «Agregar más de [negocio]».
-5. Resumen: «Subtotal» y, en delivery, «Delivery · Se calcula con tu dirección».
-6. «Vaciar», en rojo, al final de la lista, como en Android v3.1 (decisión de Jesús, 2026-11-27).
-7. Barra fija: «Continuar» con la píldora del total.
+4. «Agregar más de [negocio]»: fila de texto naranja, sin borde (Jesús, 2026-12-29).
+5. Resumen: «Subtotal» y, debajo, que el envío y el total final se calculan al confirmar.
+6. «Vaciar», al final de la lista (decisión de Jesús, 2026-11-27), centrado y sobre un rojo sutil (Jesús, 2026-12-29).
+7. Barra fija: «Continuar» y, a la derecha, el importe, sin píldora.
 
 ## Estados
 

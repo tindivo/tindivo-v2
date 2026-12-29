@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.tindivo.customer.feature.PayMethod
 
 /** Los dos permisos de ubicación en tiempo de uso: con solo el aproximado la lectura también sirve. */
 private val LOCATION_PERMISSIONS =

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToKey
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.customer.feature.PayMethod
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

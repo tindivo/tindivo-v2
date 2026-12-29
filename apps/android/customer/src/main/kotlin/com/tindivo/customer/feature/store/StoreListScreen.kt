@@ -6,20 +6,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,9 +27,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tindivo.core.designsystem.ErrorState
 import com.tindivo.core.designsystem.LoadingState
-import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -82,12 +78,20 @@ internal fun StoreListScreen(
     state: StoreListUiState,
     actions: StoreListActions,
 ) {
+    val grid = rememberLazyGridState()
     Scaffold(
-        topBar = { StoreTopBar(title = stringResource(R.string.store_title), onBack = actions.onBack) },
+        topBar = {
+            StoreTopBar(
+                title = stringResource(R.string.store_title),
+                onBack = actions.onBack,
+                scrolled = grid.canScrollBackward,
+            )
+        },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
+                state = grid,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(TindivoSpacing.screen),
                 horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
@@ -161,19 +165,17 @@ internal fun StoreSectionTitle(text: String) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StoreTopBar(
     title: String,
     onBack: () -> Unit,
+    scrolled: Boolean = false,
 ) {
-    TopAppBar(
-        title = { Text(text = title, modifier = Modifier.semantics { heading() }) },
-        navigationIcon = {
-            IconButton(onClick = onBack, modifier = Modifier.size(TindivoSpacing.touchTarget)) {
-                Icon(TindivoIcons.ArrowBack, contentDescription = stringResource(R.string.store_back))
-            }
-        },
+    TindivoTopBar(
+        title = title,
+        backLabel = stringResource(R.string.store_back),
+        onBack = onBack,
+        scrolled = scrolled,
     )
 }
 

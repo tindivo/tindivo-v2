@@ -10,6 +10,7 @@ import com.tindivo.core.network.generated.model.CreateOrderRequest
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.config.ServerClock
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartStore
 import com.tindivo.customer.feature.cart.ReserveResult

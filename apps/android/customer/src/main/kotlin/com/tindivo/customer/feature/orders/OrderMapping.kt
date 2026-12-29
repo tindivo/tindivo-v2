@@ -5,6 +5,7 @@ import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataI
 import com.tindivo.core.network.generated.model.GetCustomerOrder200ResponseDataItemsInnerModifiersInner
 import com.tindivo.core.network.generated.model.ListCustomerOrders200ResponseData
 import com.tindivo.core.network.generated.model.ListCustomerOrders200ResponseDataItemsInner
+import com.tindivo.customer.feature.PayMethod
 import java.time.Instant
 
 // Falla cerrado: si un importe no tiene la forma del contrato o una fecha no se lee, el mapeo devuelve `null` y la
@@ -126,6 +127,7 @@ internal fun GetCustomerOrder200ResponseData.toDetailUi(anchorNanos: Long): Orde
         currentWait = currentWait?.toWait(anchorNanos),
         prepaid = payment.prepaid,
         proofSent = payment.proofSent,
+        payMethod = PayMethod.fromWire(paymentIntent),
     )
 }
 

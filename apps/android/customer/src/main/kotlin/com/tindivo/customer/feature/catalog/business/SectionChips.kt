@@ -1,6 +1,5 @@
 package com.tindivo.customer.feature.catalog.business
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -39,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tindivo.core.designsystem.TindivoBorder
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
@@ -137,7 +137,7 @@ private fun SectionChip(
                 Modifier
                     .heightIn(min = 40.dp)
                     .background(if (selected) scheme.onSurface else scheme.surfaceContainerLowest, CircleShape)
-                    .then(if (selected) Modifier else Modifier.border(1.dp, scheme.outline, CircleShape))
+                    .then(if (selected) Modifier else Modifier.border(TindivoBorder.subtle, CircleShape))
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -165,7 +165,7 @@ private fun IndexButton(
             onClick = onClick,
             shape = CircleShape,
             color = scheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, scheme.outline),
+            border = TindivoBorder.subtle,
             modifier = Modifier.size(TindivoSpacing.touchTarget).semantics { contentDescription = description },
         ) {
             Box(contentAlignment = Alignment.Center) {

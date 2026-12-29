@@ -11,7 +11,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import com.tindivo.core.designsystem.TindivoTheme
-import com.tindivo.customer.R
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,7 +18,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -39,14 +37,13 @@ class WaitBlockTest {
     private var nanos = ANCHOR
     private var wait by mutableStateOf(CurrentWait(WaitKind.Validation, 1, 60, ANCHOR))
 
-    private fun show(phone: String? = null) {
+    private fun show() {
         composeRule.setContent {
             TindivoTheme {
                 val current = wait
                 WaitBlock(
                     wait = current,
                     copy = waitCopyOf(current.kind, prepaid = false, proofSent = false),
-                    customerPhone = phone,
                     nanoClock = { nanos },
                 )
             }
@@ -131,18 +128,14 @@ class WaitBlockTest {
         assertFalse(urgentText, Regex("""\d+:\d{2}""").containsMatchIn(urgentText))
     }
 
+    /** El cajero ya no valida llamando (Jesús, 2026-12-29): ninguna espera lo anuncia. */
     @Test
-    fun `C6 la nota escribe el celular del perfil sin +51 y de tres en tres`() {
-        show(phone = "+51987654321")
-        composeRule.onNodeWithText("987 654 321", substring = true).assertExists()
-        composeRule.onNodeWithText("+51", substring = true).assertDoesNotExist()
-    }
-
-    @Test
-    fun `C6 un celular que no se puede leer cuenta como que no lo hay`() {
-        show(phone = "sin número")
-        composeRule.onNodeWithText("sin número", substring = true).assertDoesNotExist()
-        assertText(RuntimeEnvironment.getApplication().getString(R.string.order_wait_note_call_no_phone))
+    fun `ninguna espera dice que puedan llamar al cliente`() {
+        show()
+        for (kind in WaitKind.entries) {
+            change(CurrentWait(kind, 8, 480, nanos))
+            composeRule.onNodeWithText("llamen", substring = true).assertDoesNotExist()
+        }
     }
 
     @Test

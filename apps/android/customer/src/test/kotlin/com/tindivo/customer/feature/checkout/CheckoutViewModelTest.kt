@@ -1,6 +1,7 @@
 package com.tindivo.customer.feature.checkout
 
 import com.tindivo.customer.config.ServerClock
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.cart.fingerprint
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first

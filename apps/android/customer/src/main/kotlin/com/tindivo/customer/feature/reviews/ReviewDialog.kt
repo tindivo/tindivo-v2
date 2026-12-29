@@ -7,7 +7,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,9 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -64,6 +60,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.tindivo.core.designsystem.TindivoColors
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoIcons
 import com.tindivo.customer.R
 import com.tindivo.customer.ui.BusinessMonogram
@@ -241,12 +238,12 @@ private fun CommentSection(
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { if (state.comment.isEmpty()) focus.requestFocus() }
-    OutlinedTextField(
+    TindivoField(
         value = state.comment,
         onValueChange = onComment,
         enabled = !state.submitting,
-        label = { Text(text = stringResource(R.string.review_comment_label)) },
-        placeholder = { Text(text = stringResource(R.string.review_comment_placeholder)) },
+        label = stringResource(R.string.review_comment_label),
+        placeholder = stringResource(R.string.review_comment_placeholder),
         supportingText = {
             Text(text = stringResource(R.string.review_comment_count, state.comment.length, MAX_REVIEW_COMMENT))
         },

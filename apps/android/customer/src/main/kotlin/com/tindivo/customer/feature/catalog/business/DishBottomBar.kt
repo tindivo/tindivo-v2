@@ -1,6 +1,5 @@
 package com.tindivo.customer.feature.catalog.business
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -92,8 +91,7 @@ private fun QuantityStepper(
     val scheme = MaterialTheme.colorScheme
     Surface(
         shape = CircleShape,
-        color = scheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, scheme.outline),
+        color = scheme.surfaceVariant,
         modifier = Modifier.heightIn(min = TindivoSpacing.primaryButtonHeight),
     ) {
         Row(
@@ -106,10 +104,8 @@ private fun QuantityStepper(
                 modifier = Modifier.size(TindivoSpacing.touchTarget),
                 colors =
                     IconButtonDefaults.iconButtonColors(
-                        containerColor = scheme.outlineVariant,
                         contentColor = scheme.onSurface,
-                        // En cantidad 1 el «−» sigue legible (no se pierde en el fondo), solo que no hace nada.
-                        disabledContainerColor = scheme.outlineVariant,
+                        // En cantidad 1 el «−» sigue legible, solo que no hace nada.
                         disabledContentColor = scheme.onSurfaceVariant,
                     ),
             ) {
@@ -124,7 +120,7 @@ private fun QuantityStepper(
                 modifier = Modifier.size(TindivoSpacing.touchTarget),
                 colors =
                     IconButtonDefaults.iconButtonColors(
-                        containerColor = scheme.primaryContainer,
+                        containerColor = scheme.surfaceContainerLowest,
                         contentColor = TindivoColors.brandText,
                     ),
             ) {

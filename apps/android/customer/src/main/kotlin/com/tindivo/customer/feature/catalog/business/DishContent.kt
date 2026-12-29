@@ -11,7 +11,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +36,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoCard
 import com.tindivo.core.designsystem.TindivoColors
+import com.tindivo.core.designsystem.TindivoField
 import com.tindivo.core.designsystem.TindivoSpacing
 import com.tindivo.customer.R
 import com.tindivo.customer.feature.cart.MAX_NOTE_LENGTH
@@ -125,7 +125,7 @@ internal fun NoteCard(
     }
     TindivoCard(modifier = Modifier.fillMaxWidth().padding(bottom = TindivoSpacing.screen)) {
         Column(modifier = Modifier.padding(TindivoSpacing.screen)) {
-            OutlinedTextField(
+            TindivoField(
                 value = note,
                 onValueChange = onChange,
                 modifier =
@@ -134,9 +134,8 @@ internal fun NoteCard(
                         .bringIntoViewRequester(requester)
                         .onSizeChanged { size = it }
                         .onFocusChanged { focused = it.isFocused },
-                shape = MaterialTheme.shapes.medium,
-                label = { Text(stringResource(R.string.dish_note_label)) },
-                placeholder = { Text(stringResource(R.string.dish_note_placeholder)) },
+                label = stringResource(R.string.dish_note_label),
+                placeholder = stringResource(R.string.dish_note_placeholder),
                 supportingText = { Text(stringResource(R.string.dish_note_counter, note.length, MAX_NOTE_LENGTH)) },
                 minLines = 2,
                 maxLines = 4,

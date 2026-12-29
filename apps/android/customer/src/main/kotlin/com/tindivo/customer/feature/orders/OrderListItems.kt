@@ -223,6 +223,7 @@ private fun PastOrderItem(
                     link = cancelledOrderSupportLink(actions.supportNumber, order.shortId, actions.customerName),
                     onOpenLink = actions.onOpenLink,
                     label = R.string.order_support_cancelled,
+                    flush = true,
                 )
             }
         }

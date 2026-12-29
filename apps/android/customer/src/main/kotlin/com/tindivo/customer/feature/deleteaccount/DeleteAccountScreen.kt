@@ -18,14 +18,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -40,8 +35,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tindivo.core.designsystem.TindivoIcons
+import com.tindivo.core.designsystem.TindivoField
+import com.tindivo.core.designsystem.TindivoSecondaryButton
 import com.tindivo.core.designsystem.TindivoTheme
+import com.tindivo.core.designsystem.TindivoTopBar
 import com.tindivo.customer.R
 
 /** Une el ViewModel con la pantalla; es lo único de este archivo que conoce Hilt. */
@@ -85,20 +82,15 @@ internal fun DeleteAccountScreen(
     // solo queda volver.
     val busy = state.phase != DeletePhase.Ready && state.phase != DeletePhase.Unconfirmed
     BackHandler(enabled = busy) {}
+    val scroll = rememberScrollState()
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.delete_account_title),
-                        modifier = Modifier.semantics { heading() },
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, enabled = !busy, modifier = Modifier.size(48.dp)) {
-                        Icon(TindivoIcons.ArrowBack, contentDescription = stringResource(R.string.delete_account_back))
-                    }
-                },
+            TindivoTopBar(
+                title = stringResource(R.string.delete_account_title),
+                backLabel = stringResource(R.string.delete_account_back),
+                onBack = onBack,
+                backEnabled = !busy,
+                scrolled = scroll.canScrollBackward,
             )
         },
     ) { padding ->
@@ -107,7 +99,7 @@ internal fun DeleteAccountScreen(
                 Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -166,12 +158,12 @@ private fun Confirmation(
     val deleting = state.phase == DeletePhase.Deleting
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text = stringResource(R.string.delete_account_confirm_prompt, CONFIRM_WORD))
-        OutlinedTextField(
+        TindivoField(
             value = state.typed,
             onValueChange = onTyped,
             enabled = state.phase == DeletePhase.Ready,
             singleLine = true,
-            label = { Text(text = stringResource(R.string.delete_account_confirm_label, CONFIRM_WORD)) },
+            label = stringResource(R.string.delete_account_confirm_label, CONFIRM_WORD),
             keyboardOptions =
                 KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
             modifier = Modifier.fillMaxWidth(),
@@ -220,13 +212,7 @@ private fun Notice(
     ) {
         Text(text = message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         if (notice is DeleteNotice.Blocked && notice.showOrders) {
-            OutlinedButton(
-                onClick = onOpenOrders,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(text = stringResource(R.string.delete_account_see_orders))
-            }
+            TindivoSecondaryButton(text = stringResource(R.string.delete_account_see_orders), onClick = onOpenOrders)
         }
     }
 }

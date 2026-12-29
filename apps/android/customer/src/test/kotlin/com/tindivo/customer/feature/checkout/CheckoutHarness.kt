@@ -15,6 +15,7 @@ import com.tindivo.core.network.createOkHttpClient
 import com.tindivo.core.network.generated.model.CreateOrderRequestGpsValidation
 import com.tindivo.customer.config.ConfigService
 import com.tindivo.customer.config.ServerClock
+import com.tindivo.customer.feature.PayMethod
 import com.tindivo.customer.feature.cart.Cart
 import com.tindivo.customer.feature.cart.CartLine
 import com.tindivo.customer.feature.cart.CartSerializer
