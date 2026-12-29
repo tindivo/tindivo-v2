@@ -89,6 +89,16 @@ function pushSubscriptions(quien: string, url: URL, init: RequestInit): Response
   return Response.json({ data: { owned: dueno === quien, exists: dueno !== undefined } })
 }
 
+/**
+ * Sin conexiones en vivo de verdad. Va fuera de `vi.stubGlobal` a propósito: Realtime reintenta con un temporizador, que
+ * puede saltar cuando la prueba ya se desmontó y devolvió lo prestado. Con el WebSocket de jsdom eso tumbaba la batería
+ * entera con todas las pruebas en verde (GitHub, 2026-12-29).
+ */
+globalThis.WebSocket = class {
+  close() {}
+  send() {}
+} as unknown as typeof WebSocket
+
 export function montarNavegador() {
   localStorage.clear()
   sessionStorage.clear()
