@@ -17,7 +17,7 @@ const SECTIONS: { h: string; p: string }[] = [
   },
   {
     h: '2. Pedidos y confirmación',
-    p: 'Al enviar un pedido aceptas que el negocio lo confirme antes de prepararlo. El negocio puede llamarte para validar tu primer pedido. Una vez que el negocio empieza a preparar, el pedido NO puede cancelarse.',
+    p: 'Al enviar un pedido aceptas que el negocio lo confirme antes de prepararlo. Una vez que el negocio empieza a preparar, el pedido NO puede cancelarse.',
   },
   {
     h: '3. Pagos',

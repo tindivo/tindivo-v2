@@ -311,7 +311,8 @@ Codificado en `@tindivo/contracts` (`order-status.ts`: `ORDER_TRANSITIONS`, `STA
 
 ## 8. Antifraude: strikes y validación humana
 
-- **Validación por llamada** (la hace la **cajera** por default; el admin escala): todo **cliente nuevo** (primer pedido de un número), **monto grande**, y números con **strike** previo. El recurrente confiable fluye sin llamada. Prepago no se llama (ya pagó).
+- **Enmienda (Jesús, 2026-12-29):** ya no se valida llamando; la cajera revisa el pedido (`validando`) y decide. Los casos que pasan por la revisión no cambian. Ver `Docs/negocio/antifraude.md`.
+- **Validación por llamada** (la hacía la **cajera** por default; el admin escala): todo **cliente nuevo** (primer pedido de un número), **monto grande**, y números con **strike** previo. El recurrente confiable fluye sin llamada. Prepago no se llama (ya pagó).
 - **Strikes anclados a número Y dirección** a la vez (cambiar uno no limpia el otro). **2 strikes → contra entrega bloqueada** (solo prepago). **3 strikes → bloqueo total 30 días** (`blocked_until`, tampoco prepago).
   El riesgo manda sobre cualquier historial: `customer_trusted_for_contraentrega` (`0171`, cláusula (3) ensanchada por `0182`) evalúa el bloqueo/prepago-forzado ANTES de mirar `compra_previa` o GPS — 2+ strikes anula esas señales sin importar cuánto historial tenga la cuenta.
   **Nota de reconciliación (2026-09-05):** el escalón de 2 se eliminó a propósito en `0040` (decisión #3 del refactor antifraude) y se **reintrodujo sin registrar el porqué** 6 días después en `0044` (`prepaymentOnlyThreshold`/`customer_requires_prepayment`). Confirmado con el usuario que el escalón de 2 **se queda vigente tal como está hoy**; esto cierra la discrepancia entre `0040`/`IMPLEMENTACION_ANTIFRAUDE_LOG.md` (borrado; en git: `8f26aed`) (que documentan la eliminación) y el código vivo desde `0044` (que la reintrodujo). Los primeros quedan como historia, no como estado actual.
@@ -476,6 +477,9 @@ un navegador se falsifica sin root y estar de pie en el mostrador no. Y mentir n
 le cuesta nada al negocio: quien dice «ahora» y no aparece deja un pedido que
 nadie tocó, y que muere solo por la ventana de aceptación (`acceptanceMinutes`)
 que ya corre para todos. Sin comida hecha, no hay pérdida que cobrar.
+
+**Enmienda (Jesús, 2026-12-29):** la cajera ya no valida llamando; revisa el pedido y decide. Lo que sigue es de cuando
+llamaba.
 
 **`validando` significa «la cajera llama por teléfono»**, y no se llama a quien
 está al otro lado del mostrador; por eso un recojo «ahora» nunca entra ahí. Lo que

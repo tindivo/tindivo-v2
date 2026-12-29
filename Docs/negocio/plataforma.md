@@ -56,8 +56,8 @@ Encargos («te lo compramos y te lo llevamos») no existe: se descartó (ADR 003
    rechazó por error un comprobante de prepago), Jesús le devuelve el dinero al cliente y lo carga a la deuda del
    negocio (`register_appeal_refund` → `refund_charge`). Es la única forma en que Tindivo pone dinero en el medio:
    adelanta y recupera, nunca guarda el del cliente (ADR 0036). **Excepción explícita:** En Tindivo Entregas, el motorizado le rinde a Tindivo la comisión de Tindivo por la entrega ("Transporte de Entregas" en `Docs/negocio/dinero.md`): es tarifa de Tindivo, no dinero del cliente. Aprobado por Jesús el 2026-11-19, conversación con Claude Code (invariante 9). Ver `Docs/negocio/servicios/entregas.md`.
-2. **El antifraude es humano.** Ante un cliente nuevo o con strikes que paga contraentrega, **la cajera lo llama**
-   antes de cocinar (`validando`). La llamada es antifraude, no un canal para avisarle del estado del pedido.
+2. **El antifraude es humano.** Ante un cliente nuevo o con strikes que paga contraentrega, **la cajera
+   decide si lo acepta** antes de cocinar (`validando`). Ya no se valida llamando (Jesús, 2026-12-29).
 3. **Se cobra solo lo entregado.** Un pedido cancelado no genera comisión ni deuda.
 4. **Los parámetros del negocio viven en la base** (`app_settings`: comisiones, tarifas, plazos, horario de
    Entregas), no en el código: cambiarlos no exige desplegar.

@@ -7,7 +7,7 @@ Instrucciones para **cualquier agente** en este repo: Claude Code (lo importa de
 
 Plataforma de delivery hiperlocal para pueblos del Perú; opera en San Jacinto (Áncash) y `tindivo-prod` es
 **operación real**. Servicios: pedidos de restaurante, **Tindivo Entregas** (llevar de A a B algo ya pagado) y
-**Tindivo Store**. Antifraude **humano** (la cajera llama). Tindivo **no retiene fondos**: el cliente paga directo
+**Tindivo Store**. Antifraude **humano** (la cajera decide si acepta; no llama). Tindivo **no retiene fondos**: el cliente paga directo
 al negocio (Yape, Plin o efectivo). Monorepo pnpm + Turborepo; `packages/{backend,core,contracts,api-client,supabase,
 ui,map,images}`. El v1 está en `../tindivo-delivery` (solo como referencia).
 

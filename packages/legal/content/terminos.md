@@ -1,7 +1,7 @@
 ---
 titulo: Términos y Condiciones
 version: 2026-05
-fecha: 2026-08-19
+fecha: 2026-12-29
 subtitulo: San Jacinto, Áncash
 ---
 
@@ -11,7 +11,7 @@ Tindivo es una plataforma intermediaria que conecta a clientes con negocios loca
 
 ## 2. Pedidos y confirmación
 
-Al enviar un pedido aceptas que el negocio lo confirme antes de prepararlo. El negocio puede llamarte para validar tu primer pedido. Una vez que el negocio empieza a preparar, el pedido NO puede cancelarse.
+Al enviar un pedido aceptas que el negocio lo confirme antes de prepararlo. Una vez que el negocio empieza a preparar, el pedido NO puede cancelarse.
 
 ## 3. Pagos
 

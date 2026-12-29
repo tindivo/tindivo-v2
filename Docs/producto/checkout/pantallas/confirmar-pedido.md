@@ -39,8 +39,8 @@ codigo:
    | **Confiable** (`trusted`) | «Efectivo» y «Yape o Plin» (con logos; «Ves el número cuando el negocio acepte»). Sin selector «Al recibir» / «Pagar ahora» | ninguna |
    | **No confiable** por faltas o riesgo (`risk_blocked`) | «Yape o Plin por adelantado» y «Pagas apenas el local acepte» | «Efectivo», con candado y el texto **una sola vez**. Android: «Por ahora no puedes elegir esta opción en este pedido.», sin atribuir faltas (Jesús, 2026-12-25). La web, congelada, no cambia: «Por ahora tus pedidos van con pago adelantado. Si crees que es un error, escríbenos.» |
    | **No confiable por monto** (total con envío sobre el umbral) | igual | motivo: «Pedido mayor a S/ [umbral]» |
-   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` y la app no anuncia ninguna llamada (CUS-CHK-027). El panel del negocio todavía le pide a la cajera que llame: pendiente de Jesús | ninguna |
-   | **Sin historial y sin GPS** (permiso negado o sin señal) | prepago, o llamada (regla 6 de [`antifraude.md`](../../../negocio/antifraude.md)); **nunca se le impide pedir** | «Efectivo», con el motivo una sola vez, si le toca prepago |
+   | **Sin historial con GPS en cobertura** (`no_history`) | las del confiable (pendiente de Jesús, PG-3: la cotización de hoy le ofrece tres); el pedido pasa a `validando` y la app no anuncia ninguna llamada (CUS-CHK-027). El panel tampoco le pide a la cajera que llame (Jesús, 2026-12-29) | ninguna |
+   | **Sin historial y sin GPS** (permiso negado o sin señal) | prepago, o revisión (regla 6 de [`antifraude.md`](../../../negocio/antifraude.md)); **nunca se le impide pedir** | «Efectivo», con el motivo una sola vez, si le toca prepago |
 
    - **Método propuesto (una sola regla, D-50; Jesús, 2026-12-26):** llega puesto el método del último pedido, solo si la cotización lo permite para **este** pedido. Si no lo permite o no hay pedido anterior, no se propone ninguno y el botón dice «Elige cómo pagas»; si solo se puede pagar de una forma, va esa. El **monto del efectivo nunca** se propone: la persona elige siempre con cuánto paga. Se cambia con un toque.
    - Las filas miden lo mismo elegidas o no y no se mueven al cambiar de método: lo propio del elegido (su explicación, con cuánto
@@ -62,7 +62,7 @@ codigo:
 | Revalidando la bolsa | Botón deshabilitado con «Estamos verificando tu bolsa con el menú actual.» | CUS-CHK-014 |
 | Falta un dato | Botón con la acción («Agrega tu dirección», «Verifica tu celular», «¿Con cuánto pagas?») | CUS-CHK-013 |
 | GPS dudoso con historial y pago al recibir | Hoja de bloqueo: «Reintentar» o «Pagar por adelantado». En Android no ocurre: al cliente de confianza no se le pide ni se le lee la ubicación (Jesús, 2026-12-27) | CUS-CHK-009, CA-CHK-19 |
-| Permiso de ubicación negado o sin GPS | El pedido sigue; el cliente pasa a prepago o a llamada según el servidor | CUS-CHK-009 |
+| Permiso de ubicación negado o sin GPS | El pedido sigue; el cliente pasa a prepago o a revisión según el servidor | CUS-CHK-009 |
 | Negocio cerrado o pausado | Aviso y botón deshabilitado | CUS-CAT-012 y CUS-CAT-014 (catálogo, aún sin migrar) |
 | Caso de pago sin resolver | El servidor responde con un código de error al crear el pedido; la app lo muestra y lleva al caso, sin decidir nada | CUS-CHK-019 |
 | Cuenta bloqueada | Vista de bloqueo con soporte por WhatsApp. Android dice «Tu cuenta está en pausa por ahora.» | CUS-CHK-012 |

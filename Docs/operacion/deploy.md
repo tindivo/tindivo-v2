@@ -553,7 +553,7 @@ asesoría legal antes de operar (cláusula de adelanto por apelación aprobada, 
 
 1. `GET https://apiv2.tindivo.com/api/v1/health` → 200.
 2. Las 4 apps cargan + se pueden instalar (PWA) en Android Chrome.
-3. Flujo real: cliente nuevo → validación por llamada → aceptar → preparar → recoger → entregar (efectivo)
+3. Flujo real: cliente nuevo → revisión de la cajera → aceptar → preparar → recoger → entregar (efectivo)
    → liquidación diaria (confirmar) → push recibido en cada paso (requiere HTTPS, ya disponible en prod).
 4. Verifica que el push llega de verdad (paso 3 ya con VAPID secrets del Edge Function).
 

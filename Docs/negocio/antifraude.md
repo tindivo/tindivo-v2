@@ -3,16 +3,17 @@
 > Verificado: 2026-10-10 · entorno: `tindivo-prod` (solo lectura: `app_settings`, funciones de riesgo, conteos) +
 > `develop@7d00aa4` · enmienda 2026-11-17: «En el mostrador no se fía», contra `0283` y `payment-rules.ts` · Fuente de las reglas: `DECISIONS.md §8` · Pedidos: `Docs/negocio/servicios/pedidos-restaurante.md` ·
 > Enmienda 2026-11-21 (Jesús): reglas 4 y 6 (sin GPS; sin compra previa, solo prepago) ·
-> Enmienda 2026-12-27 (Jesús): regla 4 (la app Android no pide la ubicación al cliente de confianza)
+> Enmienda 2026-12-27 (Jesús): regla 4 (la app Android no pide la ubicación al cliente de confianza) ·
+> Enmienda 2026-12-29 (Jesús): el cajero ya no valida llamando
 
 ## Qué se protege
 
 La comida que se cocina **antes de cobrar**. En contraentrega el negocio cocina y el motorizado cobra en la puerta: si
 el cliente no aparece o no existe, el negocio pierde el plato. Todo el antifraude está pensado para ese caso; un
-prepago ya pagó y no se valida por llamada.
+prepago ya pagó y no pasa por esta revisión.
 
-El antifraude es **humano**: ante la duda, la cajera llama antes de cocinar. **Por qué:** en un pueblo, una llamada
-distingue al vecino del pedido falso mejor que cualquier regla, y no deja a nadie sin pedir.
+El antifraude es **humano**: ante la duda, la cajera mira el pedido y decide si lo acepta antes de cocinar. **Ya no se
+valida llamando** (Jesús, 2026-12-29).
 
 ## Cómo se decide si un pedido de la app puede pagar al recibir
 
@@ -30,37 +31,34 @@ strikes. En este orden; el riesgo manda sobre cualquier historial:
    `app_settings.data_retention.addressDirectoryMonths` (24 meses; cuenta lo más reciente entre `last_used_at`,
    `updated_at` y `created_at`). Si el número tiene otro dueño, o lo tuvo con una asignación terminada dentro de la
    ventana de `phoneAssignmentsMonths` (24 meses), solo vale una entrega de esta cuenta a ese número hecha durante su
-   asignación actual (`0277`). Con eso, contraentrega **sin llamada**. La tercera vía se puede conseguir
+   asignación actual (`0277`). Con eso, contraentrega **sin revisión**. La tercera vía se puede conseguir
    llamando al restaurante y cancelando: se acepta a propósito, porque los strikes se evalúan antes. **Sin GPS** (permiso
    negado o sin señal), la compra previa sigue pudiendo pagar al recibir: negarlo nunca impide pedir. El GPS no condiciona la
    **elegibilidad** por compra previa, pero si se envía, una distancia de más de 400 m al punto de entrega pasa el pedido a la
-   llamada (`validando`, `gps_warning_zone`). Sin GPS (`failed`) ese disparador no se evalúa; siguen el bloqueo, los
+   revisión (`validando`, `gps_warning_zone`). Sin GPS (`failed`) ese disparador no se evalúa; siguen el bloqueo, los
    strikes, el tope de S/ 80, la zona de entrega y las reglas generales de validación (`app_settings.validation`).
-   Consecuencia aceptada (Jesús, 2026-11-21): a quien tiene compra previa, negar el GPS le evita esa llamada por distancia
+   Consecuencia aceptada (Jesús, 2026-11-21): a quien tiene compra previa, negar el GPS le evita esa revisión por distancia
    y las hojas «lejos» y «señal mala» de la app.
    **Android ya no la pide ni la lee en el checkout a quien el servidor marca `trusted`** (Jesús, 2026-12-27): sus pedidos
-   llegan siempre con `failed`, así que la llamada por estar a más de 400 m no salta para ellos. Se acepta a propósito, por
+   llegan siempre con `failed`, así que la revisión por estar a más de 400 m no salta para ellos. Se acepta a propósito, por
    rapidez. A los demás se les sigue pidiendo, y en duda también (CA-CHK-19). El servidor no cambia.
-5. **Sin historial pero con GPS en vivo dentro de San Jacinto**: puede pagar al recibir, **con llamada** (`validando`).
-   **Por qué no sin llamada:** el GPS del navegador se falsifica fácil; tratarlo como compra previa regalaría
+5. **Sin historial pero con GPS en vivo dentro de San Jacinto**: puede pagar al recibir, **y la cajera lo revisa** (`validando`).
+   **Por qué no pasa directo:** el GPS del navegador se falsifica fácil; tratarlo como compra previa regalaría
    contraentrega libre a un primer pedido falso.
 6. **Cliente nuevo sin nada de lo anterior**: solo prepago (el servidor ya lo hace así; decisión de Jesús, 2026-11-21).
 
 Los pedidos manuales de la cajera no pasan por estas reglas: ella tiene al cliente al teléfono.
 
-## La llamada (`validando`)
+## La revisión (`validando`)
 
-La hace la **cajera**; Jesús escala. **En la práctica la cajera rara vez llama o escribe** (Jesús, 2026-10-10): resuelve
-la validación desde el tablero. Se acepta por ahora, sabiendo que el GPS se puede falsificar; mostrarle qué filtro
-pasó cada cliente nuevo está en el backlog (punto 8). Tiene **8 minutos** (`timers.validationMinutes`, 8 desde el 2026-12-05 por decisión de Jesús; migración `0305`) o el pedido se cancela
-(`validation_timeout`).
+La hace la **cajera** desde el tablero; Jesús escala. No llama al cliente: el panel ya no lo pide ni ofrece «Cliente no
+responde llamada» al rechazar, y la app y los términos ya no lo anuncian (Jesús, 2026-12-29; reemplaza lo del
+2026-12-26). El código `no_answer` sigue en el servidor para leer los pedidos que ya lo tienen. **Lo que cuesta:** el GPS
+se puede falsificar y nadie comprueba por teléfono el primer pedido; mostrarle a la cajera qué filtro pasó cada cliente
+nuevo está en el backlog (punto 8). Tiene **8 minutos** (`timers.validationMinutes`, 8 desde el 2026-12-05 por decisión de
+Jesús; migración `0305`) o el pedido se cancela (`validation_timeout`).
 
-**El panel le dice qué hacer** (Jesús, 2026-12-26): en el detalle de un pedido por validar, encima de «Rechazar» y
-«Aceptar pedido», sale «Llama al cliente y confirma el pedido antes de aceptar.» con el botón «Llamar al cliente», que
-marca su celular. Avisa y facilita, no bloquea: puede aceptar sin haber llamado. No sale en los demás pedidos ni cuando
-lo que se revisa es la captura de un prepago; si el pedido no trae celular, queda la frase sin el botón.
-
-Los umbrales de cuándo pedir llamada viven en `app_settings.validation` (monto, mismo
+Los umbrales de cuándo pedir revisión viven en `app_settings.validation` (monto, mismo
 teléfono repetido, picos de pedidos; la regla de direcciones cercanas está apagada desde la `0149` porque «tres pedidos
 en media cuadra en una hora es una noche buena, no fraude»).
 
@@ -104,7 +102,7 @@ vuelto: la cajera ya sabe con cuánto cuenta.
 - **Nunca se ha registrado un no-show, un strike ni un bloqueo**: ni un pedido cancelado por `no_show` o
   `pickup_no_show`, `customer_strikes` vacía y ningún perfil con `blocked_until` o contraentrega bloqueada, en unos
   1,000 pedidos entregados desde el 2026-08-08.
-- En 30 días, **12 pedidos** pasaron por la llamada (4 por zona GPS dudosa, 4 por cliente nuevo con GPS local, 4 por la
+- En 30 días, **12 pedidos** pasaron por la revisión (4 por zona GPS dudosa, 4 por cliente nuevo con GPS local, 4 por la
   regla general) y **1** se canceló porque nadie validó a tiempo.
 
 **En la práctica** (Jesús, 2026-10-10): el no-show no se ha usado. Si el cliente no sale, el motorizado sigue con

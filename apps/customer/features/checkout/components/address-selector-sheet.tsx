@@ -175,8 +175,7 @@ export function AddressSelectorSheet({
                             Falta calle
                           </span>
                         )}
-                        {/* No bloquea el pedido: avisa. La cajera llama a todos
-                          igual, y quitarle el pedido a quien no entienda esta
+                        {/* No bloquea el pedido: avisa. Quitarle el pedido a quien no entienda esta
                           pantalla cuesta más que un punto flojo. */}
                         {a.location_confirmed_at == null && (
                           <span className="rounded-[5px] bg-warning-soft px-1.5 py-0.5 text-[9px] font-bold text-amber-900 uppercase">

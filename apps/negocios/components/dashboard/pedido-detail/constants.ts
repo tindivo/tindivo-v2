@@ -6,10 +6,7 @@ export const REJECT_REASONS_BASE = [
   { code: 'out_of_zone', label: 'Dirección fuera de zona de cobertura' },
 ]
 
-export const REJECT_REASONS_TAIL = [
-  { code: 'no_answer', label: 'Cliente no responde llamada' },
-  { code: 'other', label: 'Otro' },
-]
+export const REJECT_REASONS_TAIL = [{ code: 'other', label: 'Otro' }]
 
 export const CANCEL_REASONS = [
   { code: 'out_of_stock', label: 'Producto agotado' },

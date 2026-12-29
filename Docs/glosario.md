@@ -52,7 +52,7 @@ Un mismo usuario puede tener varios roles (`users` + `user_roles`).
 
 | Término | En el código | Significado |
 |---|---|---|
-| **Validando** | `validando` | La cajera llama al cliente antes de aceptar (cliente nuevo o con strike en contraentrega). Antifraude humano |
+| **Validando** | `validando` | La cajera mira el pedido y decide si lo acepta (cliente nuevo o con strike en contraentrega); no llama (Jesús, 2026-12-29). Antifraude humano |
 | **Contraentrega** | `payment_intent` `pending_cash` · `pending_yape` · `pending_mixed` | Se paga al recibir: efectivo, Yape o una mezcla |
 | **Prepago** | `payment_intent = 'prepaid'`, estado `awaiting_payment` | Se paga antes y se sube la captura del comprobante |
 | **Cobro real** | `PAYMENT_REALS` (`paid_cash`, `paid_yape`, `paid_mixed`, `paid_prepaid`, `unpaid`, `refunded`) | Cómo se pagó de verdad al entregar |
