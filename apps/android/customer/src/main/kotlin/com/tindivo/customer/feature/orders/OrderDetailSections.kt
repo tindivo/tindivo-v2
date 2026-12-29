@@ -166,7 +166,7 @@ private val STEP_GAP = 6.dp
 private val STEP_BAR = 4.dp
 private const val STEP_LABEL_STEP = 0.25f
 
-// Excepción declarada al mínimo de 11 sp: solo se llega aquí con letra grande o pantalla muy angosta, donde sp ya crece.
+// Excepción declarada al mínimo de 11 sp: se prefiere achicar el nombre de la etapa a partirlo.
 private const val STEP_LABEL_MIN = 6f
 
 /** Quién trae el pedido: su nombre completo. Que llegó lo dice el titular. Ningún dato de contacto. */

@@ -28,7 +28,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -66,11 +65,6 @@ internal fun StoreProductCard(
                 .clearAndSetSemantics {
                     contentDescription = description
                     role = Role.Button
-                    // Al borrar la semántica se va también la acción de tocar: sin esto TalkBack lee el control y no lo activa.
-                    onClick {
-                        onClick()
-                        true
-                    }
                 },
         verticalArrangement = Arrangement.spacedBy(TindivoSpacing.hairline),
     ) {

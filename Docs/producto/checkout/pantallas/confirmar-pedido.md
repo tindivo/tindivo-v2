@@ -76,7 +76,7 @@ codigo:
 
 ## Movimiento
 
-Botón: escala 0,97 al tocar. Opciones en gris: si se tocan, la línea del motivo vibra 150 ms. Al confirmar: check animado y paso al seguimiento. Respeta «reducir movimiento». En Android la opción elegida ya no se expande en 200 ms (rediseño delegado del 2026-12-29, pendiente del visto bueno de Jesús).
+Botón: escala 0,97 al tocar. Opciones en gris: si se tocan, la línea del motivo vibra 150 ms. Al confirmar: check animado y paso al seguimiento. Respeta «reducir movimiento». Opción elegida: se expande en 200 ms; Android no lo hace (quitarlo del canon está pendiente de Jesús).
 
 ## Diferencias por plataforma
 

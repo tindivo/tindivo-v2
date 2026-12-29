@@ -186,6 +186,6 @@ Los números DA-01 a DA-14 se conservan aunque falten entradas.
 ### DA-35 · ¿Se quita también del panel y del antifraude la llamada para validar el primer pedido?
 
 - 2026-12-29 · No bloquea · Detectó: revisión del rediseño de Android.
-- **Contexto**: Jesús dijo el 2026-12-29 que el cajero ya no validará llamando, y la app Android dejó de anunciar la llamada (CUS-CHK-027). El panel de negocios todavía pide «Llama al cliente y confirma el pedido antes de aceptar» y ofrece el motivo «Cliente no responde llamada»; los términos de la web del cliente dicen que el negocio puede llamar, y el canon (`AGENTS.md`, `Docs/glosario.md`, `Docs/negocio/plataforma.md`, `Docs/negocio/antifraude.md`) la cuenta como antifraude.
+- **Contexto**: Jesús dijo el 2026-12-29 que el cajero ya no validará llamando, y la app Android dejó de anunciar la llamada (CUS-CHK-027). El panel de negocios todavía pide «Llama al cliente y confirma el pedido antes de aceptar» y ofrece el motivo «Cliente no responde llamada»; los términos (`apps/customer/app/terminos/page.tsx` y `packages/legal/content/terminos.md`) dicen que el negocio puede llamar, y el canon (`AGENTS.md`, `Docs/glosario.md`, `Docs/negocio/plataforma.md`, `Docs/negocio/antifraude.md`) la cuenta como antifraude.
 - **Alternativas**: (a) quitarla de todos lados; (b) quitar solo el aviso del panel y conservar el estado `validando`; (c) dejar el panel como está.
 - **Recomendación**: (a), sin tocar el estado `validando`, que es del servidor.
