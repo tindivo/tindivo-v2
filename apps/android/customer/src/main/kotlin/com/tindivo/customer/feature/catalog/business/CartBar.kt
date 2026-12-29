@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import com.tindivo.core.designsystem.TindivoColors
@@ -68,6 +69,11 @@ internal fun CartBar(
                     .clearAndSetSemantics {
                         contentDescription = "$label, $summary"
                         role = Role.Button
+                        // Al borrar la semántica se va también la acción de tocar: sin esto TalkBack lee el control y no lo activa.
+                        onClick {
+                            onClick()
+                            true
+                        }
                     },
         ) {
             Row(

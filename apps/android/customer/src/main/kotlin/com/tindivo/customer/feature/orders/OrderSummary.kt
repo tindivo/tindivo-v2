@@ -122,7 +122,7 @@ private fun CashPaymentUi.detail(): String =
     when (val change = change) {
         is CashChange.Amount -> stringResource(R.string.order_cash_change, paysWith, change.text)
         CashChange.Exact -> stringResource(R.string.order_cash_exact, paysWith)
-    }.replace("S/ ", "S/\u00A0")
+    }.replace("S/ ", "S/\u00A0").replace("vuelto ", "vuelto\u00A0")
 
 /** A dónde va, con su referencia, o dónde se recoge; y la nota del cliente. */
 @Composable
