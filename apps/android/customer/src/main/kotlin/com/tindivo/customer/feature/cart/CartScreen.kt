@@ -453,7 +453,10 @@ private fun CartLineRow(
                 TindivoRowTitle(text = line.name, modifier = Modifier.weight(1f))
                 AmountText(text = line.total)
             }
-            line.issue?.let { TindivoRowSupport(stringResource(it.textRes()), color = MaterialTheme.colorScheme.error) }
+            // El rojo hondo: el de error no llega a 4,5:1 sobre la fila resaltada.
+            line.issue?.let {
+                TindivoRowSupport(stringResource(it.textRes()), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
             line.options.forEach { TindivoRowSupport(stringResource(R.string.cart_option, it.group, it.option)) }
             line.note?.let { TindivoRowSupport(stringResource(R.string.cart_line_note, it)) }
             QuantityControls(
