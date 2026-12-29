@@ -590,6 +590,9 @@ rompe (la app Android deja de funcionar sin que nadie haya tocado la app). Por e
    `db push`: `supabase/AGENTS.md`). La URI vive en los secretos, nunca en el chat ni en el repo.
 2. Comprobar: `supabase migration list --db-url "<URI de tindivo-dev>"` termina en la misma versión que
    `supabase/migrations/` de `develop`; y `GET https://tindivo-api-staging.vercel.app/api/v1/config` → 200.
+   **El 200 no dice qué versión responde.** Mira también en el commit de GitHub que `tindivo-api-staging` diga «Deployment
+   has completed». El 2026-12-28 Vercel no registró el push que traía la API, y el siguiente, solo de la web, lo saltó
+   («Skipped - Not affected»): la base quedó nueva y la API vieja. Se arregla con un push que toque `apps/api`.
 3. Las migraciones que traen datos (como la 0088, que fijaba `push_dispatch` a la `send-push` de producción) se revisan
    antes: en staging `push_dispatch` está **anulado a propósito** y debe seguir así.
 4. Una migración que necesite datos de prueba nuevos → volver a correr el seed (es idempotente; rota las contraseñas).

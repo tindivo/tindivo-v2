@@ -26,6 +26,9 @@
  * mencionan producción (`zpnipajgwfthxhdtzhly`), aborta. El cliente se crea con `STAGING_ORIGIN`,
  * nunca con el valor del env-file.
  *
+ * ANTES DE SEMBRAR, la API de staging tiene que ser la del mismo commit que la base: si Vercel la saltó («Skipped - Not
+ * affected»), un push que toque `apps/api` la publica (`Docs/operacion/deploy.md` §10).
+ *
  * Contraseñas: aleatorias y NUEVAS en cada corrida (también para usuarios que ya existen). Por
  * consola solo salen emails y conteos. Después del mundo siembra el catálogo de prueba
  * (`seed-staging-catalog.ts`: 4 negocios con carta, portadas y fotos de `fixtures/staging-catalog/`, SIN Yape, SIN
