@@ -29,7 +29,7 @@ internal object Palette {
 
     val Surface = Color(color = 0xFFF7F8FA)
     val SurfaceLow = Color(color = 0xFFEFF1F4)
-    val SurfaceMid = Color(color = 0xFFEFF1F4)
+    val SurfaceMid = Color(color = 0xFFE8EBEF)
     val Card = Color(color = 0xFFFFFFFF)
     val Border = Color(color = 0xFFE0E4E8)
 
@@ -83,7 +83,7 @@ internal val TindivoLightColors: ColorScheme =
         outlineVariant = Palette.Border,
         surfaceContainerLowest = Palette.Card,
         surfaceContainerLow = Palette.Card,
-        surfaceContainer = Palette.SurfaceMid,
+        surfaceContainer = Palette.SurfaceLow,
         surfaceContainerHigh = Palette.SurfaceLow,
         surfaceContainerHighest = Palette.SurfaceLow,
         inverseSurface = Palette.Ink,
@@ -128,4 +128,10 @@ object TindivoColors {
 
     /** Divisor dentro de una superficie. */
     val border: Color = Palette.Border
+
+    /**
+     * Relleno del botón secundario y de los botones suaves (`#E8EBEF`): se distingue del blanco de las tarjetas y del
+     * fondo sin necesitar contorno (Jesús, 2026-12-29). Con la tinta da más de 10:1.
+     */
+    val fill: Color = Palette.SurfaceMid
 }

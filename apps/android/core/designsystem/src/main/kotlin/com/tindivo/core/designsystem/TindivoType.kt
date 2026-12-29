@@ -54,7 +54,8 @@ private fun style(
  * - `headlineMedium`: el título de una pantalla sin barra («Mis pedidos», «Cuenta»). `headlineSmall`: el saludo del
  *   Inicio («¿Qué pedimos hoy?», 22/28).
  * - `titleLarge`: barra superior, encabezado de sección y etiqueta del botón principal (18/24, negrita).
- * - `titleMedium`: nombre de negocio, de plato, importe en tarjeta (16/22, negrita). `titleSmall`: dato destacado.
+ * - `titleMedium`: nombre de negocio o de plato (16/22, semi-negrita). `titleSmall`: dato destacado. La negrita (700)
+ *   queda para el título y el total (Jesús, 2026-12-29).
  * - `bodyLarge`: campos y texto principal. `bodyMedium`: texto de apoyo. `bodySmall`: subtítulos, notas y ayudas.
  * - `labelLarge`: botones secundarios y de texto. `labelMedium`: chips e insignias. `labelSmall`: metadatos.
  * - `displaySmall`: una cifra protagonista (el total a pagar).
@@ -68,12 +69,12 @@ internal val TindivoTypography =
         headlineMedium = style(size = 26, line = 32, weight = FontWeight.Bold, tracking = -0.3),
         headlineSmall = style(size = 22, line = 28, weight = FontWeight.Bold, tracking = -0.2),
         titleLarge = style(size = 18, line = 24, weight = FontWeight.Bold),
-        titleMedium = style(size = 16, line = 22, weight = FontWeight.Bold),
+        titleMedium = style(size = 16, line = 22, weight = FontWeight.SemiBold),
         titleSmall = style(size = 15, line = 20, weight = FontWeight.SemiBold),
         bodyLarge = style(size = 16, line = 24, weight = FontWeight.Normal),
         bodyMedium = style(size = 14, line = 20, weight = FontWeight.Normal),
         bodySmall = style(size = 13, line = 18, weight = FontWeight.Normal),
-        labelLarge = style(size = 15, line = 20, weight = FontWeight.Bold),
+        labelLarge = style(size = 15, line = 20, weight = FontWeight.SemiBold),
         labelMedium = style(size = 12, line = 16, weight = FontWeight.SemiBold),
         labelSmall = style(size = 11, line = 16, weight = FontWeight.Medium, tracking = 0.1),
     )

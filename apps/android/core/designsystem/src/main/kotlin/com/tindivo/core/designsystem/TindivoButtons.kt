@@ -3,8 +3,10 @@ package com.tindivo.core.designsystem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,13 +15,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,8 +33,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -45,9 +55,9 @@ private val ButtonSpinnerStroke = 2.dp
 private val ButtonMinFontSize = 14.sp
 
 /**
- * Bordes de la app: un solo grosor (1 dp) y dos colores. Lo habitual es el sutil ([subtle], `outlineVariant`); el
- * elegido ([selected]) lleva el naranja y va con el relleno `primaryContainer`. Ninguna pantalla escribe un grosor
- * suyo: usa [Modifier.border] con estos valores.
+ * Bordes de la app. En reposo, ninguno oscuro: un control se reconoce por su relleno y, si hace falta, por la línea
+ * [subtle] (Jesús, 2026-12-29). Lo elegido ([selected]) lleva el naranja y va con el relleno `primaryContainer`; el campo
+ * donde se escribe, [focused]. Ninguna pantalla escribe un grosor suyo: usa [Modifier.border] con estos valores.
  */
 object TindivoBorder {
     val width: Dp = 1.dp
@@ -59,7 +69,17 @@ object TindivoBorder {
     /** El borde de lo elegido. */
     val selected: BorderStroke
         @Composable get() = BorderStroke(width, MaterialTheme.colorScheme.primary)
+
+    /** El campo que tiene el foco. */
+    val focused: BorderStroke
+        @Composable get() = BorderStroke(StrongWidth, MaterialTheme.colorScheme.primary)
+
+    /** El campo con un error. */
+    val error: BorderStroke
+        @Composable get() = BorderStroke(StrongWidth, MaterialTheme.colorScheme.error)
 }
+
+private val StrongWidth = 1.5.dp
 
 /**
  * El botón principal de una pantalla: píldora `#C2410C` de ancho completo, etiqueta blanca en `titleLarge` (18/24, el token `cta`).
@@ -87,7 +107,11 @@ fun TindivoPrimaryButton(
             )
         } else {
             // Presionado: `primaryPressed` (#9A3412). Material no lo da; se deriva del estado de la interacción.
-            ButtonDefaults.buttonColors(containerColor = if (pressed) TindivoColors.primaryPressed else scheme.primary)
+            ButtonDefaults.buttonColors(
+                containerColor = if (pressed) TindivoColors.primaryPressed else scheme.primary,
+                disabledContainerColor = scheme.surfaceVariant,
+                disabledContentColor = scheme.onSurfaceVariant,
+            )
         }
     Button(
         onClick = onClick,
@@ -124,8 +148,8 @@ fun TindivoPrimaryButton(
 }
 
 /**
- * La alternativa al botón principal: mismo tamaño, sin relleno, con contorno y letra en tinta. Para la segunda opción
- * de una pantalla («Cancelar», «Cambiar dirección»).
+ * La alternativa al botón principal: relleno gris suave, sin contorno, letra en tinta y 48 dp de alto, para que se vea
+ * que es la segunda opción («Cancelar», «Cambiar dirección»). Con letra grande crece en vez de cortarse.
  */
 @Composable
 fun TindivoSecondaryButton(
@@ -133,23 +157,142 @@ fun TindivoSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    tone: SoftTone = SoftTone.Neutral,
 ) {
-    OutlinedButton(
+    Button(
         onClick = onClick,
         enabled = enabled,
-        border = BorderStroke(TindivoBorder.width, MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        colors = softColors(tone),
+        contentPadding = SecondaryPadding,
         modifier =
             modifier
                 .fillMaxWidth()
-                .height(TindivoSpacing.primaryButtonHeight),
+                .heightIn(min = TindivoSpacing.secondaryButtonHeight),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        ButtonLabel(text = text, icon = null, maxLines = 2)
+    }
+}
+
+/** El tono de un botón suave. */
+enum class SoftTone {
+    /** Gris: una acción de apoyo («Copiar», «Ver QR»). */
+    Neutral,
+
+    /** Rojo sutil: borra algo, pero no es la acción de la pantalla («Vaciar»). */
+    Danger,
+}
+
+/**
+ * Un botón corto, del ancho de su texto: relleno suave del [tone], sin contorno. Se ven 40 dp y se tocan 48. Para las
+ * acciones de apoyo dentro de una tarjeta o al pie de una lista.
+ */
+@Composable
+fun TindivoSoftButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tone: SoftTone = SoftTone.Neutral,
+    icon: ImageVector? = null,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = softColors(tone),
+        contentPadding = SoftPadding,
+        modifier = modifier.heightIn(min = TindivoSpacing.chipHeight),
+    ) {
+        ButtonLabel(text = text, icon = icon, maxLines = 1)
+    }
+}
+
+@Composable
+private fun softColors(tone: SoftTone): ButtonColors {
+    val danger = tone == SoftTone.Danger
+    return ButtonDefaults.buttonColors(
+        containerColor = if (danger) MaterialTheme.colorScheme.errorContainer else TindivoColors.fill,
+        contentColor = if (danger) Palette.DangerDeep else MaterialTheme.colorScheme.onSurface,
+        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+        disabledContentColor = TindivoColors.textMuted,
+    )
+}
+
+@Composable
+private fun ButtonLabel(
+    text: String,
+    icon: ImageVector?,
+    maxLines: Int,
+) {
+    if (icon != null) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(ButtonIconSize))
+        Spacer(modifier = Modifier.width(TindivoSpacing.tight))
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        textAlign = TextAlign.Center,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+private val SecondaryPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+private val SoftPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+
+/**
+ * El botón principal que puede llevar un importe a la derecha («Continuar», «S/ 58.50»). Sin [amount] el texto va
+ * centrado. Con letra grande el texto pasa a dos líneas y el botón crece; el importe nunca se parte. TalkBack lee
+ * [description], la frase entera.
+ */
+@Composable
+fun TindivoAmountButton(
+    text: String,
+    amount: String?,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val pressed = interaction.collectIsPressedAsState().value
+    val container =
+        when {
+            !enabled -> scheme.surfaceVariant
+            pressed -> TindivoColors.primaryPressed
+            else -> scheme.primary
+        }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        shape = CircleShape,
+        color = container,
+        contentColor = if (enabled) scheme.onPrimary else scheme.onSurfaceVariant,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = TindivoSpacing.primaryButtonHeight)
+                .clearAndSetSemantics {
+                    contentDescription = description
+                    role = Role.Button
+                    if (!enabled) disabled()
+                },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = TindivoSpacing.section, vertical = TindivoSpacing.tight),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
+        ) {
+            val style = MaterialTheme.typography.titleLarge
+            Text(
+                text = text,
+                style = style,
+                textAlign = if (amount == null) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.weight(1f),
+            )
+            amount?.let { Text(text = it, style = style, maxLines = 1, softWrap = false) }
+        }
     }
 }
 
@@ -159,6 +302,9 @@ fun TindivoSecondaryButton(
  *
  * Con [destructive] la letra es el rojo hondo `#991B1B` (7,8:1 sobre el fondo y 7,3:1 sobre el gris de las tarjetas):
  * el rojo de error `#DC2626` no llega a 4,5:1 sobre ese gris. [icon] es opcional y va antes del texto.
+ *
+ * Con [flush] la letra empieza donde empieza el texto de la tarjeta, sin la sangría del botón: para una acción que cierra
+ * un bloque alineado a la izquierda.
  */
 @Composable
 fun TindivoTextButton(
@@ -168,10 +314,12 @@ fun TindivoTextButton(
     enabled: Boolean = true,
     destructive: Boolean = false,
     icon: ImageVector? = null,
+    flush: Boolean = false,
 ) {
     TextButton(
         onClick = onClick,
         enabled = enabled,
+        contentPadding = if (flush) FlushPadding else ButtonDefaults.TextButtonContentPadding,
         colors =
             ButtonDefaults.textButtonColors(
                 contentColor = if (destructive) Palette.DangerDeep else TindivoColors.brandText,
@@ -180,16 +328,17 @@ fun TindivoTextButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(TextButtonIconSize))
-                Spacer(modifier = Modifier.width(TextButtonIconGap))
+                Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(ButtonIconSize))
+                Spacer(modifier = Modifier.width(TindivoSpacing.tight))
             }
             Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
 
-private val TextButtonIconSize = 18.dp
-private val TextButtonIconGap = 8.dp
+private val ButtonIconSize = 18.dp
+
+private val FlushPadding = PaddingValues(end = TindivoSpacing.screen)
 
 @Preview(showBackground = true, backgroundColor = 0xFFF7F8FA)
 @Composable
@@ -214,6 +363,15 @@ private fun TindivoButtonsPreview() {
                 onClick = {},
                 modifier = Modifier.padding(top = TindivoSpacing.item),
             )
+            TindivoAmountButton(
+                text = "Continuar",
+                amount = "S/ 58.50",
+                description = "Continuar, S/ 58.50",
+                onClick = {},
+                modifier = Modifier.padding(top = TindivoSpacing.item),
+            )
+            TindivoSoftButton(text = "Copiar", onClick = {}, modifier = Modifier.padding(top = TindivoSpacing.item))
+            TindivoSoftButton(text = "Vaciar", onClick = {}, tone = SoftTone.Danger, icon = TindivoIcons.Delete)
             TindivoTextButton(text = "Ver todo", onClick = {}, modifier = Modifier.padding(top = TindivoSpacing.item))
         }
     }

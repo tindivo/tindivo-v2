@@ -73,8 +73,8 @@ const SPACING_MAP: Record<string, string | null> = {
   spaceInner: 'item',
   grid: null,
   ctaHeight: 'primaryButtonHeight',
-  secondaryHeight: null,
-  chipHeight: null,
+  secondaryHeight: 'secondaryButtonHeight',
+  chipHeight: 'chipHeight',
   bottomBarInset: null,
 }
 const TYPE_MAP: Record<string, string | null> = {
@@ -189,8 +189,6 @@ const KNOWN_DIFFS: string[] = [
   'radiusPill · 999 · no existe',
   'radiusThumb · 14 · no existe',
   'grid · 8 · no existe',
-  'secondaryHeight · 48 · no existe',
-  'chipHeight · 40 · no existe',
   'bottomBarInset · 24 · no existe',
   'body · 15/22 400 · 16/24 400',
   'chip · 14/- 600 · 12/16 600',

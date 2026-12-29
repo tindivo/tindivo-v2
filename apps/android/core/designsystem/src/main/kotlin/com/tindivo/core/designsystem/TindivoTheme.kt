@@ -38,6 +38,12 @@ object TindivoSpacing {
 
     /** Alto del botón principal de una pantalla, como el de la web. */
     val primaryButtonHeight: Dp = 56.dp
+
+    /** Alto del botón secundario: menos que el principal, para que no compitan. */
+    val secondaryButtonHeight: Dp = 48.dp
+
+    /** Alto a la vista de un botón suave o de un chip; el área que se toca sigue siendo [touchTarget]. */
+    val chipHeight: Dp = 40.dp
 }
 
 /**

@@ -1,5 +1,6 @@
 package com.tindivo.core.designsystem
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -122,4 +123,106 @@ class DesignSystemCapturasTest {
         capturar("fila_de_estado") {
             StatusRow(label = "Servicio", value = "tindivo-api", modifier = Modifier.padding(TindivoSpacing.screen))
         }
+
+    @Test
+    fun botonesSuaves() =
+        capturar("botones_suaves") {
+            Pila {
+                TindivoAmountButton(
+                    text = "Continuar",
+                    amount = "S/ 58.50",
+                    description = "Continuar, S/ 58.50",
+                    onClick = {},
+                )
+                TindivoSecondaryButton(text = "Eliminar dirección", onClick = {}, tone = SoftTone.Danger)
+                TindivoSecondaryButton(text = "Volver a pedir", onClick = {}, enabled = false)
+                TindivoSoftButton(text = "Copiar", onClick = {})
+                TindivoSoftButton(text = "Vaciar", onClick = {}, tone = SoftTone.Danger, icon = TindivoIcons.Delete)
+            }
+        }
+
+    @Test
+    fun campos() =
+        capturar("campos") {
+            Pila {
+                TindivoField(value = "", onValueChange = {}, label = "Nota para el motorizado · opcional")
+                TindivoField(value = "Jr. Lima 214", onValueChange = {}, label = "Dirección")
+                TindivoField(
+                    value = "",
+                    onValueChange = {},
+                    label = "Tu nombre",
+                    isError = true,
+                    supportingText = { Text("Escribe tu nombre") },
+                )
+                TindivoField(value = "María", onValueChange = {}, label = "Tu nombre", enabled = false)
+            }
+        }
+
+    @Test
+    fun filas() =
+        capturar("filas") {
+            Pila {
+                TindivoSectionTitle("¿Cómo pagas?")
+                TindivoCard {
+                    TindivoChoiceRow(selected = true, title = "Efectivo", onClick = {})
+                    TindivoRowDivider(visible = false)
+                    TindivoChoiceRow(selected = false, title = "Yape o Plin", onClick = {})
+                    TindivoRowDivider()
+                    TindivoChoiceRow(
+                        selected = false,
+                        title = "Yape o Plin por adelantado",
+                        support = "Por ahora no puedes elegir esta opción",
+                        enabled = false,
+                        onClick = {},
+                    )
+                }
+                TindivoCard {
+                    TindivoRow(icon = TindivoIcons.Place, action = "Cambiar", onClick = {}) {
+                        TindivoRowTitle("Jr. Lima 214")
+                        TindivoRowSupport("Puerta verde, frente a la plaza")
+                    }
+                }
+                TindivoCard {
+                    Pila {
+                        TindivoItemRow(2, "1/4 de pollo", "S/ 45.00", listOf("Arroz chaufa", "Nota: Sin ají"))
+                        TindivoAmountRow("Envío", "Gratis", struckAmount = "S/ 4.00")
+                        TindivoAmountRow("Total", "S/ 45.00", total = true)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun cabeceraSelectorYAvisos() =
+        capturar("cabecera_selector_avisos") {
+            Column {
+                TindivoTopBar(title = "Mi bolsa", subtitle = "La Florencia", backLabel = "Volver", onBack = {})
+                Pila {
+                    TindivoSegments(
+                        options =
+                            listOf(
+                                SegmentOption("Delivery", TindivoIcons.LocalShipping),
+                                SegmentOption("Recojo", TindivoIcons.Storefront),
+                            ),
+                        selected = 0,
+                        onSelect = {},
+                    )
+                    NoticeTone.entries.forEach {
+                        TindivoNotice(
+                            text = "Revisa el total antes de confirmar.",
+                            tone = it,
+                        )
+                    }
+                }
+                TindivoBottomBar { TindivoPrimaryButton(text = "Continuar", onClick = {}) }
+            }
+        }
+
+    @Composable
+    private fun Pila(content: @Composable () -> Unit) {
+        Column(
+            modifier = Modifier.padding(TindivoSpacing.screen),
+            verticalArrangement = Arrangement.spacedBy(TindivoSpacing.item),
+        ) { content() }
+    }
 }
