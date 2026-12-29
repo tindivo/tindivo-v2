@@ -18,6 +18,7 @@ import {
   type CourierServiceStatus,
   useCourierStatus,
 } from '@/features/courier/hooks/use-courier-status'
+import { useCourierStore } from '@/features/courier/lib/store'
 import { PilotWall } from '@/features/pilot/components/pilot-wall'
 import { ReviewCard } from '@/features/reviews/components/review-card'
 import { usePendingReview } from '@/features/reviews/hooks/use-pending-review'
@@ -72,6 +73,8 @@ export function HomeShell({
    * nada bueno del producto.
    */
   const activeOrdersLoaded = useActiveOrdersStore((s) => s.loaded)
+  /** Entregas se abre ENCIMA del inicio: la pregunta taparía el mapa. Espera a que se cierre, también su aviso. */
+  const courierOnTop = useCourierStore((s) => s.open || s.notice !== null)
 
   return (
     <main className="mx-auto min-h-dvh max-w-[768px] bg-surface md:max-w-[880px] lg:max-w-6xl xl:max-w-7xl">
@@ -106,9 +109,11 @@ export function HomeShell({
           (para quien no contestó al entregar). Nunca junto al banner de
           arriba: un pedido en camino ya tiene la atención del cliente, y esto
           es lo de ayer. */}
-      {user.signedIn && activeOrdersLoaded && activeOrders.length === 0 && resena.pendiente && (
-        <ReviewCard estado={resena} />
-      )}
+      {user.signedIn &&
+        activeOrdersLoaded &&
+        activeOrders.length === 0 &&
+        !courierOnTop &&
+        resena.pendiente && <ReviewCard estado={resena} />}
 
       {/* Primero QUÉ quieres hacer, después DÓNDE (`Docs/Home/README.md`, en git: `fd44b16`).
           Con Entregas apagado del todo solo queda un servicio, y una tarjeta

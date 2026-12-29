@@ -181,6 +181,42 @@ test('«Mi ubicación» se puede tocar y devuelve el pin a donde estás', async 
   expect(credito.y + credito.height).toBeLessThan(titulo.y)
 })
 
+test('la pregunta por el pedido anterior espera mientras Entregas está abierto', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/rest/v1/rpc/get_pending_review', (route) =>
+    route.fulfill({
+      json: {
+        orderId: 'e2e00000-0000-4000-8000-00000000fade',
+        shortId: 'RESENA01',
+        businessId: 'e2e00000-0000-4000-8000-00000000fadf',
+        businessName: 'Negocio de ayer',
+        businessLogoUrl: null,
+        deliveredAt: new Date().toISOString(),
+        closesAt: new Date(Date.now() + 86_400_000).toISOString(),
+        tags: [],
+      },
+    }),
+  )
+  await login(page)
+  const pregunta = page.getByRole('dialog', { name: '¿Cómo estuvo tu pedido de Negocio de ayer?' })
+  await page.goto('/')
+  await expect(pregunta).toBeVisible({ timeout: 20_000 })
+
+  const respondida = page.waitForResponse('**/rest/v1/rpc/get_pending_review')
+  await page.goto('/entregas')
+  const pin = page.getByRole('dialog', { name: 'Fijar el punto en el mapa' })
+  await expect(pin.getByText('¿Dónde recogemos?')).toBeVisible({ timeout: 20_000 })
+  await respondida
+  // Que no salga no tiene señal que esperar: se le da tiempo de sobra.
+  await page.waitForTimeout(3_000)
+  await expect(pregunta).toHaveCount(0)
+
+  await pin.getByRole('button', { name: 'Volver sin fijar el punto' }).click()
+  await expect(pregunta).toBeVisible()
+})
+
 test('«Repetir» una entrega que llegó deja la ruta puesta y lleva a Detalles', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page)
