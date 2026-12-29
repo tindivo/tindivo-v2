@@ -79,7 +79,7 @@ function CourierNotice() {
   const notice = useCourierStore((s) => s.notice)
   const owner = notice?.owner ?? null
   // También se lee ahora: el aviso puede salir antes de que esta pestaña se entere de que entró otra.
-  const other = useOtherAccountIn(owner) || isOtherAccountIn(owner)
+  const other = useOtherAccountIn(owner) || (owner !== null && isOtherAccountIn(owner))
   const close = () => useCourierStore.setState({ notice: null })
   // Sus botones llevan a otra pantalla, y este host no se desmonta.
   useEffect(() => {
